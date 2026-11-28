@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.14.08";
+const CACHE_VERSION = "v1.14.09";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
