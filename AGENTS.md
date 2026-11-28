@@ -47,6 +47,6 @@ Wspólne zasady wszystkich projektów (przeczytaj na starcie): `../ZASADY-AGENTO
 - Bez emoji w UI, kodzie i commitach.
 
 ## Sprawdzanie kodu
-- `npm run check` — TypeScript sprawdza pliki z `// @ts-check` na górze (bez zmiany budowania).
-  Nowe pliki zaczynaj od `// @ts-check`.
+- `npm run check` — TypeScript sprawdza cały `app/` i `sw.js` (`checkJs` w `jsconfig.json`; bez zmiany
+  budowania). Musi dawać 0 błędów; typy elementów przez JSDoc zgodne ze znacznikiem w `index.html`.
 - `npm run lint` — Biome, tylko reguły na prawdziwe błędy.
