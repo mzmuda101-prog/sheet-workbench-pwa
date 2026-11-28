@@ -1744,7 +1744,8 @@ const swbAnon = (() => {
     modal.classList.remove("hidden");
     // fokus tylko przy klawiaturze — na dotyku zakres wyglądał na „wciśnięty” (obwódka fokusu)
     if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) {
-      requestAnimationFrame(() => { const b = modal.querySelector(".anon-seg-btn[aria-checked='true']") || modal.querySelector("button"); if (b) b.focus({ focusVisible: false }); });
+      // nie zabieraj fokusu polu, w które ktoś zdążył kliknąć (Enter w poleceniu trafiał w przycisk zakresu)
+      requestAnimationFrame(() => { if (modal.contains(document.activeElement)) return; const b = modal.querySelector(".anon-seg-btn[aria-checked='true']") || modal.querySelector("button"); if (b) b.focus({ focusVisible: false }); });
     }
   }
   function closeModal() {

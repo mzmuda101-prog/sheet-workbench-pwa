@@ -94,7 +94,7 @@ async function run() {
   await serviceWorkerPage.goto(APP_URL, { waitUntil: "load" });
   const serviceWorker = await serviceWorkerPage.evaluate(async () => {
     if (!("serviceWorker" in navigator)) return { supported: false };
-    const registration = await navigator.serviceWorker.register("sw.js?v=v1.14.06");
+    const registration = await navigator.serviceWorker.register("sw.js?v=v1.14.07");
     await navigator.serviceWorker.ready;
     return {
       supported: true,
