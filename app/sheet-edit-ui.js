@@ -1,3 +1,4 @@
+// @ts-check
 // sheet-edit-ui.js — rama edycji „jak w Excelu” (wzór: Documents Workbench).
 //
 // 1. Tryb Edycja / Podgląd. Domyślnie Edycja (tak jak dotąd — komórki zmienia się od
@@ -38,13 +39,13 @@ var sheetEditUi = (() => {
   const barsEl = document.getElementById("editBars");
   const ribbonEl = document.getElementById("formatRibbon");
   const modeSwitchEl = document.getElementById("sheetModeSwitch");
-  const modeBtns = modeSwitchEl ? Array.from(modeSwitchEl.querySelectorAll(".mode-btn")) : [];
-  const nameBox = document.getElementById("nameBox");
-  const fxInput = document.getElementById("formulaInput");
+  const modeBtns = modeSwitchEl ? /** @type {HTMLElement[]} */ (Array.from(modeSwitchEl.querySelectorAll(".mode-btn"))) : [];
+  const nameBox = /** @type {HTMLInputElement | null} */ (document.getElementById("nameBox"));
+  const fxInput = /** @type {HTMLInputElement | null} */ (document.getElementById("formulaInput"));
   const fxOk = document.getElementById("formulaOk");
   const fxCancel = document.getElementById("formulaCancel");
-  const sizeSel = document.getElementById("fmtSize");
-  const numSel = document.getElementById("fmtNumFormat");
+  const sizeSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("fmtSize"));
+  const numSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("fmtNumFormat"));
   const colorBtn = document.getElementById("fmtColorBtn");
   const colorMore = document.getElementById("fmtColorMore");
   const colorSwatch = document.getElementById("fmtColorSwatch");
@@ -235,7 +236,7 @@ var sheetEditUi = (() => {
     if (numSel && document.activeElement !== numSel) {
       const code = a ? a.numFmt : "General";
       const known = (typeof CFMT_NUMBER_FORMATS !== "undefined" ? CFMT_NUMBER_FORMATS : []).find((f) => f.code === code);
-      const custom = numSel.querySelector('option[value="custom"]');
+      const custom = /** @type {HTMLOptionElement | null} */ (numSel.querySelector('option[value="custom"]'));
       if (known) {
         if (custom) custom.hidden = true;
         numSel.value = known.id;
@@ -281,7 +282,7 @@ var sheetEditUi = (() => {
   // Klik myszą/palcem w przycisk paska oddaje fokus siatce (jak wstążka Excela) — Delete,
   // strzałki i pisanie działają dalej na komórce. Z klawiatury (detail 0) fokus zostaje.
   ribbonEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button");
+    const btn = /** @type {HTMLElement} */ (e.target).closest("button");
     if (!btn || !ribbonEl.contains(btn)) return;
     if (e.detail > 0 && !btn.hasAttribute("aria-haspopup") && btn.id !== "fmtSumBtn") setTimeout(returnFocusToGrid, 0);
     if (btn.dataset.fmt) {
@@ -325,7 +326,7 @@ var sheetEditUi = (() => {
 
   function returnFocusToGrid() {
     const td = typeof findCellElement === "function" ? findCellElement(focusedCellState) : null;
-    if (td) td.focus({ preventScroll: true });
+    if (td) /** @type {HTMLElement} */ (td).focus({ preventScroll: true });
   }
 
   // ── wyskakujące: kolory i obramowania ──────────────────────────────────────
@@ -439,12 +440,12 @@ var sheetEditUi = (() => {
     popAnchor = anchor;
     anchor.setAttribute("aria-expanded", "true");
     placePop(anchor);
-    const first = pop.querySelector("button, input");
+    const first = /** @type {HTMLElement | null} */ (pop.querySelector("button, input"));
     if (first && document.documentElement.classList.contains("kbd-focus")) first.focus();
   }
   document.addEventListener("pointerdown", (e) => {
     if (pop.hidden) return;
-    if (pop.contains(e.target) || (popAnchor && popAnchor.contains(e.target))) return;
+    if (pop.contains(/** @type {Node} */ (e.target)) || (popAnchor && popAnchor.contains(e.target))) return;
     closePop(false);
   }, true);
   pop.addEventListener("keydown", (e) => {
@@ -472,7 +473,7 @@ var sheetEditUi = (() => {
   // Klik/tap w komórkę (albo koniec przeciągania zakresu) = nałóż i wyłącz.
   if (typeof tbodyEl !== "undefined" && tbodyEl) {
     tbodyEl.addEventListener("pointerup", (e) => {
-      if (!painterFmt || !e.target.closest("td") || e.target.closest("td.row-head")) return;
+      if (!painterFmt || !/** @type {HTMLElement} */ (e.target).closest("td") || /** @type {HTMLElement} */ (e.target).closest("td.row-head")) return;
       const f = painterFmt;
       setTimeout(() => {
         stopPainter();
@@ -571,11 +572,11 @@ var sheetEditUi = (() => {
   // Pisanie w komórce widać też w pasku formuły (jak w Excelu).
   document.addEventListener("input", (e) => {
     const el = e.target;
-    if (fxInput && el && el.classList && el.classList.contains("cell-editor")) fxInput.value = el.value;
+    if (fxInput && el && /** @type {HTMLElement} */ (el).classList && /** @type {HTMLElement} */ (el).classList.contains("cell-editor")) fxInput.value = /** @type {HTMLInputElement} */ (el).value;
   });
   // Zamknięty edytor (Esc / zatwierdzenie) → pasek wraca do stanu komórki.
   document.addEventListener("focusout", (e) => {
-    if (e.target && e.target.classList && e.target.classList.contains("cell-editor")) setTimeout(() => { fxCellKey = ""; sync(); }, 0);
+    if (e.target && /** @type {HTMLElement} */ (e.target).classList && /** @type {HTMLElement} */ (e.target).classList.contains("cell-editor")) setTimeout(() => { fxCellKey = ""; sync(); }, 0);
   });
 
   // ── pole nazwy: skok do adresu ─────────────────────────────────────────────
@@ -656,7 +657,7 @@ var sheetEditUi = (() => {
         e.preventDefault();
         openCellEditor(td);
         setTimeout(() => {
-          const inp = td.querySelector("input.cell-editor");
+          const inp = /** @type {HTMLInputElement | null} */ (td.querySelector("input.cell-editor"));
           if (inp) { const end = inp.value.length; inp.setSelectionRange(end, end); }
         }, 0);
       }
@@ -669,7 +670,7 @@ var sheetEditUi = (() => {
   // wysokości — to przeliczałoby układ panelu co klatkę. Start apki bez ruchu.
   let revealReady = false;
   setTimeout(() => { revealReady = true; }, 1200);
-  document.querySelectorAll(".sidebar details.panel").forEach((d) => {
+  document.querySelectorAll(".sidebar details.panel").forEach((/** @type {HTMLDetailsElement} */ d) => {
     d.addEventListener("toggle", () => {
       if (!d.open || !revealReady) return;
       d.classList.remove("is-revealing");
@@ -677,7 +678,7 @@ var sheetEditUi = (() => {
       d.classList.add("is-revealing");
     });
     d.addEventListener("animationend", (e) => {
-      if (e.target.parentElement === d) d.classList.remove("is-revealing");
+      if (/** @type {HTMLElement} */ (e.target).parentElement === d) d.classList.remove("is-revealing");
     });
   });
   setMode(swbEditMode);

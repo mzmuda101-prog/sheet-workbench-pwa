@@ -36,3 +36,4 @@ declare var swbExcelFontStack: any;
 declare var swbIsKnownExcelFont: any;
 declare var swbExcelMonthDate: any;
 interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any }
+declare var SwbEntryCore: any;

@@ -1,3 +1,4 @@
+// @ts-check
 // ribbon.js — wstążka jak w Excelu (docs/WSTAZKA.md; makieta docs/makiety/wstazka-v2.html).
 //
 // Od 769 px nagłówek „hero” i paski nad tabelą zamieniają się w dwa rzędy:
@@ -20,17 +21,17 @@ const swbRibbon = (() => {
   const tr = (k) => (typeof t === "function" ? t(k) : k);
 
   // ── przenoszenie kontrolek ────────────────────────────────────────────────
-  const moves = Array.from(root.querySelectorAll("[data-rb]")).map((slot) => {
-    const el = document.querySelector(slot.dataset.rb);
+  const moves = /** @type {any[]} */ (Array.from(root.querySelectorAll("[data-rb]")).map((slot) => {
+    const el = document.querySelector(/** @type {HTMLElement} */ (slot).dataset.rb);
     return el ? { el, slot, mark: document.createComment("swb-rb") } : null;
-  }).filter(Boolean);
+  }).filter(Boolean));
   // Poza wstążką (makieta v2): pasek formuły i chipy filtrów w JEDNYM rzędzie (chipy po prawej,
   // przy braku miejsca schodzą pod formułę), a „Ostatnie” zapytania — pod polem Szukaj.
   const editBars = document.getElementById("editBars");
   const fbarRow = document.createElement("div");
   fbarRow.id = "rbFbarRow";
   fbarRow.className = "rb-fbar-row";
-  const extra = [
+  const extra = /** @type {any[]} */ ([
     // Etap 4 (dolny pasek, makieta v2): karty arkuszy na dole od lewej, przed nimi przycisk listy arkuszy
     // (przełączanie + Nowy / Zmień nazwę / Usuń, app-frame.js). „start” = na początek paska; kolejność
     // wstawiania odwrotna, więc najpierw karty, potem przycisk (ląduje przed nimi).
@@ -41,7 +42,7 @@ const swbRibbon = (() => {
     [document.getElementById("recentStrip"), document.getElementById("quickSearchWrap")],
     // powiększenie na dolnym pasku, po prawej (jak w Excelu; WSTAZKA.md, etap 4)
     [document.getElementById("zoomGroup"), document.getElementById("tableFoot")],
-  ].filter(([el, into]) => el && into).map(([el, slot, at]) => ({ el, slot, at, mark: document.createComment("swb-rb") }));
+  ].filter(([el, into]) => el && into).map(([el, slot, at]) => ({ el, slot, at, mark: document.createComment("swb-rb") })));
   moves.push(...extra);
 
   // ── telefon z plikiem (etap 7a, makieta v2 „Telefon”): pasek u góry zamiast dużej karty „hero” ──
@@ -50,15 +51,15 @@ const swbRibbon = (() => {
   const phTop = document.getElementById("phTop");
   const heroEl = document.querySelector(".hero");
   const foot = document.getElementById("tableFoot");
-  const phMoves = !phTop ? [] : [
-    ...Array.from(phTop.querySelectorAll("[data-ph]")).map((slot) => [document.querySelector(slot.dataset.ph), slot]),
+  const phMoves = /** @type {any[]} */ (!phTop ? [] : [
+    ...Array.from(phTop.querySelectorAll("[data-ph]")).map((slot) => [document.querySelector(/** @type {HTMLElement} */ (slot).dataset.ph), slot]),
     [document.getElementById("rbModeMenu"), phTop],
     [document.getElementById("sheetTabs"), foot, "start"],
     [document.getElementById("heroSheetBtn"), foot, "start"],
     // etap 7b: polecenia kart na dole — kontrolki z id wchodzą do gniazd kart (jak na komputerze),
     // a cały rząd poleceń (#rbCmds) do rzędu nad dolnym paskiem. Spisywanie / Wpisywanie do menu Trybu,
     // powiększenie na kartę Widok, Eksport do ⋯ (ekranu Plik na telefonie nie ma).
-    ...Array.from(root.querySelectorAll(".rb-panel:not(.rb-cl) [data-rb], #rbModeMenu [data-rb]")).map((slot) => [document.querySelector(slot.dataset.rb), slot]),
+    ...Array.from(root.querySelectorAll(".rb-panel:not(.rb-cl) [data-rb], #rbModeMenu [data-rb]")).map((slot) => [document.querySelector(/** @type {HTMLElement} */ (slot).dataset.rb), slot]),
     [document.getElementById("zoomGroup"), document.getElementById("rbPanel-view")],
     [document.getElementById("exportCsvBtn"), document.getElementById("appMenu")],
     [document.getElementById("rbCmds"), document.getElementById("phCmdsSlot")],
@@ -68,7 +69,7 @@ const swbRibbon = (() => {
     [document.querySelector('.rb-rail-btn[data-rb-rail="check"]'), document.getElementById("rbPanel-data")],
     [document.querySelector('.rb-rail-btn[data-rb-rail="formulas"]'), document.getElementById("rbPanel-fx")],
     ...["panel-file-sheet", "panel-shortcuts", "panel-log"].map((p) => [root.querySelector(`.rb-bs-link[data-rb-panel="${p}"]`), document.getElementById("appMenu")]),
-  ].filter(([el, slot]) => el && slot).map(([el, slot, at]) => ({ el, slot, at, mark: document.createComment("swb-ph") }));
+  ].filter(([el, slot]) => el && slot).map(([el, slot, at]) => ({ el, slot, at, mark: document.createComment("swb-ph") })));
   let phOn = false;
   const hasFile = () => !!heroEl?.classList.contains("has-file");
   function placePhone(want) {
@@ -91,7 +92,6 @@ const swbRibbon = (() => {
     syncKeyRide();
     document.dispatchEvent(new CustomEvent("swb:phone", { detail: { on: want } }));
     requestAnimationFrame(() => {
-      if (typeof onViewportChange === "function") onViewportChange();
       window.dispatchEvent(new Event("resize"));
     });
   }
@@ -116,7 +116,6 @@ const swbRibbon = (() => {
     syncKeyRide();
     if (now === was) return;
     document.body.classList.toggle("ph-editing", now);
-    if (typeof onViewportChange === "function") requestAnimationFrame(() => onViewportChange());
   };
   document.addEventListener("focusin", syncEditing);
   // pasek cyfr (key-bar.js) powstaje i pokazuje się chwilę po fokusie — sprawdź jeszcze raz; dalej pilnuje obserwator
@@ -146,7 +145,7 @@ const swbRibbon = (() => {
   // arkusz kart „w miejscu klawiatury”: klawiatura się chowa, karty jako pigułki, polecenia z podpisami
   function openPhSheet() {
     if (!phOn || !phSheet || !phSheet.hidden) return;
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (document.activeElement && document.activeElement !== document.body) /** @type {HTMLElement} */ (document.activeElement).blur();
     rideKeyBar(false);
     if (tabsList) { tabsList.before(tabsMark); phSheetTabs.append(tabsList); }
     if (rbCmds) phSheetBody.append(rbCmds);
@@ -154,7 +153,6 @@ const swbRibbon = (() => {
     document.body.classList.add("ph-sheet-open");
     phTabBtn?.setAttribute("aria-expanded", "true");
     phSheet.querySelector('.rb-tab[aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
-    if (typeof onViewportChange === "function") requestAnimationFrame(() => onViewportChange());
   }
   function closePhSheet() {
     if (!phSheet || phSheet.hidden) return;
@@ -164,7 +162,6 @@ const swbRibbon = (() => {
     document.body.classList.remove("ph-sheet-open");
     phTabBtn?.setAttribute("aria-expanded", "false");
     syncPhTab();
-    if (typeof onViewportChange === "function") requestAnimationFrame(() => onViewportChange());
   }
   phTabBtn?.addEventListener("click", () => (phSheet?.hidden ? openPhSheet() : closePhSheet()));
   document.getElementById("phSheetClose")?.addEventListener("click", () => { closePhSheet(); phTabBtn?.focus(); });
@@ -180,7 +177,7 @@ const swbRibbon = (() => {
     const kb = document.querySelector(".key-bar");
     if (kb && kbObserved !== kb) { kbObserved = kb; new MutationObserver(syncKeyRide).observe(kb, { attributes: true, attributeFilter: ["hidden"] }); }
     const a = document.activeElement;
-    rideKeyBar(phOn && !!kb && !kb.hidden && !!a?.matches?.(EDIT_SEL) && (!phSheet || phSheet.hidden));
+    rideKeyBar(phOn && !!kb && !/** @type {HTMLElement} */ (kb).hidden && !!a?.matches?.(EDIT_SEL) && (!phSheet || phSheet.hidden));
   }
 
   // telefon: sumy na dolnym pasku domyślnie schowane — karty arkuszy dostają cały rząd; Σ pokazuje / chowa
@@ -218,7 +215,6 @@ const swbRibbon = (() => {
     document.body.classList.toggle("swb-nofile", now);
     // wstążka zmienia wysokość (rząd poleceń znika / wraca) — przypięty panel i tabela liczą się od nowa
     requestAnimationFrame(() => {
-      if (typeof onViewportChange === "function") onViewportChange();
       window.dispatchEvent(new Event("resize"));
     });
   };
@@ -246,11 +242,10 @@ const swbRibbon = (() => {
     root.hidden = !desk;
     document.body.classList.toggle("rb-on", desk);
     // dopiero po zmianie klasy: wcześniej pole w chowanym pasku nie ma jeszcze rozmiaru
-    if (had && had !== document.body && had.isConnected && document.activeElement !== had && had.getClientRects().length) had.focus({ preventScroll: true });
+    if (had && had !== document.body && had.isConnected && document.activeElement !== had && had.getClientRects().length) /** @type {HTMLElement} */ (had).focus({ preventScroll: true });
     if (desk) requestAnimationFrame(() => strips.forEach((s) => s.sync(true)));
     // wysokość tabeli liczy się od jej górnej krawędzi — po zmianie ramy przelicz
     requestAnimationFrame(() => {
-      if (typeof onViewportChange === "function") onViewportChange();
       window.dispatchEvent(new Event("resize"));
     });
     document.dispatchEvent(new CustomEvent("swb:ribbon", { detail: { on: desk } }));
@@ -277,37 +272,37 @@ const swbRibbon = (() => {
   }
 
   // ── karty ─────────────────────────────────────────────────────────────────
-  const tabs = Array.from(root.querySelectorAll(".rb-tab[data-rtab]"));
-  const panels = Array.from(root.querySelectorAll(".rb-panel[data-rtab]"));
+  const tabs = /** @type {HTMLElement[]} */ (Array.from(root.querySelectorAll(".rb-tab[data-rtab]")));
+  const panels = /** @type {HTMLElement[]} */ (Array.from(root.querySelectorAll(".rb-panel[data-rtab]")));
   let current = "home";
   function select(id, { focus = false } = {}) {
-    const tab = tabs.find((x) => x.dataset.rtab === id && !x.hidden);
+    const tab = tabs.find((x) => /** @type {HTMLElement} */ (x).dataset.rtab === id && !/** @type {HTMLElement} */ (x).hidden);
     if (!tab) return;
     current = id;
     tabs.forEach((x) => {
       const sel = x === tab;
       x.setAttribute("aria-selected", String(sel));
-      x.tabIndex = sel ? 0 : -1;
+      /** @type {HTMLElement} */ (x).tabIndex = sel ? 0 : -1;
     });
-    panels.forEach((p) => { p.hidden = p.dataset.rtab !== id || p.classList.contains("rb-cl") !== classicNow; });
+    panels.forEach((p) => { /** @type {HTMLElement} */ (p).hidden = /** @type {HTMLElement} */ (p).dataset.rtab !== id || p.classList.contains("rb-cl") !== classicNow; });
     // karta wskazuje panel bieżącego układu (czytnik ekranu: „przejdź do sterowanego elementu”)
-    tabs.forEach((x) => x.setAttribute("aria-controls", `${classicNow ? "rbPanelCl" : "rbPanel"}-${x.dataset.rtab}`));
+    tabs.forEach((x) => x.setAttribute("aria-controls", `${classicNow ? "rbPanelCl" : "rbPanel"}-${/** @type {HTMLElement} */ (x).dataset.rtab}`));
     const cmds = strips.find((s) => s.key === "cmds");
     if (cmds) { cmds.sc.scrollLeft = 0; cmds.sync(); }
     tabStrip?.reveal(tab);
-    if (focus) tab.focus();
+    if (focus) /** @type {HTMLElement} */ (tab).focus();
     syncPhTab();
   }
-  tabs.forEach((x) => x.addEventListener("click", () => onTabClick(x.dataset.rtab)));
+  tabs.forEach((x) => x.addEventListener("click", () => onTabClick(/** @type {HTMLElement} */ (x).dataset.rtab)));
   // strzałki bez animacji — przełączanie kart to ruch powtarzany setki razy
-  root.querySelector('[role="tablist"]')?.addEventListener("keydown", (e) => {
+  root.querySelector('[role="tablist"]')?.addEventListener("keydown", (/** @type {KeyboardEvent} */ e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    const vis = tabs.filter((x) => !x.hidden);
-    const i = vis.indexOf(document.activeElement);
+    const vis = tabs.filter((x) => !/** @type {HTMLElement} */ (x).hidden);
+    const i = vis.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (i < 0) return;
     e.preventDefault();
     const n = e.key === "Home" ? 0 : e.key === "End" ? vis.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + vis.length) % vis.length;
-    select(vis[n].dataset.rtab, { focus: true });
+    select(/** @type {HTMLElement} */ (vis[n]).dataset.rtab, { focus: true });
   });
 
   // ── przewijany rząd z podpowiedzią ───────────────────────────────────────
@@ -402,7 +397,7 @@ const swbRibbon = (() => {
     else { closeMenus(); closePhSheet(); openPanel(b.dataset.rbPanel); }
   }
   rbCmds?.addEventListener("click", onCmd);
-  root.addEventListener("click", (e) => { if (!rbCmds?.contains(e.target)) onCmd(e); });
+  root.addEventListener("click", (e) => { if (!rbCmds?.contains(/** @type {Node} */ (e.target))) onCmd(e); });
 
   // ── menu: tryb i Plik ────────────────────────────────────────────────────
   const modeBtn = document.getElementById("rbModeBtn");
@@ -412,7 +407,7 @@ const swbRibbon = (() => {
   const modeSwitch = document.getElementById("sheetModeSwitch");
   const optsBtn = document.getElementById("rbOptsBtn");
   const optsMenu = document.getElementById("rbOptsMenu");
-  const MENUS = [[modeBtn, modeMenu, "right"], [optsBtn, optsMenu, "right"]].filter(([x, y]) => x && y);
+  const MENUS = /** @type {[HTMLElement, HTMLElement, string][]} */ ([[modeBtn, modeMenu, "right"], [optsBtn, optsMenu, "right"]].filter(([x, y]) => x && y));
   const menuItems = (m) => Array.from(m.querySelectorAll(".rb-mi, .rb-slot > button")).filter((x) => !x.hidden);
   function closeMenus(refocus) {
     for (const [btn, menu] of MENUS) {
@@ -437,7 +432,7 @@ const swbRibbon = (() => {
     btn.addEventListener("click", () => (menu.hidden ? openMenu(btn, menu, side) : closeMenus()));
     // po wyborze fokus wraca na przycisk menu — chyba że akcja sama go gdzieś postawiła (Spisywanie, okno)
     menu.addEventListener("click", (e) => {
-      if (!e.target.closest("button")) return;
+      if (!/** @type {HTMLElement} */ (e.target).closest("button")) return;
       setTimeout(() => {
         const a = document.activeElement;
         const lost = !a || a === document.body || menu.contains(a);
@@ -455,7 +450,7 @@ const swbRibbon = (() => {
     });
   }
   document.addEventListener("pointerdown", (e) => {
-    if (MENUS.some(([btn, menu]) => !menu.hidden && (menu.contains(e.target) || btn.contains(e.target)))) return;
+    if (MENUS.some(([btn, menu]) => !menu.hidden && (menu.contains(/** @type {Node} */ (e.target)) || btn.contains(/** @type {Node} */ (e.target))))) return;
     closeMenus();
   }, true);
 
@@ -465,15 +460,15 @@ const swbRibbon = (() => {
     view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   };
   const isView = () => typeof swbIsEditMode === "function" && !swbIsEditMode();
-  function setMode(m) { modeSwitch?.querySelector(`.mode-btn[data-mode="${m}"]`)?.click(); }
-  modeMenu?.querySelectorAll("[data-rb-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.rbMode)));
+  function setMode(m) { /** @type {HTMLElement | null | undefined} */ (modeSwitch?.querySelector(`.mode-btn[data-mode="${m}"]`))?.click(); }
+  modeMenu?.querySelectorAll("[data-rb-mode]").forEach((b) => b.addEventListener("click", () => setMode(/** @type {HTMLElement} */ (b).dataset.rbMode)));
   // „Edytuj” chowa się po kliknięciu — fokus na przycisk trybu, nie w próżnię
   editBtn?.addEventListener("click", () => { setMode("edit"); setTimeout(() => modeBtn?.focus(), 0); });
   // polecenia działające na komórkach — bez pliku wyszarzone (komunikat „tylko w trybie szerokim” mylił)
   function syncFile() {
     const has = typeof workbook !== "undefined" && !!workbook;
     // #rbCmds na telefonie stoi poza wstążką (etap 7b) — jego polecenia też
-    document.querySelectorAll("#ribbon [data-rb-act], #rbCmds [data-rb-act]").forEach((b) => { b.disabled = !has; });
+    document.querySelectorAll("#ribbon [data-rb-act], #rbCmds [data-rb-act]").forEach((/** @type {HTMLButtonElement} */ b) => { b.disabled = !has; });
   }
   function syncMode() {
     syncFile();
@@ -481,7 +476,7 @@ const swbRibbon = (() => {
     document.body.classList.toggle("rb-reading", on && m === "view");
     document.body.classList.toggle("ph-reading", phOn && m === "view");
     if (phOn && m === "view") closePhSheet();
-    modeMenu?.querySelectorAll("[data-rb-mode]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.rbMode === m)));
+    modeMenu?.querySelectorAll("[data-rb-mode]").forEach((b) => b.setAttribute("aria-checked", String(/** @type {HTMLElement} */ (b).dataset.rbMode === m)));
     if (modeBtn) {
       modeBtn.dataset.mode = m;
       modeBtn.querySelector(".rb-mode-ico").innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MODE_ICONS[m]}</svg>`;
@@ -506,7 +501,7 @@ const swbRibbon = (() => {
   // ── teksty (PL/EN) ────────────────────────────────────────────────────────
   function labels() {
     root.querySelectorAll("[data-rb-label]").forEach((el) => {
-      const txt = tr(el.dataset.rbLabel);
+      const txt = tr(/** @type {HTMLElement} */ (el).dataset.rbLabel);
       if (el.matches("button")) {
         el.setAttribute("aria-label", txt);
         const sp = el.querySelector(":scope > span:not([class])");
@@ -522,7 +517,7 @@ const swbRibbon = (() => {
     syncMode();
     const file = document.getElementById("rbFileBtn");
     if (file) file.textContent = tr("rbFile");
-    tabs.forEach((x) => { x.textContent = tr(`rbTab_${x.dataset.rtab}`); });
+    tabs.forEach((x) => { x.textContent = tr(`rbTab_${/** @type {HTMLElement} */ (x).dataset.rtab}`); });
     root.querySelector('[role="tablist"]')?.setAttribute("aria-label", tr("rbTabsAria"));
     root.querySelectorAll(".rb-nudge-l").forEach((b) => b.setAttribute("aria-label", tr("rbScrollLeft")));
     root.querySelectorAll(".rb-nudge-r").forEach((b) => b.setAttribute("aria-label", tr("rbScrollRight")));
@@ -544,8 +539,8 @@ const swbRibbon = (() => {
   document.addEventListener("pointerdown", (e) => {
     const wrap = document.getElementById("quickSearchWrap");
     const more = document.getElementById("qsMoreBtn");
-    if (!on || !wrap?.classList.contains("qs-expanded") || wrap.contains(e.target)) return;
-    if (e.target.closest?.('[role="dialog"], [role="menu"], [role="listbox"], .app-menu')) return;
+    if (!on || !wrap?.classList.contains("qs-expanded") || wrap.contains(/** @type {Node} */ (e.target))) return;
+    if (/** @type {HTMLElement} */ (e.target).closest?.('[role="dialog"], [role="menu"], [role="listbox"], .app-menu')) return;
     wrap.classList.remove("qs-expanded");
     more?.setAttribute("aria-expanded", "false");
   }, true);
@@ -554,9 +549,9 @@ const swbRibbon = (() => {
   // Podpowiedzi tokenów i inne nakładki, które same łapią Esc (stopPropagation), zamykają się pierwsze.
   const qsWrap = document.getElementById("quickSearchWrap");
   qsWrap?.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !on || e.defaultPrevented && e.target.id !== "quickSearch") return;
+    if (e.key !== "Escape" || !on || e.defaultPrevented && /** @type {HTMLElement} */ (e.target).id !== "quickSearch") return;
     if (qsWrap.classList.contains("qs-expanded")) document.getElementById("qsMoreBtn")?.click();
-    if (qsWrap.contains(document.activeElement)) document.activeElement.blur();
+    if (qsWrap.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
   });
 
   // ── panel boczny: otwórz sekcję (do etapu 3 — potem szyna z wysuwanym panelem) ──
@@ -569,15 +564,15 @@ const swbRibbon = (() => {
   }, true);
   // linki do paneli poza wstążką i rzędem poleceń (na telefonie: Wczytywanie / Skróty / Dziennik w ⋯)
   document.addEventListener("click", (e) => {
-    const b = e.target.closest?.("[data-rb-panel]");
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest?.("[data-rb-panel]"));
     if (!b || root.contains(b) || rbCmds?.contains(b)) return;
-    const menu = b.closest("#appMenu");
+    const menu = /** @type {HTMLElement | null} */ (b.closest("#appMenu"));
     if (menu) { menu.hidden = true; document.getElementById("appMenuBtn")?.setAttribute("aria-expanded", "false"); }
     openPanel(b.dataset.rbPanel);
   });
 
   function openPanel(detailsId) {
-    const d = document.getElementById(detailsId);
+    const d = /** @type {HTMLDetailsElement | null} */ (document.getElementById(detailsId));
     if (!d) return;
     // etap 3: jeden panel naraz, z tytułem (rail.js); bez rail.js — jak dotąd
     if (typeof swbRail !== "undefined" && swbRail && (on || phOn)) { swbRail.show([detailsId]); return; }
@@ -605,7 +600,7 @@ const swbRibbon = (() => {
     layout: saved.layout || "simple",
   });
   const SHOW_ICONS = {};
-  optsMenu?.querySelectorAll("[data-rb-show]").forEach((b) => { SHOW_ICONS[b.dataset.rbShow] = b.querySelector("svg")?.innerHTML || ""; });
+  optsMenu?.querySelectorAll("[data-rb-show]").forEach((b) => { SHOW_ICONS[/** @type {HTMLElement} */ (b).dataset.rbShow] = b.querySelector("svg")?.innerHTML || ""; });
   const r2 = root.querySelector(".rb-r2");
   let peek = false;
   let lastLayout = "";
@@ -639,7 +634,6 @@ const swbRibbon = (() => {
   }
   function relayout() {
     requestAnimationFrame(() => {
-      if (typeof onViewportChange === "function") onViewportChange();
       window.dispatchEvent(new Event("resize"));
     });
   }
@@ -663,17 +657,17 @@ const swbRibbon = (() => {
     tuck(false);
     select(id);
   }
-  optsMenu?.addEventListener("click", (e) => { const b = e.target.closest("[data-rb-layout]"); if (b) setLayout(b.dataset.rbLayout); });
-  document.getElementById("rbLayoutSeg")?.addEventListener("click", (e) => { const b = e.target.closest("[data-rb-layout]"); if (b) setLayout(b.dataset.rbLayout); });
+  optsMenu?.addEventListener("click", (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-rb-layout]")); if (b) setLayout(b.dataset.rbLayout); });
+  document.getElementById("rbLayoutSeg")?.addEventListener("click", (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-rb-layout]")); if (b) setLayout(b.dataset.rbLayout); });
   optsMenu?.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-rb-show]");
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-rb-show]"));
     if (!b) return;
     setShow(b.dataset.rbShow);
     // Tylko karty chowa rząd z przyciskiem menu — fokus na wybraną kartę, nie w próżnię (po powrocie menu)
     if (b.dataset.rbShow === "tabs") setTimeout(() => { const a = document.activeElement; if (!optsBtn?.getClientRects().length && (!a || a === document.body || !a.getClientRects().length)) tabs.find((x) => x.getAttribute("aria-selected") === "true")?.focus(); }, 0);
   });
-  document.getElementById("rbShowSeg")?.addEventListener("click", (e) => { const b = e.target.closest("[data-rb-show]"); if (b) setShow(b.dataset.rbShow); });
-  document.getElementById("rbDensSeg")?.addEventListener("click", (e) => { const b = e.target.closest("[data-rb-dens]"); if (b) setDens(b.dataset.rbDens); });
+  document.getElementById("rbShowSeg")?.addEventListener("click", (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-rb-show]")); if (b) setShow(b.dataset.rbShow); });
+  document.getElementById("rbDensSeg")?.addEventListener("click", (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-rb-dens]")); if (b) setDens(b.dataset.rbDens); });
   // Ctrl/⌘+F1: Tylko karty ↔ Zawsze (jak w Excelu); Esc chowa wysunięte polecenia
   document.addEventListener("keydown", (e) => {
     if (!on) return;
@@ -684,7 +678,7 @@ const swbRibbon = (() => {
   });
   // wysunięte polecenia chowa klik poza wstążką (nie w menu i podpowiedzi, które z niej wyszły)
   document.addEventListener("pointerdown", (e) => {
-    if (peek && !e.target.closest?.("#ribbon, .app-menu, .fmt-pop, .cursor-hint, [role='menu'], [role='dialog']")) setPeek(false);
+    if (peek && !/** @type {HTMLElement} */ (e.target).closest?.("#ribbon, .app-menu, .fmt-pop, .cursor-hint, [role='menu'], [role='dialog']")) setPeek(false);
   }, true);
   // Chowaj przy przewijaniu: tabela w dół — rząd poleceń się zwija, w górę — wraca. Po zmianie
   // wysokości tabela rośnie/maleje, co samo przesuwa scrollTop przy dole — przez chwilę to ignorujemy.
@@ -703,7 +697,7 @@ const swbRibbon = (() => {
     }
   }, { passive: true });
   // po zwinięciu/rozwinięciu (koniec przejścia) tabela dostaje nową wysokość
-  r2?.addEventListener("transitionend", (e) => { if (e.target === r2 && e.propertyName === "block-size") relayout(); });
+  r2?.addEventListener("transitionend", (/** @type {TransitionEvent} */ e) => { if (e.target === r2 && e.propertyName === "block-size") relayout(); });
   r2?.addEventListener("focusin", () => tuck(false)); // Tab do poleceń
   const onDevice = () => { if (!saved.show || !saved.dens) syncPrefs(); };
   for (const mq of [fineMq, portraitMq]) { if (mq.addEventListener) mq.addEventListener("change", onDevice); else mq.addListener(onDevice); }

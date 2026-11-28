@@ -1,3 +1,4 @@
+// @ts-check
 // entry.js — tryb „Wpisywanie”: przepisywanie fizycznych kartek / kart pracy DO arkusza.
 //
 // Odwrotność Spisywania (transcribe.js). Jedna kartka = jedna karta: cel (istniejący wiersz albo
@@ -343,7 +344,7 @@ const swbEntry = (() => {
   const DEFAULT_OPTIONS = { fuzzyTarget: true, typoHints: true, typeHints: true, suggestions: true, duplicateGuard: true, confirmStep: true, queryOperators: true,
     queueLists: true, queueAutoNext: true, queueMissing: "skip", orNumbersAsList: false }; // || domyślnie = „lub” jak w szybkim szukaniu (decyzja Mateusza 2026-11-16)
   const ui = {
-    open: false, step: 1, keyCol: 0, query: "", targets: [], active: -1,
+    open: false, step: /** @type {number | string} */ (1), keyCol: 0, query: "", targets: [], active: -1,
     target: null, fields: {}, overwrite: new Set(), pinned: new Set(), font: 2,
     options: { ...DEFAULT_OPTIONS }, profiles: new Map(), lastPlan: null, sessionLog: [], returnFocus: null,
     fieldOrder: [], selected: new Set(), panel: null, draft: null, reminded: false,
@@ -545,21 +546,21 @@ const swbEntry = (() => {
             <button class="btn btn-xs ghost" type="button" data-en-move="down" ${i === ui.fieldOrder.length - 1 ? "disabled" : ""} aria-label="${esc(t("entryMoveDown", { name: headers()[c] }))}">↓</button>
           </span></li>`).join("")}</ul>
       </section>`;
-      slot.querySelector("#enKeyCol").addEventListener("change", (e) => { ui.keyCol = Number(e.target.value); ui.keyColSaved = ui.keyCol; persistNow(); });
-      slot.querySelectorAll("[data-en-opt]").forEach((cb) => cb.addEventListener("change", () => { ui.options[cb.dataset.enOpt] = cb.checked; persistNow(); }));
-      slot.querySelector("#enQueueMissing").addEventListener("change", (e) => { ui.options.queueMissing = e.target.value === "new" ? "new" : "skip"; persistNow(); });
+      slot.querySelector("#enKeyCol").addEventListener("change", (e) => { ui.keyCol = Number(/** @type {HTMLInputElement} */ (e.target).value); ui.keyColSaved = ui.keyCol; persistNow(); });
+      slot.querySelectorAll("[data-en-opt]").forEach((cb) => cb.addEventListener("change", () => { ui.options[/** @type {HTMLElement} */ (cb).dataset.enOpt] = /** @type {HTMLInputElement} */ (cb).checked; persistNow(); }));
+      slot.querySelector("#enQueueMissing").addEventListener("change", (e) => { ui.options.queueMissing = /** @type {HTMLInputElement} */ (e.target).value === "new" ? "new" : "skip"; persistNow(); });
       wireSmartSettings(slot);
       slot.querySelectorAll("[data-en-fieldrow]").forEach((li) => {
-        const c = Number(li.dataset.enFieldrow);
-        li.querySelector("[data-en-field-on]").addEventListener("change", (e) => { if (e.target.checked) ui.selected.add(c); else ui.selected.delete(c); persistNow(); });
+        const c = Number(/** @type {HTMLElement} */ (li).dataset.enFieldrow);
+        li.querySelector("[data-en-field-on]").addEventListener("change", (e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) ui.selected.add(c); else ui.selected.delete(c); persistNow(); });
         li.querySelectorAll("[data-en-move]").forEach((b) => b.addEventListener("click", () => {
           const i = ui.fieldOrder.indexOf(c);
-          const j = b.dataset.enMove === "up" ? i - 1 : i + 1;
+          const j = /** @type {HTMLElement} */ (b).dataset.enMove === "up" ? i - 1 : i + 1;
           if (j < 0 || j >= ui.fieldOrder.length) return;
           [ui.fieldOrder[i], ui.fieldOrder[j]] = [ui.fieldOrder[j], ui.fieldOrder[i]];
           persistNow();
           drawPanel();
-          slot.querySelector(`[data-en-fieldrow="${c}"] [data-en-move="${b.dataset.enMove}"]`)?.focus();
+          /** @type {HTMLElement | null} */ (slot.querySelector(`[data-en-fieldrow="${c}"] [data-en-move="${/** @type {HTMLElement} */ (b).dataset.enMove}"]`))?.focus();
         }));
       });
     } else if (ui.panel === "log") {
@@ -570,7 +571,7 @@ const swbEntry = (() => {
           <span class="en-log-key">${esc(x.key)} · ${esc(t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
           <button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button></li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
-      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(b.dataset.enLogRow))));
+      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
     } else {
       slot.innerHTML = "";
     }
@@ -673,7 +674,7 @@ const swbEntry = (() => {
         ui.queue = ui.queueDraft; ui.queueDraft = null; ui.queue.mode = null; ui.target = null; ui.step = "queue"; render();
       });
       note.querySelector("#enQueueDraftDiscard").addEventListener("click", () => {
-        ui.queueDraft = null; persistNow(); note.remove(); overlay.querySelector("#enTargetInput")?.focus();
+        ui.queueDraft = null; persistNow(); note.remove(); /** @type {HTMLElement | null} */ (overlay.querySelector("#enTargetInput"))?.focus();
       });
     }
     if (ui.draft) {
@@ -705,7 +706,7 @@ const swbEntry = (() => {
         ui.draft = null;
         persist({ draft: false });
         note.remove();
-        overlay.querySelector("#enTargetInput")?.focus();
+        /** @type {HTMLElement | null} */ (overlay.querySelector("#enTargetInput"))?.focus();
       });
     }
     const input = stage.querySelector("#enTargetInput");
@@ -760,7 +761,7 @@ const swbEntry = (() => {
       opt.addEventListener("pointerdown", (e) => e.preventDefault());
       opt.addEventListener("click", () => openQueue(ui.list));
       const keyHint = overlay.querySelector("#enKeyHint");
-      if (keyHint) keyHint.hidden = false;
+      if (keyHint) /** @type {HTMLElement} */ (keyHint).hidden = false;
       return;
     }
     const items = ui.targets.map((tg, i) => {
@@ -782,7 +783,7 @@ const swbEntry = (() => {
     const newLabel = ui.queryMode ? t("entryNewRow") : t("entryNewRowFor", { text: q });
     if (q) items.push(`<div class="en-cand en-cand-new" role="option" id="enCand${newIdx}" data-en-new aria-selected="${ui.active === newIdx}">${esc(newLabel)}</div>`);
     const keyHint = overlay.querySelector("#enKeyHint");
-    if (keyHint) keyHint.hidden = ui.queryMode; // zapytanie szuka we wszystkich kolumnach, nie tylko w kluczu
+    if (keyHint) /** @type {HTMLElement} */ (keyHint).hidden = ui.queryMode; // zapytanie szuka we wszystkich kolumnach, nie tylko w kluczu
     // przy kilku wynikach zapytania: wszystkie naraz do kolejki (np. „Status:=wzięta” → przejdź po każdym)
     const allBtn = ui.queryMode && ui.queryTotal >= 2
       ? `<button class="btn btn-xs en-queue-all" type="button" data-en-queue-all>${esc(t("entryQueueAll", { n: ui.queryTotal }))}</button>` : "";
@@ -835,7 +836,7 @@ const swbEntry = (() => {
         actions: [{ label: t("entryDupFill", { n }), value: "fill", kind: "primary" }, { label: t("entryDupNew"), value: "new", kind: "secondary" }],
       });
       if (ans === "fill") { startCard({ rowIndex0: best.rowIndex0 }); return; }
-      if (ans !== "new") { overlay.querySelector("#enTargetInput")?.focus(); return; }
+      if (ans !== "new") { /** @type {HTMLElement | null} */ (overlay.querySelector("#enTargetInput"))?.focus(); return; }
     }
     startCard({ newRow: true });
   }
@@ -1011,7 +1012,7 @@ const swbEntry = (() => {
     if (walking) wireQueueWalk(stage);
     bar.querySelector("#enReviewBtn").addEventListener("click", toReview);
     stage.querySelectorAll("[data-en-action]").forEach((b) => b.addEventListener("click", () => {
-      s.action = b.dataset.enAction; render(); overlay.querySelector(`[data-en-action="${s.action}"]`)?.focus();
+      s.action = b.dataset.enAction; render(); /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-action="${s.action}"]`))?.focus();
     }));
     stage.querySelector("#enSmartOff").addEventListener("click", () => { s.off = true; render(); });
     const inputs = [...stage.querySelectorAll("[data-en-smart-data], #enSmartDate")];
@@ -1049,7 +1050,7 @@ const swbEntry = (() => {
 
   function smartMsg(text) {
     const m = overlay.querySelector("#enSmartMsg");
-    if (m) { m.textContent = text; m.hidden = !text; }
+    if (m) { m.textContent = text; /** @type {HTMLElement} */ (m).hidden = !text; }
     live(text);
   }
 
@@ -1082,7 +1083,7 @@ const swbEntry = (() => {
     let p = swbEntry.smartPlan(row.rowIndex0, s.action, smartOpts(s));
     if (p.status === "open-prev" || p.status === "check") {
       const ans = await smartAsk(p, row);
-      if (!ans) { overlay.querySelector("#enReviewBtn")?.focus(); return; }
+      if (!ans) { /** @type {HTMLElement | null} */ (overlay.querySelector("#enReviewBtn"))?.focus(); return; }
       if (ans === "fields") { s.off = true; render(); return; }
       if (ans === "note") {
         const text = await appDialog({
@@ -1090,7 +1091,7 @@ const swbEntry = (() => {
           input: { label: t("entrySmartNoteLabel"), value: s.note || "" },
           actions: [{ label: t("entrySmartNoteSave"), value: true, kind: "primary" }, { label: t("entryCancel"), value: null, kind: "secondary" }],
         });
-        if (!text || !String(text).trim()) { overlay.querySelector("#enReviewBtn")?.focus(); return; }
+        if (!text || !String(text).trim()) { /** @type {HTMLElement | null} */ (overlay.querySelector("#enReviewBtn"))?.focus(); return; }
         s.note = String(text).trim();
         const n = smartNote(row.rowIndex0, s.note);
         ui.fields = {}; ui.notes = n.notes; ui.overwriteNotes = new Set(n.overwriteNotes); ui.overwrite = new Set();
@@ -1177,10 +1178,10 @@ const swbEntry = (() => {
     }
     box.innerHTML = parts.join(" ");
     box.querySelectorAll(".en-typo-fix, .en-date-fix").forEach((b) => b.addEventListener("click", (e) => {
-      const v = e.currentTarget.dataset.v;
+      const v = /** @type {HTMLElement} */ (e.currentTarget).dataset.v;
       const input = overlay.querySelector(`#enF${col}`);
       ui.fields[col] = v;
-      if (input) { input.value = v; input.focus(); }
+      if (input) { /** @type {HTMLInputElement} */ (input).value = v; /** @type {HTMLElement} */ (input).focus(); }
       hint(col);
     }));
   }
@@ -1453,29 +1454,29 @@ const swbEntry = (() => {
       return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}</li>`;
     }).join("");
     ul.querySelectorAll("[data-en-q-pick]").forEach((cb) => cb.addEventListener("change", () => {
-      q.items[Number(cb.dataset.enQPick)].pick = cb.checked;
+      q.items[Number(/** @type {HTMLElement} */ (cb).dataset.enQPick)].pick = /** @type {HTMLInputElement} */ (cb).checked;
       updateQueueButtons(); persistSoon();
     }));
     ul.querySelectorAll("[data-en-q-choose]").forEach((sel) => sel.addEventListener("change", () => {
-      const it = q.items[Number(sel.dataset.enQChoose)];
-      it.choice = sel.value === "" ? null : sel.value === "skip" ? "skip" : Number(sel.value);
+      const it = q.items[Number(/** @type {HTMLElement} */ (sel).dataset.enQChoose)];
+      it.choice = /** @type {HTMLInputElement} */ (sel).value === "" ? null : /** @type {HTMLInputElement} */ (sel).value === "skip" ? "skip" : Number(/** @type {HTMLInputElement} */ (sel).value);
       it.resolve = undefined;
       drawQueueList();
-      ul.querySelector(`[data-en-q-choose="${sel.dataset.enQChoose}"]`)?.focus();
+      /** @type {HTMLElement | null} */ (ul.querySelector(`[data-en-q-choose="${/** @type {HTMLElement} */ (sel).dataset.enQChoose}"]`))?.focus();
       updateQueueButtons(); persistSoon();
     }));
     ul.querySelectorAll("[data-en-q-missing]").forEach((sel) => sel.addEventListener("change", () => {
-      q.items[Number(sel.dataset.enQMissing)].choice = sel.value === "new" ? "new" : "skip";
+      q.items[Number(/** @type {HTMLElement} */ (sel).dataset.enQMissing)].choice = /** @type {HTMLInputElement} */ (sel).value === "new" ? "new" : "skip";
       updateQueueButtons(); persistSoon();
     }));
     ul.querySelectorAll("[data-en-q-resolve]").forEach((sel) => sel.addEventListener("change", () => {
-      const i = Number(sel.dataset.enQResolve);
-      if (sel.value === "fix") { startQueueFix(i); return; }
-      q.items[i].resolve = sel.value === "" ? null : sel.value;
+      const i = Number(/** @type {HTMLElement} */ (sel).dataset.enQResolve);
+      if (/** @type {HTMLInputElement} */ (sel).value === "fix") { startQueueFix(i); return; }
+      q.items[i].resolve = /** @type {HTMLInputElement} */ (sel).value === "" ? null : /** @type {HTMLInputElement} */ (sel).value;
       drawQueueList();
-      ul.querySelector(`[data-en-q-resolve="${i}"]`)?.focus();
+      /** @type {HTMLElement | null} */ (ul.querySelector(`[data-en-q-resolve="${i}"]`))?.focus();
       const note = overlay.querySelector("#enQNoteField");
-      if (note) note.hidden = !q.items.some((it) => it.resolve === "note");
+      if (note) /** @type {HTMLElement} */ (note).hidden = !q.items.some((it) => it.resolve === "note");
       updateQueueButtons(); persistSoon();
     }));
   }
@@ -1542,7 +1543,7 @@ const swbEntry = (() => {
       q.action = b.dataset.enQAction;
       q.items.forEach((it) => { it.resolve = undefined; });
       render(); persistSoon();
-      overlay.querySelector(`[data-en-q-action="${q.action}"]`)?.focus();
+      /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-q-action="${q.action}"]`))?.focus();
     }));
     stage.querySelectorAll("[data-en-q-smart-data], #enQSmartDate, #enQNote").forEach((input) => {
       input.addEventListener("input", () => {
@@ -1587,8 +1588,8 @@ const swbEntry = (() => {
 
   function updateQueueButtons() {
     const q = ui.queue;
-    const walk = overlay.querySelector("#enQWalk");
-    const all = overlay.querySelector("#enQAll");
+    const walk = /** @type {HTMLButtonElement} */ (overlay.querySelector("#enQWalk"));
+    const all = /** @type {HTMLButtonElement} */ (overlay.querySelector("#enQAll"));
     if (!q || !walk || !all) return;
     const smart = qSmartOn();
     const si = smart ? queueSmartItems() : null;
@@ -1603,7 +1604,7 @@ const swbEntry = (() => {
     const hint = overlay.querySelector("#enQHint");
     const why = unresolved ? t(q.items.some((it) => it.choice === null) ? "entryQNeedChoice" : "entrySmartQNeedChoice") : si && si.needNote ? t("entrySmartQNeedNote")
       : noPick ? t("entryQNeedPick") : (!smart && m > 0 && !commonFilled() ? t("entryQNeedCommon") : "");
-    if (hint) { hint.textContent = why; hint.hidden = !why; }
+    if (hint) { hint.textContent = why; /** @type {HTMLElement} */ (hint).hidden = !why; }
   }
 
   function queueProgressHtml() {
@@ -1854,14 +1855,14 @@ const swbEntry = (() => {
       // najpierw zamyka się lista podpowiedzi pod polem, dopiero drugie Esc — karta
       const open = document.querySelectorAll(".cell-suggest:not(.hidden)");
       if (open.length) { open.forEach((b) => b.classList.add("hidden")); return; }
-      if (ui.panel) { togglePanel(ui.panel); overlay.querySelector("#enSettingsBtn")?.focus(); return; }
+      if (ui.panel) { togglePanel(ui.panel); /** @type {HTMLElement | null} */ (overlay.querySelector("#enSettingsBtn"))?.focus(); return; }
       close(); return;
     }
     if (e.key === "Enter" && swbMod(e)) {
       e.preventDefault(); e.stopPropagation();
       if (ui.step === 2) toReview();
-      else if (ui.step === 3) { const b = overlay.querySelector("#enCommitBtn"); if (b && !b.disabled) doCommit(); }
-      else if (ui.step === "queueReview") { const b = overlay.querySelector("#enCommitBtn"); if (b && !b.disabled) doCommitQueue(); }
+      else if (ui.step === 3) { const b = /** @type {HTMLButtonElement | null} */ (overlay.querySelector("#enCommitBtn")); if (b && !b.disabled) doCommit(); }
+      else if (ui.step === "queueReview") { const b = /** @type {HTMLButtonElement | null} */ (overlay.querySelector("#enCommitBtn")); if (b && !b.disabled) doCommitQueue(); }
     }
   }, true);
   overlay.addEventListener("keydown", (e) => e.stopPropagation());
