@@ -1,3 +1,4 @@
+// @ts-check
 // anonymize-zip.js — etap 2 anonimizacji: ślady danych POZA komórkami i test szczelności.
 //
 // Plik .xlsx trzyma kopie danych w wielu miejscach: zapamiętane wyniki formuł, stare teksty
@@ -523,11 +524,11 @@ async function swbAnonLocateLeaks(zip, res, sheetPaths, ctx = {}) {
     if (zip.files[p].dir || covered.has(p) || !/\.(xml|rels|vml)$/i.test(p)) continue;
     const raw = await swbAnonText(zip, p);
     if (p === "xl/workbook.xml") {
-      const kinds = [
+      const kinds = /** @type {[string, string[]][]} */ ([
         ["sheetName", [...raw.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => swbAnonDecode(m[1]))],
         ["definedName", [...raw.matchAll(/<definedName\b[^>]*\bname="([^"]*)"/g)].map((m) => swbAnonDecode(m[1]))],
         ["part", [...raw.matchAll(/<definedName\b[^>]*>([^<]*)<\/definedName>/g)].map((m) => swbAnonDecode(m[1]))],
-      ];
+      ]);
       kinds.forEach(([kind, list]) => {
         const e = { kind, label: kind === "part" ? "definedNameValue" : null, structural: kind !== "part", items: [] };
         // treść nazwy: Tabela3[mikrofony] — kolumna tabeli, nie dane

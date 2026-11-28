@@ -1,3 +1,4 @@
+// @ts-check
 // anonymize-ui.js — okno „Anonimizacja danych” (etapy 1–2, 2026-10-31; 3–4 2026-11-06: profile,
 // polecenie tekstem, raport ryzyka k-anonimowości, klucz odwracania — logika w anonymize-tools.js).
 //
@@ -706,7 +707,7 @@ const swbAnon = (() => {
     plan.changes.forEach((ch) => {
       const ref = XLSX.utils.encode_cell({ r: ch.r, c: ch.c });
       const prev = pendingSheetEdits(ch.sheet, merged)[ref];
-      let payload = payloadOf(ch.after);
+      /** @type {any} */ let payload = payloadOf(ch.after);
       if (prev && (prev.fmt || "note" in prev)) {
         const keep = {};
         if (prev.fmt) keep.fmt = prev.fmt;
@@ -1420,13 +1421,13 @@ const swbAnon = (() => {
         list.replaceChildren();
         const q = SwbAnon.norm(st.search);
         const items = [...plan.values.values()].filter((v) => !q || SwbAnon.norm(v.value instanceof Date ? v.value.toISOString() : v.value).includes(q) || SwbAnon.norm(tx(`t_${v.type}`)).includes(q))
-          .sort((a, b) => (a.conf === "low") - (b.conf === "low") || b.count - a.count);
+          .sort((a, b) => /** @type {any} */ (a.conf === "low") - /** @type {any} */ (b.conf === "low") || b.count - a.count);
         const lows = items.filter((v) => v.conf === "low").length;
         const ais = items.filter((v) => v.conf === "ai").length;
         if (lows) list.appendChild(el("div", "anon-low-hint", tx("lowHint", { n: fmtN(lows) })));
         if (ais) list.appendChild(el("div", "anon-low-hint anon-ai-hint", tx("aiHint", { n: fmtN(ais) })));
         // najpierw do decyzji („?”, „✦”), potem reszta
-        const pend = (v) => v.conf === "low" || v.conf === "ai";
+        /** @type {(v: any) => any} */ const pend = (v) => v.conf === "low" || v.conf === "ai";
         items.sort((a, b) => pend(b) - pend(a) || b.count - a.count);
         items.slice(0, 200).forEach((v) => {
           const lab = el("label", "anon-value");
@@ -1660,6 +1661,7 @@ const swbAnon = (() => {
     return box;
   }
 
+  /** @param {{ changed: number, savedName?: any, report?: any, inPlace?: boolean, links?: any }} o */
   function renderReport({ changed, savedName, report, inPlace, links }) {
     const sec = section(tx("reportTitle"), "anon-report");
     sec.id = "anonReport";
@@ -1754,17 +1756,17 @@ const swbAnon = (() => {
     if (t) t.textContent = tx("panelTitle");
     const h = document.getElementById("anonPanelHint");
     if (h) h.textContent = tx("panelHint");
-    const b = document.getElementById("anonOpenBtn");
+    const b = /** @type {HTMLButtonElement} */ (document.getElementById("anonOpenBtn"));
     if (b) b.textContent = tx("open");
-    const rb = document.getElementById("anonRestoreBtn");
+    const rb = /** @type {HTMLButtonElement} */ (document.getElementById("anonRestoreBtn"));
     if (rb) rb.textContent = tx("restoreOpen");
     if (modal && !modal.classList.contains("hidden")) render();
   }
 
   loadPrefs();
-  const openBtn = document.getElementById("anonOpenBtn");
+  const openBtn = /** @type {HTMLButtonElement} */ (document.getElementById("anonOpenBtn"));
   if (openBtn) openBtn.addEventListener("click", () => open());
-  const restoreBtn = document.getElementById("anonRestoreBtn");
+  const restoreBtn = /** @type {HTMLButtonElement} */ (document.getElementById("anonRestoreBtn"));
   if (restoreBtn) restoreBtn.addEventListener("click", () => openRestore());
   syncPanel();
 

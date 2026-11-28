@@ -1,3 +1,4 @@
+// @ts-check
 // Core runtime: DOM refs, shared state, and base UI helpers.
 
 // Pamięć przeglądarki zablokowana (Safari „Blokuj wszystkie pliki cookie”, część trybów
@@ -99,126 +100,126 @@ const rootEl = document.documentElement;
 const appShellEl = document.querySelector(".app");
 const logEl = document.getElementById("log");
 const statusEl = document.getElementById("status");
-const tableEl = document.getElementById("dataTable");
+const tableEl = /** @type {HTMLTableElement} */ (document.getElementById("dataTable"));
 const theadEl = tableEl.querySelector("thead");
 const tbodyEl = tableEl.querySelector("tbody");
 const tableWrapEl = document.getElementById("tableWrap");
 const tableScrollbarEl = document.getElementById("tableScrollbar");
 const tableScrollbarInnerEl = document.getElementById("tableScrollbarInner");
 const cellStatsBarEl = document.getElementById("cellStatsBar");
-const scrollTopFabEl = document.getElementById("scrollTopFab");
-const clearSelectionFabEl = document.getElementById("clearSelectionFab");
+const scrollTopFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("scrollTopFab"));
+const clearSelectionFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("clearSelectionFab"));
 const emptyStateEl = document.getElementById("emptyState");
 const emptyTitleEl = document.getElementById("emptyTitle");
 const emptySubEl = document.getElementById("emptySub");
 const DEFAULT_EMPTY_TITLE = emptyTitleEl.textContent;
-const tablePanelEl = document.querySelector(".table-panel");
+const tablePanelEl = /** @type {HTMLElement} */ (document.querySelector(".table-panel"));
 
-const fileInput = document.getElementById("fileInput");
+const fileInput = /** @type {HTMLInputElement} */ (document.getElementById("fileInput"));
 const dropZone = document.getElementById("dropZone");
 const fileNameEl = document.getElementById("fileName");
 const fileNameTextEl = document.getElementById("fileNameText");
 const sheetSelect = /** @type {HTMLSelectElement} */ (document.getElementById("sheetSelect"));
 const sheetTabsEl = document.getElementById("sheetTabs");
-const sheetPickerFabEl = document.getElementById("sheetPickerFab");
+const sheetPickerFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("sheetPickerFab"));
 const sheetPickerFabNameEl = document.getElementById("sheetPickerFabName");
 const sheetPickerOverlayEl = document.getElementById("sheetPickerOverlay");
 const sheetPickerListEl = document.getElementById("sheetPickerList");
 const headerRowEl = /** @type {HTMLInputElement} */ (document.getElementById("headerRow"));
 const autoHeaderRowEl = /** @type {HTMLInputElement} */ (document.getElementById("autoHeaderRow"));
-const displayModeEl = document.getElementById("displayMode");
+const displayModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("displayMode"));
 const maxRowsEl = /** @type {HTMLInputElement} */ (document.getElementById("maxRows"));
 const zoomLevelEl = /** @type {HTMLSelectElement} */ (document.getElementById("zoomLevel"));
-const freezeHeadersEl = document.getElementById("freezeHeaders");
-const showFontColorsEl = document.getElementById("showFontColors");
-const showCellFillsEl = document.getElementById("showCellFills");
-const showCellFontsEl = document.getElementById("showCellFonts");
-const showCellBordersEl = document.getElementById("showCellBorders");
-const wrapCellsEl = document.getElementById("wrapCells");
-const virtRowsEl = document.getElementById("virtRows");
-const showConditionalFormattingEl = document.getElementById("showConditionalFormatting");
-const showSubheadersEl = document.getElementById("showSubheaders");
-const recalcDatesEl = document.getElementById("recalcDates");
-const autoFillFormulasEl = document.getElementById("autoFillFormulas");
-const rowHeightAllEl = document.getElementById("rowHeightAll");
-const colWidthAllEl = document.getElementById("colWidthAll");
-const freezeFirstColEl = document.getElementById("freezeFirstCol");
-const smartColWidthsEl = document.getElementById("smartColWidths");
-const excelLayoutToggleEl = document.getElementById("excelLayoutToggle");
-const loadBtn = document.getElementById("loadBtn");
-const loadSampleBtn = document.getElementById("loadSampleBtn");
-const toolbarToggleEl = document.getElementById("toolbarToggle");
+const freezeHeadersEl = /** @type {HTMLInputElement} */ (document.getElementById("freezeHeaders"));
+const showFontColorsEl = /** @type {HTMLInputElement} */ (document.getElementById("showFontColors"));
+const showCellFillsEl = /** @type {HTMLInputElement} */ (document.getElementById("showCellFills"));
+const showCellFontsEl = /** @type {HTMLInputElement} */ (document.getElementById("showCellFonts"));
+const showCellBordersEl = /** @type {HTMLInputElement} */ (document.getElementById("showCellBorders"));
+const wrapCellsEl = /** @type {HTMLInputElement} */ (document.getElementById("wrapCells"));
+const virtRowsEl = /** @type {HTMLInputElement} */ (document.getElementById("virtRows"));
+const showConditionalFormattingEl = /** @type {HTMLInputElement} */ (document.getElementById("showConditionalFormatting"));
+const showSubheadersEl = /** @type {HTMLInputElement} */ (document.getElementById("showSubheaders"));
+const recalcDatesEl = /** @type {HTMLInputElement} */ (document.getElementById("recalcDates"));
+const autoFillFormulasEl = /** @type {HTMLInputElement} */ (document.getElementById("autoFillFormulas"));
+const rowHeightAllEl = /** @type {HTMLInputElement} */ (document.getElementById("rowHeightAll"));
+const colWidthAllEl = /** @type {HTMLInputElement} */ (document.getElementById("colWidthAll"));
+const freezeFirstColEl = /** @type {HTMLInputElement} */ (document.getElementById("freezeFirstCol"));
+const smartColWidthsEl = /** @type {HTMLInputElement} */ (document.getElementById("smartColWidths"));
+const excelLayoutToggleEl = /** @type {HTMLButtonElement} */ (document.getElementById("excelLayoutToggle"));
+const loadBtn = /** @type {HTMLButtonElement} */ (document.getElementById("loadBtn"));
+const loadSampleBtn = /** @type {HTMLButtonElement} */ (document.getElementById("loadSampleBtn"));
+const toolbarToggleEl = /** @type {HTMLButtonElement} */ (document.getElementById("toolbarToggle"));
 
-const searchQueryEl = document.getElementById("searchQuery");
-const searchQuery2El = document.getElementById("searchQuery2");
+const searchQueryEl = /** @type {HTMLInputElement} */ (document.getElementById("searchQuery"));
+const searchQuery2El = /** @type {HTMLInputElement} */ (document.getElementById("searchQuery2"));
 const filterModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("filterMode"));
-const filterMode2El = document.getElementById("filterMode2");
-const filter1ColumnsEl = document.getElementById("filter1Columns");
-const filter2ColumnsEl = document.getElementById("filter2Columns");
-const filter1PickBtn = document.getElementById("filter1Pick");
-const filter2PickBtn = document.getElementById("filter2Pick");
-const filterEmptyModeEl = document.getElementById("filterEmptyMode");
+const filterMode2El = /** @type {HTMLSelectElement} */ (document.getElementById("filterMode2"));
+const filter1ColumnsEl = /** @type {HTMLInputElement} */ (document.getElementById("filter1Columns"));
+const filter2ColumnsEl = /** @type {HTMLInputElement} */ (document.getElementById("filter2Columns"));
+const filter1PickBtn = /** @type {HTMLButtonElement} */ (document.getElementById("filter1Pick"));
+const filter2PickBtn = /** @type {HTMLButtonElement} */ (document.getElementById("filter2Pick"));
+const filterEmptyModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("filterEmptyMode"));
 const filterNegateEl = /** @type {HTMLInputElement} */ (document.getElementById("filterNegate"));
 const filterOperatorsEl = /** @type {HTMLInputElement} */ (document.getElementById("filterOperators"));
-const filterEmptyMode2El = document.getElementById("filterEmptyMode2");
-const filterNegate2El = document.getElementById("filterNegate2");
-const filterOperators2El = document.getElementById("filterOperators2");
-const onlyNonEmptyEl = document.getElementById("onlyNonEmpty");
-const highlightMatchCellsEl = document.getElementById("highlightMatchCells");
-const highlightMatchCellsDateEl = document.getElementById("highlightMatchCellsDate");
-const applyFilterBtn = document.getElementById("applyFilterBtn");
+const filterEmptyMode2El = /** @type {HTMLSelectElement} */ (document.getElementById("filterEmptyMode2"));
+const filterNegate2El = /** @type {HTMLInputElement} */ (document.getElementById("filterNegate2"));
+const filterOperators2El = /** @type {HTMLInputElement} */ (document.getElementById("filterOperators2"));
+const onlyNonEmptyEl = /** @type {HTMLInputElement} */ (document.getElementById("onlyNonEmpty"));
+const highlightMatchCellsEl = /** @type {HTMLInputElement} */ (document.getElementById("highlightMatchCells"));
+const highlightMatchCellsDateEl = /** @type {HTMLInputElement} */ (document.getElementById("highlightMatchCellsDate"));
+const applyFilterBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applyFilterBtn"));
 const filterBadgeEl = document.getElementById("filterBadge");
-const sortColumnSelectEl = document.getElementById("sortColumnSelect");
-const sortDirectionSelectEl = document.getElementById("sortDirectionSelect");
-const addSortRuleBtn = document.getElementById("addSortRuleBtn");
+const sortColumnSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortColumnSelect"));
+const sortDirectionSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortDirectionSelect"));
+const addSortRuleBtn = /** @type {HTMLButtonElement} */ (document.getElementById("addSortRuleBtn"));
 const sortRulesListEl = document.getElementById("sortRulesList");
-const sortPresetSelectEl = document.getElementById("sortPresetSelect");
-const saveSortPresetBtn = document.getElementById("saveSortPresetBtn");
-const applySortPresetBtn = document.getElementById("applySortPresetBtn");
-const deleteSortPresetBtn = document.getElementById("deleteSortPresetBtn");
+const sortPresetSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortPresetSelect"));
+const saveSortPresetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("saveSortPresetBtn"));
+const applySortPresetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applySortPresetBtn"));
+const deleteSortPresetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("deleteSortPresetBtn"));
 
-const dateModeEl = document.getElementById("dateMode");
-const dateFromEl = document.getElementById("dateFrom");
-const dateToEl = document.getElementById("dateTo");
-const lastDaysEl = document.getElementById("lastDays");
-const dateEmptyModeEl = document.getElementById("dateEmptyMode");
-const dateNegateEl = document.getElementById("dateNegate");
-const dateColumnsEl = document.getElementById("dateColumns");
-const datePickBtn = document.getElementById("datePick");
+const dateModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("dateMode"));
+const dateFromEl = /** @type {HTMLInputElement} */ (document.getElementById("dateFrom"));
+const dateToEl = /** @type {HTMLInputElement} */ (document.getElementById("dateTo"));
+const lastDaysEl = /** @type {HTMLInputElement} */ (document.getElementById("lastDays"));
+const dateEmptyModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("dateEmptyMode"));
+const dateNegateEl = /** @type {HTMLInputElement} */ (document.getElementById("dateNegate"));
+const dateColumnsEl = /** @type {HTMLInputElement} */ (document.getElementById("dateColumns"));
+const datePickBtn = /** @type {HTMLButtonElement} */ (document.getElementById("datePick"));
 
-const resetFiltersBtn = document.getElementById("resetFiltersBtn");
-const exportCsvBtn = document.getElementById("exportCsvBtn");
-const saveBtn = document.getElementById("saveBtn");
-const saveAsBtn = document.getElementById("saveAsBtn");
-const resetWidthsBtn = document.getElementById("resetWidthsBtn");
-const resetSortBtn = document.getElementById("resetSortBtn");
+const resetFiltersBtn = /** @type {HTMLButtonElement} */ (document.getElementById("resetFiltersBtn"));
+const exportCsvBtn = /** @type {HTMLButtonElement} */ (document.getElementById("exportCsvBtn"));
+const saveBtn = /** @type {HTMLButtonElement} */ (document.getElementById("saveBtn"));
+const saveAsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("saveAsBtn"));
+const resetWidthsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("resetWidthsBtn"));
+const resetSortBtn = /** @type {HTMLButtonElement} */ (document.getElementById("resetSortBtn"));
 const readingToggle = document.getElementById("readingToggle");
 const quickSearchWrap = document.getElementById("quickSearchWrap");
 const quickSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearch"));
-const quickSearchColumnsBtn = document.getElementById("quickSearchColumnsBtn");
-const quickSearchBtn = document.getElementById("quickSearchBtn");
-const quickSearchActionEl = document.getElementById("quickSearchAction");
-const wideLongToggleEl = document.getElementById("wideLongToggle");
+const quickSearchColumnsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchColumnsBtn"));
+const quickSearchBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchBtn"));
+const quickSearchActionEl = /** @type {HTMLSelectElement} */ (document.getElementById("quickSearchAction"));
+const wideLongToggleEl = /** @type {HTMLButtonElement} */ (document.getElementById("wideLongToggle"));
 
 const columnPickerEl = document.getElementById("columnPicker");
 const columnPickerTitleEl = document.getElementById("columnPickerTitle");
 const columnListEl = document.getElementById("columnList");
-const columnSearchEl = document.getElementById("columnSearch");
-const selectAllBtn = document.getElementById("selectAllBtn");
-const clearAllBtn = document.getElementById("clearAllBtn");
-const applyPickBtn = document.getElementById("applyPickBtn");
-const closePickerBtn = document.getElementById("closePicker");
+const columnSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("columnSearch"));
+const selectAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById("selectAllBtn"));
+const clearAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById("clearAllBtn"));
+const applyPickBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applyPickBtn"));
+const closePickerBtn = /** @type {HTMLButtonElement} */ (document.getElementById("closePicker"));
 
 const themeSegEl = document.getElementById("themeSeg");
 const langSwitchEl = document.getElementById("langSwitch");
 const langSwitchIndicatorEl = langSwitchEl?.querySelector(".lang-switch-indicator") || null;
 const langButtons = Array.from(document.querySelectorAll(".lang-button"));
-const panelToggle = document.getElementById("panelToggle");
-const panelHandle = document.getElementById("panelHandle");
+const panelToggle = /** @type {HTMLButtonElement} */ (document.getElementById("panelToggle"));
+const panelHandle = /** @type {HTMLButtonElement} */ (document.getElementById("panelHandle"));
 const sidebarEl = document.querySelector(".sidebar");
-const sidebarScrim = document.getElementById("sidebarScrim");
-const brandRefreshBtn = document.getElementById("brandRefresh");
-const appUpdateBtn = document.getElementById("appUpdateBtn");
+const sidebarScrim = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarScrim"));
+const brandRefreshBtn = /** @type {HTMLButtonElement} */ (document.getElementById("brandRefresh"));
+const appUpdateBtn = /** @type {HTMLButtonElement} */ (document.getElementById("appUpdateBtn"));
 const networkBadgeEl = document.getElementById("networkBadge");
 const heroRightEl = document.getElementById("heroRight");
 const loadingOverlayEl = document.getElementById("loadingOverlay");
@@ -231,9 +232,9 @@ const toastContainerEl = document.getElementById("toastContainer");
 const cellTooltipEl = document.getElementById("cellTooltip");
 const quickSearchPopupEl = document.getElementById("quickSearchPopup");
 const quickSearchPopupInput = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchPopupInput"));
-const quickSearchPopupColumnsBtn = document.getElementById("quickSearchPopupColumnsBtn");
-const quickSearchPopupBtn = document.getElementById("quickSearchPopupBtn");
-const quickSearchPopupActionEl = document.getElementById("quickSearchPopupAction");
+const quickSearchPopupColumnsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchPopupColumnsBtn"));
+const quickSearchPopupBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchPopupBtn"));
+const quickSearchPopupActionEl = /** @type {HTMLSelectElement} */ (document.getElementById("quickSearchPopupAction"));
 const quickSearchOperatorsEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchOperators"));
 const quickSearchPopupOperatorsEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchPopupOperators"));
 const workbookInsightsEl = document.getElementById("workbookInsights");
@@ -888,7 +889,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.14.04";
+const APP_BUILD_VERSION = "v1.14.05";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1055,7 +1056,7 @@ const TOAST_ACTION_MS = 6000;
 const TOAST_GAP = 8, TOAST_PEEK = 10, TOAST_VISIBLE = 3;
 let toastStackOpen = false;
 let toastNudge = false, toastNudged = false;
-const liveToasts = () => [...toastContainerEl.children].filter((el) => el.classList.contains("toast") && !el.classList.contains("out")).reverse(); // najnowszy pierwszy
+const liveToasts = () => /** @type {any[]} */ ([...toastContainerEl.children]).filter((el) => el.classList.contains("toast") && !el.classList.contains("out")).reverse(); // najnowszy pierwszy
 function layoutToasts() {
   const list = liveToasts();
   const top = toastContainerEl.getBoundingClientRect().top < innerHeight / 2; // u góry: telefon, tryb spisywania
@@ -1092,9 +1093,9 @@ addEventListener("resize", () => { if (toastContainerEl.childElementCount) layou
 toastContainerEl.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") setToastStack(true); });
 toastContainerEl.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") setToastStack(false); });
 toastContainerEl.addEventListener("focusin", () => setToastStack(true));
-toastContainerEl.addEventListener("focusout", (e) => { if (!toastContainerEl.contains(e.relatedTarget)) setToastStack(false); });
+toastContainerEl.addEventListener("focusout", (e) => { if (!toastContainerEl.contains(/** @type {Node} */ (e.relatedTarget))) setToastStack(false); });
 toastContainerEl.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && !toastStackOpen && liveToasts().length > 1) setToastStack(true); });
-document.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && toastStackOpen && !toastContainerEl.contains(e.target)) setToastStack(false); }, true);
+document.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && toastStackOpen && !toastContainerEl.contains(/** @type {Node} */ (e.target))) setToastStack(false); }, true);
 
 function toastDuration(type, opts, hasAction) {
   if (opts && Number(opts.duration) > 0) return Number(opts.duration);
@@ -1113,7 +1114,7 @@ function toast(msg, type = "info", opts = null) {
     return last.api;
   }
 
-  const toastEl = document.createElement("div");
+  const toastEl = /** @type {any} */ (document.createElement("div"));
   toastEl.className = `toast ${type}${opts && opts.stack ? " toast-stack" : ""}`;
   toastEl.setAttribute("role", type === "error" || type === "warning" ? "alert" : "status");
   toastEl.setAttribute("aria-atomic", "true");
@@ -1537,7 +1538,7 @@ function syncFrozenColOffsets() {
   const want = tableWrapEl && tableWrapEl.classList.contains("freeze-first-col") ? frozenColCount : 0;
   // rząd liter: zawsze jedna komórka na kolumnę (w rzędzie nagłówków scalenie „A:B” to jedna
   // komórka z colSpan — przesunięcia kolejnych kolumn wychodziły o kolumnę za daleko)
-  const hr = theadEl ? (theadEl.querySelector("tr.guide-row") || theadEl.querySelector("tr.header-row")) : null;
+  const hr = /** @type {HTMLTableRowElement | null} */ (theadEl ? (theadEl.querySelector("tr.guide-row") || theadEl.querySelector("tr.header-row")) : null);
   let eff = want;
   const lefts = [];
   if (want >= 1 && hr) {
@@ -1576,8 +1577,8 @@ function keepCellClearOfFrozen(el, scrollLeftBefore) {
   if (!n || !el || el.tagName !== "TD" || !el.parentElement) return;
   if (isFrozenCell(el)) { tableWrapEl.scrollLeft = scrollLeftBefore; return; }
   // ostatnia zamrożona kolumna z rzędu liter (zawsze 1:1) — w wierszu ze scaleniem cells[n] to inna kolumna
-  const guide = theadEl && theadEl.querySelector("tr.guide-row");
-  const last = (guide && guide.cells[n]) || el.parentElement.cells[n];
+  const guide = /** @type {HTMLTableRowElement | null} */ (theadEl && theadEl.querySelector("tr.guide-row"));
+  const last = (guide && guide.cells[n]) || /** @type {HTMLTableRowElement} */ (el.parentElement).cells[n];
   if (!last) return;
   const hidden = last.getBoundingClientRect().right - el.getBoundingClientRect().left;
   if (hidden > 0) tableWrapEl.scrollLeft -= hidden;
@@ -1651,7 +1652,7 @@ function observeKeyboardReachability() {
     for (const rec of records) {
       for (const node of rec.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.closest && node.closest("#dataTable")) continue; // siatka nie ma przycisków
+        if (/** @type {Element} */ (node).closest && /** @type {Element} */ (node).closest("#dataTable")) continue; // siatka nie ma przycisków
         (pendingKbdRoots || (pendingKbdRoots = [])).push(node);
       }
     }

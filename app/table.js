@@ -1,3 +1,4 @@
+// @ts-check
 // Table models, layout calculations, and DOM rendering for the main grid.
 
 function canUseLongView() {
@@ -729,7 +730,7 @@ function syncCutMarksInDom() {
   tableEl.querySelectorAll("td.cell-cut").forEach((td) => td.classList.remove("cell-cut"));
   if (!swbCutValid()) return;
   const s = swbCutSource;
-  tableEl.querySelectorAll("tr[data-row-key]").forEach((tr) => {
+  /** @type {NodeListOf<HTMLElement>} */ (tableEl.querySelectorAll("tr[data-row-key]")).forEach((tr) => {
     const r = parseInt(String(tr.dataset.rowKey).split(":")[1], 10);
     if (!(r >= s.r1 && r <= s.r2) || tr.dataset.rowKey.startsWith("long:")) return;
     for (let c = s.c1; c <= s.c2; c++) {
@@ -796,7 +797,7 @@ function swbDataEdge(view, rowIdx, col, dir) {
   const filled = (r, c) => swbCellFilled(rows[r], c);
   let r = rowIdx;
   let c = col;
-  const next = () => (vertical ? [r + step, c] : [r, c + step]);
+  /** @type {() => [number, number]} */ const next = () => (vertical ? [r + step, c] : [r, c + step]);
   const inside = ([nr, nc]) => nr >= 0 && nr <= lastRow && nc >= 0 && nc <= lastCol;
   if (!inside(next())) return { r, c };
   if (filled(r, c) && filled(...next())) {
@@ -1149,7 +1150,7 @@ function syncRangeHighlightInDom() {
   const targets = [];
   if (virtual) {
     // narysowane wiersze: nad nagłówkiem (zawsze w DOM) + okno nowego silnika
-    tableEl.querySelectorAll("tr[data-row-key]").forEach((tr) => {
+    /** @type {NodeListOf<HTMLElement>} */ (tableEl.querySelectorAll("tr[data-row-key]")).forEach((tr) => {
       const r = swbSelIndexOfKey(rect.model, tr.dataset.rowKey);
       if (r >= rect.rowStart && r <= rect.rowEnd) targets.push([r, tr]);
     });
@@ -1191,11 +1192,11 @@ function syncSelectionHeadersInDom(rect, rangeRows) {
         if (head && head.classList.contains("row-head")) next.add(head);
       }
     } else {
-      const tr = findFocusedRowElement();
+      const tr = /** @type {HTMLTableRowElement | null} */ (findFocusedRowElement());
       const head = tr && tr.cells[0];
       if (head && head.classList.contains("row-head")) next.add(head);
     }
-    const guide = (rect || isCellSelectionMode()) && theadEl ? theadEl.querySelector("tr.guide-row") : null;
+    const guide = (rect || isCellSelectionMode()) && theadEl ? /** @type {HTMLTableRowElement | null} */ (theadEl.querySelector("tr.guide-row")) : null;
     if (guide) {
       const c0 = rect ? rect.colMin : focusedCellState.colIndex0;
       const c1 = rect ? rect.colMax : c0;
@@ -1291,11 +1292,11 @@ function renderCellStatsChips(parts) {
 // ani z FAB-ami, i zawsze jest w tym samym miejscu.
 const cellActionsEl = document.getElementById("cellActions");
 const cellActionsGroupEl = document.getElementById("cellActionsGroup");
-const cellActionsToggleEl = document.getElementById("cellActionsToggle");
-const cellActionCopyEl = document.getElementById("cellActionCopy");
-const cellActionPasteEl = document.getElementById("cellActionPaste");
-const cellActionFillDownEl = document.getElementById("cellActionFillDown");
-const cellActionFillRightEl = document.getElementById("cellActionFillRight");
+const cellActionsToggleEl = /** @type {HTMLButtonElement} */ (document.getElementById("cellActionsToggle"));
+const cellActionCopyEl = /** @type {HTMLButtonElement} */ (document.getElementById("cellActionCopy"));
+const cellActionPasteEl = /** @type {HTMLButtonElement} */ (document.getElementById("cellActionPaste"));
+const cellActionFillDownEl = /** @type {HTMLButtonElement} */ (document.getElementById("cellActionFillDown"));
+const cellActionFillRightEl = /** @type {HTMLButtonElement} */ (document.getElementById("cellActionFillRight"));
 
 const cellActionsCoarseMQ = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : null;
 
@@ -1473,7 +1474,7 @@ function updateCellStats() {
 }
 
 function shouldIgnoreTableArrowNavigation() {
-  const active = document.activeElement;
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
   if (!active) return false;
   const tag = String(active.tagName || "").toLowerCase();
   return active.isContentEditable || ["input", "textarea", "select", "button"].includes(tag);
@@ -2827,7 +2828,7 @@ function setRowsAboveHeaderEnabled(on) {
 }
 
 function syncRowsAboveHeaderToggle() {
-  const btn = document.getElementById("rowsAboveHeaderToggle");
+  const btn = /** @type {HTMLButtonElement} */ (document.getElementById("rowsAboveHeaderToggle"));
   if (!btn) return;
   const on = rowsAboveHeaderEnabled();
   btn.setAttribute("aria-pressed", String(on));
@@ -3387,8 +3388,8 @@ async function buildRowsAsync(sheet, headerRow, wb) {
 if (theadEl && !theadEl.dataset.sortClickBound) {
   theadEl.dataset.sortClickBound = "1";
   theadEl.addEventListener("click", (e) => {
-    if (e.target.closest(".col-resizer, input")) return; // pole zmiany nazwy ≠ sortowanie
-    const th = e.target.closest("th[data-sort-header]");
+    if (/** @type {Element} */ (e.target).closest(".col-resizer, input")) return; // pole zmiany nazwy ≠ sortowanie
+    const th = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest("th[data-sort-header]"));
     if (!th) return;
     const h = th.dataset.sortHeader;
     if (!h) return;
@@ -3411,7 +3412,7 @@ if (tbodyEl && !tbodyEl.dataset.gridFocusBound) {
   tbodyEl.dataset.gridFocusBound = "1";
   tbodyEl.addEventListener("focusin", (e) => {
     if (gridFocusSyncing) return;
-    const td = e.target?.closest?.("td[data-col-index]");
+    const td = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target)?.closest?.("td[data-col-index]"));
     if (!td) return; // m.in. fokus inputa edytora komórki — tam stan jest już ustawiony
     const rowKey = td.parentElement?.dataset.rowKey || "";
     const colIndex0 = parseInt(td.dataset.colIndex || "", 10);

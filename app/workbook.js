@@ -1,3 +1,4 @@
+// @ts-check
 // Workbook IO, filtering, sorting, and shared view state transitions.
 
 function isXlsxAvailable(showFeedback = false) {
@@ -19,7 +20,7 @@ function isXlsxAvailable(showFeedback = false) {
 // Idempotentne: równoległe wywołania współdzielą jedną obietnicę.
 let _xlsxLibsPromise = null;
 function _loadScriptOnce(src) {
-  return new Promise((resolve, reject) => {
+  return new Promise((/** @type {(v?: any) => void} */ resolve, reject) => {
     const s = document.createElement("script");
     s.src = src;
     s.async = false; // zachowaj kolejność wykonania (xlsx przed kodem, który go używa)

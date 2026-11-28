@@ -1,3 +1,4 @@
+// @ts-check
 // =====================================================================
 // Narzędzia edycji — masowe czyszczenie/przekształcanie wartości w kolumnie
 // lub zaznaczeniu. Operacje:
@@ -24,42 +25,42 @@
 // wiersze" zawęża działanie do viewRows (widoczny po filtrze podzbiór).
 // =====================================================================
 
-const editScopeEl = document.getElementById("editScope");
+const editScopeEl = /** @type {HTMLSelectElement} */ (document.getElementById("editScope"));
 const editColumnFieldEl = document.getElementById("editColumnField");
-const editColumnSelectEl = document.getElementById("editColumnSelect");
-const editOpEl = document.getElementById("editOp");
+const editColumnSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("editColumnSelect"));
+const editOpEl = /** @type {HTMLSelectElement} */ (document.getElementById("editOp"));
 const editPatternFieldsEl = document.getElementById("editPatternFields");
-const editPatternModeEl = document.getElementById("editPatternMode");
+const editPatternModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("editPatternMode"));
 const editPatternInputFieldEl = document.getElementById("editPatternInputField");
-const editPatternInputEl = document.getElementById("editPatternInput");
+const editPatternInputEl = /** @type {HTMLInputElement} */ (document.getElementById("editPatternInput"));
 const editReplaceFieldsEl = document.getElementById("editReplaceFields");
-const editFindEl = document.getElementById("editFind");
-const editReplaceEl = document.getElementById("editReplace");
-const editRegexEl = document.getElementById("editRegex");
-const editIgnoreCaseEl = document.getElementById("editIgnoreCase");
-const editWholeCellEl = document.getElementById("editWholeCell");
+const editFindEl = /** @type {HTMLInputElement} */ (document.getElementById("editFind"));
+const editReplaceEl = /** @type {HTMLInputElement} */ (document.getElementById("editReplace"));
+const editRegexEl = /** @type {HTMLInputElement} */ (document.getElementById("editRegex"));
+const editIgnoreCaseEl = /** @type {HTMLInputElement} */ (document.getElementById("editIgnoreCase"));
+const editWholeCellEl = /** @type {HTMLInputElement} */ (document.getElementById("editWholeCell"));
 const editUnifyFieldsEl = document.getElementById("editUnifyFields");
-const editUnifyModeEl = document.getElementById("editUnifyMode");
-const editUnifyScanBtnEl = document.getElementById("editUnifyScanBtn");
+const editUnifyModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("editUnifyMode"));
+const editUnifyScanBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("editUnifyScanBtn"));
 const editUnifyListEl = document.getElementById("editUnifyList");
-const previewEditToolBtnEl = document.getElementById("previewEditToolBtn");
+const previewEditToolBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("previewEditToolBtn"));
 const editPreviewEl = document.getElementById("editPreview");
 const editCaseFieldsEl = document.getElementById("editCaseFields");
-const editCaseModeEl = document.getElementById("editCaseMode");
+const editCaseModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("editCaseMode"));
 const editTrimFieldsEl = document.getElementById("editTrimFields");
-const editTrimModeEl = document.getElementById("editTrimMode");
+const editTrimModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("editTrimMode"));
 const editAffixFieldsEl = document.getElementById("editAffixFields");
-const editPrefixEl = document.getElementById("editPrefix");
-const editSuffixEl = document.getElementById("editSuffix");
+const editPrefixEl = /** @type {HTMLInputElement} */ (document.getElementById("editPrefix"));
+const editSuffixEl = /** @type {HTMLInputElement} */ (document.getElementById("editSuffix"));
 const editPadFieldsEl = document.getElementById("editPadFields");
-const editPadLenEl = document.getElementById("editPadLen");
-const editPadCharEl = document.getElementById("editPadChar");
-const editPadSideEl = document.getElementById("editPadSide");
+const editPadLenEl = /** @type {HTMLInputElement} */ (document.getElementById("editPadLen"));
+const editPadCharEl = /** @type {HTMLInputElement} */ (document.getElementById("editPadChar"));
+const editPadSideEl = /** @type {HTMLSelectElement} */ (document.getElementById("editPadSide"));
 const editConvertFieldsEl = document.getElementById("editConvertFields");
-const editConvertToEl = document.getElementById("editConvertTo");
+const editConvertToEl = /** @type {HTMLSelectElement} */ (document.getElementById("editConvertTo"));
 const editFilteredOnlyFieldEl = document.getElementById("editFilteredOnlyField");
-const editFilteredOnlyEl = document.getElementById("editFilteredOnly");
-const applyEditToolBtnEl = document.getElementById("applyEditToolBtn");
+const editFilteredOnlyEl = /** @type {HTMLInputElement} */ (document.getElementById("editFilteredOnly"));
+const applyEditToolBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("applyEditToolBtn"));
 
 // Lista kolumn (value = indeks w currentHeaders).
 function populateEditColumnSelect() {
@@ -516,12 +517,12 @@ function renderUnifyList() {
 function readUnifyChoices() {
   if (!editUnifyState || !editUnifyListEl) return null;
   const map = new Map();
-  editUnifyListEl.querySelectorAll(".unify-group").forEach((box) => {
+  /** @type {NodeListOf<HTMLElement>} */ (editUnifyListEl.querySelectorAll(".unify-group")).forEach((box) => {
     const g = editUnifyState.groups[Number(box.dataset.group)];
     if (!g) return;
-    const on = box.querySelector(".unify-on");
+    const on = /** @type {HTMLInputElement | null} */ (box.querySelector(".unify-on"));
     if (on && !on.checked) return;
-    const picked = box.querySelector('input[type="radio"]:checked');
+    const picked = /** @type {HTMLInputElement | null} */ (box.querySelector('input[type="radio"]:checked'));
     const v = g.variants[picked ? Number(picked.value) : 0];
     if (v) map.set(g.key, v.value);
   });
@@ -563,16 +564,16 @@ if (applyEditToolBtnEl && editOpEl && editScopeEl) {
   if (editUnifyScanBtnEl) editUnifyScanBtnEl.addEventListener("click", scanUnifyVariants);
   // Każda zmiana ustawień unieważnia podgląd; zmiana ZAKRESU lub trybu porównania
   // unieważnia też listę wariantów (była policzona dla innego zbioru komórek).
-  const panelEl = document.getElementById("panel-edit-tools");
+  const panelEl = /** @type {HTMLDetailsElement} */ (document.getElementById("panel-edit-tools"));
   if (panelEl) {
     panelEl.addEventListener("input", (e) => {
-      if (e.target && e.target.closest && e.target.closest("#editUnifyList")) return;
+      if (e.target && /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest("#editUnifyList")) return;
       hideEditPreview();
     });
     panelEl.addEventListener("change", (e) => {
-      const id = e.target && e.target.id;
+      const id = e.target && /** @type {Element} */ (e.target).id;
       if (id === "editScope" || id === "editColumnSelect" || id === "editFilteredOnly" || id === "editUnifyMode") clearUnifyList();
-      if (!(e.target && e.target.closest && e.target.closest("#editUnifyList"))) hideEditPreview();
+      if (!(e.target && /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest("#editUnifyList"))) hideEditPreview();
     });
   }
   syncEditToolFields();
