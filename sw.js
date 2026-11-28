@@ -1,4 +1,5 @@
-const CACHE_VERSION = "v1.14.07";
+// @ts-check
+const CACHE_VERSION = "v1.14.08";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -142,7 +143,7 @@ function cacheNameForUrl(url) {
 // wczytuje arkusz i zaczyna nim przewijać. Teraz dogrywamy je po aktywacji, z opóźnieniem,
 // a gdyby service worker został w międzyczasie uśpiony — i tak trafią do cache przy
 // pierwszym użyciu, bo handler fetch zapisuje je do HEAVY_CACHE.
-self.addEventListener("install", (event) => {
+self.addEventListener("install", (/** @type {any} */ event) => {
   event.waitUntil(
     // Bez .catch: addAll jest „wszystko albo nic” — połknięty błąd (chwila bez sieci)
     // instalował wersję z PUSTĄ powłoką, a activate kasował poprzedni cache, więc
@@ -153,7 +154,7 @@ self.addEventListener("install", (event) => {
 });
 
 function precacheHeavyAssetsLater(delayMs = 8000) {
-  return new Promise((resolve) => {
+  return /** @type {Promise<void>} */ (new Promise((resolve) => {
     setTimeout(async () => {
       try {
         const cache = await caches.open(HEAVY_CACHE);
@@ -167,10 +168,10 @@ function precacheHeavyAssetsLater(delayMs = 8000) {
       }
       resolve();
     }, delayMs);
-  });
+  }));
 }
 
-self.addEventListener("activate", (event) => {
+self.addEventListener("activate", (/** @type {any} */ event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
@@ -211,7 +212,7 @@ async function receiveSharedFile(request) {
   return Response.redirect("./?open=shared", 303);
 }
 
-self.addEventListener("fetch", (event) => {
+self.addEventListener("fetch", (/** @type {any} */ event) => {
   const { request } = event;
   if (request.method === "POST" && new URL(request.url).pathname.endsWith("/share-target")) {
     event.respondWith(receiveSharedFile(request));

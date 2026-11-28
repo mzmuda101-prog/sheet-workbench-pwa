@@ -37,3 +37,7 @@ declare var swbIsKnownExcelFont: any;
 declare var swbExcelMonthDate: any;
 interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any }
 declare var SwbEntryCore: any;
+declare var SPREADSHEETML_NS: string;
+declare var OOXML_REL_NS: string;
+declare var patchCommentsXml: any;
+declare var patchVmlXml: any;

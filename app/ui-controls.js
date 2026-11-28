@@ -1,3 +1,4 @@
+// @ts-check
 // UI controls, theming, picker UX, and auxiliary interactions.
 
 function hexToRgba(hex, alpha = 0.35) {
@@ -380,7 +381,7 @@ function restoreSheetFreeze(sheetName, startCol = 0) {
 // Pole „Ile kolumn” pod przełącznikiem: widoczne tylko przy włączonej blokadzie.
 function syncFreezeCountField() {
   const field = document.getElementById("freezeColCountField");
-  const input = document.getElementById("freezeColCount");
+  const input = /** @type {HTMLInputElement | null} */ (document.getElementById("freezeColCount"));
   const on = !!(freezeFirstColEl && freezeFirstColEl.checked);
   if (field) field.hidden = !on;
   if (input && document.activeElement !== input) input.value = String(frozenColCount);
@@ -465,7 +466,7 @@ function updateFilterBadge() {
 function updateDateChipsActive() {
   const isLastN = getNormalizedSelectValue(dateModeEl) === "last_n_days";
   const days = lastDaysEl.value.trim() ? String(lastDaysEl.value) : "30";
-  quickRangeButtons.forEach((btn) => {
+  quickRangeButtons.forEach((/** @type {HTMLElement} */ btn) => {
     const active = isLastN && btn.dataset.range === days;
     btn.classList.toggle("active", !!active);
   });
@@ -494,7 +495,7 @@ function getQuickSearchFlags() {
 
 function syncQuickSearchModeControls() {
   const { mode, negated } = getQuickSearchFlags();
-  document.querySelectorAll(".qs-flag[data-qs-flag]").forEach((btn) => {
+  document.querySelectorAll(".qs-flag[data-qs-flag]").forEach((/** @type {HTMLElement} */ btn) => {
     const flag = btn.dataset.qsFlag;
     const on = flag === "negate" ? negated : flag === mode;
     btn.setAttribute("aria-pressed", String(on));
@@ -629,7 +630,7 @@ function setSidebarOpen(open) {
       if (sidebarEl.contains(document.activeElement)) {
         const fallback = panelToggle || panelHandle;
         if (fallback) fallback.focus();
-        else document.activeElement.blur();
+        else /** @type {HTMLElement} */ (document.activeElement).blur();
       }
       sidebarEl.setAttribute("inert", "");
     }
@@ -691,7 +692,7 @@ function closeColumnPicker() {
 
 function updateGroupByMaxLimit() {
   if (activePickerKey !== "groupby") return;
-  const checkboxes = Array.from(columnListEl.querySelectorAll("input[type=checkbox]"));
+  const checkboxes = /** @type {HTMLInputElement[]} */ (Array.from(columnListEl.querySelectorAll("input[type=checkbox]")));
   const checkedCount = checkboxes.filter((cb) => cb.checked).length;
   checkboxes.forEach((cb) => {
     cb.disabled = !cb.checked && checkedCount >= 3;
@@ -764,11 +765,11 @@ function openMeasurePicker() {
     input.addEventListener("change", () => {
       if (!input.checked) return;
       if (candidate.key === "count_rows") {
-        columnListEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+        columnListEl.querySelectorAll("input[type=checkbox]").forEach((/** @type {HTMLInputElement} */ cb) => {
           if (cb !== input) cb.checked = false;
         });
       } else {
-        const countRowsCb = columnListEl.querySelector('input[value="count_rows"]');
+        const countRowsCb = /** @type {HTMLInputElement | null} */ (columnListEl.querySelector('input[value="count_rows"]'));
         if (countRowsCb) countRowsCb.checked = false;
       }
     });
@@ -787,7 +788,7 @@ function openMeasurePicker() {
 function getModalFocusables() {
   const modalContent = columnPickerEl.querySelector(".modal-content");
   if (!modalContent) return [];
-  const all = Array.from(modalContent.querySelectorAll("button, input:not([type=hidden]), [tabindex]:not([tabindex^='-'])"));
+  const all = /** @type {HTMLElement[]} */ (Array.from(modalContent.querySelectorAll("button, input:not([type=hidden]), [tabindex]:not([tabindex^='-'])")));
   return all.filter((el) => {
     const row = el.closest(".field.checkbox");
     return !row || !row.classList.contains("hidden");
@@ -799,7 +800,7 @@ function handlePickerKeydown(e) {
   if (e.key === "Tab") {
     const focusables = getModalFocusables();
     if (focusables.length === 0) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const idx = focusables.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (idx === -1) return;
     if (e.shiftKey && idx === 0) {
       e.preventDefault();
@@ -820,11 +821,11 @@ function filterColumnList() {
 }
 
 columnListEl.addEventListener("click", (e) => {
-  const row = e.target.closest(".field.checkbox");
+  const row = /** @type {HTMLElement} */ (e.target).closest(".field.checkbox");
   if (!row) return;
-  const cb = row.querySelector("input[type=checkbox]");
+  const cb = /** @type {HTMLInputElement | null} */ (row.querySelector("input[type=checkbox]"));
   if (!cb || cb.disabled) return;
-  if (e.target === cb || e.target.tagName === "LABEL") return;
+  if (e.target === cb || /** @type {HTMLElement} */ (e.target).tagName === "LABEL") return;
   cb.checked = !cb.checked;
   cb.dispatchEvent(new Event("change", { bubbles: true }));
 });
@@ -844,7 +845,7 @@ function attachResizeHandlers() {
 
   const colGroupCol = (i) => {
     const cg = tableEl.querySelector("colgroup");
-    return cg ? cg.children[i + 1] : null; // +1: pierwszy <col> to kolumna numerów wierszy
+    return /** @type {HTMLElement | null} */ (cg ? cg.children[i + 1] : null); // +1: pierwszy <col> to kolumna numerów wierszy
   };
 
   const liveApply = () => {
@@ -853,7 +854,7 @@ function attachResizeHandlers() {
       const col = colGroupCol(active.index);
       if (col) col.style.width = `${manualColumnWidths[active.index]}px`;
     } else {
-      const tr = tbodyEl.querySelector(`tr[data-row-index="${active.index}"]`);
+      const tr = /** @type {HTMLTableRowElement | null} */ (tbodyEl.querySelector(`tr[data-row-index="${active.index}"]`));
       if (tr) { tr.style.height = `${manualRowHeights[active.index]}px`; tr.classList.add("row-fixed-height"); }
     }
   };
@@ -935,7 +936,7 @@ function applyThemePref(pref, persist = true) {
   }
   // Segment pokazuje ZAPISANY wybór, nie bieżący wygląd (Systemowy w ciemnym systemie = Systemowy).
   if (themeSegEl) {
-    themeSegEl.querySelectorAll("[data-theme-pref]").forEach((b) => {
+    themeSegEl.querySelectorAll("[data-theme-pref]").forEach((/** @type {HTMLElement} */ b) => {
       const on = b.dataset.themePref === pref;
       b.setAttribute("aria-checked", on ? "true" : "false");
       b.tabIndex = on ? 0 : -1;
@@ -949,7 +950,7 @@ function toggleThemeQuick() {
 
 function initIntroSplash() {
   const splash = document.getElementById("heroSplash");
-  const vid = document.getElementById("introVideo");
+  const vid = /** @type {HTMLVideoElement | null} */ (document.getElementById("introVideo"));
   if (!splash) return;
 
   if (sessionStorage.getItem(INTRO_PLAYED_KEY)) {
@@ -1343,7 +1344,7 @@ async function buildSampleWorkbookArrayBuffer() {
   planRows.forEach((spec, i) => {
     const r = FIRST + i;
     const zadanie = `Zadanie ${String.fromCharCode(65 + (i % 4))}-${String(i + 1).padStart(2, "0")}`;
-    const cells = [{ n: i + 1 }, { s: zadanie }, null];
+    const cells = /** @type {any[]} */ ([{ n: i + 1 }, { s: zadanie }, null]);
     const closedCount = Math.min(spec.closed, spec.open ? CYCLES - 1 : CYCLES);
     // Cykle zamknięte układamy chronologicznie wstecz od dziś, żeby „ostatni cykl"
     // faktycznie był tym najświeższym.
@@ -1421,7 +1422,7 @@ async function buildSampleWorkbookArrayBuffer() {
   const ref = (c) => `'${SHEET}'!$${colName(c)}$${FIRST}:$${colName(c)}$${LAST}`;
   const sumOver = (fn) => [0, 1, 2, 3].map(fn).join("+");
   const TOTAL = 2 + people.length; // wiersz „Razem”
-  const summaryRows = [
+  const summaryRows = /** @type {any[]} */ ([
     ["Osoba", "Cykle (wszystkie)", "Zamknięte", "Dni łącznie", "Śr. długość (dni)", "Udział w zamkniętych"].map((s) => ({ s, st: ST.header })),
     ...people.map((p, k) => {
       const r = k + 2;
@@ -1435,7 +1436,7 @@ async function buildSampleWorkbookArrayBuffer() {
         { f: `IFERROR(C${r}/C$${TOTAL},0)`, n: closedTotal ? v.closed / closedTotal : 0, st: ST.pct },
       ];
     }),
-  ];
+  ]);
   const tot = people.reduce((a, p) => { const v = perPerson.get(p); a.all += v.all; a.closed += v.closed; a.days += v.days; return a; }, { all: 0, closed: 0, days: 0 });
   summaryRows.push([
     { s: "Razem", st: ST.totLabel },
@@ -1456,10 +1457,10 @@ async function buildSampleWorkbookArrayBuffer() {
   // Wartości zapisane obok formuł liczymy tu, jak zrobiłby Excel (i tak przelicza przy otwarciu).
   const TEAM = "Zespół";
   const TEAM_TABLE = "Zespol";
-  const team = [
+  const team = /** @type {any[][]} */ ([
     ...people.map((p, k) => [p, ["Sprzedaż", "Logistyka", "Sprzedaż", "Biuro", "Logistyka", "Biuro", "Sprzedaż", "Serwis"][k], 30 + k * 97]),
     ["Ewa Krawczyk", "Serwis", 12], ["Paweł Mazur", "Biuro", 5], // nowi — jeszcze bez przydziałów (lista FILTRUJ)
-  ];
+  ]);
   const PL_DAYS = ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
   const T_HDR = 4, T_FIRST = 5, T_LAST = T_FIRST + team.length - 1;
   const teamCols = ["Osoba", "Dział", "Od kiedy", "Dzień tygodnia", "Staż (dni)", "Przydziały"];
@@ -1469,7 +1470,7 @@ async function buildSampleWorkbookArrayBuffer() {
     stay: `TODAY()-${thisRow("Od kiedy")}`,
     tasks: [0, 1, 2, 3].map((c) => `COUNTIF(${ref(blockCol(c, 0))},${thisRow("Osoba")})`).join("+"),
   };
-  const teamRows = [
+  const teamRows = /** @type {any[]} */ ([
     [{ s: "Zespół", st: ST.title }],
     [{ s: "Szukaj osoby:", st: ST.kpiLabel }, { st: ST.search }, null, { s: "Jej przydziałów:", st: ST.kpiLabel },
       { f: `IF($B$2="","",IFERROR(INDEX(${TEAM_TABLE}[Przydziały],MATCH($B$2,${TEAM_TABLE}[Osoba],0)),"brak w zespole"))`, s: "", st: ST.kpiValue }],
@@ -1481,7 +1482,7 @@ async function buildSampleWorkbookArrayBuffer() {
         { f: calc.day, s: PL_DAYS[joined.getDay()] }, { f: calc.stay, n: serial(today) - serial(joined), st: ST.int },
         { f: calc.tasks, n: (perPerson.get(p) || { all: 0 }).all, st: ST.int }];
     }),
-  ];
+  ]);
   // listy rozlewane: kotwica z formułą tablicową + wartości w kolejnych wierszach (jak zapis Excela 365)
   const depts = [...new Set(team.map((x) => x[1]))].sort((a, b) => a.localeCompare(b, "pl"));
   const idle = team.filter(([p]) => !(perPerson.get(p) || { all: 0 }).all).map(([p]) => p);
@@ -1728,7 +1729,7 @@ function exportColLabel(header, idx) {
 
 function getSelectedExportCols() {
   if (!exportColumnListEl) return [];
-  return Array.from(exportColumnListEl.querySelectorAll("input[type=checkbox]"))
+  return /** @type {HTMLInputElement[]} */ (Array.from(exportColumnListEl.querySelectorAll("input[type=checkbox]")))
     .filter((cb) => cb.checked)
     .map((cb) => Number(cb.value));
 }
@@ -1873,21 +1874,21 @@ function renderExportScope(model) {
 }
 
 function syncExportFormatUi() {
-  document.querySelectorAll("#exportFormats [data-format]").forEach((btn) => {
+  document.querySelectorAll("#exportFormats [data-format]").forEach((/** @type {HTMLElement} */ btn) => {
     btn.setAttribute("aria-checked", btn.dataset.format === exportPrefs.format ? "true" : "false");
     btn.tabIndex = btn.dataset.format === exportPrefs.format ? 0 : -1;
   });
   const csvOpts = document.getElementById("exportCsvOptions");
   if (csvOpts) csvOpts.classList.toggle("hidden", exportPrefs.format !== "csv");
-  const sepEl = document.getElementById("exportCsvSep");
+  const sepEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("exportCsvSep"));
   if (sepEl) {
     sepEl.value = exportPrefs.sep;
     const autoOpt = sepEl.querySelector('option[value="auto"]');
     if (autoOpt) autoOpt.textContent = t("exportSepAuto", { sep: exportSeparator() === ";" ? ";" : "," });
   }
-  const bomEl = document.getElementById("exportCsvBom");
+  const bomEl = /** @type {HTMLInputElement | null} */ (document.getElementById("exportCsvBom"));
   if (bomEl) bomEl.checked = exportPrefs.bom;
-  const run = document.getElementById("exportRunAction");
+  const run = /** @type {HTMLButtonElement | null} */ (document.getElementById("exportRunAction"));
   if (run) run.textContent = t(exportPrefs.format === "csv" ? "exportRunCsv" : exportPrefs.format === "xlsx" ? "exportRunXlsx" : "exportRunPdf");
 }
 
@@ -1898,12 +1899,12 @@ function updateExportColCount() {
   const on = getSelectedExportCols().length;
   el.textContent = t("exportColCount", { on, all });
   el.classList.toggle("is-empty", on === 0);
-  const run = document.getElementById("exportRunAction");
+  const run = /** @type {HTMLButtonElement | null} */ (document.getElementById("exportRunAction"));
   if (run) run.disabled = on === 0;
 }
 
 function filterExportColumns() {
-  const q = String(document.getElementById("exportColSearch")?.value || "").trim().toLowerCase();
+  const q = String(/** @type {HTMLInputElement | null} */ (document.getElementById("exportColSearch"))?.value || "").trim().toLowerCase();
   exportColumnListEl.querySelectorAll(".field").forEach((row) => {
     row.classList.toggle("hidden", !!q && !row.textContent.toLowerCase().includes(q));
   });
@@ -1929,7 +1930,7 @@ function openExportModal() {
     row.appendChild(label);
     exportColumnListEl.appendChild(row);
   });
-  const search = document.getElementById("exportColSearch");
+  const search = /** @type {HTMLInputElement | null} */ (document.getElementById("exportColSearch"));
   if (search) {
     search.value = "";
     // Szukajka tylko przy wielu kolumnach — przy kilku zajmowałaby miejsce bez pożytku.
@@ -1940,7 +1941,7 @@ function openExportModal() {
   updateExportColCount();
   ensureKeyboardReachable(exportColumnListEl);
   exportModalEl.classList.remove("hidden");
-  const current = exportModalEl.querySelector('#exportFormats [aria-checked="true"]');
+  const current = /** @type {HTMLElement | null} */ (exportModalEl.querySelector('#exportFormats [aria-checked="true"]'));
   (current || getExportModalFocusables()[0])?.focus();
 }
 
@@ -1961,8 +1962,8 @@ function closeExportModal() {
 function getExportModalFocusables() {
   const modalContent = exportModalEl.querySelector(".modal-content");
   if (!modalContent) return [];
-  return Array.from(modalContent.querySelectorAll("button:not([tabindex^='-']):not([disabled]), input:not([type=hidden]), select, [tabindex]:not([tabindex^='-'])"))
-    .filter((el) => !el.closest(".hidden"));
+  return /** @type {HTMLElement[]} */ (Array.from(modalContent.querySelectorAll("button:not([tabindex^='-']):not([disabled]), input:not([type=hidden]), select, [tabindex]:not([tabindex^='-'])"))
+    .filter((el) => !el.closest(".hidden")));
 }
 
 function handleExportModalKeydown(e) {
@@ -1970,7 +1971,7 @@ function handleExportModalKeydown(e) {
   if (e.key === "Tab") {
     const focusables = getExportModalFocusables();
     if (focusables.length === 0) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const idx = focusables.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (idx === -1) return;
     if (e.shiftKey && idx === 0) {
       e.preventDefault();
@@ -1986,21 +1987,21 @@ function handleExportModalKeydown(e) {
 // Wskaż kolumnę + zbiór dozwolonych wartości (wpisanych albo z innej kolumny-słownika),
 // a aplikacja policzy i pokaże wiersze z wartościami SPOZA listy. „Pokaż tylko niezgodne"
 // komponuje się z filtrami tekstu/dat przez rdzenny applyFilters (rowIsValidationViolation).
-const validationColumnEl = document.getElementById("validationColumn");
-const validationDictColumnEl = document.getElementById("validationDictColumn");
-const validationSourceEl = document.getElementById("validationSource");
+const validationColumnEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("validationColumn"));
+const validationDictColumnEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("validationDictColumn"));
+const validationSourceEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("validationSource"));
 const validationListWrapEl = document.getElementById("validationListWrap");
 const validationColumnWrapEl = document.getElementById("validationColumnWrap");
-const validationAllowedEl = document.getElementById("validationAllowed");
-const validationIgnoreEmptyEl = document.getElementById("validationIgnoreEmpty");
-const validationCaseEl = document.getElementById("validationCaseInsensitive");
+const validationAllowedEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("validationAllowed"));
+const validationIgnoreEmptyEl = /** @type {HTMLInputElement | null} */ (document.getElementById("validationIgnoreEmpty"));
+const validationCaseEl = /** @type {HTMLInputElement | null} */ (document.getElementById("validationCaseInsensitive"));
 const validationCheckBtn = document.getElementById("validationCheckBtn");
 const validationClearBtn = document.getElementById("validationClearBtn");
 const validationSummaryEl = document.getElementById("validationSummary");
 const validationResultsEl = document.getElementById("validationResults");
 const validationShowOnlyWrapEl = document.getElementById("validationShowOnlyWrap");
-const validationShowOnlyEl = document.getElementById("validationShowOnly");
-const dvManualModeEl = document.getElementById("dvManualMode");
+const validationShowOnlyEl = /** @type {HTMLInputElement | null} */ (document.getElementById("validationShowOnly"));
+const dvManualModeEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("dvManualMode"));
 const dvManualSetBtn = document.getElementById("dvManualSetBtn");
 const dvManualClearBtn = document.getElementById("dvManualClearBtn");
 const dvManualStatusEl = document.getElementById("dvManualStatus");
@@ -2108,7 +2109,7 @@ function closeSheetPicker() {
 function updateSheetTabActive(name) {
   // Desktop tabs
   if (sheetTabsEl) {
-    sheetTabsEl.querySelectorAll(".sheet-tab").forEach((tab) => {
+    sheetTabsEl.querySelectorAll(".sheet-tab").forEach((/** @type {HTMLElement} */ tab) => {
       const active = tab.dataset.sheet === name;
       tab.setAttribute("aria-selected", active ? "true" : "false");
       if (active) tab.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
@@ -2511,7 +2512,7 @@ async function saveWorkbook() {
 // który łamie dark mode i wygląda obco na iPadzie, gdzie reszta appki ma dedykowany UX).
 const saveAsModalEl = document.getElementById("saveAsModal");
 const saveAsFormEl = document.getElementById("saveAsForm");
-const saveAsNameInputEl = document.getElementById("saveAsNameInput");
+const saveAsNameInputEl = /** @type {HTMLInputElement | null} */ (document.getElementById("saveAsNameInput"));
 let saveAsResolve = null;
 
 function closeSaveAsModal(result) {
@@ -2527,8 +2528,8 @@ function closeSaveAsModal(result) {
 function getSaveAsModalFocusables() {
   const modalContent = saveAsModalEl.querySelector(".modal-content");
   if (!modalContent) return [];
-  return Array.from(modalContent.querySelectorAll("button:not([tabindex^='-']):not([disabled]), input:not([type=hidden]), select, [tabindex]:not([tabindex^='-'])"))
-    .filter((el) => !el.closest(".hidden"));
+  return /** @type {HTMLElement[]} */ (Array.from(modalContent.querySelectorAll("button:not([tabindex^='-']):not([disabled]), input:not([type=hidden]), select, [tabindex]:not([tabindex^='-'])"))
+    .filter((el) => !el.closest(".hidden")));
 }
 
 function handleSaveAsModalKeydown(e) {
@@ -2541,7 +2542,7 @@ function handleSaveAsModalKeydown(e) {
   if (e.key === "Tab") {
     const focusables = getSaveAsModalFocusables();
     if (focusables.length === 0) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const idx = focusables.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (idx === -1) return;
     if (e.shiftKey && idx === 0) {
       e.preventDefault();
@@ -2665,13 +2666,13 @@ async function openWorkbookViaFsa() {
 // wczytywała — 2026-10-10, panel domyślnie schowany przy pasku ikon). Strefa
 // upuszczania zostaje etykietą tego pola przez `for`.
 if (fileInput && dropZone && dropZone.contains(fileInput)) {
-  dropZone.htmlFor = "fileInput";
+  /** @type {HTMLLabelElement} */ (dropZone).htmlFor = "fileInput";
   fileInput.classList.add("file-input-global");
   document.body.appendChild(fileInput);
 }
 
 fileInput.addEventListener("change", async (e) => {
-  const file = e.target.files[0];
+  const file = /** @type {HTMLInputElement} */ (e.target).files[0];
   if (await handleFile(file)) openDefaultSheet();
 });
 
@@ -2976,10 +2977,10 @@ let lastQsPopupTriggerEl = null;
 
 function qsPopupFocusables() {
   if (!quickSearchPopupEl) return [];
-  return Array.from(quickSearchPopupEl.querySelectorAll(
+  return /** @type {HTMLElement[]} */ (Array.from(quickSearchPopupEl.querySelectorAll(
     "button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])"
   // tabIndex < 0 odsiewa pozycje listy wyników — te obsługujemy strzałkami, nie Tabem.
-  )).filter((el) => el.tabIndex >= 0 && (el.offsetParent !== null || getComputedStyle(el).position === "fixed"));
+  ))).filter((el) => el.tabIndex >= 0 && (el.offsetParent !== null || getComputedStyle(el).position === "fixed"));
 }
 
 function openQuickSearchPopup() {
@@ -3012,7 +3013,7 @@ if (quickSearchPopupEl) {
     if (e.key !== "Tab") return;
     const focusables = qsPopupFocusables();
     if (!focusables.length) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const idx = focusables.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (idx === -1) {
       // Fokus siedzi na pozycji listy wyników (poza kolejnością Tab) — wróć do pola.
       e.preventDefault();
@@ -3705,7 +3706,7 @@ if (toolbarToggleEl) {
 // powodowało pętlę: zwinięcie rosło panel → przycinało scrollTop → fałszywy scroll-up
 // → rozwinięcie → reflow → … . Histereza (dół-zwija / sama-góra-rozwija) + strażnik
 // animacji rozrywają tę pętlę.
-const heroEl = document.querySelector(".hero");
+const heroEl = /** @type {HTMLElement | null} */ (document.querySelector(".hero"));
 const heroGripEl = document.getElementById("heroGrip");
 const heroNarrowMQ = typeof matchMedia === "function" ? matchMedia("(max-width: 768px)") : null;
 let heroScrollLast = 0;
@@ -3895,7 +3896,7 @@ if (heroEl) {
   }
   // Snappy sync na końcu animacji (poza fallbackiem w setHeroCollapsed).
   heroEl.addEventListener("transitionend", (e) => {
-    if (e.propertyName === "max-height" && typeof syncTableViewportHeight === "function") {
+    if (/** @type {TransitionEvent} */ (e).propertyName === "max-height" && typeof syncTableViewportHeight === "function") {
       syncTableViewportHeight();
     }
   });
@@ -4040,7 +4041,7 @@ if (quickSearchColumnsBtn) {
   // przyciski z drugiego rzędu zostają na miejscu
   const rowmates = () => {
     const q = quickSearchWrap.getBoundingClientRect();
-    return Array.from(toolbar.children).filter((el) => {
+    return /** @type {HTMLElement[]} */ (Array.from(toolbar.children)).filter((el) => {
       if (el === quickSearchWrap || el.hidden) return false;
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.top < q.bottom - 4 && r.bottom > q.top + 4;
@@ -4059,7 +4060,7 @@ if (quickSearchColumnsBtn) {
       return;
     }
     toolbar.classList.remove("qs-wide");
-    toolbar.querySelectorAll(":scope > .qs-yield").forEach((el) => {
+    toolbar.querySelectorAll(":scope > .qs-yield").forEach((/** @type {HTMLElement} */ el) => {
       el.classList.remove("qs-yield");
       el.classList.add("qs-yield-back");
       setTimeout(() => {
@@ -4071,7 +4072,7 @@ if (quickSearchColumnsBtn) {
   };
   quickSearchEl.addEventListener("focus", () => set(true));
   document.addEventListener("pointerdown", (e) => {
-    if (quickSearchWrap.contains(e.target)) { insideUntil = Infinity; return; }
+    if (quickSearchWrap.contains(/** @type {Node} */ (e.target))) { insideUntil = Infinity; return; }
     insideUntil = 0;
     set(false);
   }, true);
@@ -4079,7 +4080,7 @@ if (quickSearchColumnsBtn) {
   document.addEventListener("pointerup", endInside, true);
   document.addEventListener("pointercancel", endInside, true);
   quickSearchWrap.addEventListener("focusout", (e) => {
-    const to = e.relatedTarget;
+    const to = /** @type {Node | null} */ (e.relatedTarget);
     if (to && quickSearchWrap.contains(to)) return;
     if (!to && performance.now() < insideUntil) return; // tapnięcie w przycisk w polu (iOS)
     // fokus poszedł dalej (Tab, skrót do tabeli, Esc, „✓”/„Gotowe” nad klawiaturą iPhone'a) —
@@ -4109,7 +4110,7 @@ if (quickSearchColumnsBtn) {
       const inField = quickSearchWrap.contains(document.activeElement);
       const listOpen = !!(ctx && ctx.liveEl && !ctx.liveEl.classList.contains("hidden"));
       if (!inField && !listOpen) return;
-      if (inField) document.activeElement.blur();
+      if (inField) /** @type {HTMLElement} */ (document.activeElement).blur();
       set(false);
       if (ctx) hideQsLive(ctx);
     });
@@ -4145,10 +4146,10 @@ function qsFitLive(liveEl) {
 // Klawiatura: cały zestaw ikonek to JEDEN przystanek Tab (roving tabindex, ←/→),
 // jak segmenty — cztery osobne przystanki rozciągałyby obieg Tab w oknie szukania.
 document.querySelectorAll(".qs-flags").forEach((group) => {
-  const btns = Array.from(group.querySelectorAll(".qs-flag"));
+  const btns = /** @type {HTMLElement[]} */ (Array.from(group.querySelectorAll(".qs-flag")));
   btns.forEach((b, i) => { b.tabIndex = i === 0 ? 0 : -1; });
-  group.addEventListener("keydown", (e) => {
-    const i = btns.indexOf(document.activeElement);
+  group.addEventListener("keydown", (/** @type {KeyboardEvent} */ e) => {
+    const i = btns.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (i < 0) return;
     let next = null;
     if (e.key === "ArrowRight") next = (i + 1) % btns.length;
@@ -4167,8 +4168,8 @@ document.querySelectorAll(".qs-flags").forEach((group) => {
 // Klik w ikonkę w polu: zmienia Filtr 1, przelicza podgląd, a jeśli to zapytanie
 // JUŻ jest zastosowane z paska — od razu przefiltrowuje (inaczej „≠" przy aktywnym
 // filtrze wyglądałoby na martwe). W oknie (popup) czekamy na Enter jak dotąd.
-document.querySelectorAll(".qs-flag[data-qs-flag]").forEach((btn) => {
-  btn.addEventListener("click", (e) => {
+document.querySelectorAll(".qs-flag[data-qs-flag]").forEach((/** @type {HTMLElement} */ btn) => {
+  btn.addEventListener("click", (/** @type {MouseEvent} */ e) => {
     toggleQuickSearchFlag(btn.dataset.qsFlag);
     const inPopup = !!(quickSearchPopupEl && quickSearchPopupEl.contains(btn));
     const inputEl = inPopup ? quickSearchPopupInput : quickSearchEl;
@@ -4262,7 +4263,7 @@ datePickBtn.addEventListener("click", () => {
   openColumnPicker("date");
 });
 
-quickRangeButtons.forEach((btn) => {
+quickRangeButtons.forEach((/** @type {HTMLElement} */ btn) => {
   btn.addEventListener("click", () => {
     const days = parseInt(btn.dataset.range || "30", 10);
     dateModeEl.value = "last_n_days";
@@ -4281,20 +4282,20 @@ selectAllBtn.addEventListener("click", () => {
     toast(t("groupByLimitReached"), "info");
     return;
   }
-  columnListEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+  columnListEl.querySelectorAll("input[type=checkbox]").forEach((/** @type {HTMLInputElement} */ cb) => {
     cb.checked = activePickerKey === "measures" && cb.value === "count_rows" ? false : true;
   });
 });
 
 clearAllBtn.addEventListener("click", () => {
-  columnListEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+  columnListEl.querySelectorAll("input[type=checkbox]").forEach((/** @type {HTMLInputElement} */ cb) => {
     cb.checked = false;
   });
 });
 
 applyPickBtn.addEventListener("click", () => {
   if (!activePickerKey) return;
-  const checked = Array.from(columnListEl.querySelectorAll("input[type=checkbox]"))
+  const checked = /** @type {HTMLInputElement[]} */ (Array.from(columnListEl.querySelectorAll("input[type=checkbox]")))
     .filter((cb) => cb.checked)
     .map((cb) => cb.value);
   if (activePickerKey === "groupby") {
@@ -4343,7 +4344,7 @@ if (addSortRuleBtn) {
 
 if (sortRulesListEl) {
   sortRulesListEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-sort-action]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-sort-action]"));
     if (!btn) return;
     const action = btn.dataset.sortAction;
     const index = parseInt(btn.dataset.sortIndex || "", 10);
@@ -4436,7 +4437,7 @@ if (exportModalEl) {
   const closeExportEl = document.getElementById("closeExport");
   // Przy aktywnej szukajce „zaznacz/wyczyść” działa na WIDOCZNE kolumny.
   const setAllExportCols = (checked) => {
-    exportColumnListEl.querySelectorAll(".field:not(.hidden) input[type=checkbox]").forEach((cb) => { cb.checked = checked; });
+    exportColumnListEl.querySelectorAll(".field:not(.hidden) input[type=checkbox]").forEach((/** @type {HTMLInputElement} */ cb) => { cb.checked = checked; });
     updateExportColCount();
   };
   if (exportSelectAllEl) exportSelectAllEl.addEventListener("click", () => setAllExportCols(true));
@@ -4449,7 +4450,7 @@ if (exportModalEl) {
   const formatsEl = document.getElementById("exportFormats");
   if (formatsEl) {
     formatsEl.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-format]");
+      const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-format]"));
       if (!btn || !EXPORT_FORMATS.includes(btn.dataset.format)) return;
       exportPrefs.format = btn.dataset.format;
       syncExportFormatUi();
@@ -4462,14 +4463,14 @@ if (exportModalEl) {
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
       exportPrefs.format = EXPORT_FORMATS[(i + step + EXPORT_FORMATS.length) % EXPORT_FORMATS.length];
       syncExportFormatUi();
-      formatsEl.querySelector(`[data-format="${exportPrefs.format}"]`)?.focus();
+      /** @type {HTMLElement | null} */ (formatsEl.querySelector(`[data-format="${exportPrefs.format}"]`))?.focus();
     });
   }
-  document.getElementById("exportCsvSep")?.addEventListener("change", (e) => {
+  document.getElementById("exportCsvSep")?.addEventListener("change", (/** @type {Event & { target: HTMLSelectElement }} */ e) => {
     exportPrefs.sep = e.target.value === "auto" || EXPORT_SEPARATORS[e.target.value] ? e.target.value : "auto";
     syncExportFormatUi();
   });
-  document.getElementById("exportCsvBom")?.addEventListener("change", (e) => { exportPrefs.bom = !!e.target.checked; });
+  document.getElementById("exportCsvBom")?.addEventListener("change", (/** @type {Event & { target: HTMLInputElement }} */ e) => { exportPrefs.bom = !!e.target.checked; });
   exportModalEl.addEventListener("click", (e) => { if (e.target === exportModalEl) closeExportModal(); });
   exportModalEl.addEventListener("keydown", handleExportModalKeydown);
 }
@@ -4637,7 +4638,7 @@ function swbSelectWholeCols(c1, c2) {
   setFocusedCell(getRowSelectionKey(view.rows[0]), c1, { scroll: false });
   setSelectedCell(getRowSelectionKey(view.rows[view.rows.length - 1]), c2, { scroll: false });
 }
-tableEl.addEventListener("click", (e) => {
+tableEl.addEventListener("click", (/** @type {MouseEvent & { target: HTMLElement }} */ e) => {
   if (!workbook || !currentDisplayModel || currentDisplayModel.mode !== "wide") return;
   if (e.target.closest(".col-resizer, .row-resizer, input")) return;
   if (Date.now() < (typeof suppressCellClickUntil === "number" ? suppressCellClickUntil : 0)) return;
@@ -4650,7 +4651,7 @@ tableEl.addEventListener("click", (e) => {
     const key = rowHead.parentElement.dataset.rowKey;
     swbSelectWholeRows(e.shiftKey && focusedCellState ? focusedCellState.rowKey : key, key);
   } else if (guide) {
-    const col = guide.cellIndex - 1; // [0] = narożnik
+    const col = /** @type {HTMLTableCellElement} */ (guide).cellIndex - 1; // [0] = narożnik
     swbSelectWholeCols(e.shiftKey && focusedCellState ? focusedCellState.colIndex0 : col, col);
   } else {
     swbSelectWholeCols(0, currentDisplayModel.headers.length - 1);
@@ -4669,7 +4670,7 @@ let dragSel = null;          // { rowKey, col, active, last: {x,y}, raf }
 let dragSelEndedAt = 0;
 function gridCellAtPoint(x, y) {
   const el = document.elementFromPoint(x, y);
-  const td = el && el.closest ? el.closest("#dataTable tr[data-row-key] > td[data-col-index]") : null;
+  const td = el && el.closest ? /** @type {HTMLElement | null} */ (el.closest("#dataTable tr[data-row-key] > td[data-col-index]")) : null;
   if (!td || td.classList.contains("row-head")) return null;
   const col = parseInt(td.dataset.colIndex, 10);
   return Number.isFinite(col) ? { rowKey: td.parentElement.dataset.rowKey, col } : null;
@@ -4701,7 +4702,7 @@ function endDragSel() {
   document.documentElement.classList.remove("swb-selecting");
   giveGridDomFocus();
 }
-tableEl.addEventListener("pointerdown", (e) => {
+tableEl.addEventListener("pointerdown", (/** @type {PointerEvent & { target: HTMLElement }} */ e) => {
   if (e.pointerType !== "mouse" || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest("input, .col-resizer, .row-resizer, .fill-handle")) return;
   const td = gridCellFromEvent(e);
@@ -5625,7 +5626,7 @@ if (excelLayoutToggleEl) {
 }
 
 if (langButtons.length) {
-  langButtons.forEach((button) => {
+  langButtons.forEach((/** @type {HTMLElement} */ button) => {
     button.addEventListener("click", () => {
       const nextLang = button.dataset.lang;
       if (nextLang && nextLang !== currentLang) {
@@ -5658,13 +5659,13 @@ window.addEventListener("offline", updateNetworkBadge);
 
 if (themeSegEl) {
   themeSegEl.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-theme-pref]");
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-theme-pref]"));
     if (b) applyThemePref(b.dataset.themePref);
   });
   // strzałki w grupie radiowej (jak w każdym segmencie systemowym)
   themeSegEl.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    const btns = Array.from(themeSegEl.querySelectorAll("[data-theme-pref]"));
+    const btns = /** @type {HTMLElement[]} */ (Array.from(themeSegEl.querySelectorAll("[data-theme-pref]")));
     const i = btns.findIndex((b) => b.getAttribute("aria-checked") === "true");
     const next = btns[(i + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length];
     e.preventDefault();
