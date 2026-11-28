@@ -1,3 +1,4 @@
+// @ts-check
 // [EN] Dedicated worker — importScripts xlsx + shared buildRowsCore
 // Wersja z adresu workera (?v=…) — ten sam URL co w precache SW, więc działa też
 // offline, zanim worker zostanie użyty pierwszy raz online.

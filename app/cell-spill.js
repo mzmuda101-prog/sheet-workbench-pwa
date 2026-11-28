@@ -1,3 +1,4 @@
+// @ts-check
 // app/cell-spill.js — TEKST WYLEWA SIĘ NA PUSTE KOMÓRKI OBOK, jak w Excelu (2026-10-31).
 //
 // Wyrocznia Excela (arkusz testowy → PDF z Excela, 2026-10-31):
@@ -36,7 +37,7 @@ const swbSpill = (() => {
     if (!guide) return false;
     widths = [];
     for (const th of guide.children) {
-      const i = parseInt(th.dataset.colIndex, 10);
+      const i = parseInt(/** @type {HTMLElement} */ (th).dataset.colIndex, 10);
       if (Number.isFinite(i)) widths[i] = th.getBoundingClientRect().width;
     }
     // litery nie mają data-col-index? — pozycja w rzędzie (0 = narożnik)

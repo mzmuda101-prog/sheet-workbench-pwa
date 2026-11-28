@@ -1,3 +1,4 @@
+// @ts-check
 // local-ai.js — wspólny asystent AI NA URZĄDZENIU dla Sheet i Documents Workbench.
 // KOPIA 1:1 w sheet-workbench-pwa/app i documents-workbench-pwa/app — zmieniaj oba pliki.
 //
@@ -17,7 +18,7 @@ const LocalAI = (() => {
   const PREF_KEY = "localAi.prefs.v1";
   const CACHE_KEY = "local-ai-models-v1";
   // Worker z tą samą wersją co ten plik (?v= z wydania) — trafia w cache service workera.
-  const OWN_VERSION = (document.currentScript?.src?.match(/[?&]v=([^&]+)/) || [])[1] || "1";
+  const OWN_VERSION = (/** @type {HTMLScriptElement} */ (document.currentScript)?.src?.match(/[?&]v=([^&]+)/) || [])[1] || "1";
   const WORKER_URL = `app/local-ai-worker.js?v=${OWN_VERSION}`;
 
   // Wyniki Etapu 0 (Mac, 2026-10-16): Qwen3.5 2B — 4/4 testy po polsku, 0.8B — 2/4.
@@ -333,6 +334,7 @@ const LocalAI = (() => {
   }
 
   // JSON z walidacją; przy złej odpowiedzi jedna poprawka z informacją, co było źle.
+  /** @param {{system?: string, shots?: any[], prefix?: string, user?: string, maxTokens?: number, validate?: any, signal?: any}} [opts] */
   async function json({ system, shots = [], prefix = "", user, maxTokens = 200, validate = null, signal = null } = {}) {
     let answer = await generate({ system, shots, prefix, user, maxTokens, signal });
     let parsed = firstJson(answer);
@@ -502,7 +504,7 @@ const LocalAI = (() => {
 
   // Każdy element z data-local-ai-settings (pozycja menu ⋯) otwiera okno asystenta.
   document.addEventListener("click", (e) => {
-    const trigger = e.target.closest?.("[data-local-ai-settings]");
+    const trigger = /** @type {Element} */ (e.target).closest?.("[data-local-ai-settings]");
     if (!trigger) return;
     e.preventDefault();
     openSettings();

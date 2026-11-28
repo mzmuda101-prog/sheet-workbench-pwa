@@ -1,3 +1,4 @@
+// @ts-check
 // formula-calc.js — formuły w aplikacji: wpisywanie, przeliczanie zależnych, zapis.
 //
 // Silnik (app/formula-engine.js) jest czysty; tu jest klej z resztą aplikacji:
@@ -324,7 +325,7 @@ function swbFormulaPrewarm() {
   if ((fcIndex && fcIndex.wb === workbook) || (fcIndexBuild && fcIndexBuild.wb === workbook)) return;
   fcStartBuild();
   const wb = workbook;
-  const ric = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8 }), 60));
+  const ric = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8, didTimeout: false }), 60));
   const tick = (dl) => {
     if (!fcIndexBuild || fcIndexBuild.wb !== wb || workbook !== wb) return; // dokończone przez edycję albo nowy plik
     const budget = Math.max(4, Math.min(10, dl && dl.timeRemaining ? dl.timeRemaining() : 8));

@@ -1,3 +1,4 @@
+// @ts-check
 // virt-rows.js — „Nowy silnik tabeli”: wirtualizacja wierszy.
 //
 // Dlaczego: koszt każdej akcji (sort, filtr, przebudowa, przewijanie) rósł liniowo

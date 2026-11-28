@@ -1,3 +1,4 @@
+// @ts-check
 // layout-edit.js — przeciągnięta szerokość kolumny / wysokość wiersza trafia do pliku (docs/OD-ZERA.md, poz. 1).
 //
 // Dawniej przeciąganie zmieniało tylko widok. Teraz w Edycji (jak w Excelu):

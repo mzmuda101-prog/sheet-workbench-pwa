@@ -1,3 +1,4 @@
+// @ts-check
 // app/header-edit.js — ZMIANA NAZWY KOLUMNY (komórka w wierszu nagłówka), 2026-10-31.
 //
 // Dlaczego osobno, a nie „jak zwykła komórka”: nazwa kolumny to KLUCZ, po którym aplikacja
@@ -106,8 +107,8 @@ function swbMigrateColumnRefs(renames) {
     set.clear();
     next.forEach((h) => set.add(h));
   });
-  [searchQueryEl, searchQuery2El, typeof quickSearchEl !== "undefined" ? quickSearchEl : null,
-    typeof quickSearchPopupInput !== "undefined" ? quickSearchPopupInput : null].forEach((el) => {
+  /** @type {(HTMLInputElement | null)[]} */ ([searchQueryEl, searchQuery2El, typeof quickSearchEl !== "undefined" ? quickSearchEl : null,
+    typeof quickSearchPopupInput !== "undefined" ? quickSearchPopupInput : null]).forEach((el) => {
     if (el && typeof el.value === "string" && el.value) el.value = swbRenameInQuery(el.value, renames);
   });
   if (typeof derivedColumns !== "undefined" && Array.isArray(derivedColumns)) {

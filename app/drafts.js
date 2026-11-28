@@ -1,3 +1,4 @@
+// @ts-check
 // drafts.js — automatyczny szkic niezapisanej pracy + odzyskiwanie po zamknięciu aplikacji.
 // Przeniesione z Documents Workbench (2026-10-01), ten sam model, inne „co zapisać”.
 //

@@ -1,3 +1,4 @@
+// @ts-check
 // xlsx-grow.js — przy zapisie: zakresy w pliku rosną razem z danymi dopisanymi pod spodem
 // i z prawej (Etap 1a „nowe wiersze”, 1b „nowe kolumny”, 2026-11-10).
 //

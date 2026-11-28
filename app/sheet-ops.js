@@ -1,3 +1,4 @@
+// @ts-check
 // sheet-ops.js — „od zera”: nowy skoroszyt oraz dodawanie / zmiana nazwy / usuwanie arkusza
 // (docs/OD-ZERA.md, pozycja 0; 2026-11-14).
 //
@@ -225,6 +226,7 @@ const swbSheetOps = (() => {
 
   // ── operacje ─────────────────────────────────────────────────────────────────
   // Nowy arkusz za arkuszem `afterName` (jak „+” w Excelu: na prawo od bieżącego). Zwraca nazwę.
+  /** @param {any} zip @param {{name?: string, afterName?: string | null}} [opts] */
   async function addSheet(zip, { name, afterName = null } = {}) {
     const info = await workbookInfo(zip);
     const names = info.sheets.map((s) => s.name);
@@ -260,7 +262,7 @@ const swbSheetOps = (() => {
     // nazwy lokalne (localSheetId) arkuszy za wstawionym przesuwają się o jeden
     wb = shiftLocalSheetIds(wb, (id) => (id >= at ? id + 1 : id));
     const sheets = info.sheets.slice();
-    sheets.splice(at, 0, { name, path });
+    sheets.splice(at, 0, /** @type {any} */ ({ name, path }));
     wb = await setActive(zip, wb, sheets, at);
     write(zip, "xl/workbook.xml", wb);
     await syncAppXml(zip, () => null, { index: at, name });

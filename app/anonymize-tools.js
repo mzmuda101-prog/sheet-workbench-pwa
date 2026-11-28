@@ -1,3 +1,4 @@
+// @ts-check
 // anonymize-tools.js — anonimizacja, etapy 3–4 (2026-11-06). Bez DOM — ładowane też w Node (testy).
 //
 // Etap 3: polecenie tekstem („PESEL zamaskuj, nazwiska na pseudonimy, daty do miesiąca, notatki
@@ -21,6 +22,7 @@ const SwbAnonTools = (() => {
   // ── Etap 3: polecenie tekstem ───────────────────────────────────────────
   // Kolejność ma znaczenie: dopasowany fragment jest wycinany, więc „adres e-mail” nie trafi
   // potem w „adres”, a „kod pocztowy” w „kod”.
+  /** @type {[string, RegExp][]} */
   const TYPE_WORDS = [
     ["email", re(`${W}(adres\\w*\\s+)?(e-?mail\\w*|maile?\\w*|poczt\\w*\\s+elektroniczn\\w*)${E}`)],
     ["ip", re(`${W}(adres\\w*\\s+)?ip${E}`)],
@@ -46,6 +48,7 @@ const SwbAnonTools = (() => {
   const REST_WORDS = re(`${W}(reszt\\w*|pozostal\\w*|inne\\s+dane|rest|others?|remaining)${E}`);
 
   // [metoda, wzorzec]; „nie ruszaj” przed resztą (zawiera czasownik).
+  /** @type {[string, RegExp][]} */
   const METHOD_WORDS = [
     ["keep", re(`${W}(zostaw\\w*|nie\\s+ruszaj\\w*|nie\\s+zmieniaj\\w*|bez\\s+zmian|pomin\\w*|zachowaj\\w*|keep|leave|skip|don'?t\\s+touch|unchanged)${E}`)],
     ["pseudo", re(`${W}(pseudonim\\w*|pseudoni\\w*|pseudonyms?|pseudonymi[sz]\\w*)${E}`)],

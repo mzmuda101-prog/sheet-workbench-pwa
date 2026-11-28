@@ -1,3 +1,4 @@
+// @ts-check
 // offline-status.js — czy aplikacja wstanie bez internetu (wiersz w menu ⋯).
 // KOPIA 1:1 w documents-workbench-pwa/app/offline-status.js — zmieniaj oba pliki.
 //

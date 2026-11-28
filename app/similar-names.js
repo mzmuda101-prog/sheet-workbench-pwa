@@ -1,3 +1,4 @@
+// @ts-check
 // similar-names.js — „Podobne nazwiska”: scalanie wariantów tej samej osoby/wartości w grupowaniu.
 //
 // ROADMAP „Shared Words Grouping”: „Julian Olsz”, „Gr1 Julian Olsz”, „Olsz Julian”, „J. Olsz”
@@ -134,7 +135,7 @@
     }
     function canonical(g) {
       return [...g.members.entries()].sort((x, y) => y[1] - x[1]
-        || (/\d/.test(x[0]) - /\d/.test(y[0]))
+        || (/** @type {any} */ (/\d/.test(x[0])) - /** @type {any} */ (/\d/.test(y[0])))
         || y[0].length - x[0].length
         || x[0].localeCompare(y[0], "pl"))[0][0];
     }

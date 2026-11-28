@@ -1,3 +1,4 @@
+// @ts-check
 // shortcuts.js — JEDEN rejestr skrótów klawiszowych + okno „Skróty i pomoc” (Ctrl/⌘+/).
 //
 // Kontrakt UX z Documents Workbench (2026-11-07): lista skrótów nie może rozjeżdżać się
@@ -184,7 +185,7 @@ function swbOpenShortcuts() {
 
 // Pełna ściąga (operatory szukania, scalanie grup) zostaje w panelu „Pomoc”.
 function swbOpenHelpPanel() {
-  const panel = document.getElementById("panel-shortcuts");
+  const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-shortcuts"));
   if (typeof setSidebarOpen === "function") setSidebarOpen(true);
   if (panel) {
     panel.open = true;

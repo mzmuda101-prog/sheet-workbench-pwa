@@ -1,3 +1,4 @@
+// @ts-check
 // app-dialog.js — własne okna zamiast systemowych confirm() / prompt() (2026-11-07).
 //
 // Wspólny kontrakt UX z Documents Workbench (wzorzec: Smart Kalkulator). Systemowe
@@ -129,8 +130,8 @@ function appDialog(opts = {}) {
       const i = appDialogStack.indexOf(entry);
       if (i >= 0) appDialogStack.splice(i, 1);
       overlay.remove();
-      if (returnTo && returnTo.isConnected && typeof returnTo.focus === "function") {
-        try { returnTo.focus({ preventScroll: true }); } catch { /* element zniknął */ }
+      if (returnTo && returnTo.isConnected && typeof /** @type {HTMLElement} */ (returnTo).focus === "function") {
+        try { /** @type {HTMLElement} */ (returnTo).focus({ preventScroll: true }); } catch { /* element zniknął */ }
       }
       resolve(value);
     }
@@ -205,7 +206,7 @@ function appDialog(opts = {}) {
     } else {
       // fokus nie może zostać w polu pod spodem (Enter z klawiatury ekranowej poszedłby tam)
       if (document.activeElement && document.activeElement !== document.body && !box.contains(document.activeElement)) {
-        try { document.activeElement.blur(); } catch { /* nic */ }
+        try { /** @type {HTMLElement} */ (document.activeElement).blur(); } catch { /* nic */ }
       }
     }
   });
@@ -236,6 +237,7 @@ function appPrompt(message, defaultValue = "", opts = {}) {
 }
 
 // Niezapisana praca: zawsze „Zapisz / Nie zapisuj / Anuluj” (w tej kolejności, Zapisz = główna).
+/** @param {{title?: string, message?: string}} [opts] */
 function appAskUnsaved({ title, message } = {}) {
   return appDialog({
     title: title || t("dlgUnsavedTitle"),

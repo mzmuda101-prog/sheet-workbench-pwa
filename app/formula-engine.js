@@ -1,3 +1,4 @@
+// @ts-check
 // formula-engine.js — silnik formuł Excela (A1, zakresy, inne arkusze, tabele, nazwy).
 //
 // Czysty moduł bez DOM: parse → AST → evaluate / serialize / refsOf. Używa go aplikacja
@@ -104,7 +105,7 @@
   }
 
   function syntaxError(msg, pos) {
-    const e = new Error(msg);
+    const e = /** @type {any} */ (new Error(msg));
     e.formulaSyntax = true;
     e.pos = pos;
     return e;
@@ -1585,7 +1586,7 @@
     const day = (d.getUTCDay() + 6) % 7;
     d.setUTCDate(d.getUTCDate() - day + 3);
     const firstThu = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
-    return 1 + Math.round(((d - firstThu) / DAY_MS - 3 + ((firstThu.getUTCDay() + 6) % 7)) / 7);
+    return 1 + Math.round(((/** @type {any} */ (d) - /** @type {any} */ (firstThu)) / DAY_MS - 3 + ((firstThu.getUTCDay() + 6) % 7)) / 7);
   };
   FN.EDATE = (args, ctx) => {
     const x = num(scalar(args[0], ctx)), k = num(scalar(args[1], ctx));

@@ -1,3 +1,4 @@
+// @ts-check
 // autofill.js — wypełnianie jak w Excelu: uchwyt w rogu zaznaczenia (serie), Ctrl+D / Ctrl+R.
 //
 // Wzorzec: polski Excel na Macu (AppleScript `autofill … type fill default` i `fill down`,
@@ -535,7 +536,7 @@ const swbFillHandle = (() => {
     if (!td) return null;
     const tr = td.parentElement;
     const r = swbSelIndexOfKey(drag ? drag.rect.model : swbSelView(), tr.dataset.rowKey);
-    const c = parseInt(td.dataset.colIndex, 10);
+    const c = parseInt(/** @type {HTMLElement} */ (td).dataset.colIndex, 10);
     return r >= 0 && Number.isFinite(c) ? { r, c } : null;
   }
 
@@ -709,7 +710,7 @@ const swbFillHandle = (() => {
     // podwójne stuknięcie liczy się od DOTKNIĘCIA, nie od spóźnionego „click” (pod obciążeniem
     // przychodzi później i dwutap wyglądał na dwa wolne stuknięcia)
     swbForwardedTapAt = Date.now() - (performance.now() - tap.t);
-    try { under.click(); } finally { swbForwardedTapAt = 0; }
+    try { /** @type {HTMLElement} */ (under).click(); } finally { swbForwardedTapAt = 0; }
   };
   el.addEventListener("click", passTap);
   elStart.addEventListener("click", passTap);

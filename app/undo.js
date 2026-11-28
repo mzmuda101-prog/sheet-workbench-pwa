@@ -1,3 +1,4 @@
+// @ts-check
 // undo.js — Cofnij / Ponów dla edycji komórek (Ctrl/⌘+Z, Ctrl/⌘+Shift+Z, Ctrl+Y).
 //
 // Jak to działa: KAŻDA zmiana wartości komórki przechodzi przez updateSheetCell()
@@ -26,8 +27,8 @@ function undoAutoPart(fn) {
   try { return fn(); } finally { undoAutoDepth--; }
 }
 
-const undoBtnEl = document.getElementById("undoBtn");
-const redoBtnEl = document.getElementById("redoBtn");
+const undoBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("undoBtn"));
+const redoBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("redoBtn"));
 
 function undoRowMap() {
   const map = new Map();
@@ -282,7 +283,7 @@ document.addEventListener("keydown", (e) => {
   if (!isZ && !isY) return;
   const a = document.activeElement;
   const tag = String(a?.tagName || "").toLowerCase();
-  if (a && (a.isContentEditable || tag === "textarea" || (tag === "input" && !["checkbox", "radio", "button"].includes(a.type)))) return;
+  if (a && (/** @type {HTMLInputElement} */ (a).isContentEditable || tag === "textarea" || (tag === "input" && !["checkbox", "radio", "button"].includes(/** @type {HTMLInputElement} */ (a).type)))) return;
   const trOverlay = document.getElementById("transcribeOverlay");
   if (trOverlay && !trOverlay.classList.contains("hidden")) return; // Spisywanie ma własne cofanie
   if (!workbook) return;
