@@ -1,3 +1,4 @@
+// @ts-check
 // app/move-cells.js — PRZENOSZENIE KOMÓREK PRZECIĄGNIĘCIEM (2026-10-31).
 //
 // Excel na telefonie: przytrzymaj zaznaczenie, aż zaczną „biegać” kropki, i przeciągnij je w nowe
@@ -31,7 +32,7 @@ const swbMoveCells = (() => {
     const td = el && el.closest ? el.closest("#dataTable tr[data-row-key] > td[data-col-index]") : null;
     if (!td || td.classList.contains("row-head")) return null;
     const r = keyRow(td.parentElement.dataset.rowKey);
-    const c = parseInt(td.dataset.colIndex, 10);
+    const c = parseInt(/** @type {HTMLElement} */ (td).dataset.colIndex, 10);
     return r == null || !Number.isFinite(c) ? null : { r, c };
   };
 

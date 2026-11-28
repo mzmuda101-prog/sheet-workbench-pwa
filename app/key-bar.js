@@ -1,3 +1,4 @@
+// @ts-check
 // key-bar.js — pasek cyfr i operatorów nad klawiaturą telefonu.
 //
 // Po co (prośba Mateusza 2026-10-15): klawiatura iPhone'a nie ma ani rzędu cyfr, ani
@@ -112,7 +113,7 @@
   }
 
   function enableOperators(el) {
-    const box = document.getElementById(SEARCH_FIELDS[el.id] || "");
+    const box = /** @type {HTMLInputElement | null} */ (document.getElementById(SEARCH_FIELDS[el.id] || ""));
     if (!box || box.checked) return;
     box.checked = true;
     box.dispatchEvent(new Event("change", { bubbles: true }));

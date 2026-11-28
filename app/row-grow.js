@@ -1,3 +1,4 @@
+// @ts-check
 // row-grow.js — nowe wiersze pod danymi (Etap 1a „dodawanie do pliku”, 2026-11-10).
 //
 // Tabela pokazuje tylko wiersze z danymi (build-rows-core pomija puste), więc pod danymi nie ma
@@ -324,7 +325,7 @@ const swbRowGrow = (() => {
         },
         action2: t("autoFillStop"),
         onAction2: () => {
-          if (typeof autoFillFormulasEl !== "undefined" && autoFillFormulasEl) autoFillFormulasEl.checked = false;
+          if (typeof autoFillFormulasEl !== "undefined" && autoFillFormulasEl) /** @type {HTMLInputElement} */ (autoFillFormulasEl).checked = false;
           if (typeof syncCellStyleFlags === "function") syncCellStyleFlags();
           if (typeof saveCellStylePreferences === "function") saveCellStylePreferences();
           toast(t("autoFillStopped"), "info");
@@ -629,10 +630,10 @@ const swbRowGrow = (() => {
       sheetSelect.value = currentSheetName;
       loadBtn.click();
       const t0 = performance.now();
-      await new Promise((resolve) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve) => {
         const tick = () => (document.body.getAttribute("aria-busy") !== "true" || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
         setTimeout(tick, 80);
-      });
+      }));
     } finally {
       quiet = false;
       if (auto) autoHeaderRowEl.checked = true;
@@ -718,7 +719,7 @@ const swbRowGrow = (() => {
     });
   }
   function syncGhosts() {
-    const table = document.getElementById("dataTable");
+    const table = /** @type {HTMLTableElement | null} */ (document.getElementById("dataTable"));
     const tb = typeof tbodyEl !== "undefined" && tbodyEl ? tbodyEl : (table ? table.tBodies[0] : null);
     if (!table || !tb) return;
     if (!ghostBody) {
@@ -765,7 +766,7 @@ const swbRowGrow = (() => {
   const GHOST_COLS = 2;
   const GHOST_COL_W = 96;
   function syncGhostCols() {
-    const table = document.getElementById("dataTable");
+    const table = /** @type {HTMLTableElement | null} */ (document.getElementById("dataTable"));
     if (!table) return;
     table.querySelectorAll("col.ghost-col, .ghost-col-cell").forEach((el) => el.remove());
     const derived = typeof dcAppliedCount === "number" ? dcAppliedCount : 0;
@@ -820,7 +821,7 @@ const swbRowGrow = (() => {
       const edge = lastTh.getBoundingClientRect().right;
       if (e.clientX <= edge) return;
       const hit = document.elementFromPoint(edge - 4, e.clientY);
-      const tr = hit && hit.closest ? hit.closest("#dataTable tbody tr[data-row-key]") : null;
+      const tr = /** @type {HTMLElement | null} */ (hit && hit.closest ? hit.closest("#dataTable tbody tr[data-row-key]") : null);
       if (!tr) return;
       rowKey = tr.dataset.rowKey;
     }
@@ -871,7 +872,7 @@ const swbRowGrow = (() => {
       colBtn.addEventListener("click", () => { addColumn(); });
       foot.prepend(btn, colBtn);
     }
-    const table = document.getElementById("dataTable");
+    const table = /** @type {HTMLTableElement | null} */ (document.getElementById("dataTable"));
     if (table) table.addEventListener("click", onGhostColClick, true);
     if (typeof window.handleFile === "function") {
       const orig = window.handleFile;

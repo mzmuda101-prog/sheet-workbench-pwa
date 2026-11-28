@@ -1,3 +1,4 @@
+// @ts-check
 // Tryby auto (smart filtry) — filtrowanie po STANIE rekordu, nie po samym tekście.
 //
 // Arkusze operacyjne bardzo często są „szerokie": jeden wiersz = jeden obiekt
@@ -580,12 +581,12 @@ const smartFilterChipsEl = document.getElementById("smartFilterChips");
 const smartQuickChipsEl = document.getElementById("quickSearchSmartChips");
 const smartFilterBadgeEl = document.getElementById("smartFilterBadge");
 const smartDaysFieldEl = document.getElementById("smartDaysField");
-const smartMinDaysEl = document.getElementById("smartMinDays");
+const smartMinDaysEl = /** @type {HTMLInputElement | null} */ (document.getElementById("smartMinDays"));
 const smartFilterConfigEl = document.getElementById("smartFilterConfig");
-const smartStartColEl = document.getElementById("smartStartCol");
-const smartEndColEl = document.getElementById("smartEndCol");
-const smartEntityColEl = document.getElementById("smartEntityCol");
-const smartResetColsBtn = document.getElementById("smartResetColsBtn");
+const smartStartColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("smartStartCol"));
+const smartEndColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("smartEndCol"));
+const smartEntityColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("smartEntityCol"));
+const smartResetColsBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("smartResetColsBtn"));
 const smartFilterHintEl = document.getElementById("smartFilterHint");
 
 // Pełny zestaw chipów w panelu; `compact` trafia też do okna szybkiego szukania,
@@ -701,7 +702,7 @@ function renderSmartFilterUi() {
   const available = !!model;
   // Przebudowa chipów niszczy przycisk z fokusem (klik/Enter na chipie) — fokus spadał na
   // <body>, a w okienku szukania wypadał z pułapki fokusu. Wracamy na ten sam chip.
-  const focused = document.activeElement;
+  const focused = /** @type {HTMLElement | null} */ (document.activeElement);
   const focusKey = focused?.dataset?.smartChip || null;
   const focusBox = focusKey ? [smartFilterChipsEl, smartQuickChipsEl].find((box) => box && box.contains(focused)) : null;
 
@@ -778,7 +779,7 @@ function renderSmartFilterUi() {
       : t("smartHintTokens");
   }
   if (focusBox && !focusBox.contains(document.activeElement)) {
-    const again = Array.from(focusBox.querySelectorAll("[data-smart-chip]")).find((b) => b.dataset.smartChip === focusKey);
+    const again = /** @type {HTMLButtonElement[]} */ (Array.from(focusBox.querySelectorAll("[data-smart-chip]"))).find((b) => b.dataset.smartChip === focusKey);
     if (again && !again.disabled) {
       if (focusBox === smartQuickChipsEl) smartApplyRovingTabindex(Array.from(focusBox.querySelectorAll("button")).indexOf(again));
       again.focus({ preventScroll: true });
@@ -808,9 +809,9 @@ function smartApplyRovingTabindex(activeIndex = 0) {
 if (smartQuickChipsEl) {
   smartQuickChipsEl.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
-    const chips = Array.from(smartQuickChipsEl.querySelectorAll("button")).filter((c) => !c.disabled);
+    const chips = /** @type {HTMLButtonElement[]} */ (Array.from(smartQuickChipsEl.querySelectorAll("button"))).filter((c) => !c.disabled);
     if (!chips.length) return;
-    const current = chips.indexOf(document.activeElement);
+    const current = chips.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     if (current < 0) return;
     e.preventDefault();
     const next = e.key === "Home" ? 0
@@ -832,7 +833,7 @@ if (smartMinDaysEl) {
   });
 }
 
-[[smartStartColEl, "startIdx"], [smartEndColEl, "endIdx"], [smartEntityColEl, "entityIdx"]].forEach(([select, role]) => {
+/** @type {[HTMLSelectElement | null, string][]} */ ([[smartStartColEl, "startIdx"], [smartEndColEl, "endIdx"], [smartEntityColEl, "entityIdx"]]).forEach(([select, role]) => {
   if (!select) return;
   select.addEventListener("change", () => {
     smartWriteOverride({ [role]: select.value });

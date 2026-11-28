@@ -1,3 +1,4 @@
+// @ts-check
 // Formula extraction and the formula workbench UI.
 
 function extractFormulaFunctionName(formulaText) {

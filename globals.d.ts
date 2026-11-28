@@ -5,3 +5,39 @@ interface Window { [key: string]: any }
 declare var XLSX: any;
 declare var JSZip: any;
 declare var LanguageModel: any;
+// Globalne funkcje/obiekty z innych plików app/*.js (osobne <script>), których TS nie widzi.
+declare var FormulaEngine: any;
+declare var swbLayout: any;
+declare var buildRowsCore: any;
+declare var isDateFormatCode: any;
+declare var dateToExcelSerial: any;
+declare var zipWriteUtf8Xml: any;
+declare var require: any;
+interface Navigator { standalone?: boolean; deviceMemory?: number; userAgentData?: any }
+declare var SimilarNames: any;
+declare var swbKeyBar: any;
+declare var swbSheetOps: any;
+declare var buildPatchedXlsx: any;
+declare var swbGrow: any;
+declare var SwbAnon: any;
+declare var SwbAnonTools: any;
+declare var decodeXmlEntitiesSimple: any;
+declare var escapeXmlText: any;
+declare var sanitizeXmlText: any;
+declare var resolveSheetPaths: any;
+declare var ctRemoveOverride: any;
+declare var forceRecalcOnLoad: any;
+declare var dropCalcChain: any;
+declare var parseRelsList: any;
+declare var resolvePartPath: any;
+declare var removeLegacyDrawing: any;
+declare var relsRemove: any;
+declare var swbExcelFontStack: any;
+declare var swbIsKnownExcelFont: any;
+declare var swbExcelMonthDate: any;
+interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any }
+declare var SwbEntryCore: any;
+declare var SPREADSHEETML_NS: string;
+declare var OOXML_REL_NS: string;
+declare var patchCommentsXml: any;
+declare var patchVmlXml: any;

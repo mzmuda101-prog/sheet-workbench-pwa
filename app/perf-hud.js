@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================================
    perf-hud.js — licznik płynności NA URZĄDZENIU (DEBUG ONLY, ładowany na żądanie).
 

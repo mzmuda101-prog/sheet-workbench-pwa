@@ -1,3 +1,4 @@
+// @ts-check
 // filter-bar.js — dwie rzeczy, które skracają drogę do filtra:
 //
 //  1. Pasek „co teraz filtruje" (#activeFilters): pod paskiem narzędzi jedna linia
@@ -127,7 +128,7 @@ function afClearSmart() {
 }
 function afClearValidation() {
   validationState.showOnly = false;
-  const cb = document.getElementById("validationShowOnly");
+  const cb = /** @type {HTMLInputElement | null} */ (document.getElementById("validationShowOnly"));
   if (cb) cb.checked = false;
   if (typeof refreshValidationView === "function") refreshValidationView();
   else afRerun();
@@ -590,7 +591,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
   cellMenuEl.style.left = `${Math.round(x + (vv ? vv.offsetLeft : 0))}px`;
   cellMenuEl.style.top = `${Math.round(y + (vv ? vv.offsetTop : 0))}px`;
 
-  if (viaKeyboard) cellMenuEl.querySelector(".cell-menu-item")?.focus();
+  if (viaKeyboard) /** @type {HTMLElement | null} */ (cellMenuEl.querySelector(".cell-menu-item"))?.focus();
   return true;
 }
 
@@ -656,15 +657,15 @@ if (cellMenuEl && tbodyEl) {
 
   // Klik, który kończy przytrzymanie, nie może trafić do siatki (drugi tap = edytor).
   window.addEventListener("click", (e) => {
-    if (swallowLongPressMenuClick && cellMenuEl.contains(e.target)) {
+    if (swallowLongPressMenuClick && cellMenuEl.contains(/** @type {Node} */ (e.target))) {
       swallowLongPressMenuClick = false;
       e.stopPropagation();
       e.preventDefault();
       return;
     }
     if (Date.now() > suppressCellClickUntil) return;
-    if (cellMenuEl.contains(e.target)) return;
-    if (tableEl.contains(e.target)) { e.stopPropagation(); e.preventDefault(); }
+    if (cellMenuEl.contains(/** @type {Node} */ (e.target))) return;
+    if (tableEl.contains(/** @type {Node} */ (e.target))) { e.stopPropagation(); e.preventDefault(); }
   }, true);
 
   // Klawiatura: klawisz menu albo Shift+F10 na komórce siatki.
@@ -679,8 +680,8 @@ if (cellMenuEl && tbodyEl) {
   });
 
   cellMenuEl.addEventListener("keydown", (e) => {
-    const items = Array.from(cellMenuEl.querySelectorAll(".cell-menu-item"));
-    const i = items.indexOf(document.activeElement);
+    const items = /** @type {HTMLElement[]} */ (Array.from(cellMenuEl.querySelectorAll(".cell-menu-item")));
+    const i = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCellMenu(); return; }
     if (e.key === "Tab") { e.preventDefault(); closeCellMenu(); return; }
     let next = null;
@@ -696,7 +697,7 @@ if (cellMenuEl && tbodyEl) {
   });
 
   document.addEventListener("pointerdown", (e) => {
-    if (!cellMenuEl.classList.contains("hidden") && !cellMenuEl.contains(e.target)) closeCellMenu({ restoreFocus: false });
+    if (!cellMenuEl.classList.contains("hidden") && !cellMenuEl.contains(/** @type {Node} */ (e.target))) closeCellMenu({ restoreFocus: false });
   }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !cellMenuEl.classList.contains("hidden")) { e.stopPropagation(); closeCellMenu(); }
@@ -964,7 +965,7 @@ function applyViewState(vs) {
   if (typeof swbSetNotesOnly === "function") swbSetNotesOnly(!!(f && f.notes), { rerun: false });
   if (f && f.validation) {
     validationState.showOnly = true;
-    const cb = document.getElementById("validationShowOnly");
+    const cb = /** @type {HTMLInputElement | null} */ (document.getElementById("validationShowOnly"));
     if (cb) cb.checked = true;
   }
   const byKey = new Map(currentHeaders.map((h) => [normalizeHeaderKey(h), h]));

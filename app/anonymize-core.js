@@ -1,3 +1,4 @@
+// @ts-check
 // anonymize-core.js — silnik anonimizacji (bez DOM): wykrywanie danych osobowych i metody zamiany.
 //
 // Zasady (2026-10-31):
@@ -409,6 +410,7 @@ const SwbAnon = (() => {
   }
 
   // ── Nagłówki kolumn ─────────────────────────────────────────────────────
+  /** @type {[string, RegExp][]} */
   const HEADER_HINTS = [
     ["pesel", /\bpesel\b/],
     ["nip", /\bnip\b/],
@@ -1090,7 +1092,7 @@ const SwbAnon = (() => {
   // createSession({ reserved }). labels: {type→"Osoba"} jak w sesji. values: dowolne wartości komórek.
   function collectReservedPseudo(values, labels = {}) {
     const out = {};
-    const res = TYPES.map((type) => [type, new RegExp(`^${escapeRe(labels[type] || type.toUpperCase())} (\\d{3,4})$`, "iu")]);
+    const res = /** @type {[string, RegExp][]} */ (TYPES.map((type) => [type, new RegExp(`^${escapeRe(labels[type] || type.toUpperCase())} (\\d{3,4})$`, "iu")]));
     for (const v of values) {
       if (typeof v !== "string" || v.length > 40) continue;
       const t = v.trim();

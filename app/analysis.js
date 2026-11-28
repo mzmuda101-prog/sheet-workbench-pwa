@@ -1,3 +1,4 @@
+// @ts-check
 // Sheet/workbook insights and analytical helpers.
 
 // ===========================================================================
@@ -26,7 +27,7 @@ let forcingAnalysisRender = false; // true = renderuj mimo zwiniętego panelu (p
 let analysisPrewarmHandle = null;
 
 function analysisPanelIsOpen(panelId) {
-  const el = document.getElementById(panelId);
+  const el = /** @type {HTMLDetailsElement | null} */ (document.getElementById(panelId));
   return !el || el.open; // brak panelu (nietypowy layout) → renderuj normalnie
 }
 
@@ -125,13 +126,6 @@ function renderDirtyAnalysesForPanel(panelId) {
   } finally {
     forcingAnalysisRender = false;
   }
-}
-
-function valuesEqual(a, b) {
-  if (a === b) return true;
-  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
-  if ((a === null || a === undefined) && (b === null || b === undefined)) return true;
-  return false;
 }
 
 function makeHeadersUnique(headers) {
@@ -370,6 +364,7 @@ function renderSheetInspectorSummary() {
 
   const blockCount = currentRepeatingBlocks.reduce((sum, group) => sum + (Array.isArray(group.blocks) ? group.blocks.length : 0), 0);
   const flaggedProfiles = currentColumnProfiles.filter((profile) => Array.isArray(profile.flags) && profile.flags.length).length;
+  /** @type {{ label: any, value: string, tone?: string, wide?: boolean }[]} */
   const chips = [
     { label: t("inspColumns"), value: String(currentHeaders.length) },
     { label: t("inspChipSections"), value: String(currentSections.length), tone: currentSections.length ? "" : "info" },
@@ -465,7 +460,7 @@ function focusSection(section) {
   }
 
   if (section.action === "scroll-col" && Number.isFinite(section.colIndex)) {
-    const cells = theadEl.querySelectorAll(".guide-row .guide-cell");
+    const cells = /** @type {NodeListOf<HTMLElement>} */ (theadEl.querySelectorAll(".guide-row .guide-cell"));
     const cell = cells[section.colIndex];
     if (cell && tableWrapEl) {
       const targetLeft = Math.max(0, cell.offsetLeft - 64);
@@ -535,14 +530,14 @@ let _analysisHeavyPromise = null;
 function ensureAnalysisHeavy() {
   if (window.__analysisHeavyLoaded) return Promise.resolve();
   if (!_analysisHeavyPromise) {
-    _analysisHeavyPromise = new Promise((resolve, reject) => {
+    _analysisHeavyPromise = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       const s = document.createElement("script");
       s.src = `app/analysis-heavy.js?v=${APP_BUILD_VERSION}`;
       s.async = false;
       s.onload = () => { window.__analysisHeavyLoaded = true; resolve(); };
       s.onerror = () => { _analysisHeavyPromise = null; reject(new Error("analysis-heavy")); };
       document.head.appendChild(s);
-    });
+    }));
   }
   return _analysisHeavyPromise;
 }
@@ -843,6 +838,7 @@ function detectAggregationDateRangeCandidates(model, profiles) {
 }
 
 function detectAggregationMeasureCandidates(model, profiles) {
+  /** @type {any[]} */
   const candidates = [{
     key: "count_rows",
     label: t("measureOccurrences"),
@@ -1786,7 +1782,7 @@ function focusRepeatingBlock(groupIndex, blockIndex) {
   const group = currentRepeatingBlocks[groupIndex];
   const block = group && group.blocks ? group.blocks[blockIndex] : null;
   if (!block || !tableWrapEl) return;
-  const cells = theadEl.querySelectorAll(".guide-row .guide-cell");
+  const cells = /** @type {NodeListOf<HTMLElement>} */ (theadEl.querySelectorAll(".guide-row .guide-cell"));
   const cell = cells[block.startIndex];
   if (!cell) {
     toast(t("blockOutsideView"), "info");
@@ -2454,6 +2450,7 @@ function collectColumnProfiles() {
 // Przelicz profile kolumn tylko gdy zmienił się widoczny zbiór (viewRows to świeża
 // tablica po każdym filtrze/sortowaniu), inaczej no-op. Memoizacja po referencji —
 // żeby wspólni konsumenci (profil + podsumowanie) nie liczyli dwa razy w tej samej turze.
+/** @type {any} */
 let lastProfiledViewRows = false;
 function ensureColumnProfilesFresh() {
   if (viewRows === lastProfiledViewRows) return;
@@ -2543,7 +2540,7 @@ function renderColumnProfiles() {
 
 function focusColumnProfile(colIdx) {
   if (!Number.isFinite(colIdx)) return;
-  const cells = theadEl.querySelectorAll(".guide-row .guide-cell");
+  const cells = /** @type {NodeListOf<HTMLElement>} */ (theadEl.querySelectorAll(".guide-row .guide-cell"));
   const cell = cells[colIdx];
   if (cell && tableWrapEl) {
     const targetLeft = Math.max(0, cell.offsetLeft - 64);
@@ -2605,7 +2602,7 @@ function lastNMonthKeys(endKey, n) {
 }
 function formatMonthlyDate(ms) {
   const d = new Date(ms);
-  if (isNaN(d)) return "";
+  if (isNaN(/** @type {any} */ (d))) return "";
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 // Dni → „Xm Yd" (miesiąc = 30 dni, symetrycznie do parseDurationDaysFlexible).
@@ -2736,7 +2733,7 @@ function renderMonthlySummary() {
   const measureValueOfCol = (row, colIdx) => {
     if (colIdx == null) return null;
     const raw = (row.values ? row.values[colIdx] : null) ?? getDisplayValue(row, colIdx);
-    if (measureType === "date") { const d = parseDateFlexible(raw); return (d instanceof Date && !isNaN(d)) ? d.getTime() : null; }
+    if (measureType === "date") { const d = parseDateFlexible(raw); return (d instanceof Date && !isNaN(/** @type {any} */ (d))) ? d.getTime() : null; }
     if (measureType === "duration") return parseDurationDaysFlexible(raw);
     return parseCellNumber(row.values ? row.values[colIdx] : null, getDisplayValue(row, colIdx));
   };
@@ -2746,7 +2743,7 @@ function renderMonthlySummary() {
     const ms = [];
     selectedMeasures.forEach((ci) => {
       const d = parseDateFlexible((row.values ? row.values[ci] : null) ?? getDisplayValue(row, ci));
-      if (d instanceof Date && !isNaN(d)) ms.push(d.getTime());
+      if (d instanceof Date && !isNaN(/** @type {any} */ (d))) ms.push(d.getTime());
     });
     if (ms.length < 2) return null;
     return (arrMax(ms) - arrMin(ms)) / DAY_MS;
@@ -2783,7 +2780,7 @@ function renderMonthlySummary() {
     const gap = measureIsGap ? gapValueOf(row) : null; // odstęp liczony raz na wiersz
     selectedCols.forEach((ci, k) => {
       const d = parseDateFlexible((row.values ? row.values[ci] : null) ?? getDisplayValue(row, ci));
-      if (!(d instanceof Date) || isNaN(d)) return;
+      if (!(d instanceof Date) || isNaN(/** @type {any} */ (d))) return;
       const mv = measureIsGap ? gap : measureValueOfCol(row, measureForPosition(k)); // odstęp lub miara cyklu
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
       let b = buckets.get(key);

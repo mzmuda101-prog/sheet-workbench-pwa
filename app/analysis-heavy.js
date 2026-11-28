@@ -1,3 +1,4 @@
+// @ts-check
 // Ciężkie analizy (duration + aggregation) — leniwie przy pierwszym użyciu panelu.
 // Zakłada globals z analysis.js (deferAnalysis, normalizeAnalysisKey, createEmptyInsight…).
 
@@ -367,7 +368,7 @@ function tryBuildDurationAnalysisFromAlternateHeaders() {
       });
       if (!result || result.status !== "ok") return;
 
-      const score = (result.summary.totalDurationRecords * 10) + result.summary.uniqueEntities;
+      const score = (/** @type {any} */ (result).summary.totalDurationRecords * 10) + /** @type {any} */ (result).summary.uniqueEntities;
       if (!best || score > best.score) {
         best = { ...result, score };
       }
@@ -670,10 +671,10 @@ function renderSimilarNamesNote(similar) {
 }
 
 document.addEventListener("click", (e) => {
-  const merge = e.target.closest?.("[data-similar-merge]");
-  const split = e.target.closest?.("[data-similar-split]");
+  const merge = /** @type {HTMLElement} */ (e.target).closest?.("[data-similar-merge]");
+  const split = /** @type {HTMLElement} */ (e.target).closest?.("[data-similar-split]");
   if (!merge && !split) return;
-  const pair = JSON.parse((merge || split).dataset[merge ? "similarMerge" : "similarSplit"]);
+  const pair = JSON.parse(/** @type {HTMLElement} */ (merge || split).dataset[merge ? "similarMerge" : "similarSplit"]);
   const list = aggregationWorkbenchState.similarPairs || [];
   aggregationWorkbenchState.similarPairs = merge
     ? [...list, pair]

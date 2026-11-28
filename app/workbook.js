@@ -1,3 +1,4 @@
+// @ts-check
 // Workbook IO, filtering, sorting, and shared view state transitions.
 
 function isXlsxAvailable(showFeedback = false) {
@@ -19,7 +20,7 @@ function isXlsxAvailable(showFeedback = false) {
 // Idempotentne: równoległe wywołania współdzielą jedną obietnicę.
 let _xlsxLibsPromise = null;
 function _loadScriptOnce(src) {
-  return new Promise((resolve, reject) => {
+  return new Promise((/** @type {(v?: any) => void} */ resolve, reject) => {
     const s = document.createElement("script");
     s.src = src;
     s.async = false; // zachowaj kolejność wykonania (xlsx przed kodem, który go używa)
@@ -960,11 +961,6 @@ function parseTypedNumberInfo(text) {
   return Number.isFinite(n) ? { n, grouped, frac: /[.,]\d/.test(s) } : null;
 }
 
-function parseTypedNumber(text) {
-  const info = parseTypedNumberInfo(text);
-  return info ? info.n : null;
-}
-
 function updateSheetCell(rowIndex0, colIndex0, parsed) {
   if (!workbook || !currentSheetName) return;
   const sheet = workbook.Sheets[currentSheetName];
@@ -1398,19 +1394,6 @@ function rowMatchesSingleTerm(row, term, criterion) {
   return m.negated ? !hit : hit;
 }
 
-function parseOperatorTerm(rawTerm, operatorsEnabled = false) {
-  let term = String(rawTerm || "").trim();
-  const parsed = { term, negated: false };
-  if (!operatorsEnabled || !term) return parsed;
-
-  if (term.startsWith("!") && term.length > 1) {
-    parsed.negated = true;
-    term = term.slice(1).trim();
-  }
-  parsed.term = term;
-  return parsed;
-}
-
 // „!" wyklucza jedno słowo — albo całą frazę w cudzysłowie: !"Jan Kowalski",
 // także z kolumną: !Klient:"Jan Kowalski". Bez cudzysłowu dalej tylko do spacji.
 const NOT_TERM_RE_SRC = '(^|\\s)!(\\S*?"[^"]*"\\S*|\\S+)';
@@ -1685,11 +1668,6 @@ function swbCompareSortKeys(a, b) {
   if (a[0] !== b[0]) return a[0] - b[0];
   if (a[0] === 1) return SWB_SORT_COLLATOR.compare(a[1], b[1]);
   return a[1] - b[1];
-}
-
-// Zgodność wstecz (inne moduły porównują pojedyncze wartości).
-function compareSortValues(av, bv) {
-  return swbCompareSortKeys(swbSortKey(av), swbSortKey(bv));
 }
 
 // Sortowanie wierszy według reguł — klucze liczone RAZ na wiersz (komparator woła się

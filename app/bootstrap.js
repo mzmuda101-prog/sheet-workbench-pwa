@@ -1,3 +1,4 @@
+// @ts-check
 // App bootstrap: event wiring, initial render, and runtime startup.
 
 scheduleCursorHintInit();
@@ -5,7 +6,7 @@ scheduleCursorHintInit();
 panelToggle.addEventListener("click", toggleSidebar);
 if (panelHandle) panelHandle.addEventListener("click", toggleSidebar);
 if (sidebarScrim) sidebarScrim.addEventListener("click", () => setSidebarOpen(false));
-document.querySelectorAll("details.panel").forEach((det) => {
+document.querySelectorAll("details.panel").forEach((/** @type {HTMLDetailsElement} */ det) => {
   det.addEventListener("toggle", () => {
     // Rozwinięcie panelu → dorenderuj jego analizy, które były pominięte gdy był
     // zwinięty (leniwe renderowanie analiz, perf na słabszych urządzeniach).
@@ -34,7 +35,7 @@ document.querySelectorAll("details.panel").forEach((det) => {
 });
 if (sectionNavigatorEl) {
   sectionNavigatorEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-section-index]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-section-index]"));
     if (!btn) return;
     const idx = parseInt(btn.dataset.sectionIndex || "", 10);
     if (!Number.isFinite(idx) || idx < 0 || idx >= currentSections.length) return;
@@ -43,7 +44,7 @@ if (sectionNavigatorEl) {
 }
 if (repeatBlockDetectorEl) {
   repeatBlockDetectorEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-repeat-group-index]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-repeat-group-index]"));
     if (!btn) return;
     const groupIndex = parseInt(btn.dataset.repeatGroupIndex || "", 10);
     const blockIndex = parseInt(btn.dataset.repeatBlockIndex || "", 10);
@@ -54,7 +55,7 @@ if (repeatBlockDetectorEl) {
 if (durationAnalysisSummaryEl) {
   durationAnalysisSummaryEl.addEventListener("click", (e) => {
     e.stopPropagation();
-    const btn = e.target.closest("button[data-duration-action]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-duration-action]"));
     if (!btn) return;
     const action = btn.dataset.durationAction;
 
@@ -74,7 +75,7 @@ if (durationAnalysisSummaryEl) {
   });
   durationAnalysisSummaryEl.addEventListener("change", (e) => {
     e.stopPropagation();
-    const control = e.target.closest("[data-duration-control]");
+    const control = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-duration-control]"));
     if (!control) return;
     const kind = control.dataset.durationControl;
     if (kind === "status") {
@@ -91,7 +92,7 @@ if (durationAnalysisSummaryEl) {
 if (durationAnalysisListEl) {
   durationAnalysisListEl.addEventListener("click", (e) => {
     e.stopPropagation();
-    const btn = e.target.closest("button[data-duration-action='filter-entity']");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-duration-action='filter-entity']"));
     if (!btn) return;
     const entity = (btn.dataset.durationEntity || "").trim();
     if (!entity) return;
@@ -112,7 +113,7 @@ if (monthlySummaryEl) {
     if (sb) sb.scrollTop = savedScroll;
   };
   monthlySummaryEl.addEventListener("change", (e) => {
-    const control = e.target.closest("[data-monthly-control]");
+    const control = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-monthly-control]"));
     if (!control) return;
     e.stopPropagation();
     const kind = control.dataset.monthlyControl;
@@ -126,9 +127,9 @@ if (monthlySummaryEl) {
   });
   // chipy multi-wyboru: kolumny dat (min. 1) oraz kolumny miary (min. 1, jeśli już są wybrane)
   monthlySummaryEl.addEventListener("click", (e) => {
-    const dateChip = e.target.closest("[data-monthly-datecol]");
-    const measChip = e.target.closest("[data-monthly-measurecol]");
-    const chip = dateChip || measChip;
+    const dateChip = /** @type {HTMLElement} */ (e.target).closest("[data-monthly-datecol]");
+    const measChip = /** @type {HTMLElement} */ (e.target).closest("[data-monthly-measurecol]");
+    const chip = /** @type {HTMLElement} */ (dateChip || measChip);
     if (!chip) return;
     e.stopPropagation();
     const stateKey = dateChip ? "dateCols" : "measureCols";
@@ -147,7 +148,7 @@ if (aggregationWorkbenchSummaryEl) {
     // przewija się wewnętrzny .sidebar-scroll (pasek szukajki nad nim stoi w miejscu)
     const sidebarEl = document.querySelector(".sidebar-scroll") || document.querySelector(".sidebar");
     const savedSidebarScroll = sidebarEl ? sidebarEl.scrollTop : 0;
-    const control = e.target.closest("[data-aggregation-control]");
+    const control = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-aggregation-control]"));
     if (!control) return;
     const kind = control.dataset.aggregationControl;
     if (kind === "source") aggregationWorkbenchState.sourceMode = control.value || "auto";
@@ -188,7 +189,7 @@ if (aggregationWorkbenchSummaryEl) {
       aggregationWorkbenchState.measureFilterMode = control.value || "all";
       const valueInput = aggregationWorkbenchSummaryEl.querySelector("[data-aggregation-control=\"measurefilter-value\"]");
       if (valueInput) {
-        valueInput.style.display = aggregationWorkbenchState.measureFilterMode === "all" ? "none" : "inline-block";
+        /** @type {HTMLElement} */ (valueInput).style.display = aggregationWorkbenchState.measureFilterMode === "all" ? "none" : "inline-block";
       }
     }
     if (kind === "measurefilter-value") {
@@ -202,11 +203,11 @@ if (aggregationWorkbenchSummaryEl) {
       aggregationWorkbenchState.havingMode = control.value || "all";
       const valueInput = aggregationWorkbenchSummaryEl.querySelector("[data-aggregation-control=\"having-value\"]");
       if (valueInput) {
-        valueInput.style.display = aggregationWorkbenchState.havingMode === "all" ? "none" : "inline-block";
+        /** @type {HTMLElement} */ (valueInput).style.display = aggregationWorkbenchState.havingMode === "all" ? "none" : "inline-block";
       }
     }
     if (kind === "having-value") {
-      const next = parseFloat(control.value || "0", 10);
+      const next = parseFloat(control.value || "0");
       aggregationWorkbenchState.havingValue = Number.isFinite(next) && next >= 0 ? next : 10;
     }
     renderAggregationWorkbench();
@@ -214,12 +215,12 @@ if (aggregationWorkbenchSummaryEl) {
   });
 
   aggregationWorkbenchSummaryEl.addEventListener("click", (e) => {
-    if (e.target.closest("[data-aggregation-control=\"measure-pick\"]")) {
+    if (/** @type {HTMLElement} */ (e.target).closest("[data-aggregation-control=\"measure-pick\"]")) {
       e.stopPropagation();
       openMeasurePicker();
       return;
     }
-    if (e.target.closest("[data-aggregation-control=\"groupby-pick\"]")) {
+    if (/** @type {HTMLElement} */ (e.target).closest("[data-aggregation-control=\"groupby-pick\"]")) {
       e.stopPropagation();
       openGroupByPicker();
     }
@@ -227,7 +228,7 @@ if (aggregationWorkbenchSummaryEl) {
 }
 if (aggregationWorkbenchListEl) {
   aggregationWorkbenchListEl.addEventListener("change", (e) => {
-    const opsToggle = e.target.closest("[data-aggregation-control='result-search-ops']");
+    const opsToggle = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-aggregation-control='result-search-ops']"));
     if (opsToggle) {
       aggregationWorkbenchState.resultSearchOperators = !!opsToggle.checked;
       // Zapytanie zostaje — zmienia się tylko sposób jego czytania, więc od razu
@@ -235,24 +236,24 @@ if (aggregationWorkbenchListEl) {
       renderAggregationWorkbench();
       return;
     }
-    const control = e.target.closest("[data-aggregation-control='match']");
+    const control = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-aggregation-control='match']"));
     if (!control) return;
     aggregationWorkbenchState.matchMode = control.value || "contains";
     // Zsynchronizuj wszystkie inne selekty match w kartach
     aggregationWorkbenchListEl.querySelectorAll("[data-aggregation-control='match']").forEach((sel) => {
-      sel.value = aggregationWorkbenchState.matchMode;
+      /** @type {HTMLInputElement} */ (sel).value = aggregationWorkbenchState.matchMode;
     });
   });
   aggregationWorkbenchListEl.addEventListener("keydown", (e) => {
-    if (e.target.classList.contains("aggregation-result-search") && e.key === "Enter") {
+    if (/** @type {HTMLElement} */ (e.target).classList.contains("aggregation-result-search") && e.key === "Enter") {
       e.preventDefault();
-      aggregationWorkbenchState.resultSearch = e.target.value || "";
+      aggregationWorkbenchState.resultSearch = /** @type {HTMLInputElement} */ (e.target).value || "";
       renderAggregationWorkbench();
     }
   });
   aggregationWorkbenchListEl.addEventListener("click", (e) => {
     e.stopPropagation();
-    const btn = e.target.closest("button[data-aggregation-action='filter-group']");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-aggregation-action='filter-group']"));
     if (!btn) return;
     const value = (btn.dataset.aggregationValue || "").trim();
     if (!value) return;
@@ -269,7 +270,7 @@ if (aggregationWorkbenchListEl) {
 }
 if (columnProfilerEl) {
   columnProfilerEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-profile-col-index]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-profile-col-index]"));
     if (!btn) return;
     const colIdx = parseInt(btn.dataset.profileColIndex || "", 10);
     if (!Number.isFinite(colIdx)) return;
@@ -278,7 +279,7 @@ if (columnProfilerEl) {
 }
 if (sheetInspectorSummaryEl) {
   sheetInspectorSummaryEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-inspector-action]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-inspector-action]"));
     if (!btn) return;
     const action = btn.dataset.inspectorAction;
 
@@ -310,14 +311,14 @@ if (sheetInspectorSummaryEl) {
 }
 if (formulaWorkbenchListEl) {
   formulaWorkbenchListEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-formula-address]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-formula-address]"));
     if (!btn) return;
     focusFormulaEntry(btn.dataset.formulaAddress || "");
   });
 }
 if (kpiListEl) {
   kpiListEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-kpi-address]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button[data-kpi-address]"));
     if (!btn) return;
     focusKpiEntry(btn.dataset.kpiAddress || "");
   });
@@ -397,7 +398,7 @@ if (freezeFirstColEl) {
     if (!rememberSheetFreeze()) saveCellStylePreferences(); // bez pliku: domyślne ustawienie
   });
 }
-const freezeColCountEl = document.getElementById("freezeColCount");
+const freezeColCountEl = /** @type {HTMLInputElement | null} */ (document.getElementById("freezeColCount"));
 if (freezeColCountEl) {
   freezeColCountEl.addEventListener("change", () => {
     setFrozenColCount(freezeColCountEl.value);
@@ -467,14 +468,14 @@ document.addEventListener("click", (e) => {
   // Klik poza panelem zamyka go TYLKO w trybie drawer (telefon / tablet w pionie).
   // Na desktopie i tablecie w poziomie panel jest stały — klik w tabelę go nie chowa.
   if (typeof sidebarIsDrawer === "function" && !sidebarIsDrawer()) return;
-  if (sidebarEl && sidebarEl.contains(e.target)) return;
-  if (panelToggle && panelToggle.contains(e.target)) return;
-  if (panelHandle && panelHandle.contains(e.target)) return;
+  if (sidebarEl && sidebarEl.contains(/** @type {Node} */ (e.target))) return;
+  if (panelToggle && panelToggle.contains(/** @type {Node} */ (e.target))) return;
+  if (panelHandle && panelHandle.contains(/** @type {Node} */ (e.target))) return;
   // szyna i wstążka (rail.js, ribbon.js) same otwierają panel — ich klik go nie zamyka
   // telefon (etap 7b/7c): rząd poleceń, arkusz kart i ⋯ też otwierają panele
-  if (e.target.closest && e.target.closest("#sidebarRail, #ribbon, #phBottom, #phSheet, #appMenu")) return;
-  if (columnPickerEl && !columnPickerEl.classList.contains("hidden") && columnPickerEl.contains(e.target)) return;
-  if (quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden") && quickSearchPopupEl.contains(e.target)) return;
+  if (/** @type {HTMLElement} */ (e.target).closest && /** @type {HTMLElement} */ (e.target).closest("#sidebarRail, #ribbon, #phBottom, #phSheet, #appMenu")) return;
+  if (columnPickerEl && !columnPickerEl.classList.contains("hidden") && columnPickerEl.contains(/** @type {Node} */ (e.target))) return;
+  if (quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden") && quickSearchPopupEl.contains(/** @type {Node} */ (e.target))) return;
   setSidebarOpen(false);
 });
 
@@ -684,7 +685,7 @@ document.addEventListener("keydown", (e) => {
       // selecty były przez to praktycznie nie do przestawienia.
       const target = e.target;
       const fromQsInput = target === quickSearchPopupInput || target === quickSearchEl;
-      const fromLiveItem = !!(target && typeof target.closest === "function" && target.closest(".qs-live-item"));
+      const fromLiveItem = !!(target && typeof /** @type {HTMLElement} */ (target).closest === "function" && /** @type {HTMLElement} */ (target).closest(".qs-live-item"));
       if ((fromQsInput || fromLiveItem)
         && typeof navigateQsLiveResults === "function"
         && navigateQsLiveResults(e.key === "ArrowDown" ? 1 : -1)) {

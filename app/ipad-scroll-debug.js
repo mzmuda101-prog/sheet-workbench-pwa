@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================================
    ipad-scroll-debug.js — diagnostyka hamowania scrolla na iPadzie (DEBUG ONLY).
    Aktywacja: ?scrolldebug lub #scrolldebug lub localStorage.scrolldebug=1
@@ -92,7 +93,7 @@
         if (pointerEnterDuringTouch <= 3) {
           emit("H3", "ipad-scroll-debug.js:pointerenter", "pointerenter w trakcie touch", {
             n: pointerEnterDuringTouch,
-            tag: e.target && e.target.tagName
+            tag: e.target && /** @type {Element} */ (e.target).tagName
           });
         }
       }, true);

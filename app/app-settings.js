@@ -1,3 +1,4 @@
+// @ts-check
 // app-settings.js — wersja w menu ⋯, „Co nowego” po aktualizacji i kopia ustawień (.json).
 // (audyt QoL 2026-11-06: S12, S13; kontrakt UX z Documents Workbench pkt 5)
 
@@ -189,7 +190,7 @@ async function swbImportSettings(file) {
   const when = parsed.exportedAt ? new Date(parsed.exportedAt) : null;
   const ok = await appDialog({
     title: t("backupImportTitle"),
-    message: t("backupImportMsg", { when: when && !isNaN(when) ? when.toLocaleString(I18N[currentLang]?.locale || "pl-PL") : "—", v: String(parsed.version || "—") }),
+    message: t("backupImportMsg", { when: when && !isNaN(/** @type {any} */ (when)) ? when.toLocaleString(I18N[currentLang]?.locale || "pl-PL") : "—", v: String(parsed.version || "—") }),
     content: checks,
     actions: [
       { label: t("backupImportOk"), value: true, kind: "primary" },

@@ -1,3 +1,4 @@
+// @ts-check
 // rail.js — szyna paneli przy wstążce (etap 3; docs/WSTAZKA.md, plan 2026-11-18-wstazka-etap3.md).
 //
 // Przy wstążce (body.rb-on) pasek ikon #sidebarRail ma 4 przyciski: Filtry (z licznikiem), Sortowanie,
@@ -19,7 +20,7 @@ const swbRail = (() => {
     formulas: { panels: ["panel-formula-workbench"], title: "rbRail_formulas" },
     check: { panels: ["panel-validation"], title: "rbRail_check" },
   };
-  const btns = Array.from(rail.querySelectorAll(".rb-rail-btn[data-rb-rail]"));
+  const btns = /** @type {HTMLButtonElement[]} */ (Array.from(rail.querySelectorAll(".rb-rail-btn[data-rb-rail]")));
   let current = null; // { key, panels, title }
   let releaseTimer = 0;
 
@@ -48,7 +49,7 @@ const swbRail = (() => {
     clearTimeout(releaseTimer);
     current = { key, panels, title };
     try { localStorage.setItem(LAST_KEY, JSON.stringify(current)); } catch (_) { /* prywatne okno */ }
-    panels.forEach((id) => { const d = document.getElementById(id); if (d) d.open = true; });
+    panels.forEach((id) => { const d = /** @type {HTMLDetailsElement | null} */ (document.getElementById(id)); if (d) d.open = true; });
     const group = document.getElementById(panels[0])?.closest(".sidebar-group")?.id;
     if (docked() && typeof frameCompact !== "undefined" && group) frameCompact.openGroup(group);
     else if (typeof setSidebarOpen === "function") setSidebarOpen(true);
@@ -95,7 +96,7 @@ const swbRail = (() => {
   document.addEventListener("pointerdown", arm, { capture: true, once: true });
   document.addEventListener("keydown", arm, { capture: true, once: true });
   sidebar.addEventListener("toggle", (e) => {
-    const d = e.target;
+    const d = /** @type {HTMLDetailsElement} */ (e.target);
     if (!armed || !ribbonOn() || !d.matches?.("details.panel") || !d.open) return;
     if (current && current.panels.includes(d.id)) return;
     if (!current && !isOpen()) return;

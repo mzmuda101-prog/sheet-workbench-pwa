@@ -1,3 +1,4 @@
+// @ts-check
 // session-resume.js — „Wrócić do B234?” po ponownym otwarciu tego samego pliku (audyt QoL S11).
 //
 // Szkic (drafts.js) chroni NIEZAPISANE zmiany, ale po czystym zamknięciu kontekst czytania

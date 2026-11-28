@@ -1,3 +1,4 @@
+// @ts-check
 // cell-format.js — formatowanie komórek jak na karcie „Narzędzia główne” w Excelu
 // (pogrubienie, kolory, wyrównanie, format liczb, obramowanie…), zapisywane do pliku.
 //
@@ -452,6 +453,7 @@ function cfmtApplyAt(row, col, delta) {
 
 // Główna akcja: delta (obiekt) albo funkcja (komórka → delta | null) na zaznaczeniu.
 // Zwraca liczbę zmienionych komórek.
+/** @param {any} deltaOrFn @param {{label?: string}} [opts] */
 function cfmtApply(deltaOrFn, { label } = {}) {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return 0;
   if (!workbook || !currentSheetName) return 0;

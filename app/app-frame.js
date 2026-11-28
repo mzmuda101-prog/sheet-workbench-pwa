@@ -1,3 +1,4 @@
+// @ts-check
 // app-frame.js — „rama ekranu” wokół tabeli (paczka B, makieta zaakceptowana 2026-09-27).
 //
 // Co tu jest i dlaczego:
@@ -109,19 +110,19 @@ function scheduleOverflowNudge(el) {
 const appFrame = (() => {
   const heroEl = document.querySelector(".hero");
   const heroTitleEl = document.getElementById("heroTitle");
-  const heroSheetBtn = document.getElementById("heroSheetBtn");
+  const heroSheetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("heroSheetBtn"));
   const narrowMqSheet = typeof matchMedia === "function" ? matchMedia("(max-width: 768px)") : null;
   const heroSheetName = document.getElementById("heroSheetName");
   const heroTabsSlot = document.getElementById("heroTabsSlot");
-  const heroSaveBtn = document.getElementById("heroSaveBtn");
+  const heroSaveBtn = /** @type {HTMLButtonElement} */ (document.getElementById("heroSaveBtn"));
   const heroSaveCount = document.getElementById("heroSaveCount");
-  const menuBtn = document.getElementById("appMenuBtn");
+  const menuBtn = /** @type {HTMLButtonElement} */ (document.getElementById("appMenuBtn"));
   const menuEl = document.getElementById("appMenu");
   const buildEl = document.getElementById("appMenuBuild");
   const panelCountEl = document.getElementById("panelToggleCount");
   const recentStrip = document.getElementById("recentStrip");
   const recentSep = document.querySelector(".recent-sep");
-  const handleOpt = document.getElementById("showPanelHandle");
+  const handleOpt = /** @type {HTMLInputElement} */ (document.getElementById("showPanelHandle"));
   const tableActions = document.getElementById("tableActions");
 
   // ── nagłówek: plik + arkusz ────────────────────────────────────────────────
@@ -167,7 +168,7 @@ const appFrame = (() => {
   sheetMenu.setAttribute("role", "listbox");
   sheetMenu.hidden = true;
   document.body.appendChild(sheetMenu);
-  function sheetMenuItems() { return Array.from(sheetMenu.querySelectorAll(".sheet-menu-item, .sheet-op-item")); }
+  function sheetMenuItems() { return /** @type {HTMLElement[]} */ (Array.from(sheetMenu.querySelectorAll(".sheet-menu-item, .sheet-op-item"))); }
   function closeSheetMenu(returnFocus) {
     if (sheetMenu.hidden) return;
     sheetMenu.hidden = true;
@@ -216,7 +217,7 @@ const appFrame = (() => {
     heroSheetBtn.setAttribute("aria-expanded", "true");
     if (focusCurrent) {
       const cur = sheetMenu.querySelector('[aria-selected="true"]') || sheetMenuItems()[0];
-      if (cur) cur.focus();
+      if (cur) /** @type {HTMLElement} */ (cur).focus();
     }
   }
   if (heroSheetBtn) {
@@ -230,7 +231,7 @@ const appFrame = (() => {
       if (sheetMenu.hidden) openSheetMenu(e.detail === 0); else closeSheetMenu(false);
     });
     document.addEventListener("pointerdown", (e) => {
-      if (sheetMenu.hidden || sheetMenu.contains(e.target) || heroSheetBtn.contains(e.target)) return;
+      if (sheetMenu.hidden || sheetMenu.contains(/** @type {Node} */ (e.target)) || heroSheetBtn.contains(/** @type {Node} */ (e.target))) return;
       closeSheetMenu(false);
     });
     document.addEventListener("keydown", (e) => {
@@ -239,7 +240,7 @@ const appFrame = (() => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       const items = sheetMenuItems();
       if (!items.length) return;
-      const i = items.indexOf(document.activeElement);
+      const i = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
       const next = items[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
       e.preventDefault();
       next.focus();
@@ -329,7 +330,7 @@ const appFrame = (() => {
 
   // ── menu ⋯ ─────────────────────────────────────────────────────────────────
   function menuItems() {
-    return Array.from(menuEl.querySelectorAll("button, a[href]")).filter((el) => !el.disabled && el.offsetParent !== null);
+    return /** @type {HTMLButtonElement[]} */ (Array.from(menuEl.querySelectorAll("button, a[href]"))).filter((el) => !el.disabled && el.offsetParent !== null);
   }
   // Menu mieszka w <body>, nie w nagłówku: nagłówek ma backdrop-filter (to tworzy
   // własny układ odniesienia dla position:fixed) i na telefonie overflow:hidden
@@ -366,7 +367,7 @@ const appFrame = (() => {
     });
     document.addEventListener("pointerdown", (e) => {
       if (menuEl.hidden) return;
-      if (menuEl.contains(e.target) || menuBtn.contains(e.target)) return;
+      if (menuEl.contains(/** @type {Node} */ (e.target)) || menuBtn.contains(/** @type {Node} */ (e.target))) return;
       setMenuOpen(false);
     });
     // Esc zamyka menu ZAWSZE, gdy jest otwarte — także gdy fokus został na przycisku ⋯
@@ -380,7 +381,7 @@ const appFrame = (() => {
     menuEl.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       const items = menuItems();
-      const i = items.indexOf(document.activeElement);
+      const i = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
       const next = items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
       if (next) { e.preventDefault(); next.focus(); }
     });
@@ -426,7 +427,7 @@ const appFrame = (() => {
     ].slice(0, RECENT_STRIP_MAX);
     const show = hasData && list.length > 0;
     recentStrip.hidden = !show;
-    if (recentSep) recentSep.hidden = !show;
+    if (recentSep) /** @type {HTMLElement} */ (recentSep).hidden = !show;
     if (!show) { recentStrip.replaceChildren(); return; }
     const frag = document.createDocumentFragment();
     const label = document.createElement("span");
@@ -481,7 +482,7 @@ const appFrame = (() => {
   // tabeli i edycji komórki, a wraca ~1,2 s po ostatnim ruchu. Ta sama droga jest zawsze pod
   // przyciskiem „Narzędzia” na pasku. Klasa siedzi na SAMYM uchwycie (nie na <html>), żeby
   // przewijanie nie przeliczało stylów całej strony.
-  const handleEl = document.getElementById("panelHandle");
+  const handleEl = /** @type {HTMLButtonElement} */ (document.getElementById("panelHandle"));
   const phoneMq = typeof matchMedia === "function" ? matchMedia("(max-width: 768px) and (pointer: coarse)") : null;
   if (handleEl && phoneMq) {
     let quietTimer = 0;
@@ -498,7 +499,7 @@ const appFrame = (() => {
     document.addEventListener("focusin", (e) => {
       if (!phoneMq.matches) return;
       const el = e.target;
-      editing = !!(el && el.matches && el.matches("input.cell-editor, #formulaInput, #quickSearch, #nameBox"));
+      editing = !!(el && /** @type {Element} */ (el).matches && /** @type {Element} */ (el).matches("input.cell-editor, #formulaInput, #quickSearch, #nameBox"));
       if (editing) { clearTimeout(quietTimer); setQuiet(true); }
     });
     document.addEventListener("focusout", () => {
@@ -514,7 +515,7 @@ const appFrame = (() => {
   const examples = document.getElementById("emptyExamples");
   if (examples) {
     examples.addEventListener("click", async (e) => {
-      const b = e.target.closest("[data-example]");
+      const b = /** @type {HTMLButtonElement | null} */ (/** @type {Element} */ (e.target).closest("[data-example]"));
       if (!b || b.disabled) return;
       b.disabled = true;
       try {
@@ -547,7 +548,7 @@ const appFrame = (() => {
   // (pomysł Mateusza, 2026-09-28). Ten sam element (#status), tylko przenoszony.
   const heroMeta = document.querySelector(".hero-meta");
   const toolbarEl = document.querySelector(".table-toolbar");
-  const toolbarToggleBtn = document.getElementById("toolbarToggle");
+  const toolbarToggleBtn = /** @type {HTMLButtonElement} */ (document.getElementById("toolbarToggle"));
   const narrowMq = narrowMqSheet;
   function placeStatus() {
     if (typeof statusEl === "undefined" || !statusEl || !heroMeta || !toolbarEl) return;
@@ -631,10 +632,10 @@ const appFrame = (() => {
       return r;
     };
   }
-  const closeBtn = document.getElementById("sidebarCloseBtn");
+  const closeBtn = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarCloseBtn"));
   if (closeBtn) closeBtn.addEventListener("click", () => {
     if (typeof toggleSidebar === "function" && isSidebarOpen()) window.toggleSidebar();
-    const back = document.getElementById("panelToggle");
+    const back = /** @type {HTMLButtonElement} */ (document.getElementById("panelToggle"));
     if (back) back.focus();
   });
   if (dockMq) {
@@ -653,8 +654,8 @@ const appFrame = (() => {
   // ── „Znajdź ustawienie…” ───────────────────────────────────────────────────
   // Filtruje sekcje panelu po tekście (tytuł sekcji, etykiety pól, przyciski, opisy).
   // Pasujące sekcje rozwija, resztę chowa; po wyczyszczeniu przywraca poprzedni stan.
-  const finder = document.getElementById("sidebarFinder");
-  const finderClear = document.getElementById("sidebarFinderClear");
+  const finder = /** @type {HTMLInputElement} */ (document.getElementById("sidebarFinder"));
+  const finderClear = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarFinderClear"));
   const finderEmpty = document.getElementById("sidebarFinderEmpty");
   const normTxt = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
   let finderSnapshot = null; // Map<details, open> sprzed szukania
@@ -670,12 +671,12 @@ const appFrame = (() => {
   function runFinder() {
     if (!finder || !sidebarNode) return;
     const q = normTxt(finder.value.trim());
-    const panels = Array.from(sidebarNode.querySelectorAll("details.panel"));
+    const panels = /** @type {HTMLDetailsElement[]} */ (Array.from(sidebarNode.querySelectorAll("details.panel")));
     if (finderClear) finderClear.hidden = !q;
     sidebarNode.querySelectorAll(".finder-hit").forEach((el) => el.classList.remove("finder-hit"));
     if (!q) {
       panels.forEach((d) => { d.hidden = false; });
-      sidebarNode.querySelectorAll(".sidebar-group").forEach((g) => { g.hidden = false; });
+      /** @type {NodeListOf<HTMLElement>} */ (sidebarNode.querySelectorAll(".sidebar-group")).forEach((g) => { g.hidden = false; });
       if (finderSnapshot) { finderSnapshot.forEach((open, d) => { d.open = open; }); finderSnapshot = null; }
       if (finderEmpty) finderEmpty.hidden = true;
       return;
@@ -696,7 +697,7 @@ const appFrame = (() => {
         });
       }
     });
-    sidebarNode.querySelectorAll(".sidebar-group").forEach((g) => {
+    /** @type {NodeListOf<HTMLElement>} */ (sidebarNode.querySelectorAll(".sidebar-group")).forEach((g) => {
       g.hidden = !g.querySelector("details.panel:not([hidden])");
     });
     if (finderEmpty) finderEmpty.hidden = any > 0;
@@ -707,15 +708,15 @@ const appFrame = (() => {
       if (e.key === "Escape" && finder.value) { e.preventDefault(); e.stopPropagation(); finder.value = ""; runFinder(); }
       if (e.key === "Enter") {
         e.preventDefault();
-        const hit = sidebarNode.querySelector(".finder-hit:not(summary)") || sidebarNode.querySelector("details.panel:not([hidden]) summary");
-        if (hit) { hit.scrollIntoView({ block: "center" }); const f = hit.matches("label") ? hit.querySelector("input,select,textarea,button") : hit; if (f) f.focus(); }
+        const hit = /** @type {HTMLElement | null} */ (sidebarNode.querySelector(".finder-hit:not(summary)") || sidebarNode.querySelector("details.panel:not([hidden]) summary"));
+        if (hit) { hit.scrollIntoView({ block: "center" }); const f = hit.matches("label") ? hit.querySelector("input,select,textarea,button") : hit; if (f) /** @type {HTMLElement} */ (f).focus(); }
       }
     });
   }
   if (finderClear) finderClear.addEventListener("click", () => { finder.value = ""; runFinder(); finder.focus(); });
   // zmiana języka = inne teksty sekcji → wyczyść pamięć tekstów
   document.querySelectorAll(".lang-button").forEach((b) => b.addEventListener("click", () => {
-    sidebarNode && sidebarNode.querySelectorAll("details.panel").forEach((d) => { d._swbFindText = null; });
+    sidebarNode && /** @type {NodeListOf<any>} */ (sidebarNode.querySelectorAll("details.panel")).forEach((d) => { d._swbFindText = null; });
   }));
 
   // ── start ──────────────────────────────────────────────────────────────────

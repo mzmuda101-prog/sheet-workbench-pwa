@@ -1,3 +1,4 @@
+// @ts-check
 // app/conditional-formatting.js
 // Odczyt i ewaluacja formatowania warunkowego (CF) z surowego .xlsx:
 //  - parsuje <dxfs> (style różnicowe) i <conditionalFormatting> (reguły),

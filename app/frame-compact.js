@@ -1,3 +1,4 @@
+// @ts-check
 // frame-compact.js — więcej miejsca na tabelę (makieta zaakceptowana 2026-10-10).
 //
 // Zmierzone przed zmianą: laptop 1280×720 widział 6 wierszy (tabela od 346 px), iPad
@@ -73,7 +74,7 @@ var frameCompact = (() => {
     // Klik w pozycję menu robi swoje (handler przycisku) i zamyka menu. Wyjątek: dymek
     // powiększenia — tam można klikać kilka razy (−, +, gęstość) i obserwować tabelę.
     m.el.addEventListener("click", (e) => {
-      const b = e.target.closest("button");
+      const b = /** @type {Element} */ (e.target).closest("button");
       if (!b || m.el.id === "zoomMenu") return;
       setTimeout(() => closeMenu(false), 0);
     });
@@ -96,9 +97,9 @@ var frameCompact = (() => {
   window.addEventListener("resize", () => { if (openMenu) placeMenu(openMenu); }, { passive: true });
 
   // ── powiększenie + gęstość ─────────────────────────────────────────────────
-  const zoomSel = typeof zoomLevelEl !== "undefined" ? zoomLevelEl : document.getElementById("zoomLevel");
+  const zoomSel = /** @type {HTMLSelectElement | null} */ (typeof zoomLevelEl !== "undefined" ? zoomLevelEl : document.getElementById("zoomLevel"));
   const zoomText = document.getElementById("zoomNowText");
-  const densitySel = document.getElementById("rowDensity");
+  const densitySel = /** @type {HTMLSelectElement} */ (document.getElementById("rowDensity"));
   // "auto" (domyślna, etap 6a): mysz = Standardowa (23 px, blisko Excela), sam dotyk albo wstążka
   // w gęstości Dotyk = Wygodna (29 px, łatwiej trafić palcem). Ręczny wybór zawsze wygrywa.
   // Wygodna to "" (tak była zapisywana od zawsze), brak zapisu = Automatyczna.
@@ -123,8 +124,8 @@ var frameCompact = (() => {
   function syncZoomText() {
     if (zoomText && zoomSel) zoomText.textContent = `${Math.round(parseFloat(zoomSel.value || "1") * 100)}%`;
   }
-  const zoomOut = document.getElementById("zoomOutBtn");
-  const zoomIn = document.getElementById("zoomInBtn");
+  const zoomOut = /** @type {HTMLButtonElement} */ (document.getElementById("zoomOutBtn"));
+  const zoomIn = /** @type {HTMLButtonElement} */ (document.getElementById("zoomInBtn"));
   if (zoomOut) zoomOut.addEventListener("click", () => stepZoom(-1));
   if (zoomIn) zoomIn.addEventListener("click", () => stepZoom(1));
   if (zoomSel) zoomSel.addEventListener("change", syncZoomText);
@@ -135,7 +136,7 @@ var frameCompact = (() => {
     const changed = (root.dataset.density || "") !== v;
     if (v) root.dataset.density = v; else delete root.dataset.density;
     if (densitySel && densitySel.value !== densityPref) densitySel.value = densityPref;
-    document.querySelectorAll("#rowDensSeg [data-density]").forEach((b) => b.setAttribute("aria-checked", String((b.dataset.density === "comfortable" ? "" : b.dataset.density) === densityPref)));
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#rowDensSeg [data-density]")).forEach((b) => b.setAttribute("aria-checked", String((b.dataset.density === "comfortable" ? "" : b.dataset.density) === densityPref)));
     if (save) writeLS(SWB_DENSITY_KEY, densityPref);
     if (typeof syncFrozenHeaderMetrics === "function") syncFrozenHeaderMetrics();
     if (typeof syncTableViewportHeight === "function") syncTableViewportHeight();
@@ -144,7 +145,7 @@ var frameCompact = (() => {
   }
   if (densitySel) densitySel.addEventListener("change", () => setDensity(densitySel.value));
   document.getElementById("rowDensSeg")?.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-density]");
+    const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest("[data-density]"));
     if (b) setDensity(b.dataset.density === "comfortable" ? "" : b.dataset.density);
   });
   // Automatyczna nadąża za urządzeniem (myszka podłączona do iPada) i za gęstością wstążki
@@ -193,13 +194,13 @@ var frameCompact = (() => {
 
   // ── pasek ikon panelu (≥1024 px) ───────────────────────────────────────────
   const rail = document.getElementById("sidebarRail");
-  const railBtns = rail ? Array.from(rail.querySelectorAll(".rail-btn[data-group]")) : [];
+  const railBtns = rail ? /** @type {HTMLElement[]} */ (Array.from(rail.querySelectorAll(".rail-btn[data-group]"))) : [];
   const railCount = document.getElementById("railFilterCount");
-  const pinBtn = document.getElementById("sidebarPinBtn");
-  const closeBtn = document.getElementById("sidebarCloseBtn");
-  const sidebar = document.querySelector(".sidebar");
+  const pinBtn = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarPinBtn"));
+  const closeBtn = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarCloseBtn"));
+  const sidebar = /** @type {HTMLElement} */ (document.querySelector(".sidebar"));
   const scrollBox = document.getElementById("sidebarScroll");
-  const finder = document.getElementById("sidebarFinder");
+  const finder = /** @type {HTMLInputElement} */ (document.getElementById("sidebarFinder"));
   let pinned = readLS(SWB_PIN_KEY) === "1";
   let currentGroup = "";
 
@@ -230,7 +231,7 @@ var frameCompact = (() => {
     const g = document.getElementById(id);
     if (g) {
       // grupa bez rozwiniętej sekcji — rozwiń pierwszą (inaczej po kliku widać same tytuły)
-      if (!g.querySelector("details.panel[open]")) { const d = g.querySelector("details.panel"); if (d) d.open = true; }
+      if (!g.querySelector("details.panel[open]")) { const d = /** @type {HTMLDetailsElement | null} */ (g.querySelector("details.panel")); if (d) d.open = true; }
       if (pinned) g.scrollIntoView({ block: "start", behavior: "smooth" });
       else if (scrollBox) scrollBox.scrollTop = 0;
     }
@@ -299,7 +300,7 @@ var frameCompact = (() => {
       const open = railMode() && typeof isSidebarOpen === "function" && isSidebarOpen();
       const grow = w - lastW;
       // w trakcie wjazdu/zjazdu panelu (transform) nie odsłaniamy — to już jest ruch
-      const sliding = sidebar.getAnimations().some((a) => a.transitionProperty === "transform" && a.playState === "running");
+      const sliding = sidebar.getAnimations().some((a) => /** @type {CSSTransition} */ (a).transitionProperty === "transform" && a.playState === "running");
       if (open && !sliding && grow > 24 && !(calm && calm.matches)) {
         const r = parseFloat(getComputedStyle(sidebar).borderTopRightRadius) || 0;
         sidebar.animate(
@@ -325,7 +326,7 @@ var frameCompact = (() => {
   }, true);
   document.addEventListener("pointerdown", (e) => {
     if (!flyoutOpen()) return;
-    const t0 = e.target;
+    const t0 = /** @type {Element} */ (e.target);
     if (!t0 || !t0.closest) return;
     if (t0.closest(".sidebar, .sidebar-rail, .app-menu, .modal, .cell-menu, .fx-suggest, .toast-container, .qs-live, .sheet-picker-overlay, #cellTooltip")) return;
     closeFlyout();
@@ -351,7 +352,7 @@ var frameCompact = (() => {
   });
 
   // ── telefon: „Aa” = formatowanie od dołu ───────────────────────────────────
-  const sheetBtn = document.getElementById("fmtSheetBtn");
+  const sheetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("fmtSheetBtn"));
   const ribbon = document.getElementById("formatRibbon");
   const phoneMq = typeof matchMedia === "function" ? matchMedia("(max-width: 768px)") : null;
   let sheetDone = null;

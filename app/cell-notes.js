@@ -1,3 +1,4 @@
+// @ts-check
 // cell-notes.js — notatki komórek jak w Excelu (Recenzja → Notatki).
 //
 // Po co (prośba Mateusza 2026-10-19): aplikacja tylko LICZYŁA komentarze z pliku
@@ -177,8 +178,8 @@ function swbSetNote(r, col, text, author) {
 //     notatkę” bez tego wyglądałby na błąd. Koszt: jedno Map.get na wiersz (notatek jest mało).
 const SWB_NOTES_SEARCH_KEY = "swb-notes-search-v1";
 let swbNotesOnly = false;
-const swbNotesOnlyEl = document.getElementById("notesOnly");
-const swbNotesSearchEl = document.getElementById("notesSearch");
+const swbNotesOnlyEl = /** @type {HTMLInputElement} */ (document.getElementById("notesOnly"));
+const swbNotesSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("notesSearch"));
 const swbNotesFilterGroupEl = document.getElementById("notesFilterGroup");
 
 function swbNotesSearchEnabled() {
@@ -386,7 +387,7 @@ document.addEventListener("keydown", (e) => {
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
   const a = document.activeElement;
   const tag = a?.tagName;
-  if ((tag === "INPUT" || tag === "TEXTAREA" || a?.isContentEditable) && !a.closest("#dataTable")) return;
+  if ((tag === "INPUT" || tag === "TEXTAREA" || /** @type {HTMLElement} */ (a)?.isContentEditable) && !a.closest("#dataTable")) return;
   e.preventDefault();
   e.stopPropagation();
   swbGoToNote(dir);

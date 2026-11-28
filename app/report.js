@@ -1,3 +1,4 @@
+// @ts-check
 // report.js — Raport do druku / PDF (krok 1: wersja KRÓTKA, jedna strona A4).
 //
 // Po co: eksport „Drukuj / PDF" drukuje samą tabelę. Raport odpowiada na pytanie
@@ -106,9 +107,9 @@ const rpOverlayEl = document.getElementById("reportOverlay");
 const rpStageEl = document.getElementById("rpStage");
 const rpWrapEl = document.getElementById("rpSheetWrap");
 const rpPageEl = document.getElementById("rpPage");
-const rpStyleEl = document.getElementById("rpStyle");
-const rpMarginEl = document.getElementById("rpMargin");
-const rpOrientEl = document.getElementById("rpOrient");
+const rpStyleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpStyle"));
+const rpMarginEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpMargin"));
+const rpOrientEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpOrient"));
 const rpPdfBtn = document.getElementById("rpPdfBtn");
 const rpAccentsEl = document.getElementById("rpAccents");
 const rpSizeBtn = document.getElementById("rpSizeBtn");
@@ -211,7 +212,7 @@ function rpClassifyCell(value, shown) {
 }
 
 function rpProfileColumns(rows) {
-  const cols = currentHeaders.map((_, c) => ({
+  const cols = currentHeaders.map((_, c) => /** @type {any} */ ({
     c,
     name: rpColName(c),
     nonEmpty: 0,
@@ -432,7 +433,7 @@ let rpScopeTimer = 0;
 const rpScopeBarEl = document.getElementById("rpScopeBar");
 const rpScopeChipsEl = document.getElementById("rpScopeChips");
 const rpScopeRow2El = document.getElementById("rpScopeRow2");
-const rpScopeQueryEl = document.getElementById("rpScopeQuery");
+const rpScopeQueryEl = /** @type {HTMLInputElement | null} */ (document.getElementById("rpScopeQuery"));
 const rpScopeStatusEl = document.getElementById("rpScopeStatus");
 const rpScopeApplyEl = document.getElementById("rpScopeApply");
 
@@ -590,6 +591,7 @@ function rpApplyScopeToTable() {
   toast(t("rpScopeApplied", { rows: rpNum(res.shown, 0) }), "success");
 }
 
+/** @param {{ id: any, label: any, n?: any, why: any, active: any }} o */
 function rpScopeChip({ id, label, n, why, active }) {
   const btn = rpEl("button", "rp-scope-chip");
   btn.type = "button";
@@ -672,7 +674,7 @@ if (rpScopeChipsEl) {
   rpScopeChipsEl.addEventListener("scroll", rpScopeFade, { passive: true });
   window.addEventListener("resize", () => { if (rpIsOpen) rpScopeFade(); });
   rpScopeChipsEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-scope]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-scope]"));
     if (!btn) return;
     const id = btn.dataset.scope;
     if (id === "custom") {
@@ -1198,7 +1200,7 @@ function rpStateModel(d) {
     seen.forEach((dt) => {
       if (dt && dt <= today && (!lastDate || dt > lastDate)) lastDate = dt;
     });
-    const newest = seen.filter(Boolean).filter((dt) => dt <= today).sort((a, b) => b - a)[0];
+    const newest = seen.filter(Boolean).filter((dt) => dt <= today).sort((a, b) => /** @type {any} */ (b) - /** @type {any} */ (a))[0];
     if (newest && newest <= today && rpDaysBetween(newest, today) <= 30) last30 += 1;
     if (kind === "open") {
       open.push({ row, start, who, age: start && start <= today ? rpDaysBetween(start, today) : null });
@@ -1545,7 +1547,7 @@ function rpPeriodSources(d) {
   }
   // Kolumny z datą (sensowne lata). Termin na końcu — bywa w przyszłości.
   const dateCols = d.cols.filter((c) => c.kind === "date" && c.dates.length >= 3 && rpPlausibleDates(c))
-    .sort((a, b) => (RP_DUE_RE.test(a.name) - RP_DUE_RE.test(b.name)) || ((d.roles.start === b) - (d.roles.start === a)) || (b.dates.length - a.dates.length));
+    .sort((a, b) => (/** @type {any} */ (RP_DUE_RE.test(a.name)) - /** @type {any} */ (RP_DUE_RE.test(b.name))) || (/** @type {any} */ (d.roles.start === b) - /** @type {any} */ (d.roles.start === a)) || (b.dates.length - a.dates.length));
   dateCols.forEach((col) => {
     const endCol = d.roles.start === col && d.roles.end ? d.roles.end : null;
     out.push({
@@ -1688,7 +1690,7 @@ function rpPeriodModel(d) {
 
   // Okres do porównania: wybrany ręcznie albo najnowszy; świeżo zaczęty (<25% okresu)
   // zastępujemy ostatnim pełnym — 2 dni października vs cały wrzesień to nie porównanie.
-  const periodLen = (p) => (rpPeriodShift(p, gran, 1) - p) / RP_DAY_MS;
+  const periodLen = (p) => (/** @type {any} */ (rpPeriodShift(p, gran, 1)) - /** @type {any} */ (p)) / RP_DAY_MS;
   // Dzień odniesienia = dziś albo ostatni wpis, jeśli dane kończą się wcześniej (RODO: 3 maja).
   // Okres, w którym dane się urywają, jest NIEPEŁNY tak samo jak trwający — 3 dni maja vs cały
   // kwiecień dawały „−90%”. Liczymy więc „do tego samego dnia” w każdym okresie.
@@ -2127,7 +2129,7 @@ async function rpSummaryWriteAi() {
   if (!(await LocalAI.ensure({ reason: t("rpSummaryAiReason") }))) return;
   const facts = rpSummaryFacts(rpData);
   const factsText = [facts.scope, ...facts.main, ...facts.warns].join("\n");
-  const btn = document.querySelector(".rp-summary-ai");
+  const btn = /** @type {HTMLButtonElement | null} */ (document.querySelector(".rp-summary-ai"));
   if (btn) { btn.disabled = true; btn.textContent = t("rpSummaryAiWorking"); }
   try {
     const text = (await LocalAI.generate({
@@ -2509,7 +2511,7 @@ function rpActiveSections() {
 
 function rpRenderContentPanel() {
   if (!rpPresetsEl || !rpSectionListEl || !rpData) return;
-  rpPresetsEl.querySelectorAll("[data-preset]").forEach((btn) => {
+  rpPresetsEl.querySelectorAll("[data-preset]").forEach((/** @type {HTMLElement} */ btn) => {
     btn.setAttribute("aria-pressed", btn.dataset.preset === rpPrefs.preset ? "true" : "false");
   });
   const customEl = document.getElementById("rpPresetCustom");
@@ -2677,7 +2679,7 @@ function rpFit() {
 const RP_TABLE_MIN_SCALE = 0.65;
 
 function rpFitTables() {
-  rpPageEl.querySelectorAll("table.rp-table").forEach((table) => {
+  rpPageEl.querySelectorAll("table.rp-table").forEach((/** @type {HTMLElement} */ table) => {
     const box = table.parentElement;
     const avail = box.clientWidth;
     table.classList.remove("is-tight");
@@ -2868,7 +2870,7 @@ function rpSyncControls() {
   // W trybie tabeli nie ma sekcji do wybierania.
   if (rpContentBtn) rpContentBtn.classList.toggle("hidden", rpMode === "table");
   if (rpAccentsEl) {
-    rpAccentsEl.querySelectorAll("[data-accent]").forEach((btn) => {
+    rpAccentsEl.querySelectorAll("[data-accent]").forEach((/** @type {HTMLButtonElement} */ btn) => {
       const on = btn.dataset.accent === rpPrefs.accent;
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       // Styl „Oszczędny” drukuje w czerni — kolor nic by nie zmienił, więc go wyłączamy
@@ -2889,12 +2891,12 @@ if (rpContentBtn) rpContentBtn.addEventListener("click", () => rpToggleContentPa
 document.getElementById("rpLookBtn")?.addEventListener("click", (e) => {
   const open = !rpOverlayEl.classList.contains("look-open");
   rpOverlayEl.classList.toggle("look-open", open);
-  e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+  /** @type {HTMLElement} */ (e.currentTarget).setAttribute("aria-expanded", open ? "true" : "false");
   rpFit();
 });
 if (rpPresetsEl) {
   rpPresetsEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-preset]");
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-preset]"));
     if (btn) rpSetPreset(btn.dataset.preset);
   });
 }
@@ -2940,7 +2942,7 @@ function openReport() {
 
 // Druk / PDF tabeli z okna Eksport: wybrane kolumny, wszystkie wiersze widoku.
 // Szeroka tabela (> 6 kolumn) startuje poziomo — i tak można przełączyć.
-function openReportTable({ cols } = {}) {
+function openReportTable({ cols } = /** @type {any} */ ({})) {
   if (!rpOverlayEl) return;
   const model = (typeof currentDisplayModel !== "undefined" && currentDisplayModel) || getDisplayModel();
   if (!model?.headers?.length || !model?.rows?.length) {
@@ -3035,7 +3037,7 @@ let rpH2cPromise = null;
 function rpEnsureHtml2canvas() {
   if (typeof window.html2canvas === "function") return Promise.resolve();
   if (rpH2cPromise) return rpH2cPromise;
-  rpH2cPromise = new Promise((resolve, reject) => {
+  rpH2cPromise = new Promise((/** @type {(v?: any) => void} */ resolve, reject) => {
     const sc = document.createElement("script");
     // Bez ?v= — tak samo jak xlsx/jszip: service worker trzyma go w cache „ciężkich” (offline).
     sc.src = "lib/html2canvas.min.js";
@@ -3157,7 +3159,7 @@ function rpShowReady(file, label) {
   go.focus();
 }
 
-async function rpDeliverFile(blob, fileName, { label } = {}) {
+async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})) {
   if (rpIsIos() && typeof File === "function" && navigator.canShare) {
     const file = new File([blob], fileName, { type: blob.type });
     if (navigator.canShare({ files: [file] })) {
@@ -3188,7 +3190,7 @@ async function rpDeliverFile(blob, fileName, { label } = {}) {
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   if (!rpIsOpen || rpBusy) return null;
   rpBusy = true;
-  const buttons = [rpPdfBtn, rpPrintBtn].filter(Boolean);
+  const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });
   const noteBefore = rpFitNoteEl ? rpFitNoteEl.textContent : "";
   const transformBefore = rpPageEl.style.transform;
@@ -3260,7 +3262,7 @@ if (rpMarginEl) rpMarginEl.addEventListener("change", () => rpSetPref("margin", 
 if (rpSizeBtn) rpSizeBtn.addEventListener("click", () => rpSetPref("size", rpPrefs.size === "large" ? "normal" : "large"));
 if (rpAccentsEl) {
   rpAccentsEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-accent]");
+    const btn = /** @type {HTMLInputElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-accent]"));
     if (btn && !btn.disabled && RP_ACCENTS[btn.dataset.accent]) rpSetPref("accent", btn.dataset.accent);
   });
 }
@@ -3272,7 +3274,7 @@ if (rpOverlayEl) {
     e.preventDefault();
     e.stopPropagation();
     if (document.activeElement && document.activeElement.classList?.contains("rp-title")) {
-      document.activeElement.blur();
+      /** @type {HTMLElement} */ (document.activeElement).blur();
       return;
     }
     if (rpContentPanelEl && !rpContentPanelEl.classList.contains("hidden")) {
@@ -3300,7 +3302,7 @@ window.__report = {
   setPeriodPick: rpSetPeriodPick,
   findings: () => (rpData ? rpFindings(rpData).map((f) => f.text) : []),
   prefs: () => ({ ...rpPrefs, sections: rpPrefs.sections.slice() }),
-  sections: () => Array.from(document.querySelectorAll("#rpPage [data-section]")).map((el) => el.dataset.section),
+  sections: () => Array.from(document.querySelectorAll("#rpPage [data-section]")).map((el) => /** @type {HTMLElement} */ (el).dataset.section),
   setPreset: rpSetPreset,
   // Strażnik marginesu: każda jednostka treści leży w całości w obszarze druku swojej strony
   // (≥ margines strony od górnej i dolnej krawędzi kartki). Zwraca listę naruszeń.

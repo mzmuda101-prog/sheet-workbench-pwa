@@ -1,3 +1,4 @@
+// @ts-check
 // qs-history.js — historia zapytań szybkiego szukania.
 //
 // Puste pole szukania (fokus, wyczyszczenie tekstu albo ↓) pokazuje w miejscu

@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================================
    scroll-diagnostics.js — TRYB DIAGNOSTYCZNY przewijania tabeli
    ----------------------------------------------------------------------------
@@ -169,7 +170,7 @@
     if (rowCount() === 0) { alert("Najpierw wczytaj plik / arkusz, żeby było co przewijać."); return; }
 
     running = true;
-    var btn = document.getElementById("scrollDiagBtn");
+    var btn = /** @type {HTMLButtonElement | null} */ (document.getElementById("scrollDiagBtn"));
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Mierzę…"; }
 
     try {

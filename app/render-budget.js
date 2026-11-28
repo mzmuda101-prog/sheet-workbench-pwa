@@ -1,3 +1,4 @@
+// @ts-check
 // render-budget.js — limit wyświetlanych wierszy dobierany POMIAREM na tym urządzeniu.
 //
 // Dlaczego nie heurystyka: `hardwareConcurrency`/`deviceMemory` kłamią na iOS (każdy

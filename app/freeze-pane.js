@@ -1,3 +1,4 @@
+// @ts-check
 // freeze-pane.js — „SZYBA" ZAMROŻONEJ KOLUMNY NA CZAS PRZEWIJANIA.
 //
 // PROBLEM: blokada kolumn to `position: sticky` na N+1 komórkach w KAŻDYM wierszu
@@ -43,7 +44,7 @@
   const nCells = () => getFrozenColCount() + 1; // numer wiersza + N kolumn danych
   const focusInFrozen = () => {
     const a = document.activeElement;
-    return !!(a && a.tagName === "TD" && a.cellIndex < nCells() && a.parentElement && a.parentElement.parentElement === tbodyEl);
+    return !!(a && a.tagName === "TD" && /** @type {HTMLTableCellElement} */ (a).cellIndex < nCells() && a.parentElement && a.parentElement.parentElement === tbodyEl);
   };
 
   const eligible = () =>

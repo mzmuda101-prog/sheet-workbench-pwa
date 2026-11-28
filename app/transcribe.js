@@ -1,3 +1,4 @@
+// @ts-check
 // Tryb spisywania — ekran do PRZEPISYWANIA danych ręcznie na papier.
 //
 // Po co osobny tryb: eksport (CSV / Druk-PDF) obsługuje wyjście MASZYNOWE.
@@ -29,11 +30,11 @@ const trCounterEl = document.getElementById("trCounter");
 const trDoneCountEl = document.getElementById("trDoneCount");
 const trProgressBarEl = document.getElementById("trProgressBar");
 const trSourceEl = document.getElementById("trSource");
-const trPrevBtn = document.getElementById("trPrevBtn");
-const trNextBtn = document.getElementById("trNextBtn");
-const trMarkBtn = document.getElementById("trMarkBtn");
-const trMarkChipEl = document.getElementById("trMarkChip");
-const trHideDoneEl = document.getElementById("trHideDone");
+const trPrevBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("trPrevBtn"));
+const trNextBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("trNextBtn"));
+const trMarkBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("trMarkBtn"));
+const trMarkChipEl = /** @type {HTMLButtonElement | null} */ (document.getElementById("trMarkChip"));
+const trHideDoneEl = /** @type {HTMLInputElement | null} */ (document.getElementById("trHideDone"));
 const trCloseBtn = document.getElementById("trCloseBtn");
 const trFontBtn = document.getElementById("trFontBtn");
 const trLockBtn = document.getElementById("trLockBtn");
@@ -44,9 +45,9 @@ const trFieldsAllBtn = document.getElementById("trFieldsAllBtn");
 const trFieldsNoneBtn = document.getElementById("trFieldsNoneBtn");
 const trFieldsDoneBtn = document.getElementById("trFieldsDoneBtn");
 const trResetBtn = document.getElementById("trResetBtn");
-const trAutoFieldsEl = document.getElementById("trAutoFields");
+const trAutoFieldsEl = /** @type {HTMLInputElement | null} */ (document.getElementById("trAutoFields"));
 const trAutoNoteEl = document.getElementById("trAutoNote");
-const trInheritEl = document.getElementById("trInherit");
+const trInheritEl = /** @type {HTMLInputElement | null} */ (document.getElementById("trInherit"));
 const trInheritNoteEl = document.getElementById("trInheritNote");
 const trTouchShieldEl = document.getElementById("trTouchShield");
 const trStageEl = document.getElementById("trStage");
@@ -2205,7 +2206,7 @@ function trMoveField(pos, delta) {
   trRenderFields();
   trRenderCard();
   const list = trFieldsListEl.querySelectorAll(".tr-field-row");
-  const btn = list[next]?.querySelector(`.tr-field-actions .tr-move-${delta < 0 ? "up" : "down"}`);
+  const btn = /** @type {HTMLButtonElement | null | undefined} */ (list[next]?.querySelector(`.tr-field-actions .tr-move-${delta < 0 ? "up" : "down"}`));
   if (btn && !btn.disabled) btn.focus();
 }
 
@@ -2215,7 +2216,7 @@ function trOpenFields() {
   trRenderFields();
   trFieldsPanelEl.classList.remove("hidden");
   if (trFieldsBtn) trFieldsBtn.setAttribute("aria-expanded", "true");
-  const first = trFieldsPanelEl.querySelector("input, button");
+  const first = /** @type {HTMLElement | null} */ (trFieldsPanelEl.querySelector("input, button"));
   if (first) first.focus();
 }
 
@@ -2460,7 +2461,7 @@ function closeTranscribe() {
 function trFocusables() {
   if (!trOverlayEl) return [];
   const sel = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
-  return Array.from(trOverlayEl.querySelectorAll(sel)).filter((el) => {
+  return /** @type {HTMLElement[]} */ (Array.from(trOverlayEl.querySelectorAll(sel))).filter((el) => {
     if (el.closest(".hidden")) return false;
     if (el.getAttribute("tabindex") === "-1") return false; // np. pigułka „więcej ↓" — klikalna, ale poza Tabem
     return el.offsetParent !== null || el === document.activeElement;
@@ -2497,10 +2498,10 @@ document.addEventListener("keydown", (e) => {
     trTrapTab(e);
     return;
   }
-  if (trFieldsPanelEl && trFieldsPanelEl.contains(e.target)) return;
-  if (trProgressPanelEl && trProgressPanelEl.contains(e.target)) return;
+  if (trFieldsPanelEl && trFieldsPanelEl.contains(/** @type {Node} */ (e.target))) return;
+  if (trProgressPanelEl && trProgressPanelEl.contains(/** @type {Node} */ (e.target))) return;
 
-  const tag = String(e.target?.tagName || "").toLowerCase();
+  const tag = String(/** @type {HTMLElement | null} */ (e.target)?.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
 
   switch (e.key) {
