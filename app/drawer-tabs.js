@@ -1,3 +1,4 @@
+// @ts-check
 // drawer-tabs.js — panel narzędzi na telefonie i tablecie: zakładki grup (audyt QoL S7, 2026-11-10).
 //
 // Poniżej 1024 px (bez paska ikon, frame-compact.js) „Narzędzia” wysuwały WSZYSTKIE grupy
@@ -19,12 +20,12 @@ const swbDrawerTabs = (() => {
   const activeText = document.getElementById("drawerActiveText");
   const activeClear = document.getElementById("drawerActiveClear");
   const scrollBox = document.getElementById("sidebarScroll");
-  const finder = document.getElementById("sidebarFinder");
+  const finder = /** @type {HTMLInputElement | null} */ (document.getElementById("sidebarFinder"));
   const countSrc = document.getElementById("panelToggleCount");
   let current = "";
 
-  const groups = () => Array.from(document.querySelectorAll(".sidebar-scroll > .sidebar-group"));
-  const tabs = () => (tabsEl ? Array.from(tabsEl.querySelectorAll("[data-group]")) : []);
+  const groups = () => /** @type {HTMLElement[]} */ (Array.from(document.querySelectorAll(".sidebar-scroll > .sidebar-group")));
+  const tabs = () => /** @type {HTMLElement[]} */ (tabsEl ? Array.from(tabsEl.querySelectorAll("[data-group]")) : []);
   // tryb szuflady = bez paska ikon (ten ma własne zawężenie: rail-focus)
   // przy wstążce (ribbon.js, ≥ 769 px) zakładek grup nie ma — panel pokazuje szyna (rail.js)
   const drawerMode = () => !root.classList.contains("rail-on") && !document.body.classList.contains("rb-on");
@@ -70,7 +71,7 @@ const swbDrawerTabs = (() => {
     if (remember) writeLS(SWB_DRAWER_GROUP_KEY, id);
     const g = document.getElementById(id);
     // grupa bez rozwiniętej sekcji — rozwiń pierwszą (inaczej widać same tytuły), jak przy pasku ikon
-    if (!g.querySelector("details.panel[open]")) { const d = g.querySelector("details.panel"); if (d) d.open = true; }
+    if (!g.querySelector("details.panel[open]")) { const d = /** @type {HTMLDetailsElement | null} */ (g.querySelector("details.panel")); if (d) d.open = true; }
     apply();
     revealTab();
     if (scroll && scrollBox) scrollBox.scrollTop = 0;
@@ -87,7 +88,7 @@ const swbDrawerTabs = (() => {
     if (activeEl) activeEl.hidden = n === 0;
     if (activeText) activeText.textContent = t("drawerActiveFilters", { count: n });
     tabs().forEach((b) => {
-      const c = b.querySelector(".drawer-tab-count");
+      const c = /** @type {HTMLElement | null} */ (b.querySelector(".drawer-tab-count"));
       if (!c) return;
       const show = b.dataset.group === "group-filters" && n > 0;
       c.hidden = !show;
@@ -135,7 +136,7 @@ const swbDrawerTabs = (() => {
 
     // Kod otworzył sekcję w innej grupie (Pomoc z menu ⋯, agregacja z zapytania…) — zakładka za nią.
     scrollBox.addEventListener("toggle", (e) => {
-      const d = e.target;
+      const d = /** @type {HTMLDetailsElement} */ (e.target);
       if (!d.open || !d.matches || !d.matches("details.panel")) return;
       if (!root.classList.contains("drawer-focus")) return;
       const g = d.closest(".sidebar-group");

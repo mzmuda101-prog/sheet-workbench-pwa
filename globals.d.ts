@@ -14,3 +14,8 @@ declare var dateToExcelSerial: any;
 declare var zipWriteUtf8Xml: any;
 declare var require: any;
 interface Navigator { standalone?: boolean; deviceMemory?: number; userAgentData?: any }
+declare var SimilarNames: any;
+declare var swbKeyBar: any;
+declare var swbSheetOps: any;
+declare var buildPatchedXlsx: any;
+declare var swbGrow: any;

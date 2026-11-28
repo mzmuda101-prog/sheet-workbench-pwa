@@ -1,3 +1,4 @@
+// @ts-check
 // nl-query.js — „✦ Zapytaj zwykłymi słowami” w oknie szybkiego szukania.
 //
 // „otwarte sprawy Kowalskiej dłużej niż 30 dni, ile na osobę” → szukaj „Kowalsk” + @wtoku
@@ -29,6 +30,7 @@ const NLQ_RULES = [
 ];
 const NLQ_DAYS_RE = /\b(dłużej|dluzej|ponad|powyżej|powyzej|więcej|wiecej|over|more|longer|starsz\w*|older)\s*(niż|niz|od|than)?\s*(\d+(?:[.,]\d+)?)\s*(dni|dnia|dzień|dzien|days?|tyg\w*|tydzie\w*|weeks?|miesi\w*|mies\.?|months?|lat|lata|rok\w*|years?)\b/iu;
 // Liczebniki słowami → cyfry („dwóch miesięcy”, „pół roku”); jednostka bez liczby = 1 („dłużej niż miesiąc”).
+/** @type {[RegExp, string][]} */
 const NLQ_NUMBER_WORDS = [
   [/(?<!\p{L})(jeden|jednego|jednej|jedna)(?!\p{L})/giu, "1"], [/(?<!\p{L})(dwa|dwóch|dwoch|dwu|dwie)(?!\p{L})/giu, "2"], [/(?<!\p{L})(trzy|trzech)(?!\p{L})/giu, "3"],
   [/(?<!\p{L})(cztery|czterech)(?!\p{L})/giu, "4"], [/(?<!\p{L})(pięć|piec|pięciu|pieciu)(?!\p{L})/giu, "5"], [/(?<!\p{L})(sześć|szesc|sześciu|szesciu)(?!\p{L})/giu, "6"],
@@ -181,8 +183,8 @@ async function nlqAskAi(text, corpus) {
 }
 
 // ── UI w oknie szybkiego szukania ────────────────────────────────────────────
-const nlqInputEl = document.getElementById("nlqInput");
-const nlqBtnEl = document.getElementById("nlqBtn");
+const nlqInputEl = /** @type {HTMLInputElement | null} */ (document.getElementById("nlqInput"));
+const nlqBtnEl = /** @type {HTMLButtonElement | null} */ (document.getElementById("nlqBtn"));
 const nlqResultEl = document.getElementById("nlqResult");
 let nlqLast = null;
 
@@ -216,6 +218,7 @@ function renderNlq(parsed, sourceText) {
   actions.append(apply);
   // „Zapytaj AI” tylko przy dokładniejszym modelu: lekki 0.8B nie umiał ani złożyć filtra, ani
   // przypisać słowa do trybu (pomiar docs/llm-bench/prompts.html, 2026-10-17: 0/3 i 2/8).
+  /** @type {any} */
   const st = typeof LocalAI !== "undefined" ? LocalAI.status() : null;
   const weakModel = st && st.status === "ready" && st.backend === "webgpu" && st.loadedChoice === "qwen3.5-0.8b";
   if (parsed.unknown.length && !parsed.ai && typeof LocalAI !== "undefined" && !weakModel) {
@@ -236,7 +239,7 @@ function applyNlq(parsed) {
   commitQuickSearch();
   if (parsed.groupBy) {
     Object.assign(aggregationWorkbenchState, { groupBy: parsed.groupBy, groupBy2: "", groupBy3: "", measures: ["count_rows"], aggregation: "count" });
-    const panel = document.getElementById("panel-aggregation-workbench");
+    const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-aggregation-workbench"));
     if (panel) panel.open = true;
     if (typeof ensureAnalysisHeavy === "function") ensureAnalysisHeavy();
     if (typeof renderAggregationWorkbench === "function") renderAggregationWorkbench();

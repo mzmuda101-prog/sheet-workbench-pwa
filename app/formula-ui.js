@@ -1,3 +1,4 @@
+// @ts-check
 // formula-ui.js — pisanie formuł jak w Excelu.
 //
 // - Σ Autosumowanie (Alt+=): na pustej komórce proponuje =SUMA(blok liczb nad nią)
@@ -14,7 +15,7 @@ let swbFormulaPointingUntil = 0;
 (() => {
   if (typeof FormulaEngine === "undefined") return;
   const FE = FormulaEngine;
-  const fxInput = document.getElementById("formulaInput");
+  const fxInput = /** @type {HTMLInputElement | null} */ (document.getElementById("formulaInput"));
   const sumBtn = document.getElementById("fmtSumBtn");
   const sumMore = document.getElementById("fmtSumMore");
   const fxBtn = document.getElementById("fxInsertBtn");
@@ -49,7 +50,7 @@ let swbFormulaPointingUntil = 0;
 
   // ── aktywne pole formuły ───────────────────────────────────────────────────
   function activeFormulaInput() {
-    const a = document.activeElement;
+    const a = /** @type {HTMLInputElement | null} */ (document.activeElement);
     if (!a || a.tagName !== "INPUT") return null;
     if (!(a.classList.contains("cell-editor") || a === fxInput)) return null;
     return String(a.value).trimStart().startsWith("=") ? a : null;
@@ -74,7 +75,7 @@ let swbFormulaPointingUntil = 0;
   function onPointDown(e) {
     const input = activeFormulaInput();
     if (!input) return;
-    const td = e.target.closest && e.target.closest("#dataTable tbody td");
+    const td = e.target.closest && /** @type {HTMLElement | null} */ (e.target.closest("#dataTable tbody td"));
     if (!td || td.classList.contains("row-head") || td.contains(input)) return;
     const cell = refFromTd(td);
     if (!cell) return;
@@ -106,11 +107,11 @@ let swbFormulaPointingUntil = 0;
   }
   let swallowClick = false;
   document.addEventListener("pointerdown", onPointDown, true);
-  document.addEventListener("mousedown", (e) => { if (swbFormulaPointingUntil > Date.now() && e.target.closest && e.target.closest("#dataTable tbody td")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  document.addEventListener("mousedown", (e) => { if (swbFormulaPointingUntil > Date.now() && /** @type {HTMLElement} */ (e.target).closest && /** @type {HTMLElement} */ (e.target).closest("#dataTable tbody td")) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener("click", (e) => {
     if (!swallowClick) return;
     swallowClick = false;
-    if (e.target.closest && e.target.closest("#dataTable tbody")) { e.preventDefault(); e.stopPropagation(); }
+    if (/** @type {HTMLElement} */ (e.target).closest && /** @type {HTMLElement} */ (e.target).closest("#dataTable tbody")) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   // Każde pisanie (poza naszym wstawieniem) kończy „wskazywanie” — następny klik wstawia nowy adres.
   document.addEventListener("input", (e) => {
@@ -226,7 +227,7 @@ let swbFormulaPointingUntil = 0;
     input.focus();
   }
   document.addEventListener("input", (e) => {
-    const input = e.target;
+    const input = /** @type {HTMLInputElement} */ (e.target);
     if (!(input && input.tagName === "INPUT" && (input.classList.contains("cell-editor") || input === fxInput))) return;
     if (!String(input.value).trimStart().startsWith("=")) { hide(); return; }
     render(input);
@@ -270,7 +271,7 @@ let swbFormulaPointingUntil = 0;
       if (!td || !row) return;
       const text = swbAutoSumFormula(fn, row.rowIndex0, currentStartCol + focusedCellState.colIndex0);
       openCellEditor(td);
-      const input = td.querySelector("input.cell-editor");
+      const input = /** @type {HTMLInputElement | null} */ (td.querySelector("input.cell-editor"));
       if (!input) return;
       // kursor między nawiasami, gdy nic nie znaleziono — od razu można wskazać zakres
       const caret = text.endsWith("()") ? text.length - 1 : text.length;
@@ -330,7 +331,7 @@ let swbFormulaPointingUntil = 0;
     menu.style.top = `${r.bottom + 6}px`;
   });
   document.addEventListener("pointerdown", (e) => {
-    if (!menu.hidden && !menu.contains(e.target) && e.target !== sumMore) closeSumMenu();
+    if (!menu.hidden && !menu.contains(/** @type {Node} */ (e.target)) && e.target !== sumMore) closeSumMenu();
   }, true);
   // Alt+= jak w Excelu (e.code — na polskiej klawiaturze Alt bywa AltGr przy literach, „=” jest bezpieczne)
   document.addEventListener("keydown", (e) => {
@@ -429,7 +430,7 @@ let swbFormulaPointingUntil = 0;
     }));
     search.addEventListener("input", fill);
     search.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { const first = list.querySelector(".fx-dialog-item"); if (first) first.click(); e.preventDefault(); }
+      if (e.key === "Enter") { const first = /** @type {HTMLElement | null} */ (list.querySelector(".fx-dialog-item")); if (first) first.click(); e.preventDefault(); }
     });
     // ✦ Opisz słowami (formula-explain.js): formuła od AI, sprawdzona i wyjaśniona przed wstawieniem
     const writer = typeof swbFormulaWriterSection === "function" && typeof LocalAI !== "undefined"
@@ -461,6 +462,6 @@ let swbFormulaPointingUntil = 0;
   });
   dlg.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDlg(true); } });
   document.addEventListener("pointerdown", (e) => {
-    if (!dlg.hidden && !dlg.contains(e.target) && e.target !== fxBtn) closeDlg(false);
+    if (!dlg.hidden && !dlg.contains(/** @type {Node} */ (e.target)) && e.target !== fxBtn) closeDlg(false);
   }, true);
 })();

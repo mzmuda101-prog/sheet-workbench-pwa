@@ -1,3 +1,4 @@
+// @ts-check
 // backstage.js — ekran „Plik” jak w Excelu (etap 2 wstążki; docs/WSTAZKA.md, makieta v2 .bs).
 //
 // Wjeżdża pod rzędem kart (przenikanie + 12 px, 280 ms --ease-drawer; przy „ogranicz ruch” samo
@@ -8,10 +9,10 @@
 
 const swbBackstage = (() => {
   const el = document.getElementById("rbBackstage");
-  const fileBtn = document.getElementById("rbFileBtn");
+  const fileBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("rbFileBtn"));
   if (!el || !fileBtn) return null;
-  const nav = el.querySelector(".rb-bs-nav");
-  const secs = Array.from(el.querySelectorAll("[data-bs-sec-body]"));
+  const nav = /** @type {HTMLElement} */ (el.querySelector(".rb-bs-nav"));
+  const secs = /** @type {HTMLElement[]} */ (Array.from(el.querySelectorAll("[data-bs-sec-body]")));
   const infoEl = document.getElementById("rbInfo");
   const recentEl = document.getElementById("rbRecent");
   const reduceMq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -20,7 +21,7 @@ const swbBackstage = (() => {
   let closeTimer = 0;
 
   const isOpen = () => !el.hidden && el.classList.contains("is-open");
-  const inertTargets = () => [document.querySelector(".workspace"), document.querySelector(".rb-r2")].filter(Boolean);
+  const inertTargets = () => /** @type {HTMLElement[]} */ ([document.querySelector(".workspace"), document.querySelector(".rb-r2")].filter(Boolean));
 
   function place() {
     const r1 = document.querySelector(".rb-r1");
@@ -30,14 +31,14 @@ const swbBackstage = (() => {
   function show(sec, { focus = false } = {}) {
     current = sec;
     secs.forEach((s) => { s.hidden = s.dataset.bsSecBody !== sec; });
-    nav.querySelectorAll("[data-bs-sec]").forEach((b) => {
+    /** @type {NodeListOf<HTMLElement>} */ (nav.querySelectorAll("[data-bs-sec]")).forEach((b) => {
       if (b.dataset.bsSec === sec) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
     });
     if (sec === "info") renderInfo();
     // znacznik języka liczy się z rozmiarów przycisków — gdy był schowany (menu ⋯), miał 0 px
     if (sec === "opts" && typeof updateLangSwitchIndicator === "function") requestAnimationFrame(() => updateLangSwitchIndicator());
     if (sec === "new" && recentEl && typeof swbRecent !== "undefined") swbRecent.render(recentEl);
-    if (focus) nav.querySelector(`[data-bs-sec="${sec}"]`)?.focus();
+    if (focus) /** @type {HTMLElement | null} */ (nav.querySelector(`[data-bs-sec="${sec}"]`))?.focus();
   }
 
   function open(sec = "new") {
@@ -51,7 +52,7 @@ const swbBackstage = (() => {
     show(sec);
     // klasa w następnej klatce = przejście CSS od stanu początkowego (bez @starting-style w starszym Safari)
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("is-open")));
-    nav.querySelector(`[data-bs-sec="${sec}"]`)?.focus();
+    /** @type {HTMLElement | null} */ (nav.querySelector(`[data-bs-sec="${sec}"]`))?.focus();
   }
 
   function close({ refocus = true } = {}) {
@@ -98,20 +99,22 @@ const swbBackstage = (() => {
     sample: () => { close({ refocus: false }); document.getElementById("loadSampleBtn")?.click(); },
     saveas: () => { close({ refocus: false }); document.getElementById("saveAsBtn")?.click(); },
   };
-  el.addEventListener("click", (e) => {
-    const sec = e.target.closest("[data-bs-sec]");
+  el.addEventListener("click", (ev) => {
+    const e = /** @type {PointerEvent & { target: HTMLElement }} */ (ev);
+    const sec = /** @type {HTMLElement | null} */ (e.target.closest("[data-bs-sec]"));
     if (sec && nav.contains(sec)) { show(sec.dataset.bsSec); return; }
-    const a = e.target.closest("[data-bs-act]");
+    const a = /** @type {HTMLElement | null} */ (e.target.closest("[data-bs-act]"));
     if (a) { ACTS[a.dataset.bsAct]?.(); return; }
     // przyciski, które otwierają okno albo panel (Eksport…, Skróty, panel boczny) — ekran ustępuje
     const leaves = e.target.closest("#exportCsvBtn, #shortcutsMenuItem, #settingsBackupItem, [data-rb-panel]");
     if (leaves) close({ refocus: false });
   });
   // strzałki w pionie po liście po lewej
-  nav.addEventListener("keydown", (e) => {
+  nav.addEventListener("keydown", (ev) => {
+    const e = /** @type {KeyboardEvent} */ (ev);
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = Array.from(nav.querySelectorAll("button"));
-    const i = items.indexOf(document.activeElement);
+    const items = /** @type {HTMLButtonElement[]} */ (Array.from(nav.querySelectorAll("button")));
+    const i = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     if (i < 0) return;
     e.preventDefault();
     items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
@@ -127,7 +130,7 @@ const swbBackstage = (() => {
     }
   });
   // telefon / zmiana progu: ekran znika (na telefonie nie ma wstążki)
-  document.addEventListener("swb:ribbon", (e) => { if (!e.detail?.on) close({ refocus: false }); });
+  document.addEventListener("swb:ribbon", (e) => { if (!(/** @type {CustomEvent} */ (e)).detail?.on) close({ refocus: false }); });
   window.addEventListener("resize", () => { if (!el.hidden) place(); }, { passive: true });
 
   return { open, close, isOpen, show };

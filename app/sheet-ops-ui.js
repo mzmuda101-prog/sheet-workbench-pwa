@@ -1,3 +1,4 @@
+// @ts-check
 // sheet-ops-ui.js — „Nowy skoroszyt” i arkusze: dodaj / zmień nazwę / usuń (app/sheet-ops.js).
 //
 // Gdzie (docs/OD-ZERA.md, „Dom poleceń”):
@@ -91,12 +92,12 @@ const swbSheetOpsUi = (() => {
     // na model tabeli: bez niego kolejna operacja (np. „Tylko zaznaczenie” zaraz po Cofnij) widziała
     // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
     const t0 = performance.now();
-    await new Promise((resolve) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve) => {
       // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma
       const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!model || !!currentDisplayModel);
       const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
       setTimeout(tick, 80);
-    });
+    }));
   }
 
   // Poprawki do pliku → operacja na ZIP → ponowne wczytanie, arkusz `target` na wierzchu.

@@ -1,3 +1,4 @@
+// @ts-check
 // app/derived-columns.js
 // Kolumny wyliczane (#6) + cross-sheet lookup / zamiennik VLOOKUP (#7) — JEDEN silnik.
 //
@@ -459,19 +460,19 @@ function dcBuildLookupExpr(localKey, sheetName, srcKey, srcRet, headerRow) {
 
 /* ============================ panel UI ============================ */
 
-const dcNameEl = document.getElementById("dcName");
-const dcExprEl = document.getElementById("dcExpr");
+const dcNameEl = /** @type {HTMLInputElement | null} */ (document.getElementById("dcName"));
+const dcExprEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("dcExpr"));
 const dcAddBtn = document.getElementById("dcAddBtn");
 const dcFormulaMsgEl = document.getElementById("dcFormulaMsg");
 const dcListEl = document.getElementById("dcList");
 const dcRecalcBtn = document.getElementById("dcRecalcBtn");
 const dcClearAllBtn = document.getElementById("dcClearAllBtn");
 // kreator join (#7)
-const dcJoinNameEl = document.getElementById("dcJoinName");
-const dcJoinKeyColEl = document.getElementById("dcJoinKeyCol");
-const dcJoinSheetEl = document.getElementById("dcJoinSheet");
-const dcJoinSheetKeyColEl = document.getElementById("dcJoinSheetKeyCol");
-const dcJoinSheetRetColEl = document.getElementById("dcJoinSheetRetCol");
+const dcJoinNameEl = /** @type {HTMLInputElement | null} */ (document.getElementById("dcJoinName"));
+const dcJoinKeyColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("dcJoinKeyCol"));
+const dcJoinSheetEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("dcJoinSheet"));
+const dcJoinSheetKeyColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("dcJoinSheetKeyCol"));
+const dcJoinSheetRetColEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("dcJoinSheetRetCol"));
 const dcJoinBtn = document.getElementById("dcJoinBtn");
 
 let dcEditId = null; // id edytowanej kolumny (null = dodawanie nowej)

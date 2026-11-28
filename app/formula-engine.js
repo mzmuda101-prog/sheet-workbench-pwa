@@ -931,11 +931,6 @@
     }
     return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : ERR["#DIV/0!"];
   };
-
-  function sameShape(a, b) {
-    if (!isRange(a) || !isRange(b)) return false;
-    return a.rows === b.rows && a.cols === b.cols;
-  }
   // Pary (zakres, kryterium) → maska zgodnych pozycji.
   function criteriaMask(pairs) {
     const first = pairs[0][0];

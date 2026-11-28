@@ -1,3 +1,4 @@
+// @ts-check
 // formula-explain.js — formuły zwykłymi słowami.
 //
 // „Wyjaśnij formułę” (menu komórki): drzewo formuły z silnika (formula-engine.js) → zdanie po

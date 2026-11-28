@@ -1,3 +1,4 @@
+// @ts-check
 // Language dictionaries, translation helpers, and locale-specific UI updates.
 
 const LANG_KEY = "excel-workbench-lang";
@@ -4506,7 +4507,7 @@ function setOperatorsToggleText(controlId, text, title) {
 }
 
 function setShortcutTexts(copy) {
-  document.querySelectorAll("[data-shortcut-text]").forEach((el) => {
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-shortcut-text]")).forEach((el) => {
     const key = el.dataset.shortcutText;
     if (copy[key]) el.textContent = copy[key];
   });
@@ -4711,7 +4712,7 @@ function applyStaticTranslations() {
   setAttr("#appMenuBtn", "aria-label", copy.appMenuAria);
   // #brandRefresh: nazwa = widoczny podpis w menu (brandRefreshText)
   setText("#appUpdateBtn", t("updateNow"));
-  document.querySelectorAll("#themeSeg [data-theme-pref]").forEach((b) => { b.textContent = t(`themePref_${b.dataset.themePref}`); });
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#themeSeg [data-theme-pref]")).forEach((b) => { b.textContent = t(`themePref_${b.dataset.themePref}`); });
   setAttr("#heroGrip", "aria-label", t("heroGripAria"));
 
   setText("#skipToTable", copy.skipToTable);
@@ -4891,7 +4892,7 @@ function applyStaticTranslations() {
   setText("#settingsBackupText", t("backupMenu"));
   setText("#emptyExamplesCap", t("exCaption"));
   setText("#emptyDropHint", t("emptyDropHint"));
-  document.querySelectorAll("[data-ex-text]").forEach((el) => { el.textContent = t(el.dataset.exText); });
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-ex-text]")).forEach((el) => { el.textContent = t(el.dataset.exText); });
   if (typeof swbRenderShortcutPanel === "function") swbRenderShortcutPanel();
   if (typeof swbSyncVersionItem === "function") swbSyncVersionItem();
 
@@ -4912,7 +4913,7 @@ function applyStaticTranslations() {
   setAttr("#quickSearchPopup", "aria-label", copy.quickSearchDialogAria);
   document.querySelectorAll(".qs-flags").forEach((g) => g.setAttribute("aria-label", copy.qsFlagsAria));
   const qsFlagLabels = { negate: copy.qsFlagNegate, equals: copy.qsFlagEquals, starts_with: copy.qsFlagStartsWith, regex: copy.qsFlagRegex };
-  document.querySelectorAll(".qs-flag[data-qs-flag]").forEach((b) => b.setAttribute("aria-label", qsFlagLabels[b.dataset.qsFlag] || ""));
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".qs-flag[data-qs-flag]")).forEach((b) => b.setAttribute("aria-label", qsFlagLabels[b.dataset.qsFlag] || ""));
   // Obie listy „Akcja" dostawały etykietę „Tryb" — czytnik ekranu ogłaszał je błędnie.
   setAttr("#quickSearchAction", "aria-label", copy.quickSearchActionAria);
   setAttr("#quickSearchPopupAction", "aria-label", copy.quickSearchPopupActionAria);
@@ -5042,7 +5043,7 @@ function applyStaticTranslations() {
   setAttr("#scrollTopFab", "aria-label", copy.scrollTopAria);
 
   if (langButtons.length) {
-    langButtons.forEach((button) => {
+    /** @type {HTMLElement[]} */ (langButtons).forEach((button) => {
       const isActive = button.dataset.lang === currentLang;
       button.classList.toggle("is-active", isActive);
       button.setAttribute("aria-pressed", String(isActive));
@@ -5177,7 +5178,7 @@ function applySelectTranslations() {
   ];
 
   ids.forEach((id) => {
-    const select = document.getElementById(id);
+    const select = /** @type {HTMLSelectElement | null} */ (document.getElementById(id));
     if (!select) return;
     const optionMap = selectValueToI18nKey[id] || {};
     Array.from(select.options).forEach((option) => {
@@ -5197,11 +5198,11 @@ function applySelectTranslations() {
 function updateLangSwitchIndicator() {
   if (!langSwitchEl || !langSwitchIndicatorEl) return;
 
-  const activeButton = langButtons.find((button) => button.classList.contains("is-active"));
+  const activeButton = /** @type {HTMLElement[]} */ (langButtons).find((button) => button.classList.contains("is-active"));
   if (!activeButton) return;
 
-  langSwitchIndicatorEl.style.setProperty("--lang-pill-x", `${activeButton.offsetLeft}px`);
-  langSwitchIndicatorEl.style.setProperty("--lang-pill-width", `${activeButton.offsetWidth}px`);
+  /** @type {HTMLElement} */ (langSwitchIndicatorEl).style.setProperty("--lang-pill-x", `${activeButton.offsetLeft}px`);
+  /** @type {HTMLElement} */ (langSwitchIndicatorEl).style.setProperty("--lang-pill-width", `${activeButton.offsetWidth}px`);
 
   if (!langSwitchEl.classList.contains("is-ready")) {
     window.requestAnimationFrame(() => {

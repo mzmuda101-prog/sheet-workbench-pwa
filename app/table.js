@@ -1655,10 +1655,6 @@ function isValidAggregationHeaderRow(headerRow) {
   }
 }
 
-function getAggregationSourceModel(sourceMode = aggregationWorkbenchState.sourceMode, scopeMode = aggregationWorkbenchState.scopeMode) {
-  return collectAggregationContextForHeaderRow(currentHeaderRow, sourceMode, scopeMode).model;
-}
-
 function getDisplayModel() {
   if (tableViewMode === "long" && canUseLongView()) {
     return buildLongViewModel();
@@ -1956,29 +1952,6 @@ function hasCustomBorder(border) {
     const style = String(edge?.style || edge?.Style || "").toLowerCase();
     return !!style && style !== "none";
   });
-}
-
-function resolveXfStyle(styleIndex, wb) {
-  if (!Number.isFinite(styleIndex) || !wb || !wb.Styles) return null;
-  const styles = wb.Styles;
-  const xfs = styles.CellXfs || styles.cellXfs;
-  const xf = Array.isArray(xfs) ? xfs[styleIndex] : null;
-  if (!xf) return null;
-  const fontId = xf.fontId ?? xf.FontId;
-  const fillId = xf.fillId ?? xf.FillId;
-  const borderId = xf.borderId ?? xf.BorderId;
-  const alignment = xf.alignment || xf.Alignment || null;
-  const numFmtId = xf.numFmtId ?? xf.NumFmtId;
-  const fonts = styles.Fonts || styles.fonts || [];
-  const fills = styles.Fills || styles.fills || [];
-  const borders = styles.Borders || styles.borders || [];
-  return {
-    font: Number.isFinite(fontId) ? fonts[fontId] : null,
-    fill: Number.isFinite(fillId) ? fills[fillId] : null,
-    border: Number.isFinite(borderId) ? borders[borderId] : null,
-    alignment,
-    numFmtId,
-  };
 }
 
 // Domyślny rozmiar czcionki skoroszytu (fonts[0]) — baza do skalowania względnego.

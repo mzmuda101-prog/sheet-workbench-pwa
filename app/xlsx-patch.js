@@ -1,3 +1,4 @@
+// @ts-check
 // =====================================================================
 // ZIP-patch zapisu XLSX — zachowuje oryginalny plik (tabele, wykresy, style,
 // formuły, rysunki) i podmienia TYLKO wartości edytowanych komórek w sheet.xml.
