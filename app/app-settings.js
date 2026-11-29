@@ -3,28 +3,79 @@
 // (audyt QoL 2026-11-06: S12, S13; kontrakt UX z Documents Workbench pkt 5)
 
 // ── S12: wersja i „Co nowego” ────────────────────────────────────────────────
-// Krótko, językiem korzyści — pokazywane raz po aktualizacji (dymek z „Co nowego”)
-// i zawsze z menu ⋯ (klik w wersję → dymek „Skopiowano” z tą samą akcją).
-const SWB_WHATS_NEW = {
-  pl: [
+// Krótko, językiem korzyści. Każde wydanie z nowościami dopisuje wpis NA GÓRZE (npm run release
+// ostrzega, gdy brakuje wpisu dla nowej wersji). Po aktualizacji okno pokazuje wpisy nowsze niż
+// poprzednio widziana wersja; z menu ⋯ — wszystkie.
+/** @type {{ v: string, pl: string[], en: string[] }[]} */
+const SWB_WHATS_NEW = [
+  { v: "v1.14.14", pl: [
+    "„Co nowego” znów aktualne: po aktualizacji pokazuje to, co doszło od Twojej poprzedniej wersji; pełna lista — z wersji w menu ⋯.",
+  ], en: [
+    "“What's new” is up to date again: after an update it shows what changed since your previous version; the full list is under the version in the ⋯ menu.",
+  ] },
+  { v: "v1.14.13", pl: [
+    "Kolejka Wpisywania w rundach: po „Wpisz naraz” zaznacz kolejne i wpisz im naraz — aż do końca. Wpisane wiersze mają znaczek „wpisano: …”.",
+    "„Inne w każdym wierszu”: wspólne pola wpisujesz raz, a to, co różne (np. nazwisko), od razu przy wierszach kolejki — z podpowiedziami jak w Excelu.",
+    "Tryb smart w kolejce: przy wierszu widać, do którego cyklu wpisze, i można wybrać cykl ręcznie; Zdaj/Wydaj zostaje między rundami.",
+    "Szybkie zaznaczanie w kolejce: Wszystkie / Żadne / Odwróć.",
+  ], en: [
+    "Entry queue in rounds: after “Enter at once”, tick the next ones and enter at once again — until done. Entered rows get an “entered: …” badge.",
+    "“Different in each row”: type shared fields once and what differs (e.g. a name) right next to each queue row — with Excel-style suggestions.",
+    "Smart mode in the queue: each row shows which cycle it will fill, and you can pick the cycle by hand; Return/Hand out stays between rounds.",
+    "Quick ticking in the queue: All / None / Invert.",
+  ] },
+  { v: "v1.14.02", pl: [
+    "Wpisywanie: wspólne wartości tylko zaznaczonym kartom kolejki; prostsze napisy, widoczna pinezka „Zostaw” i ściągawka pod polem celu.",
+  ], en: [
+    "Entry: shared values only for the ticked cards in the queue; plainer wording, a visible “Keep” pin and a cheat sheet under the target field.",
+  ] },
+  { v: "v1.14.00", pl: [
+    "Nowy ekran startowy i arkusz startowy — szybki start bez szukania pliku.",
+  ], en: [
+    "New start screen and starter sheet — get going without hunting for a file.",
+  ] },
+  { v: "v1.13.00", pl: [
+    "Telefon: sumy zaznaczenia pod Σ, filtr „Zmienione wiersze” i skrót do Wpisywania.",
+  ], en: [
+    "Phone: selection totals under Σ, a “Changed rows” filter and a shortcut to Entry.",
+  ] },
+  { v: "v1.12.00", pl: [
+    "Wstążka jak w Excelu: karty poleceń, ekran Plik, jeden panel boczny (Filtry, Sortowanie, Formuły, Sprawdzanie), mini pasek nad zaznaczeniem i układ Klasyczny.",
+    "Telefon: nowa góra i dół ekranu, karty arkuszy na dolnym pasku, panele na cały ekran.",
+  ], en: [
+    "Excel-style ribbon: command tabs, a File screen, one side panel (Filters, Sort, Formulas, Checks), a mini bar over the selection and a Classic layout.",
+    "Phone: new top and bottom of the screen, sheet tabs on the bottom bar, full-screen panels.",
+  ] },
+  { v: "v1.03.00", pl: [
+    "Wpisywanie smart: Zdaj / Wydaj same znajdują właściwą parę od/do w arkuszach z cyklami; kolejka całego stosu kart naraz.",
+    "Menu ⋯ mówi, czy aplikacja uruchomi się bez internetu.",
+  ], en: [
+    "Smart entry: Return / Hand out find the right from/to pair in sheets with cycles; a whole stack of cards in one queue.",
+    "The ⋯ menu tells you whether the app will start without internet.",
+  ] },
+  { v: "v1.01.00", pl: [
+    "Wpisywanie: przepisujesz kartkę do arkusza — szukasz wiersza po numerze albo nazwisku, pola z podpowiedziami, podgląd zmian przed zapisem.",
+  ], en: [
+    "Entry: copy a paper card into the sheet — find the row by number or name, fields with suggestions, a preview of changes before saving.",
+  ] },
+  { v: "v1.00.00", pl: [
     "Motyw: Systemowy / Jasny / Ciemny — „Systemowy” zmienia się razem z ustawieniem telefonu lub komputera.",
     "Pytania jak w Excelu: „Zapisz / Nie zapisuj / Anuluj” zamiast systemowego OK/Anuluj; nazwy widoków i presetów wpisujesz we własnym oknie.",
     "Po wklejeniu, wypełnieniu, „Zamień wszystkie”, wyczyszczeniu czy przeniesieniu komórek — „Cofnij” prosto w dymku.",
     "Ctrl/⌘ + / otwiera wyszukiwalną listę skrótów; motyw szybko przełączysz Ctrl/⌘ + Alt + /.",
     "Po ponownym otwarciu tego samego pliku aplikacja proponuje powrót do arkusza i komórki, na której skończyłeś.",
     "Kopia ustawień (.json) w menu ⋯ — widoki, historia szukania, presety, profile anonimizacji i wygląd na nowe urządzenie.",
-    "Telefon: uchwyt panelu chowa się przy przewijaniu i edycji, żeby nie zasłaniał numerów wierszy.",
-  ],
-  en: [
+  ], en: [
     "Theme: System / Light / Dark — “System” follows your phone or computer setting.",
     "Excel-style questions: “Save / Don't save / Cancel” instead of the system OK/Cancel; view and preset names are typed in the app's own dialog.",
     "After paste, fill, “Replace all”, clear or moving cells — “Undo” right in the notification.",
     "Ctrl/⌘ + / opens a searchable shortcut list; toggle the theme quickly with Ctrl/⌘ + Alt + /.",
     "Reopening the same file offers to jump back to the sheet and cell where you left off.",
     "Settings backup (.json) in the ⋯ menu — views, search history, presets, anonymisation profiles and appearance for a new device.",
-    "Phone: the panel handle hides while scrolling and editing so it doesn't cover row numbers.",
-  ],
-};
+  ] },
+];
+// „v1.14.13” → 11413 (porównanie wersji)
+const swbVerNum = (v) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "")); return m ? Number(m[1]) * 1e4 + Number(m[2]) * 100 + Number(m[3]) : -1; };
 const SWB_SEEN_VERSION_KEY = "swb-seen-version";
 
 function swbOfflineReady() {
@@ -40,10 +91,18 @@ function swbSyncVersionItem() {
   if (kbd && typeof swbKeyLabel === "function") kbd.textContent = `${swbKeyLabel("mod")} /`;
 }
 
-function swbShowWhatsNew() {
-  const list = document.createElement("ul");
-  list.className = "app-dialog-list";
-  (SWB_WHATS_NEW[currentLang] || SWB_WHATS_NEW.pl).forEach((line) => list.append(Object.assign(document.createElement("li"), { textContent: line })));
+// since = poprzednio widziana wersja (po aktualizacji) — tylko nowsze wpisy; bez niej wszystkie
+function swbShowWhatsNew(since) {
+  const from = typeof since === "string" ? swbVerNum(since) : -1;
+  const fresh = SWB_WHATS_NEW.filter((e) => swbVerNum(e.v) > from);
+  const list = document.createElement("div");
+  list.className = "app-dialog-whatsnew";
+  (fresh.length ? fresh : SWB_WHATS_NEW).forEach((e) => {
+    list.append(Object.assign(document.createElement("h3"), { className: "app-dialog-ver", textContent: e.v }));
+    const ul = Object.assign(document.createElement("ul"), { className: "app-dialog-list" });
+    (currentLang === "en" ? e.en : e.pl).forEach((line) => ul.append(Object.assign(document.createElement("li"), { textContent: line })));
+    list.append(ul);
+  });
   appDialog({
     title: t("whatsNewTitle", { v: APP_BUILD_VERSION }),
     content: list,
@@ -56,7 +115,7 @@ async function swbCopyVersion() {
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch { /* brak uprawnień do schowka */ }
   toast(ok ? t("versionCopied", { v: APP_BUILD_VERSION }) : t("menuVersion", { v: APP_BUILD_VERSION }), "info", {
-    action: t("whatsNewAction"), onAction: swbShowWhatsNew,
+    action: t("whatsNewAction"), onAction: () => swbShowWhatsNew(),
   });
 }
 
@@ -69,7 +128,9 @@ function swbAnnounceUpdate() {
   let prev = null;
   try { prev = localStorage.getItem(SWB_SEEN_VERSION_KEY); localStorage.setItem(SWB_SEEN_VERSION_KEY, APP_BUILD_VERSION); } catch { return; }
   if (!prev || prev === APP_BUILD_VERSION) return;
-  setTimeout(() => toast(t("updatedTo", { v: APP_BUILD_VERSION }), "success", { action: t("whatsNewAction"), onAction: swbShowWhatsNew }), 1200);
+  // wydanie czysto techniczne (bez wpisu nowszego niż poprzednia wersja) — sam dymek, bez starych nowości
+  const fresh = SWB_WHATS_NEW.some((e) => swbVerNum(e.v) > swbVerNum(prev));
+  setTimeout(() => toast(t("updatedTo", { v: APP_BUILD_VERSION }), "success", fresh ? { action: t("whatsNewAction"), onAction: () => swbShowWhatsNew(prev) } : null), 1200);
 }
 
 // ── S13: kopia ustawień ──────────────────────────────────────────────────────

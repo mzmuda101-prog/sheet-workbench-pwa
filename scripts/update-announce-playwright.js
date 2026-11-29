@@ -17,11 +17,12 @@ const ENGINE = process.env.ENGINE || "chromium";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // controller: null = brak SW; "current" = SW tej wersji; inaczej numer starej wersji
-async function open(browser, controller) {
+async function open(browser, controller, seen = "v0.00.01", whatsNew = false) {
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
   await context.addInitScript((ctl) => {
     localStorage.setItem("introPlayed", "true");
-    localStorage.setItem("swb-seen-version", "v0.00.01");
+    localStorage.setItem("swb-seen-version", ctl.seen);
+    ctl = ctl.ctl;
     if (ctl && navigator.serviceWorker) {
       Object.defineProperty(ServiceWorkerContainer.prototype, "controller", {
         configurable: true,
@@ -31,7 +32,7 @@ async function open(browser, controller) {
         },
       });
     }
-  }, controller);
+  }, { ctl: controller, seen });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -41,7 +42,26 @@ async function open(browser, controller) {
     toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | "),
     seen: localStorage.getItem("swb-seen-version"),
     v: APP_BUILD_VERSION,
+    action: !!document.querySelector(".toast .toast-action"),
   }));
+  if (whatsNew && res.action) {
+    await page.click(".toast .toast-action"); await sleep(300);
+    res.vers = await page.$$eval(".app-dialog-ver", (e) => e.map((x) => x.textContent));
+    await page.keyboard.press("Escape"); await sleep(200);
+  }
+  res.all = await page.evaluate(() => { swbShowWhatsNew(); return document.querySelectorAll(".app-dialog-ver").length; });
+  res.entries = await page.evaluate(() => SWB_WHATS_NEW.map((e) => e.v));
+  if (whatsNew) { // wydanie bez wpisu nowszego niż poprzednia wersja: sam dymek, bez „Co nowego”
+    await page.keyboard.press("Escape");
+    res.bare = await page.evaluate(async () => {
+      document.querySelectorAll(".toast").forEach((t) => t.remove());
+      SWB_WHATS_NEW.length = 0;
+      localStorage.setItem("swb-seen-version", "v0.00.01");
+      swbAnnounceUpdate();
+      await new Promise((r) => setTimeout(r, 1500));
+      return { toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | "), action: !!document.querySelector(".toast .toast-action") };
+    });
+  }
   await context.close();
   return { ...res, errors };
 }
@@ -59,10 +79,18 @@ async function run() {
   check("2. po aktualizacji: dymek „Zaktualizowano do vX”", after.toast.includes(after.v) && /Zaktualizowano|Updated to/.test(after.toast), after.toast);
   check("2. po aktualizacji: wersja odhaczona", after.seen === after.v, after.seen);
 
+  // „Co nowego” po aktualizacji: tylko wpisy nowsze niż poprzednio widziana wersja
+  const mid = await open(browser, "current", "v1.14.02", true);
+  check("4. po aktualizacji z v1.14.02: „Co nowego” bez starszych wpisów", mid.vers && mid.vers.length >= 1 && !mid.vers.includes("v1.14.02") && !mid.vers.includes("v1.00.00"), mid.vers);
+  check("4. z menu ⋯: wszystkie wpisy", mid.all === mid.entries.length, { all: mid.all, entries: mid.entries.length });
+  const num = (v) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(v); return m ? +m[1] * 1e4 + +m[2] * 100 + +m[3] : NaN; };
+  check("4. wpisy od najnowszego, żaden nie wyprzedza wersji aplikacji", mid.entries.every((v, i, a) => num(v) <= num(mid.v) && (i === 0 || num(a[i - 1]) > num(v))), mid.entries);
+  check("5. wydanie bez nowego wpisu: dymek bez „Co nowego”", mid.bare && /Zaktualizowano|Updated to/.test(mid.bare.toast) && !mid.bare.action, mid.bare);
+
   const noSw = await open(browser, null);
   check("3. bez SW: dymek jak dotąd", /Zaktualizowano|Updated to/.test(noSw.toast), noSw.toast);
 
-  check("brak błędów strony", [before, after, noSw].every((x) => x.errors.length === 0), [before, after, noSw].flatMap((x) => x.errors).join(" | "));
+  check("brak błędów strony", [before, after, mid, noSw].every((x) => x.errors.length === 0), [before, after, mid, noSw].flatMap((x) => x.errors).join(" | "));
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   results.forEach((r) => console.log(`${r.ok ? "✓" : "✗"} ${r.name}${r.ok ? "" : "  — " + r.detail}`));
