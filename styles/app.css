@@ -9874,6 +9874,7 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-target-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .en-target-name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 .en-field { display: flex; flex-direction: column; gap: 4px; }
+.en-field[hidden] { display: none; }
 .en-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .en-field .tr-field-label { margin-bottom: 0; }
 .en-tag { font-size: 12px; color: var(--muted-strong); }
@@ -9935,12 +9936,17 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-q-pick input { inline-size: 22px; block-size: 22px; flex: 0 0 auto; margin: 0; }
 .en-q-st { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; margin-inline-start: auto; min-width: 0; }
 .en-q-st.is-ok { color: var(--success); }
+.en-q-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.en-q-picks .btn { min-height: 44px; }
+.en-q-cyc { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted-strong); min-width: 0; }
+.en-q-cyc .en-select { min-width: 0; max-inline-size: 100%; min-height: 44px; }
+.en-q-got { font-size: 14px; font-weight: 600; color: var(--success); overflow-wrap: anywhere; min-width: 0; }
 .en-q-st.is-warn { color: var(--warning); }
 /* Tryb smart (cykle od/do): przełącznik akcji Zdaj/Wydaj (aria-pressed) i linia stanu cyklu */
 .en-smart-state { margin: 0; font-size: 15px; font-weight: 600; color: var(--muted-strong); overflow-wrap: anywhere; }
 .en-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .en-seg-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.en-bar #enQAfterWalk, .en-bar #enQAfterEnd { flex: 1 1 12rem; }
+.en-bar #enQAfterWalk, .en-bar #enQAfterNext, .en-bar #enQAfterEnd { flex: 1 1 12rem; white-space: normal; line-height: 1.2; }
 .en-seg-btn {
   min-height: 54px; min-width: 0; padding: 6px 10px; font: inherit; font-size: 17px; font-weight: 700; color: var(--ink);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); cursor: pointer; overflow-wrap: anywhere;

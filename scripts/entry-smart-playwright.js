@@ -218,11 +218,42 @@ async function run() {
   ok("F. podgląd: 3 wiersze, do i do2", f2.step === "queueReview" && f2.rows === 3 && /do2/.test(f2.txt), f2);
   await page.click("#enCommitBtn"); await sleep(500);
   ok("F. po naraz — wybór Zakończ / uzupełnij resztę", await page.evaluate(() => window.__entry.state().step === "queueAfter" && !!document.querySelector("#enQAfterWalk")), null);
-  await page.click("#enQAfterEnd"); await sleep(200);
+  ok("F. wszystkie zaznaczone obsłużone — domyślnie Zakończ, kolejna runda obok", await page.evaluate(() => document.activeElement?.id === "enQAfterEnd" && !!document.querySelector("#enQAfterNext")), null);
+  if (MOBILE) {
+    await noHScroll("po rundzie naraz");
+    const fit = await page.evaluate(() => ["#enQAfterWalk", "#enQAfterNext", "#enQAfterEnd"].map((id) => { const r = document.querySelector(id).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 44; }));
+    ok("F. telefon: trzy przyciski po rundzie w ekranie, min. 44 px", fit.every(Boolean), fit);
+    await page.screenshot({ path: process.env.SHOT || "/dev/null" }).catch(() => {});
+  }
+  await page.click("#enQAfterNext"); await sleep(250);
+  const fr = await page.evaluate(() => { const s = window.__entry.state(); return { step: s.step, action: s.queue.action, picks: s.queue.items.map((x) => x.pick), got: s.queue.items.map((x) => !!x.got) }; });
+  ok("F. kolejna runda: Zdaj zostaje, nic nie zaznaczone, 3 wpisane ze znaczkiem", fr.step === "queue" && fr.action === "close" && fr.picks.every((x) => !x) && fr.got.join() === "true,true,true,false", fr);
+  await page.click("#enQCancel"); await sleep(200);
   ok("F. D3, H38 i H6 (po poprawie) = dziś", (await cell("D3")) === todayYmd && (await cell("H38")) === todayYmd && (await cell("H6")) === todayYmd, [await cell("D3"), await cell("H38"), await cell("H6")]);
   ok("F. jedno Cofnij", (await undoCard()) && (await cell("D3")) === null && (await cell("H38")) === null && (await cell("H6")) === null, null);
   await page.evaluate(() => undoLast()); await sleep(200); // poprawka G6 to osobny krok
   ok("F2. Cofnij poprawki", (await cell("G6")) === null, await cell("G6"));
+
+  // ── F3. ręczny cykl w kolejce: „Cykl: auto / 1…8” i „Wpisz do cyklu N” przy wierszu do sprawdzenia ──
+  await page.fill("#enTargetInput", "001, 293"); await sleep(200);
+  await page.press("#enTargetInput", "Enter"); await sleep(400);
+  await page.click('[data-en-q-action="close"]'); await sleep(250);
+  const g1 = await page.evaluate(() => ({ auto: document.querySelector('[data-en-q-cycle="0"]')?.value, opt: document.querySelector('[data-en-q-cycle="0"] option')?.textContent,
+    n: document.querySelectorAll('[data-en-q-cycle="0"] option').length, to: [...(document.querySelector('[data-en-q-resolve="1"]')?.options || [])].some((o) => o.value === "c3") }));
+  ok("F3. 001: wybór cyklu, domyślnie auto (1), cykle 1–8", g1.auto === "" && /auto \(1\)/.test(g1.opt) && g1.n === 9, g1);
+  ok("F3. 293 do sprawdzenia: opcja „Wpisz do cyklu 3”", g1.to, g1);
+  ok("F3. pole notatki ukryte, dopóki nikt nie wybrał „Tylko notatka”", !(await page.isVisible("#enQNoteField")), null);
+  await page.selectOption('[data-en-q-cycle="0"]', "2"); await sleep(150);
+  ok("F3. 001 ręcznie → do2 (cykl 2)", /do2/.test(await page.textContent('[data-en-q-smart="0"]')), await page.textContent('[data-en-q-smart="0"]'));
+  await page.selectOption('[data-en-q-resolve="1"]', "c3"); await sleep(150);
+  ok("F3. 293 ręcznie → do3, wybór cyklu = 3", /do3/.test(await page.textContent('[data-en-q-smart="1"]')) && (await page.$eval('[data-en-q-cycle="1"]', (e) => e.value)) === "3", await page.textContent('[data-en-q-smart="1"]'));
+  if (MOBILE) { await noHScroll("kolejka — ręczny cykl"); if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 }); }
+  await page.click("#enQAll"); await sleep(400);
+  if (await page.isVisible("#enQOverwrite")) { await page.check("#enQOverwrite"); await sleep(100); }
+  await page.click("#enCommitBtn"); await sleep(500);
+  ok("F3. zapis w wybranych cyklach: H3 i L295 = dziś, D3 puste", (await cell("H3")) === todayYmd && (await cell("L295")) === todayYmd && (await cell("D3")) === null, [await cell("H3"), await cell("L295"), await cell("D3")]);
+  await page.click("#enQAfterEnd"); await sleep(200);
+  ok("F3. Cofnij", (await undoCard()) && (await cell("H3")) === null && (await cell("L295")) === null, null);
 
   // ── G. Ustawienia ──
   await page.click("#enSettingsBtn"); await sleep(200);

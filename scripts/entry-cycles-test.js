@@ -103,6 +103,12 @@ const anyWrite = [act([], "issue", { data: { 0: "A" } }), act([["E", D(1), null]
 const filled = [row([]), row([["E", D(1), null]]), row([["E", D(1), null]])];
 anyWrite.forEach((a, i) => ok(Object.keys(a.writes).every((c) => filled[i][c] == null || filled[i][c] === ""), `nigdy nie nadpisuje (przypadek ${i + 1})`));
 
+// ── ręczny wybór cyklu (kolejka) ─────────────────────
+eq(act([["Ewa", D(4), null], ["Jan", D(10), null]], "close", { cycle: 1 }), { status: "ok", cycle: 1, manual: true, writes: { 3: "16.11.2026" } }, "ręcznie: Zdaj w cyklu 1 mimo dwóch otwartych");
+eq(act([["Ewa", D(4), null]], "issue", { cycle: 3, data: { 0: "Anna" } }), { status: "ok", cycle: 3, manual: true, writes: { 9: "Anna", 10: "16.11.2026" } }, "ręcznie: Wydaj w cyklu 3 (osoba + od)");
+eq(act([], "close", { cycle: 2, date: "" }).status, "need-date", "ręcznie: bez daty → potrzebna data");
+eq(act([], "close", { cycle: 9 }).status, "check", "ręcznie: cykl spoza zakresu → do sprawdzenia");
+
 // ── data dziś ────────────────────────────────────────
 eq(C.todayText(new Date(2026, 10, 6)), "06.11.2026", "data dziś: dd.mm.rrrr");
 

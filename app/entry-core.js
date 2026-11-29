@@ -323,9 +323,22 @@ const SwbEntryCore = (() => {
 
   // action: "close" (Zdaj) | "issue" (Wydaj); opts: { date, data: {indeks pola danych: tekst}, resolve }
   // writes = { kolumna: tekst } — wyłącznie puste komórki wybranego cyklu.
+  function cycleDataWrites(c, opts, writes) {
+    c.data.forEach((cell, i) => { const v = opts.data && opts.data[i]; if (!isEmpty(v)) writes[cell.col] = String(v).trim(); });
+  }
   function planCycleAction(cycles, action, opts = {}) {
     const st = cycleState(cycles);
     const date = String(opts.date ?? "").trim();
+    // ręczny wybór cyklu (kolejka): użytkownik wie lepiej — bez sprawdzania otwartych/zajętych, nadpisanie pokaże podgląd
+    if (opts.cycle) {
+      const c = cycles[opts.cycle - 1];
+      if (!c) return { status: "check", issues: [] };
+      if (!date) return { status: "need-date", cycle: c.n, manual: true };
+      const writes = {};
+      if (action !== "close") cycleDataWrites(c, opts, writes);
+      writes[(action === "close" ? c.end : c.start).col] = date;
+      return { status: "ok", cycle: c.n, manual: true, writes };
+    }
     if (st.issues.length) return { status: "check", issues: st.issues };
     if (action === "close") {
       if (!st.open.length) return { status: "not-out" };
@@ -341,7 +354,7 @@ const SwbEntryCore = (() => {
     if (!date) return { status: "need-date", cycle: target.n };
     const writes = {};
     if (openC && opts.resolve === "close-issue") writes[openC.end.col] = date;
-    target.data.forEach((cell, i) => { const v = opts.data && opts.data[i]; if (!isEmpty(v)) writes[cell.col] = String(v).trim(); });
+    cycleDataWrites(target, opts, writes);
     writes[target.start.col] = date;
     const out = { status: "ok", cycle: target.n };
     if (openC && opts.resolve === "close-issue") out.closeCycle = openC.n;

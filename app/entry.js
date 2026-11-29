@@ -1355,6 +1355,10 @@ const swbEntry = (() => {
   const activeItems = () => (ui.queue ? ui.queue.items.map((it, i) => ({ it, i })).filter(({ it }) => it.choice !== "skip" && it.choice !== null) : []);
   const commonFilled = () => !!ui.queue && Object.values(ui.queue.common || {}).some((v) => String(v ?? "").trim());
 
+  // znaczek wierszy z poprzednich rund „naraz” (wiersz zostaje w kolejce, domyślnie odznaczony)
+  const gotHtml = (it) => (it.got && it.got.length ? `<span class="en-q-got">${esc(t("entryQGot", { list: it.got.join(", ") }))}</span>` : "");
+  const untouched = () => (ui.queue ? ui.queue.items.filter((it) => pickable(it) && it.state === "pending" && !(it.got && it.got.length)).length : 0);
+
   function rowLabel(rowIndex0) {
     const row = swbEntry.rowAt(rowIndex0);
     const rows = swbEntry.candidates();
@@ -1371,6 +1375,8 @@ const swbEntry = (() => {
     const q = ui.queue, sm = qSmart();
     if (!Number.isInteger(it.choice) || it.state === "done") return null;
     const base = swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data: sm.data, roles: cfg().roles });
+    // ręcznie wybrany cykl: zamiast decyzji smart (nadpisanie zajętej komórki pokaże podgląd)
+    if (Number.isInteger(it.cycle)) return { p: swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data: sm.data, roles: cfg().roles, cycle: it.cycle }), base, needs: false, manual: true };
     const needs = base.status === "open-prev" || base.status === "check";
     // brak otwartego / wolnego cyklu: domyślnie pomijamy, ale można dopisać notatkę albo poprawić wiersz ręcznie
     const optional = base.status === "not-out" || base.status === "full";
@@ -1407,16 +1413,28 @@ const swbEntry = (() => {
     return { items, meta, unresolved, needNote };
   }
 
+  // „Cykl: auto / 1…8” — podgląd, gdzie smart wpisze, i ręczna zmiana
+  function cycleSelectHtml(it, i, d) {
+    const q = ui.queue;
+    const cycles = d.base.cycles || [];
+    const busy = (c) => String((q.action === "close" ? c.end : c.start).v ?? "").trim() !== "";
+    const auto = !d.manual && d.p.status === "ok" ? t("entrySmartQAutoN", { n: d.p.cycle }) : t("entrySmartQAuto");
+    return `<label class="en-q-cyc"><span>${esc(t("entrySmartQCycle"))}</span><span class="visually-hidden"> ${esc(it.text)}</span>
+      <select class="en-select" data-en-q-cycle="${i}"><option value="" ${d.manual ? "" : "selected"}>${esc(auto)}</option>
+      ${cycles.map((c) => `<option value="${c.n}" ${it.cycle === c.n ? "selected" : ""}>${esc(String(c.n) + (busy(c) ? ` · ${t("entrySmartQBusy")}` : ""))}</option>`).join("")}</select></label>`;
+  }
+
   function queueSmartStatus(it, i) {
     const d = queueDecision(it);
     if (!d) return null;
     const row = swbEntry.rowAt(it.choice);
     const rowN = esc(t("entryRowN", { n: excelRow(it.choice) }));
     if (d.needs || d.optional) {
-      const opts = d.base.status === "open-prev" ? ["close-issue", "issue-anyway", "note", "fix", "skip"] : ["note", "fix", "skip"];
+      const opts = (d.base.status === "open-prev" ? ["close-issue", "issue-anyway", "note", "fix", "skip"] : ["note", "fix", "skip"])
+        .concat((d.base.cycles || []).map((c) => `c${c.n}`));
       const label = (v) => (v === "close-issue" ? t("entrySmartCloseIssue", { date: qSmart().date || "—", issue: smartName("issue").toLocaleLowerCase(currentLang === "en" ? "en" : "pl") })
         : v === "issue-anyway" ? t("entrySmartIssueAnyway", { issue: smartName("issue") }) : v === "note" ? t("entrySmartNoteOnly")
-          : v === "fix" ? t("entrySmartFix") : t("entryQSkipOpt"));
+          : v === "fix" ? t("entrySmartFix") : v[0] === "c" ? t("entrySmartQToCycle", { n: v.slice(1) }) : t("entryQSkipOpt"));
       const why = d.optional ? ` · ${t(d.base.status === "not-out" ? "entrySmartQNotOutShort" : "entrySmartQFullShort")}` : "";
       const after = it.resolve && it.resolve !== "skip" && it.resolve !== "note" && d.p.status === "ok" ? ` ${esc(t("entrySmartQOk", { col: headers()[smartCol(d.p, ui.queue.action)], n: d.p.cycle }))}` : "";
       return `<label class="en-q-st ${d.optional ? "is-miss" : "is-warn"}"><span data-en-q-smart="${i}">${rowN} · ${esc(cycleStateText(row, d.base))}${esc(why)}${after}</span>
@@ -1424,9 +1442,9 @@ const swbEntry = (() => {
         ${opts.map((v) => `<option value="${v}" ${it.resolve === v ? "selected" : ""}>${esc(label(v))}</option>`).join("")}</select></label>`;
     }
     const p = d.p;
-    if (p.status === "ok") return `<span class="en-q-st is-ok" data-en-q-smart="${i}">${rowN} ${esc(t("entrySmartQOk", { col: headers()[smartCol(p, ui.queue.action)], n: p.cycle }))}</span>`;
+    if (p.status === "ok") return `<span class="en-q-st is-ok" data-en-q-smart="${i}">${rowN} ${esc(t("entrySmartQOk", { col: headers()[smartCol(p, ui.queue.action)], n: p.cycle }))}</span>${cycleSelectHtml(it, i, d)}`;
     const why = p.status === "not-out" ? t("entrySmartQNotOut") : p.status === "full" ? t("entrySmartQFull") : t("entrySmartQNeedDate");
-    return `<span class="en-q-st is-miss" data-en-q-smart="${i}">${rowN} · ${esc(why)}</span>`;
+    return `<span class="en-q-st is-miss" data-en-q-smart="${i}">${rowN} · ${esc(why)}</span>${d.manual ? cycleSelectHtml(it, i, d) : ""}`;
   }
 
   // lista pozycji (rysowana też po zmianie daty/akcji — bez przebudowy pól, fokus zostaje)
@@ -1437,7 +1455,7 @@ const swbEntry = (() => {
     const smart = qSmartOn();
     ul.innerHTML = q.items.map((it, i) => {
       const head = pickable(it)
-        ? `<label class="en-q-pick"><input type="checkbox" data-en-q-pick="${i}" ${it.pick !== false ? "checked" : ""}><span class="en-q-text">${esc(it.text)}</span></label>`
+        ? `<label class="en-q-pick"><input type="checkbox" data-en-q-pick="${i}" ${it.pick !== false ? "checked" : ""}><span class="en-q-text">${esc(it.text)}</span>${gotHtml(it)}</label>`
         : `<span class="en-q-text">${esc(it.text)}</span>${it.state === "done" ? `<span class="en-q-st is-ok">${esc(t("entryQDoneItem"))}</span>` : ""}`;
       if (it.state === "done") return `<li class="en-q-item is-done" data-en-q="${i}">${head}</li>`;
       let ctl = smart ? queueSmartStatus(it, i) : null;
@@ -1469,9 +1487,25 @@ const swbEntry = (() => {
       q.items[Number(/** @type {HTMLElement} */ (sel).dataset.enQMissing)].choice = /** @type {HTMLInputElement} */ (sel).value === "new" ? "new" : "skip";
       updateQueueButtons(); persistSoon();
     }));
+    ul.querySelectorAll("[data-en-q-cycle]").forEach((sel) => sel.addEventListener("change", () => {
+      const i = Number(/** @type {HTMLElement} */ (sel).dataset.enQCycle);
+      const v = /** @type {HTMLInputElement} */ (sel).value;
+      q.items[i].cycle = v ? Number(v) : undefined;
+      q.items[i].resolve = undefined;
+      drawQueueList();
+      /** @type {HTMLElement | null} */ (ul.querySelector(`[data-en-q-cycle="${i}"], [data-en-q-resolve="${i}"]`))?.focus();
+      updateQueueButtons(); persistSoon();
+    }));
     ul.querySelectorAll("[data-en-q-resolve]").forEach((sel) => sel.addEventListener("change", () => {
       const i = Number(/** @type {HTMLElement} */ (sel).dataset.enQResolve);
       if (/** @type {HTMLInputElement} */ (sel).value === "fix") { startQueueFix(i); return; }
+      if (/^c\d+$/.test(/** @type {HTMLInputElement} */ (sel).value)) {
+        q.items[i].cycle = Number(/** @type {HTMLInputElement} */ (sel).value.slice(1));
+        drawQueueList();
+        /** @type {HTMLElement | null} */ (ul.querySelector(`[data-en-q-cycle="${i}"]`))?.focus();
+        updateQueueButtons(); persistSoon();
+        return;
+      }
       q.items[i].resolve = /** @type {HTMLInputElement} */ (sel).value === "" ? null : /** @type {HTMLInputElement} */ (sel).value;
       drawQueueList();
       /** @type {HTMLElement | null} */ (ul.querySelector(`[data-en-q-resolve="${i}"]`))?.focus();
@@ -1531,17 +1565,25 @@ const swbEntry = (() => {
     }
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQTitle", q.items.length))}</h2>
+      ${q.items.some((it) => it.got) ? `<p class="en-hint" id="enQLeft">${esc(t("entryQLeft", { left: untouched(), n: q.items.length }))}</p>` : ""}
       ${q.dupes && q.dupes.length ? `<p class="en-hint">${esc(t("entryQueueDupes", { list: q.dupes.join(", ") }))}</p>` : ""}
       ${seg}
+      ${q.items.filter(pickable).length >= 2 ? `<div class="en-q-picks" role="group" aria-label="${esc(t("entryQPickGroup"))}">
+        ${["all", "none", "invert"].map((k) => `<button class="btn btn-xs ghost" type="button" data-en-q-pickall="${k}">${esc(t({ all: "entryQPickAll", none: "entryQPickNone", invert: "entryQPickInvert" }[k]))}</button>`).join("")}</div>` : ""}
       <ul class="en-q-list" id="enQList"></ul>
       <p class="en-warn" id="enQHint" hidden>${esc(t("entryQNeedChoice"))}</p>
       <h2 class="en-panel-title">${esc(t("entryQCommonTitle"))}</h2>
       ${commonHtml}
     </div>`;
     drawQueueList();
+    stage.querySelectorAll("[data-en-q-pickall]").forEach((b) => b.addEventListener("click", () => {
+      const k = /** @type {HTMLElement} */ (b).dataset.enQPickall;
+      q.items.forEach((it) => { if (pickable(it)) it.pick = k === "all" ? true : k === "none" ? false : it.pick === false; });
+      drawQueueList(); updateQueueButtons(); persistSoon();
+    }));
     stage.querySelectorAll("[data-en-q-action]").forEach((b) => b.addEventListener("click", () => {
       q.action = b.dataset.enQAction;
-      q.items.forEach((it) => { it.resolve = undefined; });
+      q.items.forEach((it) => { it.resolve = undefined; it.cycle = undefined; });
       render(); persistSoon();
       /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-q-action="${q.action}"]`))?.focus();
     }));
@@ -1699,7 +1741,7 @@ const swbEntry = (() => {
         ${changes || `<div class="en-hint">${esc(t("entryQNoChange"))}</div>`}${errs}</li>`;
     }).join("");
     const inSet = new Set(targets);
-    const skipped = q.items.filter((it) => it.state !== "done" && !(Number.isInteger(it.choice) && inSet.has(it.choice))).map((it) => it.text);
+    const skipped = q.items.filter((it) => it.state !== "done" && !it.got && !(Number.isInteger(it.choice) && inSet.has(it.choice))).map((it) => it.text);
     const owCount = p.overwriteCount;
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQReviewTitle", targets.length))}</h2>
@@ -1723,17 +1765,24 @@ const swbEntry = (() => {
   function renderQueueAfter(stage, bar) {
     const q = ui.queue;
     const k = activeItems().filter(({ it }) => it.state === "pending").length;
+    const left = untouched();
+    const more = q.items.some(pickable);
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQAfterTitle", q.series || 0))}</h2>
-      <p class="en-hint">${esc(t("entryQAfterHint"))}</p>
-      <ul class="en-q-list">${q.items.filter((it) => it.state === "pending" && it.choice !== "skip" && it.choice !== null).map((it) => `<li class="en-q-item"><span class="en-q-text">${esc(it.text)}</span>
+      <p class="en-hint">${esc(t(more ? "entryQAfterHintMore" : "entryQAfterHint"))}</p>
+      ${left ? `<p class="en-hint" id="enQLeft">${esc(t("entryQLeft", { left, n: q.items.length }))}</p>` : ""}
+      <ul class="en-q-list">${q.items.filter((it) => it.state === "pending" && it.choice !== "skip" && it.choice !== null).map((it) => `<li class="en-q-item"><span class="en-q-text">${esc(it.text)}</span>${gotHtml(it)}
         <span class="en-q-st">${esc(Number.isInteger(it.choice) ? t("entryRowN", { n: excelRow(it.choice) }) : t("entryQNewOpt"))}</span></li>`).join("")}</ul>
     </div>`;
+    // główny przycisk: kolejna runda, dopóki są nietknięte; potem „Zakończ”
     bar.innerHTML = `<button class="btn ghost en-q-walk" id="enQAfterWalk" type="button" ${k ? "" : "disabled"}>${esc(t("entryQAfterWalk", { n: k }))}</button>
-      <button class="btn" id="enQAfterEnd" type="button">${esc(t("entryQCancel"))}</button>`;
-    bar.querySelector("#enQAfterWalk").addEventListener("click", () => { q.mode = "walk"; nextQueueItem(0); });
+      ${more ? `<button class="btn${left ? "" : " ghost"}" id="enQAfterNext" type="button">${esc(t("entryQAfterNext"))}</button>` : ""}
+      <button class="btn${left ? " ghost" : ""}" id="enQAfterEnd" type="button">${esc(t("entryQCancel"))}</button>`;
+    // „po kolei” uzupełnia resztę zwykłymi polami (smart już wpisał swoje)
+    bar.querySelector("#enQAfterWalk").addEventListener("click", () => { q.action = "fields"; q.mode = "walk"; nextQueueItem(0); });
+    bar.querySelector("#enQAfterNext")?.addEventListener("click", () => { ui.step = "queue"; render(); persistNow(); });
     bar.querySelector("#enQAfterEnd").addEventListener("click", () => finishQueue());
-    bar.querySelector("#enQAfterEnd").focus();
+    /** @type {HTMLElement} */ (bar.querySelector(left ? "#enQAfterNext" : "#enQAfterEnd")).focus();
   }
 
   async function doCommitQueue() {
@@ -1755,17 +1804,37 @@ const swbEntry = (() => {
       res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now() }));
       ui.profiles.clear();
       const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
+      const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
       toast(same > 0 ? tn("entryQDoneAllSame", res.rows.length, { same }) : tn("entryQDoneAll", res.rows.length), "success", {
         action: t("entryDoneUndo"),
-        onAction: () => { if (swbEntry.undoCard()) toast(t("entryUndone"), "info"); else toast(t("entryUndoGone"), "info"); },
+        onAction: () => {
+          if (!swbEntry.undoCard()) { toast(t("entryUndoGone"), "info"); return; }
+          toast(t("entryUndone"), "info");
+          // cofnięta runda: kolejka jak przed nią (znaczki „wpisano”, pominięte wracają)
+          if (ui.queue === q) {
+            q.items.forEach((it, i) => { it.got = prevGot[i]; if (it.state === "skipped" && prevState[i] === "pending") it.state = "pending"; it.pick = it.state === "pending" && !it.got; });
+            if (ui.step === "queueAfter") ui.step = "queue";
+            render();
+          }
+        },
       });
       // Kolejka zostaje: do wyboru „Zakończ” (jak dawniej) albo „po kolei” przez TE SAME wiersze, żeby dopisać
       // to, co różne — bez wpisywania listy od nowa. Wspólne już są w arkuszu, więc nie podsuwamy ich drugi raz.
       const series = new Set(qi.input.items ? qi.input.items.map((x) => x.rowIndex0) : qi.input.targets);
       // zaznaczone, a niewpisane (np. smart „pomiń”) — pominięte; niezaznaczone czekają na „po kolei”
       q.items.forEach((it) => { if (it.state === "pending" && picked(it) && !series.has(it.choice)) it.state = "skipped"; });
-      q.items.forEach((it) => { if (it.state === "pending") it.pick = true; });
-      q.action = "fields"; q.common = {}; q.mode = null; q.pos = -1; q.series = series.size;
+      const gotCols = (fields) => Object.keys(fields || {}).filter((c) => String(fields[c] ?? "").trim()).map((c) => headers()[Number(c)]);
+      const gotOf = new Map(qi.input.items
+        ? qi.input.items.map((x) => [x.rowIndex0, Object.keys(x.fields).length ? gotCols(x.fields) : [t("entryQGotNote")]])
+        : qi.input.targets.map((r) => [r, gotCols(q.common)]));
+      q.items.forEach((it) => {
+        const g = Number.isInteger(it.choice) ? gotOf.get(it.choice) : null;
+        if (g) it.got = [...new Set([...(it.got || []), ...g])];
+        it.pick = it.state === "pending" && !it.got; // kolejna runda: zaznaczone tylko nietknięte
+        it.resolve = undefined; it.cycle = undefined;
+      });
+      // akcja smart (Zdaj/Wydaj) i data zostają na kolejną rundę; „po kolei” przełącza na zwykłe pola
+      q.common = {}; q.mode = null; q.pos = -1; q.series = series.size;
       ui.target = null; ui.query = "";
       ui.step = "queueAfter";
       persist({ draft: false });
@@ -1883,7 +1952,7 @@ const swbEntry = (() => {
 
   swbEntry.countWords = countWords;
   swbEntry.state = () => ({
-    queue: ui.queue ? { items: ui.queue.items.map((x) => ({ text: x.text, status: x.status, choice: x.choice, state: x.state })), pos: ui.queue.pos, mode: ui.queue.mode, common: { ...ui.queue.common } } : null,
+    queue: ui.queue ? { items: ui.queue.items.map((x) => ({ text: x.text, status: x.status, choice: x.choice, state: x.state, pick: x.pick !== false, got: x.got ? x.got.slice() : null })), pos: ui.queue.pos, mode: ui.queue.mode, action: ui.queue.action, common: { ...ui.queue.common } } : null,
     open: ui.open, step: ui.step, target: ui.target ? { ...ui.target } : null, fields: { ...ui.fields },
     pinned: [...ui.pinned], keyCol: ui.keyCol, options: { ...ui.options }, sessionLog: ui.sessionLog.map((x) => ({ ...x })),
     fieldOrder: ui.fieldOrder.slice(), selected: [...ui.selected], notes: { ...ui.notes },

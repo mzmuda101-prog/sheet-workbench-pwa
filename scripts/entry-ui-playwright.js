@@ -448,12 +448,13 @@ async function run() {
   ok("20. naraz — C2, C4, C5 = zdana", [await cv("C2"), await cv("C4"), await cv("C5")].every((v) => v === "zdana"), [await cv("C2"), await cv("C4"), await cv("C5")]);
   const t20 = await toastMsgs();
   ok("20. dymek mówi prawdę: 2 wiersze zmienione, 1 już miał tę wartość", t20.some((m) => /do 2 wierszy/.test(m) && /bez zmian: 1/.test(m)), t20);
-  await page.evaluate(() => [...document.querySelectorAll(".toast .toast-action")].find((b) => b.textContent === "Cofnij")?.click());
+  await page.evaluate(() => [...document.querySelectorAll(".toast .toast-action")].filter((b) => b.textContent === "Cofnij").pop()?.click());
   await sleep(300);
   ok("20. Cofnij z dymku cofa całą serię", (await cv("C5")) === before20, { c5: await cv("C5"), before20 });
+  ok("20. po Cofnij — bez znaczków „wpisano”", (await st()).queue.items.every((x) => !x.got), (await st()).queue.items);
   const a20 = await page.evaluate(() => ({ step: window.__entry.state().step, end: !!document.querySelector("#enQAfterEnd"), walk: !!document.querySelector("#enQAfterWalk"), focus: document.activeElement?.id }));
-  ok("20. po serii — wybór: Zakończ (domyślnie) albo uzupełnij resztę po kolei", a20.step === "queueAfter" && a20.end && a20.walk && a20.focus === "enQAfterEnd", a20);
-  await page.click("#enQAfterEnd"); await sleep(200);
+  ok("20. po Cofnij serii — z powrotem w kolejce sprzed rundy", a20.step === "queue", a20);
+  await page.click("#enQCancel"); await sleep(200);
   ok("20. „Zakończ kolejkę” — jak dawniej: pole celu", (await st()).step === 1 && !(await st()).queue, await st());
   await clearToasts();
 
@@ -470,6 +471,39 @@ async function run() {
   ok("20. naraz zapisane przed „po kolei”", (await cv("C2")) === "zdana", await cv("C2"));
   await page.click("#enQBack"); await sleep(200); await page.click("#enQCancel"); await sleep(200);
   await page.evaluate(() => window.__entry.undoCard()); await sleep(200);
+  await clearToasts();
+
+  // 20b. RUNDY naraz: część zaznaczona → wpis → „Zaznacz kolejne i wpisz naraz” → reszta inną wartością
+  await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
+  await page.click('[data-en-q-pickall="none"]'); await sleep(100);
+  ok("20b. „Żadne” odznacza wszystko", (await st()).queue.items.every((x) => !x.pick), (await st()).queue.items);
+  await page.click('[data-en-q-pickall="all"]'); await sleep(100);
+  ok("20b. „Wszystkie” zaznacza wszystko", (await st()).queue.items.every((x) => x.pick), (await st()).queue.items);
+  await page.uncheck('#entryOverlay [data-en-q-pick="1"]'); await sleep(100);
+  await page.click('[data-en-q-pickall="invert"]'); await page.click('[data-en-q-pickall="invert"]'); await sleep(100);
+  ok("20b. „Odwróć” dwa razy = jak było (Jan tak, Anna nie)", (await st()).queue.items.map((x) => x.pick).join() === "true,false", (await st()).queue.items);
+  await page.fill('#entryOverlay [data-en-qf="2"]', "zdana"); await sleep(100);
+  await page.click("#enQAll"); await sleep(250);
+  if (await page.isVisible("#enQOverwrite")) { await page.check("#enQOverwrite"); await sleep(100); }
+  ok("20b. podgląd 1. rundy: tylko zaznaczony Jan", (await page.$$eval("#entryOverlay .en-q-row", (e) => e.length)) === 1, null);
+  await page.click("#enCommitBtn"); await sleep(500);
+  const r1 = await page.evaluate(() => ({ step: window.__entry.state().step, focus: document.activeElement?.id, left: document.querySelector("#enQLeft")?.textContent || "" }));
+  ok("20b. po 1. rundzie — główny przycisk: kolejna runda, „1 z 2” bez wpisu", r1.step === "queueAfter" && r1.focus === "enQAfterNext" && /1 z 2/.test(r1.left), r1);
+  await page.click("#enQAfterNext"); await sleep(250);
+  const r2 = await st();
+  ok("20b. z powrotem w kolejce: Jan odznaczony ze znaczkiem „Status”, Anna zaznaczona",
+    r2.step === "queue" && r2.queue.items[0].pick === false && r2.queue.items[0].got.join() === "Status" && r2.queue.items[1].pick === true, r2.queue);
+  ok("20b. znaczek widoczny przy Janie", /Status/.test(await page.textContent('#entryOverlay [data-en-q="0"] .en-q-got').catch(() => "")), null);
+  await page.fill('#entryOverlay [data-en-qf="2"]', "wzięta"); await sleep(100);
+  await page.click("#enQAll"); await sleep(250);
+  ok("20b. podgląd 2. rundy: tylko Anna, Jan nie na liście pominiętych", (await page.$$eval("#entryOverlay .en-q-row", (e) => e.length)) === 1 && !/Jan/.test(await page.textContent("#enStage")), await page.textContent("#enStage"));
+  if (await page.isVisible("#enQOverwrite")) { await page.check("#enQOverwrite"); await sleep(100); }
+  await page.click("#enCommitBtn"); await sleep(500);
+  ok("20b. dwie rundy, dwie różne wartości: C2 = zdana, C4 = wzięta", (await cv("C2")) === "zdana" && (await cv("C4")) === "wzięta", [await cv("C2"), await cv("C4")]);
+  ok("20b. wszystko wpisane — domyślnie „Zakończ”", (await page.evaluate(() => document.activeElement?.id)) === "enQAfterEnd", null);
+  await page.click("#enQAfterEnd"); await sleep(200);
+  await page.evaluate(() => { window.__entry.undoCard(); undoLast(); }); await sleep(200);
+  ok("20b. Cofnij obie rundy", (await cv("C2")) === "wzięta" && (await cv("C4")) === "zdana", [await cv("C2"), await cv("C4")]);
   await clearToasts();
 
   // po kolei
