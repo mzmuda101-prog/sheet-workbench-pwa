@@ -1136,6 +1136,22 @@ const swbEntry = (() => {
     return api;
   }
 
+  // podpowiedzi (lista z Excela albo wartości z kolumny) od fokusu do wyjścia z pola
+  function wireSuggest(input, col, next, onValue) {
+    let sug = null;
+    input.addEventListener("focus", () => {
+      if (sug || !(ui.options.suggestions || fieldDv(col))) return;
+      sug = attachSuggest(input, col, next, onValue);
+    });
+    input.addEventListener("blur", () => setTimeout(() => {
+      if (!sug || document.activeElement === input || (sug.isInteracting && sug.isInteracting())) return;
+      const j = suggests.indexOf(sug);
+      if (j >= 0) suggests.splice(j, 1);
+      try { sug.destroy(); } catch { /* już zamknięta */ }
+      sug = null;
+    }, 0));
+  }
+
   // Wpis innego typu niż reszta kolumny (daty / liczby): ostrzeżenie, nie blokada — pod polem i w podglądzie.
   function typeWarn(col, parsedType) {
     if (!ui.options.typeHints || parsedType === "formula") return [];
@@ -1490,20 +1506,26 @@ const swbEntry = (() => {
       return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
     }).join("");
     const valInputs = [...ul.querySelectorAll("[data-en-q-val]")];
+    const dataCol = (k) => (k[0] === "f" ? Number(k.slice(1)) : src ? src.first + src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))] : -1);
     valInputs.forEach((input) => {
       const el = /** @type {HTMLInputElement} */ (input);
-      el.addEventListener("input", () => {
+      const set = (v) => {
         const it = q.items[Number(el.dataset.enQVal)];
-        it.vals = { ...(it.vals || {}), [el.dataset.key]: el.value };
+        it.vals = { ...(it.vals || {}), [el.dataset.key]: v };
         updateQueueButtons(); persistSoon();
-      });
+      };
       // Enter = to samo pole w następnym wierszu (szybkie wpisywanie w dół listy)
+      const go = (back) => {
+        const same = valInputs.filter((x) => /** @type {HTMLElement} */ (x).dataset.key === el.dataset.key);
+        const next = same[same.indexOf(el) + (back ? -1 : 1)];
+        if (next) /** @type {HTMLElement} */ (next).focus(); else /** @type {HTMLElement | null} */ (overlay.querySelector("#enQAll"))?.focus();
+      };
+      wireSuggest(el, dataCol(el.dataset.key), () => go(false), set);
+      el.addEventListener("input", () => set(el.value));
       el.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" || swbMod(e)) return;
         e.preventDefault();
-        const same = valInputs.filter((x) => /** @type {HTMLElement} */ (x).dataset.key === el.dataset.key);
-        const next = same[same.indexOf(el) + (e.shiftKey ? -1 : 1)];
-        if (next) /** @type {HTMLElement} */ (next).focus(); else /** @type {HTMLElement | null} */ (overlay.querySelector("#enQAll"))?.focus();
+        go(e.shiftKey);
       });
     });
     ul.querySelectorAll("[data-en-q-pick]").forEach((cb) => cb.addEventListener("change", () => {
@@ -1641,6 +1663,9 @@ const swbEntry = (() => {
       render(); persistSoon();
       /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-q-action="${q.action}"]`))?.focus();
     }));
+    stage.querySelectorAll("[data-en-q-smart-data]").forEach((input) => wireSuggest(input, Number(/** @type {HTMLElement} */ (input).dataset.col),
+      () => /** @type {HTMLElement | null} */ (overlay.querySelector("#enQSmartDate"))?.focus(),
+      (v) => { qSmart().data[Number(/** @type {HTMLElement} */ (input).dataset.enQSmartData)] = v; updateQueueButtons(); persistSoon(); }));
     stage.querySelectorAll("[data-en-q-smart-data], #enQSmartDate, #enQNote").forEach((input) => {
       input.addEventListener("input", () => {
         const sm = qSmart();
