@@ -255,6 +255,20 @@ async function run() {
   await page.click("#enQAfterEnd"); await sleep(200);
   ok("F3. Cofnij", (await undoCard()) && (await cell("H3")) === null && (await cell("L295")) === null, null);
 
+  // ── F4. Wydaj z różną osobą w każdym wierszu, data wspólna ──
+  await page.fill("#enTargetInput", "002, 004"); await sleep(200);
+  await page.press("#enTargetInput", "Enter"); await sleep(400);
+  await page.click('[data-en-q-action="issue"]'); await sleep(250);
+  await page.click('[data-en-q-perrow="d0"]'); await sleep(150);
+  await page.keyboard.type("Anna Lis"); await page.keyboard.press("Enter"); await page.keyboard.type("Piotr Nowak"); await sleep(100);
+  if (MOBILE) { await noHScroll("kolejka — osoba w każdym wierszu"); if (process.env.SHOT3) await page.screenshot({ path: process.env.SHOT3 }); }
+  await page.click("#enQAll"); await sleep(400);
+  await page.click("#enCommitBtn"); await sleep(500);
+  ok("F4. 002 → cykl 1 (B4 osoba, C4 dziś), 004 → cykl 2 (F6, G6)", (await cell("B4")) === "Anna Lis" && (await cell("C4")) === todayYmd && (await cell("F6")) === "Piotr Nowak" && (await cell("G6")) === todayYmd,
+    [await cell("B4"), await cell("C4"), await cell("F6"), await cell("G6")]);
+  await page.click("#enQAfterEnd"); await sleep(200);
+  ok("F4. Cofnij", (await undoCard()) && (await cell("B4")) === null && (await cell("F6")) === null, null);
+
   // ── G. Ustawienia ──
   await page.click("#enSettingsBtn"); await sleep(200);
   ok("G. sekcja Tryb smart", await page.evaluate(() => !!document.querySelector("#enSmartOnOpt") && !!document.querySelector("#enSmartCloseName")), null);

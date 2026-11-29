@@ -9936,6 +9936,12 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-q-pick input { inline-size: 22px; block-size: 22px; flex: 0 0 auto; margin: 0; }
 .en-q-st { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; margin-inline-start: auto; min-width: 0; }
 .en-q-st.is-ok { color: var(--success); }
+.en-q-fhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.en-q-perrow { min-height: 44px; }
+.btn.en-q-perrow[aria-pressed="true"], .btn.en-q-perrow[aria-pressed="true"]:hover { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.en-q-vals { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.en-q-val { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--muted-strong); min-width: 0; }
+.en-q-val .en-input { min-height: 44px; }
 .en-q-picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .en-q-picks .btn { min-height: 44px; }
 .en-q-cyc { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted-strong); min-width: 0; }

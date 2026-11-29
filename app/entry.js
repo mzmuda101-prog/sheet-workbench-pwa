@@ -1355,6 +1355,18 @@ const swbEntry = (() => {
   const activeItems = () => (ui.queue ? ui.queue.items.map((it, i) => ({ it, i })).filter(({ it }) => it.choice !== "skip" && it.choice !== null) : []);
   const commonFilled = () => !!ui.queue && Object.values(ui.queue.common || {}).some((v) => String(v ?? "").trim());
 
+  // „Inne w każdym wierszu”: klucz pola „f<kolumna>” (zwykłe pola) albo „d<pozycja>” (osoba itp. przy Wydaj)
+  const filledVal = (v) => String(v ?? "").trim() !== "";
+  function perRowKeys() {
+    const q = ui.queue;
+    if (!q || !Array.isArray(q.perRow)) return [];
+    if (qSmartOn()) return q.action === "issue" ? q.perRow.filter((k) => k[0] === "d") : [];
+    const cols = new Set(ui.fieldOrder.filter((c) => ui.selected.has(c) && !isFormulaCol(c) && c !== ui.keyCol));
+    return q.perRow.filter((k) => k[0] === "f" && cols.has(Number(k.slice(1))));
+  }
+  const rowVals = (it, prefix) => Object.fromEntries(perRowKeys().filter((k) => k[0] === prefix && it.vals && filledVal(it.vals[k])).map((k) => [Number(k.slice(1)), String(it.vals[k]).trim()]));
+  const perRowFilled = () => !!ui.queue && ui.queue.items.some((it) => picked(it) && perRowKeys().some((k) => it.vals && filledVal(it.vals[k])));
+
   // znaczek wierszy z poprzednich rund „naraz” (wiersz zostaje w kolejce, domyślnie odznaczony)
   const gotHtml = (it) => (it.got && it.got.length ? `<span class="en-q-got">${esc(t("entryQGot", { list: it.got.join(", ") }))}</span>` : "");
   const untouched = () => (ui.queue ? ui.queue.items.filter((it) => pickable(it) && it.state === "pending" && !(it.got && it.got.length)).length : 0);
@@ -1374,9 +1386,10 @@ const swbEntry = (() => {
   function queueDecision(it) {
     const q = ui.queue, sm = qSmart();
     if (!Number.isInteger(it.choice) || it.state === "done") return null;
-    const base = swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data: sm.data, roles: cfg().roles });
+    const data = { ...sm.data, ...rowVals(it, "d") };
+    const base = swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data, roles: cfg().roles });
     // ręcznie wybrany cykl: zamiast decyzji smart (nadpisanie zajętej komórki pokaże podgląd)
-    if (Number.isInteger(it.cycle)) return { p: swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data: sm.data, roles: cfg().roles, cycle: it.cycle }), base, needs: false, manual: true };
+    if (Number.isInteger(it.cycle)) return { p: swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data, roles: cfg().roles, cycle: it.cycle }), base, needs: false, manual: true };
     const needs = base.status === "open-prev" || base.status === "check";
     // brak otwartego / wolnego cyklu: domyślnie pomijamy, ale można dopisać notatkę albo poprawić wiersz ręcznie
     const optional = base.status === "not-out" || base.status === "full";
@@ -1385,7 +1398,7 @@ const swbEntry = (() => {
     if (optional) return { p: base, base, needs: false, optional };
     if (!needs) return { p: base, base, needs };
     const r = it.resolve;
-    const p = r && r !== "skip" && r !== "note" ? swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data: sm.data, resolve: r, roles: cfg().roles }) : base;
+    const p = r && r !== "skip" && r !== "note" ? swbEntry.smartPlan(it.choice, q.action, { date: sm.date, data, resolve: r, roles: cfg().roles }) : base;
     return { p, base, needs };
   }
   // pozycje do zapisu „naraz” (pola per wiersz) + czy coś czeka na decyzję
@@ -1453,13 +1466,18 @@ const swbEntry = (() => {
     const ul = overlay.querySelector("#enQList");
     if (!q || !ul) return;
     const smart = qSmartOn();
+    const keys = perRowKeys();
+    const src = smartSrc();
+    const keyLabel = (k) => (k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k);
+    const valsHtml = (it, i) => (!pickable(it) || !keys.length ? "" : `<div class="en-q-vals">${keys.map((k) => `<label class="en-q-val"><span>${esc(keyLabel(k))}</span><span class="visually-hidden"> ${esc(it.text)}</span>
+      <input class="en-input" data-en-q-val="${i}" data-key="${k}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc((it.vals && it.vals[k]) ?? "")}"></label>`).join("")}</div>`);
     ul.innerHTML = q.items.map((it, i) => {
       const head = pickable(it)
         ? `<label class="en-q-pick"><input type="checkbox" data-en-q-pick="${i}" ${it.pick !== false ? "checked" : ""}><span class="en-q-text">${esc(it.text)}</span>${gotHtml(it)}</label>`
         : `<span class="en-q-text">${esc(it.text)}</span>${it.state === "done" ? `<span class="en-q-st is-ok">${esc(t("entryQDoneItem"))}</span>` : ""}`;
       if (it.state === "done") return `<li class="en-q-item is-done" data-en-q="${i}">${head}</li>`;
       let ctl = smart ? queueSmartStatus(it, i) : null;
-      if (ctl) return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}</li>`;
+      if (ctl) return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
       if (it.status === "ok") ctl = `<span class="en-q-st is-ok">${esc(t("entryQOk", { n: excelRow(it.rowIndex0) }))}</span>`;
       else if (it.status === "ambiguous") ctl = `<label class="en-q-st is-warn"><span class="visually-hidden">${esc(it.text)}: </span>${esc(t("entryQAmbiguous"))}
         <select class="en-select" data-en-q-choose="${i}"><option value="">${esc(t("entryQChoose"))}</option>
@@ -1469,8 +1487,25 @@ const swbEntry = (() => {
         <select class="en-select" data-en-q-missing="${i}"><option value="skip" ${it.choice !== "new" ? "selected" : ""}>${esc(t("entryQSkipOpt"))}</option>
         <option value="new" ${it.choice === "new" ? "selected" : ""}>${esc(t("entryQNewOpt"))}</option></select></label>`;
       else ctl = `<span class="en-q-st is-miss">${esc(t("entryQSameRow"))}</span>`;
-      return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}</li>`;
+      return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
     }).join("");
+    const valInputs = [...ul.querySelectorAll("[data-en-q-val]")];
+    valInputs.forEach((input) => {
+      const el = /** @type {HTMLInputElement} */ (input);
+      el.addEventListener("input", () => {
+        const it = q.items[Number(el.dataset.enQVal)];
+        it.vals = { ...(it.vals || {}), [el.dataset.key]: el.value };
+        updateQueueButtons(); persistSoon();
+      });
+      // Enter = to samo pole w następnym wierszu (szybkie wpisywanie w dół listy)
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || swbMod(e)) return;
+        e.preventDefault();
+        const same = valInputs.filter((x) => /** @type {HTMLElement} */ (x).dataset.key === el.dataset.key);
+        const next = same[same.indexOf(el) + (e.shiftKey ? -1 : 1)];
+        if (next) /** @type {HTMLElement} */ (next).focus(); else /** @type {HTMLElement | null} */ (overlay.querySelector("#enQAll"))?.focus();
+      });
+    });
     ul.querySelectorAll("[data-en-q-pick]").forEach((cb) => cb.addEventListener("change", () => {
       q.items[Number(/** @type {HTMLElement} */ (cb).dataset.enQPick)].pick = /** @type {HTMLInputElement} */ (cb).checked;
       updateQueueButtons(); persistSoon();
@@ -1536,6 +1571,15 @@ const swbEntry = (() => {
     render(); persistNow();
   }
 
+  // pole wspólne z przełącznikiem „Inne w każdym wierszu” (włączony = okienka przy wierszach, zamiast pola tutaj)
+  function perRowField(key, label, id, inputHtml, col) {
+    const on = (ui.queue.perRow || []).includes(key);
+    return `<div class="tr-field en-field"${col !== undefined ? ` data-en-qcol="${col}"` : ""}>
+      <div class="en-q-fhead"><label class="tr-field-label" ${on ? "" : `for="${id}"`}>${esc(label)}</label>
+      <button class="btn btn-xs ghost en-q-perrow" type="button" data-en-q-perrow="${key}" aria-pressed="${on}">${esc(t("entryQPerRow"))}</button></div>
+      ${on ? `<p class="en-hint">${esc(t("entryQPerRowHint"))}</p>` : inputHtml}</div>`;
+  }
+
   function renderQueue(stage, bar) {
     const q = ui.queue;
     const src = smartSrc();
@@ -1548,9 +1592,8 @@ const swbEntry = (() => {
       const sm = qSmart();
       const dataPos = src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
       const dateLabel = src.labels[src.roles.indexOf(q.action === "close" ? "end" : "start")];
-      commonHtml = (q.action === "issue" ? dataPos.map((p, i) => `<div class="tr-field en-field">
-          <label class="tr-field-label" for="enQSD${i}">${esc(src.labels[p])}</label>
-          <input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}"></div>`).join("") : "")
+      commonHtml = (q.action === "issue" ? dataPos.map((p, i) => perRowField(`d${i}`, src.labels[p], `enQSD${i}`,
+          `<input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}">`)).join("") : "")
         + `<div class="tr-field en-field"><label class="tr-field-label" for="enQSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
           <input class="en-input" id="enQSmartDate" data-en-q-smart-date type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(sm.date)}"></div>
         <div class="tr-field en-field" id="enQNoteField" ${q.items.some((it) => it.resolve === "note") ? "" : "hidden"}><label class="tr-field-label" for="enQNote">${esc(t("entrySmartQNote"))}</label>
@@ -1558,10 +1601,8 @@ const swbEntry = (() => {
     } else {
       // bez kolumny-klucza: wspólny klucz nadałby wszystkim wierszom ten sam numer/nazwisko
       const cols = ui.fieldOrder.filter((c) => ui.selected.has(c) && !isFormulaCol(c) && c !== ui.keyCol);
-      commonHtml = cols.map((c) => `<div class="tr-field en-field" data-en-qcol="${c}">
-        <label class="tr-field-label" for="enQF${c}">${esc(headers()[c])}</label>
-        <input class="en-input" id="enQF${c}" data-en-qf="${c}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(q.common[c] ?? "")}">
-      </div>`).join("");
+      commonHtml = cols.map((c) => perRowField(`f${c}`, headers()[c], `enQF${c}`,
+        `<input class="en-input" id="enQF${c}" data-en-qf="${c}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(q.common[c] ?? "")}">`, c)).join("");
     }
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQTitle", q.items.length))}</h2>
@@ -1576,6 +1617,19 @@ const swbEntry = (() => {
       ${commonHtml}
     </div>`;
     drawQueueList();
+    stage.querySelectorAll("[data-en-q-perrow]").forEach((b) => b.addEventListener("click", () => {
+      const key = /** @type {HTMLElement} */ (b).dataset.enQPerrow;
+      const list = (q.perRow = Array.isArray(q.perRow) ? q.perRow : []);
+      const k = list.indexOf(key);
+      if (k >= 0) list.splice(k, 1);
+      else {
+        list.push(key);
+        // wspólna wartość tego pola przestaje obowiązywać — nie wpisze się „po cichu”
+        if (key[0] === "f") delete q.common[Number(key.slice(1))]; else if (q.smart) delete q.smart.data[Number(key.slice(1))];
+      }
+      render(); persistSoon();
+      /** @type {HTMLElement | null} */ (overlay.querySelector(k >= 0 ? `[data-en-q-perrow="${key}"]` : `[data-en-q-val][data-key="${key}"]`) || overlay.querySelector(`[data-en-q-perrow="${key}"]`))?.focus();
+    }));
     stage.querySelectorAll("[data-en-q-pickall]").forEach((b) => b.addEventListener("click", () => {
       const k = /** @type {HTMLElement} */ (b).dataset.enQPickall;
       q.items.forEach((it) => { if (pickable(it)) it.pick = k === "all" ? true : k === "none" ? false : it.pick === false; });
@@ -1642,10 +1696,10 @@ const swbEntry = (() => {
     walk.textContent = t("entryQWalk", { n: k });
     all.textContent = t("entryQAll", { n: m });
     walk.disabled = unresolved || k === 0;
-    all.disabled = unresolved || m === 0 || (!smart && !commonFilled()) || !!(si && si.needNote);
+    all.disabled = unresolved || m === 0 || (!smart && !commonFilled() && !perRowFilled()) || !!(si && si.needNote);
     const hint = overlay.querySelector("#enQHint");
     const why = unresolved ? t(q.items.some((it) => it.choice === null) ? "entryQNeedChoice" : "entrySmartQNeedChoice") : si && si.needNote ? t("entrySmartQNeedNote")
-      : noPick ? t("entryQNeedPick") : (!smart && m > 0 && !commonFilled() ? t("entryQNeedCommon") : "");
+      : noPick ? t("entryQNeedPick") : (!smart && m > 0 && !commonFilled() && !perRowFilled() ? t("entryQNeedCommon") : "");
     if (hint) { hint.textContent = why; /** @type {HTMLElement} */ (hint).hidden = !why; }
   }
 
@@ -1693,7 +1747,7 @@ const swbEntry = (() => {
     q.pos = i;
     q.mode = "walk";
     ui.target = it.choice === "new" ? { newRow: true } : { rowIndex0: it.choice };
-    ui.fields = { ...(q.walkCommon || q.common) };
+    ui.fields = { ...(q.walkCommon || q.common), ...(q.action === "fields" || !q.action ? rowVals(it, "f") : {}) };
     if (it.choice === "new") ui.fields[ui.keyCol] = it.text;
     ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
     const sm = q.smart || {};
@@ -1718,7 +1772,11 @@ const swbEntry = (() => {
   // wejście planMany/commitMany kolejki: przy akcji smart pola per wiersz, inaczej wspólne
   function queueInput() {
     const q = ui.queue;
-    if (!qSmartOn()) return { input: { targets: queueTargets(), fields: q.common, overwriteAll: q.ow }, meta: null };
+    if (!qSmartOn()) {
+      if (!perRowKeys().length) return { input: { targets: queueTargets(), fields: q.common, overwriteAll: q.ow }, meta: null };
+      const common = Object.fromEntries(Object.entries(q.common || {}).filter(([, v]) => filledVal(v)));
+      return { input: { items: q.items.filter(picked).map((it) => ({ rowIndex0: it.choice, fields: { ...common, ...rowVals(it, "f") }, notes: {} })), overwriteAll: q.ow }, meta: null };
+    }
     const si = queueSmartItems();
     return { input: { items: si.items }, meta: si.meta };
   }
@@ -1831,7 +1889,7 @@ const swbEntry = (() => {
         const g = Number.isInteger(it.choice) ? gotOf.get(it.choice) : null;
         if (g) it.got = [...new Set([...(it.got || []), ...g])];
         it.pick = it.state === "pending" && !it.got; // kolejna runda: zaznaczone tylko nietknięte
-        it.resolve = undefined; it.cycle = undefined;
+        it.resolve = undefined; it.cycle = undefined; it.vals = {};
       });
       // akcja smart (Zdaj/Wydaj) i data zostają na kolejną rundę; „po kolei” przełącza na zwykłe pola
       q.common = {}; q.mode = null; q.pos = -1; q.series = series.size;
