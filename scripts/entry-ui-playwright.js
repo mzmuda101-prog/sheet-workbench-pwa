@@ -506,6 +506,25 @@ async function run() {
   ok("20b. Cofnij obie rundy", (await cv("C2")) === "wzięta" && (await cv("C4")) === "zdana", [await cv("C2"), await cv("C4")]);
   await clearToasts();
 
+  // 20c. „Inne w każdym wierszu”: Status wspólny, Ilość wpisywana przy każdym wierszu (Enter = następny wiersz)
+  const d2 = await cv("D2"), d4 = await cv("D4");
+  await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
+  await page.click('[data-en-q-perrow="f3"]'); await sleep(150);
+  const c1 = await page.evaluate(() => ({ common: !!document.querySelector('#entryOverlay [data-en-qf="3"]'), n: document.querySelectorAll('[data-en-q-val][data-key="f3"]').length,
+    pressed: document.querySelector('[data-en-q-perrow="f3"]').getAttribute("aria-pressed"), focus: document.activeElement?.dataset?.enQVal }));
+  ok("20c. przełącznik: Ilość znika ze wspólnych, okienko przy obu wierszach, fokus w 1.", !c1.common && c1.n === 2 && c1.pressed === "true" && c1.focus === "0", c1);
+  await page.keyboard.type("5"); await page.keyboard.press("Enter"); await page.keyboard.type("9"); await sleep(100);
+  ok("20c. bez pola wspólnego — „naraz” i tak dostępne (są wartości przy wierszach)", !(await page.$eval("#enQAll", (b) => b.disabled)), await page.textContent("#enQHint"));
+  await page.fill('#entryOverlay [data-en-qf="2"]', "zdana"); await sleep(100);
+  await page.click("#enQAll"); await sleep(250);
+  if (await page.isVisible("#enQOverwrite")) { await page.check("#enQOverwrite"); await sleep(100); }
+  await page.click("#enCommitBtn"); await sleep(500);
+  ok("20c. wspólne + różne: C2 = C4 = zdana, D2 = 5, D4 = 9", (await cv("C2")) === "zdana" && (await cv("C4")) === "zdana" && (await cv("D2")) === 5 && (await cv("D4")) === 9, [await cv("C2"), await cv("C4"), await cv("D2"), await cv("D4")]);
+  await page.click("#enQAfterEnd"); await sleep(200);
+  await page.evaluate(() => window.__entry.undoCard()); await sleep(200);
+  ok("20c. Cofnij", (await cv("C2")) === "wzięta" && (await cv("D2")) === d2 && (await cv("D4")) === d4, [await cv("C2"), await cv("D2"), await cv("D4")]);
+  await clearToasts();
+
   // po kolei
   await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
   await page.fill('#entryOverlay [data-en-qf="1"]', "01.12.2026");
