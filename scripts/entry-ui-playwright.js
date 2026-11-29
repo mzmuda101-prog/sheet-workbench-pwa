@@ -525,6 +525,18 @@ async function run() {
   ok("20c. Cofnij", (await cv("C2")) === "wzięta" && (await cv("D2")) === d2 && (await cv("D4")) === d4, [await cv("C2"), await cv("D2"), await cv("D4")]);
   await clearToasts();
 
+  // 20d. podpowiedzi w okienku przy wierszu: lista ze Status (wzięta/zdana) jak w Excelu
+  await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
+  await page.click('[data-en-q-perrow="f2"]'); await sleep(200);
+  await page.keyboard.type("zd"); await sleep(200);
+  const g20 = await page.evaluate(() => [...document.querySelectorAll(".cell-suggest:not(.hidden) *")].map((e) => e.textContent).filter((x) => x === "zdana").length);
+  ok("20d. okienko przy wierszu podpowiada z listy (zdana)", g20 >= 1, g20);
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await sleep(200);
+  const h20 = await page.evaluate(() => ({ v: document.querySelector('[data-en-q-val="0"][data-key="f2"]').value, focus: document.activeElement?.dataset?.enQVal, saved: window.__entry.ui.queue.items[0].vals }));
+  ok("20d. wybór z podpowiedzi: wartość w 1. wierszu, kursor w 2.", h20.v === "zdana" && h20.focus === "1" && h20.saved.f2 === "zdana", h20);
+  await page.keyboard.press("Escape"); await sleep(100);
+  await page.click("#enQCancel"); await sleep(200);
+
   // po kolei
   await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
   await page.fill('#entryOverlay [data-en-qf="1"]', "01.12.2026");
