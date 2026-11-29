@@ -5602,6 +5602,9 @@ kbd {
 }
 /* Lista w oknie (Co nowego, kopia ustawień, skróty). */
 .app-dialog-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.app-dialog-whatsnew { display: grid; gap: 8px; }
+.app-dialog-ver { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: var(--muted-strong); font-variant-numeric: tabular-nums; }
+.app-dialog-ver:first-child { margin-top: 0; }
 .app-dialog-checks { display: grid; gap: 4px; }
 .app-dialog-checks .field.checkbox { margin: 0; padding: 6px 8px; border-radius: var(--r-xs); }
 .app-dialog-checks .field.checkbox small { color: var(--muted); font-weight: 500; margin-left: 4px; }

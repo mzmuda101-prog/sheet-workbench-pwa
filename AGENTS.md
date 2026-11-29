@@ -32,6 +32,8 @@ Wspólne zasady wszystkich projektów (przeczytaj na starcie): `../ZASADY-AGENTO
 
 ## Wydanie
 - Wersja `vMAJOR.MM.PP`: `npm run release` (+1), `-- skok` (do okrągłej …0/…5), `-- minor`, `-- major`.
+- Zmiana widoczna dla użytkownika → wpis na górze `SWB_WHATS_NEW` w `app/app-settings.js` (z numerem nowej wersji,
+  prosto, językiem korzyści, PL + EN); `npm run release` ostrzega, gdy go brak. Czysto techniczne wydanie — bez wpisu.
 - Przed podaniem tekstu commita sprawdź `git log -3` — jeśli ten numer już poszedł, podbij wersję.
 - Commit: `typ(sheet): krótki tytuł po polsku (vX.YY.ZZ)`, potem punkty „- …”. Bez nazw prywatnych plików użytkownika.
 

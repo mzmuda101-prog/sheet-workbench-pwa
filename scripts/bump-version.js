@@ -151,6 +151,11 @@ if (driftWarnings.length) {
   console.log(`\n⚠️  Wykryto pozostały rozjazd wersji (sprawdź ręcznie):`);
   console.log(driftWarnings.join("\n"));
 }
+// „Co nowego” (app/app-settings.js): bez wpisu dla tej wersji użytkownik po aktualizacji zobaczy stare nowości
+if (exists("app/app-settings.js") && !read("app/app-settings.js").includes(`v: "${newVersion}"`)) {
+  console.log(`\nUWAGA — „Co nowego”: brak wpisu dla ${newVersion} w app/app-settings.js (SWB_WHATS_NEW).`);
+  console.log(`   Zmiana widoczna dla użytkownika → dopisz wpis na górze; czysto techniczna → pomiń.`);
+}
 console.log(`\n🎉  Gotowe! Nowa wersja: ${newVersion}`);
 console.log(`\nCommit (styl: typ(zakres): krótki tytuł (wersja) + punkty w treści), np.:`);
 console.log(`  fix(sheet): … (${newVersion})`);
