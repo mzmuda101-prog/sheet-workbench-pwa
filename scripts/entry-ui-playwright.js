@@ -475,7 +475,13 @@ async function run() {
 
   // 20b. RUNDY naraz: część zaznaczona → wpis → „Zaznacz kolejne i wpisz naraz” → reszta inną wartością
   await typeTarget("Jan Kowalski, Anna Nowak"); await page.press("#enTargetInput", "Enter"); await sleep(250);
+  await page.click('[data-en-q-pickall="none"]'); await sleep(100);
+  ok("20b. „Żadne” odznacza wszystko", (await st()).queue.items.every((x) => !x.pick), (await st()).queue.items);
+  await page.click('[data-en-q-pickall="all"]'); await sleep(100);
+  ok("20b. „Wszystkie” zaznacza wszystko", (await st()).queue.items.every((x) => x.pick), (await st()).queue.items);
   await page.uncheck('#entryOverlay [data-en-q-pick="1"]'); await sleep(100);
+  await page.click('[data-en-q-pickall="invert"]'); await page.click('[data-en-q-pickall="invert"]'); await sleep(100);
+  ok("20b. „Odwróć” dwa razy = jak było (Jan tak, Anna nie)", (await st()).queue.items.map((x) => x.pick).join() === "true,false", (await st()).queue.items);
   await page.fill('#entryOverlay [data-en-qf="2"]', "zdana"); await sleep(100);
   await page.click("#enQAll"); await sleep(250);
   if (await page.isVisible("#enQOverwrite")) { await page.check("#enQOverwrite"); await sleep(100); }
