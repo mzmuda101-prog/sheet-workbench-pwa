@@ -15,7 +15,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::xml_scan::{attr_raw, attr_str, local_name, unescape_xml, AttrIter, XmlEvent, XmlScanner};
+use crate::layout_patch::{patch_cols_xml, write_row_open_with_ht};
+use crate::styles_patch::{BorderDelta, BorderEdgeDelta, FmtDelta, StyleWriter};
+use crate::xml_scan::{attr_raw, attr_str, local_name, unescape_xml, RawAttrIter, XmlEvent, XmlScanner};
 use crate::zip_reader::ZipArchive;
 use crate::zip_writer::ZipPatcher;
 
@@ -299,28 +301,135 @@ pub enum CellValue {
 
 #[derive(Debug, Clone)]
 pub enum CellEdit {
-    /// Wyczyść zawartość (`payload === null` lub `payload.clear`): styl `s=` zostaje.
-    Clear,
+    /// Wyczyść zawartość (`payload === null` lub `payload.clear`): styl `s=` zostaje,
+    /// opcjonalnie z nową deltą formatu `fmt` („wyczyść + format”).
+    Clear { fmt: Option<FmtDelta> },
+    /// Sama zmiana formatu (`fmt` bez pola `t`/`f`/`clear`): zmienia tylko `s=` na komórce.
+    FormatOnly { fmt: FmtDelta, xf: Option<u32> },
     /// Sam styl dla nowej pustej komórki (`payload.xf` bez pola `t`, np. `row-grow.js`).
     StyleOnly { xf: u32 },
-    /// Wartość lub formuła do zapisania.
+    /// Wartość lub formuła do zapisania (z opcjonalnym `fmt` oraz tablicą dynamiczną `dyn`).
     Set {
         t: Option<String>,
         v: CellValue,
         f: Option<String>,
         err: Option<String>,
         xf: Option<u32>,
+        fmt: Option<FmtDelta>,
+        dyn_ref: Option<String>,
+        cm: Option<u32>,
     },
+}
+
+fn json_to_key(val: &JsonVal, out: &mut String) {
+    match val {
+        JsonVal::Null => out.push_str("null"),
+        JsonVal::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JsonVal::Num(n) => out.push_str(&format_excel_num(*n)),
+        JsonVal::Str(s) => {
+            out.push('"');
+            out.push_str(s);
+            out.push('"');
+        }
+        JsonVal::Arr(arr) => {
+            out.push('[');
+            for (i, v) in arr.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                json_to_key(v, out);
+            }
+            out.push(']');
+        }
+        JsonVal::Obj(obj) => {
+            out.push('{');
+            for (i, (k, v)) in obj.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                out.push_str(k);
+                out.push(':');
+                json_to_key(v, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn parse_border_edge(val: &JsonVal) -> BorderEdgeDelta {
+    if matches!(val, JsonVal::Null) {
+        return BorderEdgeDelta::default();
+    }
+    let style = val.get("style").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let color = val.get("color").and_then(|v| v.as_str()).map(|s| s.to_string());
+    BorderEdgeDelta { style, color }
+}
+
+fn parse_fmt_delta(val: &JsonVal) -> Option<FmtDelta> {
+    let _obj = val.as_obj()?;
+    let mut cache_key = String::new();
+    json_to_key(val, &mut cache_key);
+
+    let mut d = FmtDelta {
+        cache_key,
+        ..Default::default()
+    };
+    if let Some(r) = val.get("reset").and_then(|v| v.as_bool()) {
+        d.reset = r;
+    }
+    if let Some(v) = val.get("b") {
+        d.b = Some(v.as_bool().unwrap_or(false));
+    }
+    if let Some(v) = val.get("i") {
+        d.i = Some(v.as_bool().unwrap_or(false));
+    }
+    if let Some(v) = val.get("u") {
+        d.u = Some(v.as_bool().unwrap_or(false));
+    }
+    if let Some(v) = val.get("strike") {
+        d.strike = Some(v.as_bool().unwrap_or(false));
+    }
+    if let Some(n) = val.get("sz").and_then(|v| v.as_f64()) {
+        d.sz = Some(n);
+    }
+    if let Some(v) = val.get("color") {
+        d.color = Some(v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()));
+    }
+    if let Some(s) = val.get("fontName").and_then(|v| v.as_str()) {
+        if !s.is_empty() {
+            d.font_name = Some(s.to_string());
+        }
+    }
+    if let Some(v) = val.get("fill") {
+        d.fill = Some(v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()));
+    }
+    if let Some(bval) = val.get("border") {
+        if bval.as_obj().is_some() {
+            d.border = Some(BorderDelta {
+                left: bval.get("left").map(parse_border_edge),
+                right: bval.get("right").map(parse_border_edge),
+                top: bval.get("top").map(parse_border_edge),
+                bottom: bval.get("bottom").map(parse_border_edge),
+            });
+        }
+    }
+    if let Some(v) = val.get("numFmt") {
+        d.num_fmt = Some(v.as_str().map(|s| s.to_string()));
+    }
+    if let Some(v) = val.get("h") {
+        d.h = Some(v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()));
+    }
+    if let Some(v) = val.get("v") {
+        d.v = Some(v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()));
+    }
+    if let Some(v) = val.get("wrap") {
+        d.wrap = Some(v.as_bool().unwrap_or(false));
+    }
+    Some(d)
 }
 
 fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
     if matches!(val, JsonVal::Null) {
-        return Some(CellEdit::Clear);
+        return Some(CellEdit::Clear { fmt: None });
     }
     let _obj = val.as_obj()?;
-    if val.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return Some(CellEdit::Clear);
-    }
+    let fmt = val.get("fmt").and_then(parse_fmt_delta);
     let xf = val.get("xf").and_then(|v| v.as_f64()).and_then(|n| {
         if n.is_finite() && n > 0.0 && n.fract() == 0.0 {
             Some(n as u32)
@@ -328,6 +437,11 @@ fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
             None
         }
     });
+
+    if val.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Some(CellEdit::Clear { fmt });
+    }
+
     let t_opt = val.get("t").and_then(|v| v.as_str()).map(|s| s.to_string());
     let f_opt = val
         .get("f")
@@ -336,6 +450,9 @@ fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
         .map(|s| s.to_string());
 
     if t_opt.is_none() && f_opt.is_none() {
+        if let Some(fmt_delta) = fmt {
+            return Some(CellEdit::FormatOnly { fmt: fmt_delta, xf });
+        }
         return xf.map(|xf| CellEdit::StyleOnly { xf });
     }
 
@@ -346,6 +463,18 @@ fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
         _ => CellValue::None,
     };
     let err = val.get("err").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let dyn_ref = if val.get("dyn").and_then(|v| v.as_bool()).unwrap_or(false) {
+        val.get("ref").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else {
+        None
+    };
+    let cm = val.get("cm").and_then(|v| v.as_f64()).and_then(|n| {
+        if n.is_finite() && n > 0.0 && n.fract() == 0.0 {
+            Some(n as u32)
+        } else {
+            None
+        }
+    });
 
     Some(CellEdit::Set {
         t: t_opt,
@@ -353,6 +482,9 @@ fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
         f: f_opt,
         err,
         xf,
+        fmt,
+        dyn_ref,
+        cm,
     })
 }
 
@@ -439,11 +571,11 @@ fn rebuild_cell_attrs(
     let mut out = Vec::with_capacity(orig_attrs.len() + 24);
     let mut s_written = false;
 
-    for (k, v) in AttrIter::new(orig_attrs) {
-        if k == b"r" || k == b"t" || (drop_cm && k == b"cm") {
+    for (raw_k, _local_k, v) in RawAttrIter::new(orig_attrs) {
+        if raw_k == b"r" || raw_k == b"t" || (drop_cm && raw_k == b"cm") {
             continue;
         }
-        if k == b"s" {
+        if raw_k == b"s" {
             if replace_s {
                 if let Some(idx) = new_s {
                     out.extend_from_slice(b" s=\"");
@@ -457,7 +589,7 @@ fn rebuild_cell_attrs(
             }
         }
         out.push(b' ');
-        out.extend_from_slice(k);
+        out.extend_from_slice(raw_k);
         out.extend_from_slice(b"=\"");
         out.extend_from_slice(v);
         out.push(b'"');
@@ -480,316 +612,6 @@ fn rebuild_cell_attrs(
     }
 
     out
-}
-
-// ============================================================================
-// 3. DateStyler (odpowiednik createDateStyler w app/xlsx-patch.js)
-//    Gotowy do rozbudowy o pełny StyleWriter w kolejnym etapie.
-// ============================================================================
-
-const BUILTIN_DATE_FMT_IDS: [u32; 31] = [
-    14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50,
-    51, 52, 53, 54, 55, 56, 57, 58,
-];
-
-fn is_date_format_code(code: &str) -> bool {
-    let mut cleaned = String::with_capacity(code.len());
-    let bytes = code.as_bytes();
-    let mut i = 0usize;
-    let mut in_quote = false;
-    let mut in_bracket = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_quote {
-            if b == b'"' {
-                in_quote = false;
-            }
-            i += 1;
-            continue;
-        }
-        if in_bracket {
-            if b == b']' {
-                in_bracket = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' {
-            in_quote = true;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if b == b'[' {
-            in_bracket = true;
-            i += 1;
-            continue;
-        }
-        cleaned.push(b as char);
-        i += 1;
-    }
-    let trimmed = cleaned.trim();
-    if trimmed.eq_ignore_ascii_case("general") {
-        return false;
-    }
-    trimmed
-        .bytes()
-        .any(|b| matches!(b.to_ascii_lowercase(), b'd' | b'm' | b'y' | b'h' | b's'))
-}
-
-pub struct DateStyler {
-    xfs: Vec<Vec<u8>>,
-    custom_fmts: HashMap<u32, String>,
-    added: Vec<Vec<u8>>,
-    cache: HashMap<usize, u32>,
-    cell_xfs_open_start: usize,
-    cell_xfs_open_end: usize,
-    cell_xfs_close_start: usize,
-    cell_xfs_attrs: Vec<u8>,
-    cell_xfs_tag_name: Vec<u8>,
-}
-
-impl DateStyler {
-    pub fn parse(styles_xml: &[u8]) -> Option<Self> {
-        let mut custom_fmts = HashMap::new();
-        let mut xfs: Vec<Vec<u8>> = Vec::new();
-
-        // Szukamy <numFmt ...> oraz sekcji <cellXfs>...</cellXfs> bajtowo
-        let mut pos = 0usize;
-        let len = styles_xml.len();
-        let mut cell_xfs_open_start = None;
-        let mut cell_xfs_open_end = 0usize;
-        let mut cell_xfs_close_start = 0usize;
-        let mut cell_xfs_attrs = Vec::new();
-        let mut cell_xfs_tag_name = Vec::new();
-        let mut in_cell_xfs = false;
-        let mut xf_start: Option<usize> = None;
-
-        while pos < len {
-            let Some(rel_lt) = styles_xml[pos..].iter().position(|&b| b == b'<') else {
-                break;
-            };
-            let lt = pos + rel_lt;
-            if lt + 1 >= len {
-                break;
-            }
-            let next = styles_xml[lt + 1];
-            if next == b'?' {
-                pos = find_seq(styles_xml, lt + 2, b"?>").map(|p| p + 2).unwrap_or(len);
-                continue;
-            }
-            if next == b'!' {
-                if styles_xml[lt..].starts_with(b"<!--") {
-                    pos = find_seq(styles_xml, lt + 4, b"-->").map(|p| p + 3).unwrap_or(len);
-                } else {
-                    pos = find_tag_end(styles_xml, lt + 2).map(|p| p + 1).unwrap_or(len);
-                }
-                continue;
-            }
-            let Some(gt) = find_tag_end(styles_xml, lt + 1) else {
-                break;
-            };
-            let tag_end = gt + 1;
-
-            if next == b'/' {
-                let raw_name = trim_ascii(&styles_xml[lt + 2..gt]);
-                let lname = local_name(raw_name);
-                if in_cell_xfs {
-                    if lname == b"xf" {
-                        if let Some(xs) = xf_start.take() {
-                            xfs.push(styles_xml[xs..tag_end].to_vec());
-                        }
-                    } else if lname == b"cellXfs" {
-                        cell_xfs_close_start = lt;
-                        in_cell_xfs = false;
-                    }
-                }
-                pos = tag_end;
-                continue;
-            }
-
-            let is_empty = gt > lt + 1 && styles_xml[gt - 1] == b'/';
-            let content_end = if is_empty { gt - 1 } else { gt };
-            let name_start = lt + 1;
-            let mut np = name_start;
-            while np < content_end && !styles_xml[np].is_ascii_whitespace() {
-                np += 1;
-            }
-            let raw_name = &styles_xml[name_start..np];
-            let lname = local_name(raw_name);
-            let attrs = &styles_xml[np..content_end];
-
-            if lname == b"numFmt" {
-                if let (Some(id_raw), Some(code_raw)) =
-                    (attr_raw(attrs, b"numFmtId"), attr_raw(attrs, b"formatCode"))
-                {
-                    if let Ok(id) = std::str::from_utf8(id_raw).unwrap_or("").parse::<u32>() {
-                        custom_fmts.insert(id, unescape_xml(code_raw).into_owned());
-                    }
-                }
-            } else if lname == b"cellXfs" && !is_empty && cell_xfs_open_start.is_none() {
-                cell_xfs_open_start = Some(lt);
-                cell_xfs_open_end = tag_end;
-                cell_xfs_attrs = attrs.to_vec();
-                cell_xfs_tag_name = raw_name.to_vec();
-                in_cell_xfs = true;
-            } else if in_cell_xfs && lname == b"xf" {
-                if is_empty {
-                    xfs.push(styles_xml[lt..tag_end].to_vec());
-                } else {
-                    xf_start = Some(lt);
-                }
-            }
-
-            pos = tag_end;
-        }
-
-        let open_start = cell_xfs_open_start?;
-        if xfs.is_empty() || cell_xfs_close_start <= cell_xfs_open_end {
-            return None;
-        }
-
-        Some(DateStyler {
-            xfs,
-            custom_fmts,
-            added: Vec::new(),
-            cache: HashMap::new(),
-            cell_xfs_open_start: open_start,
-            cell_xfs_open_end,
-            cell_xfs_close_start,
-            cell_xfs_attrs,
-            cell_xfs_tag_name,
-        })
-    }
-
-    fn is_date_xf(&self, xf: &[u8]) -> bool {
-        let Some(gt) = find_tag_end(xf, 1) else {
-            return false;
-        };
-        let end = if gt > 1 && xf[gt - 1] == b'/' { gt - 1 } else { gt };
-        let mut np = 1usize;
-        while np < end && !xf[np].is_ascii_whitespace() {
-            np += 1;
-        }
-        let attrs = &xf[np..end];
-        let fmt_id = attr_raw(attrs, b"numFmtId")
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        if BUILTIN_DATE_FMT_IDS.contains(&fmt_id) {
-            return true;
-        }
-        self.custom_fmts
-            .get(&fmt_id)
-            .map(|c| is_date_format_code(c))
-            .unwrap_or(false)
-    }
-
-    pub fn ensure(&mut self, s_idx: u32) -> u32 {
-        let i = if (s_idx as usize) < self.xfs.len() {
-            s_idx as usize
-        } else {
-            0
-        };
-        if self.is_date_xf(&self.xfs[i]) {
-            return i as u32;
-        }
-        if let Some(&cached) = self.cache.get(&i) {
-            return cached;
-        }
-        let orig = &self.xfs[i];
-        let gt = find_tag_end(orig, 1).unwrap_or(orig.len().saturating_sub(1));
-        let is_empty = gt > 1 && orig[gt - 1] == b'/';
-        let head_end = if is_empty { gt - 1 } else { gt };
-
-        let mut np = 1usize;
-        while np < head_end && !orig[np].is_ascii_whitespace() {
-            np += 1;
-        }
-        let tag_name = &orig[1..np];
-        let attrs = &orig[np..head_end];
-
-        let mut clone = Vec::with_capacity(orig.len() + 32);
-        clone.push(b'<');
-        clone.extend_from_slice(tag_name);
-
-        let mut wrote_num_fmt = false;
-        let mut wrote_apply = false;
-        for (k, v) in AttrIter::new(attrs) {
-            if k == b"numFmtId" {
-                clone.extend_from_slice(b" numFmtId=\"14\"");
-                wrote_num_fmt = true;
-            } else if k == b"applyNumberFormat" {
-                clone.extend_from_slice(b" applyNumberFormat=\"1\"");
-                wrote_apply = true;
-            } else {
-                clone.push(b' ');
-                clone.extend_from_slice(k);
-                clone.extend_from_slice(b"=\"");
-                clone.extend_from_slice(v);
-                clone.push(b'"');
-            }
-        }
-        if !wrote_num_fmt {
-            clone.extend_from_slice(b" numFmtId=\"14\"");
-        }
-        if !wrote_apply {
-            clone.extend_from_slice(b" applyNumberFormat=\"1\"");
-        }
-        clone.extend_from_slice(&orig[head_end..]);
-
-        let idx = (self.xfs.len() + self.added.len()) as u32;
-        self.added.push(clone);
-        self.cache.insert(i, idx);
-        idx
-    }
-
-    pub fn changed(&self) -> bool {
-        !self.added.is_empty()
-    }
-
-    pub fn apply(&self, orig_xml: &[u8]) -> Vec<u8> {
-        if self.added.is_empty() {
-            return orig_xml.to_vec();
-        }
-        let total = self.xfs.len() + self.added.len();
-        let added_len: usize = self.added.iter().map(|v| v.len()).sum();
-        let mut out = Vec::with_capacity(orig_xml.len() + added_len + 32);
-
-        out.extend_from_slice(&orig_xml[..self.cell_xfs_open_start]);
-        out.push(b'<');
-        out.extend_from_slice(&self.cell_xfs_tag_name);
-        let mut wrote_count = false;
-        for (k, v) in AttrIter::new(&self.cell_xfs_attrs) {
-            if k == b"count" {
-                out.extend_from_slice(b" count=\"");
-                out.extend_from_slice(total.to_string().as_bytes());
-                out.push(b'"');
-                wrote_count = true;
-            } else {
-                out.push(b' ');
-                out.extend_from_slice(k);
-                out.extend_from_slice(b"=\"");
-                out.extend_from_slice(v);
-                out.push(b'"');
-            }
-        }
-        if !wrote_count {
-            out.extend_from_slice(b" count=\"");
-            out.extend_from_slice(total.to_string().as_bytes());
-            out.push(b'"');
-        }
-        out.push(b'>');
-        out.extend_from_slice(&orig_xml[self.cell_xfs_open_end..self.cell_xfs_close_start]);
-        for xf in &self.added {
-            out.extend_from_slice(xf);
-        }
-        out.extend_from_slice(&orig_xml[self.cell_xfs_close_start..]);
-        out
-    }
 }
 
 // ============================================================================
@@ -936,6 +758,9 @@ struct ScannedCell {
     end: usize,
     attrs_start: usize,
     attrs_end: usize,
+    inner_start: usize,
+    inner_end: usize,
+    is_self_closing: bool,
     shared_si: Option<u32>,
     /// Zakres tagu `<f ...>` (lub `<f ...>...</f>`) względem `inner` (całego `sheetData`).
     shared_f_range: Option<(usize, usize)>,
@@ -948,7 +773,9 @@ struct ScannedRow {
     open_start: usize,
     /// Pozycja `/>` (gdy samozamykający) albo `>` (gdy normalny).
     open_close_pos: usize,
-    /// Pozycja `</row>` (gdy normalny) albo `open_close_pos + 2` (gdy samozamykający).
+    /// Pozycja zaraz za `>` tagu otwierającego `<row ...>` (lub `<row .../>`).
+    open_tag_end: usize,
+    /// Pozycja `</row>` (gdy normalny) albo `open_tag_end` (gdy samozamykający).
     close_start: usize,
     end: usize,
     is_self_closing: bool,
@@ -964,7 +791,8 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
     let len = inner.len();
 
     let mut cur_row_idx: Option<usize> = None;
-    let mut cur_cell_open: Option<(String, u32, usize, usize, usize)> = None;
+    // (ref_str, col_idx, cell_start, attrs_start, attrs_end, inner_start)
+    let mut cur_cell_open: Option<(String, u32, usize, usize, usize, usize)> = None;
     // (shared_si, f_start, f_end, f_text) dla bieżącej otwartej komórki
     let mut cur_cell_shared: Option<(u32, usize, usize, Option<(usize, usize)>)> = None;
     // Jeśli jesteśmy wewnątrz `<f t="shared" si="N">`, pamiętamy (si, f_start, text_start)
@@ -1011,7 +839,9 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
                     cur_cell_shared = Some((si, f_start, tag_end, f_text));
                 }
             } else if lname == b"c" {
-                if let Some((ref_str, col_idx, c_start, a_start, a_end)) = cur_cell_open.take() {
+                if let Some((ref_str, col_idx, c_start, a_start, a_end, i_start)) =
+                    cur_cell_open.take()
+                {
                     let (shared_si, shared_f_range, shared_f_text) = match cur_cell_shared.take() {
                         Some((si, fs, fe, ft)) => (Some(si), Some((fs, fe)), ft),
                         None => (None, None, None),
@@ -1023,6 +853,9 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
                         end: tag_end,
                         attrs_start: a_start,
                         attrs_end: a_end,
+                        inner_start: i_start,
+                        inner_end: lt,
+                        is_self_closing: false,
                         shared_si,
                         shared_f_range,
                         shared_f_text,
@@ -1059,6 +892,7 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
                     row_num: r_num,
                     open_start: lt,
                     open_close_pos: gt - 1, // wskazuje na '/' przed '>'
+                    open_tag_end: tag_end,
                     close_start: tag_end,
                     end: tag_end,
                     is_self_closing: true,
@@ -1071,6 +905,7 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
                     row_num: r_num,
                     open_start: lt,
                     open_close_pos: gt,
+                    open_tag_end: tag_end,
                     close_start: tag_end,
                     end: tag_end,
                     is_self_closing: false,
@@ -1091,12 +926,15 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
                             end: tag_end,
                             attrs_start: np,
                             attrs_end: content_end,
+                            inner_start: tag_end,
+                            inner_end: tag_end,
+                            is_self_closing: true,
                             shared_si: None,
                             shared_f_range: None,
                             shared_f_text: None,
                         });
                     } else {
-                        cur_cell_open = Some((ref_str, col_idx, lt, np, content_end));
+                        cur_cell_open = Some((ref_str, col_idx, lt, np, content_end, tag_end));
                         cur_cell_shared = None;
                         open_shared_f = None;
                     }
@@ -1123,17 +961,78 @@ fn scan_sheet_data(inner: &[u8]) -> (Vec<ScannedRow>, Vec<ScannedCell>) {
     (rows, cells)
 }
 
+/// Podmienia samo `s="..."` w atrybutach istniejącej komórki (zachowując `t="..."` i inne atrybuty).
+fn rebuild_attrs_keep_t_set_s(orig_attrs: &[u8], new_s: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(orig_attrs.len() + 16);
+    let mut s_written = false;
+    for (raw_k, _local_k, v) in RawAttrIter::new(orig_attrs) {
+        if raw_k == b"r" {
+            continue;
+        }
+        if raw_k == b"s" {
+            if new_s > 0 {
+                out.extend_from_slice(b" s=\"");
+                out.extend_from_slice(new_s.to_string().as_bytes());
+                out.push(b'"');
+            }
+            s_written = true;
+            continue;
+        }
+        out.push(b' ');
+        out.extend_from_slice(raw_k);
+        out.extend_from_slice(b"=\"");
+        out.extend_from_slice(v);
+        out.push(b'"');
+    }
+    if !s_written && new_s > 0 {
+        out.extend_from_slice(b" s=\"");
+        out.extend_from_slice(new_s.to_string().as_bytes());
+        out.push(b'"');
+    }
+    out
+}
+
 /// Generuje XML dla jednej komórki (z opcjonalnym prefiksem przestrzeni nazw, np. `b"x:"`).
+#[allow(clippy::too_many_arguments)]
 fn build_cell_xml(
     prefix: &[u8],
     ref_str: &str,
     edit: &CellEdit,
     orig_attrs: &[u8],
+    orig_inner: &[u8],
     existing: bool,
-    mut date_styler: Option<&mut DateStyler>,
+    existing_self_close: bool,
+    mut style_writer: Option<&mut StyleWriter>,
 ) -> Option<Vec<u8>> {
     match edit {
-        CellEdit::Clear => {
+        CellEdit::Clear { fmt } => {
+            if let (Some(fmt_delta), Some(sw)) = (fmt.as_ref(), style_writer.as_deref_mut()) {
+                let cur_s = if existing {
+                    extract_style_idx(orig_attrs).unwrap_or(0)
+                } else {
+                    0
+                };
+                let idx = sw.with_fmt(cur_s, Some(fmt_delta), false);
+                if !existing && idx == 0 {
+                    return None;
+                }
+                let attrs_bytes = rebuild_cell_attrs(
+                    if existing { orig_attrs } else { b"" },
+                    if idx > 0 { Some(idx) } else { None },
+                    true,
+                    false,
+                    None,
+                );
+                let mut out = Vec::with_capacity(prefix.len() + ref_str.len() + attrs_bytes.len() + 12);
+                out.push(b'<');
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"c r=\"");
+                out.extend_from_slice(ref_str.as_bytes());
+                out.push(b'"');
+                out.extend_from_slice(&attrs_bytes);
+                out.extend_from_slice(b"/>");
+                return Some(out);
+            }
             if !existing {
                 return None;
             }
@@ -1151,6 +1050,63 @@ fn build_cell_xml(
                 Some(Vec::new()) // usunięcie całej komórki bez stylu
             }
         }
+        CellEdit::FormatOnly { fmt, xf } => {
+            let Some(sw) = style_writer.as_deref_mut() else {
+                // Brak styles.xml — jeśli była nowa komórka z samym `xf`, wstaw ją
+                if !existing {
+                    if let Some(s) = xf.filter(|&x| x > 0) {
+                        let mut out = Vec::with_capacity(prefix.len() + ref_str.len() + 20);
+                        out.push(b'<');
+                        out.extend_from_slice(prefix);
+                        out.extend_from_slice(b"c r=\"");
+                        out.extend_from_slice(ref_str.as_bytes());
+                        out.extend_from_slice(b"\" s=\"");
+                        out.extend_from_slice(s.to_string().as_bytes());
+                        out.extend_from_slice(b"\"/>");
+                        return Some(out);
+                    }
+                }
+                return None;
+            };
+            let cur_s = if existing {
+                extract_style_idx(orig_attrs).unwrap_or(0)
+            } else {
+                xf.unwrap_or(0)
+            };
+            let idx = sw.with_fmt(cur_s, Some(fmt), false);
+            if !existing {
+                if idx == 0 {
+                    return None; // pusta komórka bez stylu — nic do wstawienia
+                }
+                let mut out = Vec::with_capacity(prefix.len() + ref_str.len() + 20);
+                out.push(b'<');
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"c r=\"");
+                out.extend_from_slice(ref_str.as_bytes());
+                out.extend_from_slice(b"\" s=\"");
+                out.extend_from_slice(idx.to_string().as_bytes());
+                out.extend_from_slice(b"\"/>");
+                return Some(out);
+            }
+            let attrs_bytes = rebuild_attrs_keep_t_set_s(orig_attrs, idx);
+            let mut out = Vec::with_capacity(prefix.len() * 2 + ref_str.len() + attrs_bytes.len() + orig_inner.len() + 16);
+            out.push(b'<');
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(b"c r=\"");
+            out.extend_from_slice(ref_str.as_bytes());
+            out.push(b'"');
+            out.extend_from_slice(&attrs_bytes);
+            if existing_self_close {
+                out.extend_from_slice(b"/>");
+            } else {
+                out.push(b'>');
+                out.extend_from_slice(orig_inner);
+                out.extend_from_slice(b"</");
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"c>");
+            }
+            Some(out)
+        }
         CellEdit::StyleOnly { xf } => {
             if existing || *xf == 0 {
                 return None;
@@ -1165,7 +1121,16 @@ fn build_cell_xml(
             out.extend_from_slice(b"\"/>");
             Some(out)
         }
-        CellEdit::Set { t, v, f, err, xf } => {
+        CellEdit::Set {
+            t,
+            v,
+            f,
+            err,
+            xf,
+            fmt,
+            dyn_ref,
+            cm,
+        } => {
             // Bazowy styl dla nowej komórki (z `xf`) albo z istniejących atrybutów
             let base_s = if existing {
                 extract_style_idx(orig_attrs)
@@ -1173,11 +1138,16 @@ fn build_cell_xml(
                 *xf
             };
             let is_date = t.as_deref() == Some("d");
-            let (final_s, replace_s) = if is_date {
-                if let Some(styler) = date_styler.as_deref_mut() {
+            let (final_s, replace_s) = if let (Some(fmt_delta), Some(sw)) =
+                (fmt.as_ref(), style_writer.as_deref_mut())
+            {
+                let next = sw.with_fmt(base_s.unwrap_or(0), Some(fmt_delta), is_date);
+                (if next > 0 { Some(next) } else { None }, true)
+            } else if is_date {
+                if let Some(sw) = style_writer.as_deref_mut() {
                     let cur = base_s.unwrap_or(0);
-                    let next = styler.ensure(cur);
-                    (Some(next), true)
+                    let next = sw.ensure_date(cur);
+                    (if next > 0 { Some(next) } else { None }, true)
                 } else {
                     (base_s, !existing && base_s.is_some())
                 }
@@ -1236,16 +1206,27 @@ fn build_cell_xml(
                 }
 
                 let attrs_bytes = rebuild_cell_attrs(base_attrs, final_s, replace_s, true, t_attr);
-                let mut out = Vec::with_capacity(formula_clean.len() + v_xml.len() + 64);
+                let mut out = Vec::with_capacity(formula_clean.len() + v_xml.len() + 96);
                 out.push(b'<');
                 out.extend_from_slice(prefix);
                 out.extend_from_slice(b"c r=\"");
                 out.extend_from_slice(ref_str.as_bytes());
                 out.push(b'"');
                 out.extend_from_slice(&attrs_bytes);
+                if let (Some(_), Some(cm_val)) = (dyn_ref.as_deref(), *cm) {
+                    out.extend_from_slice(b" cm=\"");
+                    out.extend_from_slice(cm_val.to_string().as_bytes());
+                    out.push(b'"');
+                }
                 out.extend_from_slice(b"><");
                 out.extend_from_slice(prefix);
-                out.extend_from_slice(b"f>");
+                out.push(b'f');
+                if let Some(dref) = dyn_ref.as_deref() {
+                    out.extend_from_slice(b" t=\"array\" ref=\"");
+                    out.extend_from_slice(dref.as_bytes());
+                    out.push(b'"');
+                }
+                out.push(b'>');
                 write_sanitized_escaped_xml(&mut out, formula_clean);
                 out.extend_from_slice(b"</");
                 out.extend_from_slice(prefix);
@@ -1373,14 +1354,17 @@ fn build_inline_str_cell(
     out
 }
 
-/// Nanosi edycje komórek na XML arkusza. Poza `<sheetData>` XML jest bajt-identyczny!
+/// Nanosi edycje komórek oraz opcjonalne wysokości wierszy (`row_heights`: 1-based `r -> pt`)
+/// na XML arkusza. Poza `<sheetData>` XML jest bajt-identyczny!
 pub fn patch_sheet_xml(
     xml: &[u8],
     edits: &HashMap<String, CellEdit>,
     formula_map: Option<&HashMap<String, String>>,
-    mut date_styler: Option<&mut DateStyler>,
+    mut style_writer: Option<&mut StyleWriter>,
+    row_heights: Option<&BTreeMap<u32, f64>>,
 ) -> Vec<u8> {
-    if edits.is_empty() {
+    let has_row_heights = row_heights.map(|m| !m.is_empty()).unwrap_or(false);
+    if edits.is_empty() && !has_row_heights {
         return xml.to_vec();
     }
     let Some(span) = find_sheet_data(xml) else {
@@ -1403,6 +1387,9 @@ pub fn patch_sheet_xml(
 
     // 1. Przygotowujemy mapę zamian dla istniejących komórek: cell_idx -> nowy XML komórki
     let mut cell_replacements: HashMap<usize, Vec<u8>> = HashMap::new();
+    // Dla komórek należących do dotkniętej grupy `shared`, które mają samo `FormatOnly`,
+    // przechowujemy z-unshare-owane wnętrze `inner`, żeby nie zgubić unshare przy zmianie `s=`.
+    let mut unshared_inners: HashMap<usize, Vec<u8>> = HashMap::new();
 
     // 1a. Od-dzielanie grup formuł dzielonych (`t="shared"`), których dotknęła jakakolwiek edycja.
     for members in shared_groups.values() {
@@ -1412,8 +1399,9 @@ pub fn patch_sheet_xml(
         }
         for &ci in members {
             let c = &cells[ci];
-            // Komórki bezpośrednio edytowane dostaną swoją nową treść w kroku 1b.
-            if edits.contains_key(&c.ref_str) {
+            let is_format_only = matches!(edits.get(&c.ref_str), Some(CellEdit::FormatOnly { .. }));
+            // Komórki bezpośrednio edytowane wartością/czyszczeniem dostaną nową treść w kroku 1b.
+            if edits.contains_key(&c.ref_str) && !is_format_only {
                 continue;
             }
             let Some((f_start, f_end)) = c.shared_f_range else {
@@ -1434,19 +1422,35 @@ pub fn patch_sheet_xml(
                     .cloned()
             };
 
-            let mut new_cell = Vec::with_capacity((c.end - c.start) + 32);
-            new_cell.extend_from_slice(&inner[c.start..f_start]);
-            if let Some(ft) = formula_text {
-                new_cell.push(b'<');
-                new_cell.extend_from_slice(prefix);
-                new_cell.extend_from_slice(b"f>");
-                write_sanitized_escaped_xml(&mut new_cell, &ft);
-                new_cell.extend_from_slice(b"</");
-                new_cell.extend_from_slice(prefix);
-                new_cell.extend_from_slice(b"f>");
+            if is_format_only {
+                let mut new_inner = Vec::with_capacity((c.inner_end - c.inner_start) + 32);
+                new_inner.extend_from_slice(&inner[c.inner_start..f_start]);
+                if let Some(ft) = formula_text {
+                    new_inner.push(b'<');
+                    new_inner.extend_from_slice(prefix);
+                    new_inner.extend_from_slice(b"f>");
+                    write_sanitized_escaped_xml(&mut new_inner, &ft);
+                    new_inner.extend_from_slice(b"</");
+                    new_inner.extend_from_slice(prefix);
+                    new_inner.extend_from_slice(b"f>");
+                }
+                new_inner.extend_from_slice(&inner[f_end..c.inner_end]);
+                unshared_inners.insert(ci, new_inner);
+            } else {
+                let mut new_cell = Vec::with_capacity((c.end - c.start) + 32);
+                new_cell.extend_from_slice(&inner[c.start..f_start]);
+                if let Some(ft) = formula_text {
+                    new_cell.push(b'<');
+                    new_cell.extend_from_slice(prefix);
+                    new_cell.extend_from_slice(b"f>");
+                    write_sanitized_escaped_xml(&mut new_cell, &ft);
+                    new_cell.extend_from_slice(b"</");
+                    new_cell.extend_from_slice(prefix);
+                    new_cell.extend_from_slice(b"f>");
+                }
+                new_cell.extend_from_slice(&inner[f_end..c.end]);
+                cell_replacements.insert(ci, new_cell);
             }
-            new_cell.extend_from_slice(&inner[f_end..c.end]);
-            cell_replacements.insert(ci, new_cell);
         }
     }
 
@@ -1454,7 +1458,7 @@ pub fn patch_sheet_xml(
     // Nowe komórki grupujemy po `row_num` w `BTreeMap` (rosnąco po numerze wiersza).
     let mut inserts_by_row: BTreeMap<u32, Vec<(u32, Vec<u8>)>> = BTreeMap::new();
 
-    // Sortujemy klucze edycji dla deterministycznego przydzielania indeksów stylów dat.
+    // Sortujemy klucze edycji dla deterministycznego przydzielania indeksów stylów.
     let mut edit_keys: Vec<&String> = edits.keys().collect();
     edit_keys.sort();
 
@@ -1463,13 +1467,19 @@ pub fn patch_sheet_xml(
         if let Some(&ci) = cell_index.get(ref_str.as_str()) {
             let c = &cells[ci];
             let orig_attrs = &inner[c.attrs_start..c.attrs_end];
+            let orig_inner: &[u8] = unshared_inners
+                .get(&ci)
+                .map(|v| v.as_slice())
+                .unwrap_or(&inner[c.inner_start..c.inner_end]);
             if let Some(new_xml) = build_cell_xml(
                 prefix,
                 ref_str,
                 edit,
                 orig_attrs,
+                orig_inner,
                 true,
-                date_styler.as_deref_mut(),
+                c.is_self_closing,
+                style_writer.as_deref_mut(),
             ) {
                 cell_replacements.insert(ci, new_xml);
             }
@@ -1479,8 +1489,10 @@ pub fn patch_sheet_xml(
                 ref_str,
                 edit,
                 b"",
+                b"",
                 false,
-                date_styler.as_deref_mut(),
+                true,
+                style_writer.as_deref_mut(),
             ) {
                 if !new_xml.is_empty() {
                     inserts_by_row
@@ -1492,7 +1504,18 @@ pub fn patch_sheet_xml(
         }
     }
 
-    if cell_replacements.is_empty() && inserts_by_row.is_empty() {
+    // Upewniamy się, że nowe wiersze posiadające tylko nową wysokość `ht` (bez nowych komórek)
+    // również trafią do mapy wstawień w odpowiedniej kolejności wierszy.
+    if let Some(rh) = row_heights {
+        let existing_rows: std::collections::HashSet<u32> = rows.iter().map(|r| r.row_num).collect();
+        for &r_num in rh.keys() {
+            if !existing_rows.contains(&r_num) {
+                inserts_by_row.entry(r_num).or_default();
+            }
+        }
+    }
+
+    if cell_replacements.is_empty() && inserts_by_row.is_empty() && !has_row_heights {
         return xml.to_vec();
     }
 
@@ -1507,7 +1530,8 @@ pub fn patch_sheet_xml(
             .values()
             .flat_map(|v| v.iter())
             .map(|(_, b)| b.len() + 24)
-            .sum::<usize>();
+            .sum::<usize>()
+        + row_heights.map(|m| m.len() * 48).unwrap_or(0);
     let mut out = Vec::with_capacity(xml.len() + extra_est + 64);
 
     if span.was_self_closing {
@@ -1531,30 +1555,36 @@ pub fn patch_sheet_xml(
                 out.extend_from_slice(&inner[cursor..row.open_start]);
                 cursor = row.open_start;
                 let (r_num, new_cells) = ins_iter.next().unwrap();
-                write_new_row(&mut out, prefix, r_num, &new_cells);
+                let ht_opt = row_heights.and_then(|m| m.get(&r_num).copied());
+                write_new_row(&mut out, prefix, r_num, &new_cells, ht_opt);
             } else {
                 break;
             }
         }
 
-        // Sprawdzamy, czy bieżący wiersz ma wstawienia lub zamiany komórek
+        // Sprawdzamy, czy bieżący wiersz ma wstawienia, zamiany komórek lub nową wysokość `ht`
         let row_inserts: Option<Vec<(u32, Vec<u8>)>> = match ins_iter.peek() {
             Some(&(ins_r, _)) if ins_r == row.row_num => Some(ins_iter.next().unwrap().1),
             _ => None,
         };
         let has_repl = (row.cell_start_idx..row.cell_end_idx)
             .any(|ci| cell_replacements.contains_key(&ci));
+        let row_ht = row_heights.and_then(|m| m.get(&row.row_num).copied());
 
-        if row_inserts.is_none() && !has_repl {
+        if row_inserts.is_none() && !has_repl && row_ht.is_none() {
             // Cały wiersz nietknięty — kopiowany hurtowo przy następnej zmianie lub na końcu!
             continue;
         }
 
         if row.is_self_closing {
-            if let Some(new_cells) = row_inserts {
-                // Rozwijamy `<row r="5" ht="20"/>` -> `<row r="5" ht="20"><c .../></row>`
-                out.extend_from_slice(&inner[cursor..row.open_close_pos]);
-                out.push(b'>');
+            if let Some(new_cells) = row_inserts.filter(|v| !v.is_empty()) {
+                out.extend_from_slice(&inner[cursor..row.open_start]);
+                if let Some(ht) = row_ht {
+                    write_row_open_with_ht(&mut out, &inner[row.open_start..row.open_tag_end], ht, true);
+                } else {
+                    out.extend_from_slice(&inner[row.open_start..row.open_close_pos]);
+                    out.push(b'>');
+                }
                 for (_, cxml) in new_cells {
                     out.extend_from_slice(&cxml);
                 }
@@ -1562,11 +1592,22 @@ pub fn patch_sheet_xml(
                 out.extend_from_slice(prefix);
                 out.extend_from_slice(b"row>");
                 cursor = row.end;
+            } else if let Some(ht) = row_ht {
+                out.extend_from_slice(&inner[cursor..row.open_start]);
+                write_row_open_with_ht(&mut out, &inner[row.open_start..row.open_tag_end], ht, false);
+                cursor = row.end;
             }
             continue;
         }
 
-        // Normalny otwarty wiersz: przechodzimy po jego komórkach i wplatamy wstawienia w kolejności kolumn
+        // Normalny otwarty wiersz: jeśli ma nową wysokość `ht`, aktualizujemy tag otwierający `<row ...>`
+        if let Some(ht) = row_ht {
+            out.extend_from_slice(&inner[cursor..row.open_start]);
+            write_row_open_with_ht(&mut out, &inner[row.open_start..row.open_tag_end], ht, false);
+            cursor = row.open_tag_end;
+        }
+
+        // Przechodzimy po komórkach wiersza i wplatamy wstawienia w kolejności kolumn
         let mut ins_slice = row_inserts.as_deref().unwrap_or(&[]);
         let mut ins_pos = 0usize;
 
@@ -1602,7 +1643,8 @@ pub fn patch_sheet_xml(
 
     // Nowe wiersze po ostatnim istniejącym wierszu w arkuszu
     for (r_num, new_cells) in ins_iter {
-        write_new_row(&mut out, prefix, r_num, &new_cells);
+        let ht_opt = row_heights.and_then(|m| m.get(&r_num).copied());
+        write_new_row(&mut out, prefix, r_num, &new_cells, ht_opt);
     }
 
     if span.was_self_closing {
@@ -1614,12 +1656,28 @@ pub fn patch_sheet_xml(
     out
 }
 
-fn write_new_row(out: &mut Vec<u8>, prefix: &[u8], r_num: u32, cells: &[(u32, Vec<u8>)]) {
+fn write_new_row(
+    out: &mut Vec<u8>,
+    prefix: &[u8],
+    r_num: u32,
+    cells: &[(u32, Vec<u8>)],
+    ht: Option<f64>,
+) {
     out.push(b'<');
     out.extend_from_slice(prefix);
     out.extend_from_slice(b"row r=\"");
     out.extend_from_slice(r_num.to_string().as_bytes());
-    out.extend_from_slice(b"\">");
+    out.push(b'"');
+    if let Some(h) = ht {
+        out.extend_from_slice(b" ht=\"");
+        out.extend_from_slice(format_excel_num(h).as_bytes());
+        out.extend_from_slice(b"\" customHeight=\"1\"");
+    }
+    if cells.is_empty() {
+        out.extend_from_slice(b"/>");
+        return;
+    }
+    out.push(b'>');
     for (_, cxml) in cells {
         out.extend_from_slice(cxml);
     }
@@ -1735,13 +1793,13 @@ fn force_recalc_on_load(wb_xml: &[u8]) -> Option<Vec<u8>> {
             out.push(b'<');
             out.extend_from_slice(tag_name);
             let mut wrote = false;
-            for (k, v) in AttrIter::new(attrs) {
-                if k == b"fullCalcOnLoad" {
+            for (raw_k, _local_k, v) in RawAttrIter::new(attrs) {
+                if raw_k == b"fullCalcOnLoad" {
                     out.extend_from_slice(b" fullCalcOnLoad=\"1\"");
                     wrote = true;
                 } else {
                     out.push(b' ');
-                    out.extend_from_slice(k);
+                    out.extend_from_slice(raw_k);
                     out.extend_from_slice(b"=\"");
                     out.extend_from_slice(v);
                     out.push(b'"');
@@ -1851,6 +1909,42 @@ fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
 // 6. Główna funkcja `patch_xlsx`: ZIP + arkusze + styles + workbook + calcChain
 // ============================================================================
 
+fn parse_sheet_layouts(
+    req: &JsonVal,
+) -> HashMap<String, (BTreeMap<u32, f64>, BTreeMap<u32, f64>)> {
+    let mut out = HashMap::new();
+    let Some(layouts) = req.get("layouts").and_then(|v| v.as_obj()) else {
+        return out;
+    };
+    for (sheet_name, lval) in layouts {
+        let mut cols = BTreeMap::new();
+        if let Some(c_entries) = lval.get("cols").and_then(|v| v.as_obj()) {
+            for (k, v) in c_entries {
+                if let (Ok(c0), Some(w)) = (k.parse::<u32>(), v.as_f64()) {
+                    if w.is_finite() {
+                        cols.insert(c0, w);
+                    }
+                }
+            }
+        }
+        let mut rows = BTreeMap::new();
+        if let Some(r_entries) = lval.get("rows").and_then(|v| v.as_obj()) {
+            for (k, v) in r_entries {
+                if let (Ok(r0), Some(pt)) = (k.parse::<u32>(), v.as_f64()) {
+                    if pt.is_finite() {
+                        // Konwersja 0-based -> 1-based r w XML
+                        rows.insert(r0 + 1, pt);
+                    }
+                }
+            }
+        }
+        if !cols.is_empty() || !rows.is_empty() {
+            out.insert(sheet_name.clone(), (cols, rows));
+        }
+    }
+    out
+}
+
 pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String> {
     let req = JsonParser::new(req_json).parse_val()?;
     let zip = ZipArchive::parse(orig_bytes)?;
@@ -1864,11 +1958,12 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
 
     let (id_to_target, rel_styles_path) = resolve_workbook_rels(&rels_bytes);
     let sheet_paths = resolve_sheet_paths(&wb_bytes, &id_to_target);
+    let mut layouts_by_sheet = parse_sheet_layouts(&req);
 
-    // Parsujemy edycje per arkusz i sprawdzamy, czy jakakolwiek edycja zapisuje datę
+    // Parsujemy edycje per arkusz i sprawdzamy, czy potrzebujemy StyleWriter (`t="d"` lub `fmt`)
     let mut sheet_jobs: Vec<(String, HashMap<String, CellEdit>, HashMap<String, String>)> =
         Vec::new();
-    let mut needs_date_styler = false;
+    let mut needs_styles = false;
 
     if let Some(sheets_entries) = req.get("sheets").and_then(|v| v.as_obj()) {
         for (sheet_name, sheet_val) in sheets_entries {
@@ -1876,10 +1971,16 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
             if let Some(cells_entries) = sheet_val.get("cells").and_then(|v| v.as_obj()) {
                 for (ref_str, cell_val) in cells_entries {
                     if let Some(edit) = parse_cell_edit(cell_val) {
-                        if let CellEdit::Set { t: Some(ref ts), .. } = edit {
-                            if ts == "d" {
-                                needs_date_styler = true;
+                        match &edit {
+                            CellEdit::Clear { fmt: Some(_) } | CellEdit::FormatOnly { .. } => {
+                                needs_styles = true;
                             }
+                            CellEdit::Set { t, fmt, .. } => {
+                                if t.as_deref() == Some("d") || fmt.is_some() {
+                                    needs_styles = true;
+                                }
+                            }
+                            _ => {}
                         }
                         edits.insert(ref_str.clone(), edit);
                     }
@@ -1900,18 +2001,18 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
         }
     }
 
-    // DateStyler ładujemy tylko wtedy, gdy przynajmniej jedna edycja zapisuje datę (`t="d"`).
+    // StyleWriter ładujemy tylko wtedy, gdy przynajmniej jedna edycja zapisuje datę albo zmienia format.
     let mut styles_path: Option<String> = None;
     let mut styles_xml: Option<Vec<u8>> = None;
-    let mut date_styler: Option<DateStyler> = None;
+    let mut style_writer: Option<StyleWriter> = None;
 
-    if needs_date_styler {
+    if needs_styles {
         let candidate = rel_styles_path
             .filter(|p| zip.has_entry(p))
             .or_else(|| zip.has_entry("xl/styles.xml").then(|| "xl/styles.xml".to_string()));
         if let Some(sp) = candidate {
             if let Some(sbytes) = zip.read_bytes(&sp)? {
-                date_styler = DateStyler::parse(&sbytes);
+                style_writer = StyleWriter::parse(&sbytes);
                 styles_xml = Some(sbytes);
                 styles_path = Some(sp);
             }
@@ -1928,17 +2029,52 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
         let Some(sheet_xml) = zip.read_bytes(sheet_path)? else {
             continue;
         };
+        let layout_opt = layouts_by_sheet.remove(sheet_name);
+        let row_heights = layout_opt.as_ref().map(|(_, r)| r);
         let f_opt = if fmaps.is_empty() { None } else { Some(fmaps) };
-        let patched = patch_sheet_xml(&sheet_xml, edits, f_opt, date_styler.as_mut());
+        let mut patched = patch_sheet_xml(
+            &sheet_xml,
+            edits,
+            f_opt,
+            style_writer.as_mut(),
+            row_heights,
+        );
+        if let Some((ref cols, _)) = layout_opt {
+            if !cols.is_empty() {
+                patched = patch_cols_xml(&patched, cols);
+            }
+        }
         touched = true;
         if patched != sheet_xml {
             patcher.replace_or_add(sheet_path, patched);
         }
     }
 
-    if let (Some(styler), Some(sp), Some(sxml)) = (date_styler, styles_path, styles_xml) {
-        if styler.changed() {
-            patcher.replace_or_add(&sp, styler.apply(&sxml));
+    // Arkusze, które mają WYŁĄCZNIE zmianę układu (szerokość kolumn / wysokość wierszy), bez edycji komórek
+    for (sheet_name, (cols, rows)) in layouts_by_sheet {
+        let Some(sheet_path) = sheet_paths.get(&sheet_name) else {
+            continue;
+        };
+        let Some(sheet_xml) = zip.read_bytes(sheet_path)? else {
+            continue;
+        };
+        let empty_edits = HashMap::new();
+        let mut patched = if !rows.is_empty() {
+            patch_sheet_xml(&sheet_xml, &empty_edits, None, None, Some(&rows))
+        } else {
+            sheet_xml.clone()
+        };
+        if !cols.is_empty() {
+            patched = patch_cols_xml(&patched, &cols);
+        }
+        if patched != sheet_xml {
+            patcher.replace_or_add(sheet_path, patched);
+        }
+    }
+
+    if let (Some(sw), Some(sp), Some(sxml)) = (style_writer, styles_path, styles_xml) {
+        if sw.changed() {
+            patcher.replace_or_add(&sp, sw.apply(&sxml));
         }
     }
 
@@ -1985,6 +2121,76 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
 }
 
 // ============================================================================
+// 6b. Lekkie narzędzia ZIP dla WasmZipProxy (list / read / raw-copy repack)
+//     Używane przez niszowe moduły poboczne (notatki VML, grow/tabele, metadata.xml),
+//     dzięki czemu również one nie muszą uruchamiać JSZip.loadAsync/generateAsync!
+// ============================================================================
+
+fn write_json_str(out: &mut Vec<u8>, s: &str) {
+    out.push(b'"');
+    for b in s.bytes() {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            c if c < 0x20 => {
+                let esc = format!("\\u{:04x}", c);
+                out.extend_from_slice(esc.as_bytes());
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(b'"');
+}
+
+/// Zwraca listę ścieżek wpisów archiwum ZIP jako JSON `["[Content_Types].xml", ...]`.
+pub fn zip_list_json(orig_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let zip = ZipArchive::parse(orig_bytes)?;
+    let mut out = Vec::with_capacity(1024);
+    out.push(b'[');
+    for (i, (name, _)) in zip.ordered_entries().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        write_json_str(&mut out, name);
+    }
+    out.push(b']');
+    Ok(out)
+}
+
+/// Zwraca zdekompresowane bajty jednego wskazanego pliku z archiwum ZIP.
+pub fn zip_read_entry(orig_bytes: &[u8], path: &str) -> Result<Option<Vec<u8>>, String> {
+    let zip = ZipArchive::parse(orig_bytes)?;
+    zip.read_bytes(path)
+}
+
+/// Przepakowuje archiwum ZIP metodą raw-copy, podmieniając/usuwając tylko wskazane w JSON pliki:
+/// `{ "replace": { "path": "utf8..." }, "remove": ["path", ...] }`.
+pub fn zip_repack(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String> {
+    let req = JsonParser::new(req_json).parse_val()?;
+    let zip = ZipArchive::parse(orig_bytes)?;
+    let mut patcher = ZipPatcher::new(&zip);
+
+    if let Some(repls) = req.get("replace").and_then(|v| v.as_obj()) {
+        for (p, content) in repls {
+            if let Some(s) = content.as_str() {
+                patcher.replace_or_add(p, s.as_bytes().to_vec());
+            }
+        }
+    }
+    if let Some(JsonVal::Arr(rems)) = req.get("remove") {
+        for item in rems {
+            if let Some(p) = item.as_str() {
+                patcher.remove(p);
+            }
+        }
+    }
+    patcher.finish()
+}
+
+// ============================================================================
 // 7. Testy jednostkowe pokrywające wszystkie regresje z scripts/xlsx-patch-unit.mjs
 // ============================================================================
 
@@ -1999,6 +2205,9 @@ mod tests {
             f: None,
             err: None,
             xf: None,
+            fmt: None,
+            dyn_ref: None,
+            cm: None,
         }
     }
 
@@ -2009,6 +2218,9 @@ mod tests {
             f: None,
             err: None,
             xf: None,
+            fmt: None,
+            dyn_ref: None,
+            cm: None,
         }
     }
 
@@ -2019,6 +2231,9 @@ mod tests {
             f: None,
             err: None,
             xf: None,
+            fmt: None,
+            dyn_ref: None,
+            cm: None,
         }
     }
 
@@ -2036,7 +2251,7 @@ mod tests {
         );
         let mut edits = HashMap::new();
         edits.insert("H125".to_string(), mk_num(46219.0));
-        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None)).unwrap();
+        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None, None)).unwrap();
         assert!(!out.contains("s=\"17\"/><v>"));
         assert!(out.contains("<c r=\"H125\" s=\"17\"><v>46219</v></c>"));
         assert!(out.contains("<c r=\"I125\" s=\"8\" t=\"str\"><f ca=\"1\">IF(1,\"ok\",\"\")</f><v>ok</v></c>"));
@@ -2052,10 +2267,10 @@ mod tests {
             "</row></sheetData></worksheet>"
         );
         let mut edits = HashMap::new();
-        edits.insert("A1".into(), CellEdit::Clear);
-        edits.insert("B1".into(), CellEdit::Clear);
-        edits.insert("C1".into(), CellEdit::Clear);
-        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None)).unwrap();
+        edits.insert("A1".into(), CellEdit::Clear { fmt: None });
+        edits.insert("B1".into(), CellEdit::Clear { fmt: None });
+        edits.insert("C1".into(), CellEdit::Clear { fmt: None });
+        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None, None)).unwrap();
         assert!(out.contains("<c r=\"A1\" s=\"5\"/>"));
         assert!(out.contains("<c r=\"C1\" s=\"3\"/>"));
         assert!(!out.contains("r=\"B1\""));
@@ -2070,7 +2285,7 @@ mod tests {
         let xml1 = format!("{w}<sheetData><row r=\"5\" ht=\"20\" customHeight=\"1\"/><row r=\"6\"><c r=\"A6\"><v>1</v></c></row></sheetData></worksheet>");
         let mut e1 = HashMap::new();
         e1.insert("B5".into(), mk_num(7.0));
-        let out1 = String::from_utf8(patch_sheet_xml(xml1.as_bytes(), &e1, None, None)).unwrap();
+        let out1 = String::from_utf8(patch_sheet_xml(xml1.as_bytes(), &e1, None, None, None)).unwrap();
         assert!(out1.contains("<row r=\"5\" ht=\"20\" customHeight=\"1\"><c r=\"B5\"><v>7</v></c></row><row r=\"6\"><c r=\"A6\"><v>1</v></c></row>"));
 
         // 2) Prefiks x: (OpenXML SDK)
@@ -2079,14 +2294,14 @@ mod tests {
         let mut e2 = HashMap::new();
         e2.insert("A1".into(), mk_num(2.0));
         e2.insert("B1".into(), mk_num(3.0));
-        let out2 = String::from_utf8(patch_sheet_xml(xml2.as_bytes(), &e2, None, None)).unwrap();
+        let out2 = String::from_utf8(patch_sheet_xml(xml2.as_bytes(), &e2, None, None, None)).unwrap();
         assert!(out2.contains("<x:c r=\"A1\"><x:v>2</x:v></x:c><x:c r=\"B1\"><x:v>3</x:v></x:c></x:row></x:sheetData>"));
 
         // 3) Atrybut r= po innym atrybucie
         let xml3 = format!("{w}<sheetData><row spans=\"1:1\" r=\"1\"><c s=\"1\" r=\"A1\"><v>1</v></c></row></sheetData></worksheet>");
         let mut e3 = HashMap::new();
         e3.insert("A1".into(), mk_num(9.0));
-        let out3 = String::from_utf8(patch_sheet_xml(xml3.as_bytes(), &e3, None, None)).unwrap();
+        let out3 = String::from_utf8(patch_sheet_xml(xml3.as_bytes(), &e3, None, None, None)).unwrap();
         assert_eq!(out3.matches("r=\"A1\"").count(), 1);
         assert!(out3.contains("<c r=\"A1\" s=\"1\"><v>9</v></c>"));
 
@@ -2094,7 +2309,7 @@ mod tests {
         let xml4 = format!("{w}<sheetData/></worksheet>");
         let mut e4 = HashMap::new();
         e4.insert("C3".into(), mk_num(4.0));
-        let out4 = String::from_utf8(patch_sheet_xml(xml4.as_bytes(), &e4, None, None)).unwrap();
+        let out4 = String::from_utf8(patch_sheet_xml(xml4.as_bytes(), &e4, None, None, None)).unwrap();
         assert!(out4.contains("<sheetData><row r=\"3\"><c r=\"C3\"><v>4</v></c></row></sheetData>"));
     }
 
@@ -2109,7 +2324,7 @@ mod tests {
         edits.insert("C2".into(), mk_str("Osoba 1"));
         let mut fmaps = HashMap::new();
         fmaps.insert("C2".into(), "IF(A2>0,A2&\" <x> \"&\"\"\"q\"\"\",\"\")".into());
-        let out = String::from_utf8(patch_sheet_xml(src.as_bytes(), &edits, Some(&fmaps), None)).unwrap();
+        let out = String::from_utf8(patch_sheet_xml(src.as_bytes(), &edits, Some(&fmaps), None, None)).unwrap();
         assert!(!out.contains("&amp;amp;"));
         assert!(!out.contains("&amp;gt;"));
         assert!(!out.contains("t=\"shared\""));
@@ -2124,13 +2339,13 @@ mod tests {
             "<xf numFmtId=\"164\" fontId=\"1\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyNumberFormat=\"1\"/>",
             "<xf numFmtId=\"49\" fontId=\"0\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\"><alignment horizontal=\"center\"/></xf></cellXfs></styleSheet>"
         );
-        let mut styler = DateStyler::parse(styles.as_bytes()).expect("parse styles");
+        let mut styler = StyleWriter::parse(styles.as_bytes()).expect("parse styles");
         let sheet = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" s=\"2\" t=\"s\"><v>0</v></c><c r=\"B1\" s=\"1\"><v>1</v></c><c r=\"C1\"/></row></sheetData></worksheet>";
         let mut edits = HashMap::new();
         edits.insert("A1".into(), mk_date(45424.0));
         edits.insert("B1".into(), mk_date(45425.0));
         edits.insert("C1".into(), mk_date(45426.0));
-        let out = String::from_utf8(patch_sheet_xml(sheet.as_bytes(), &edits, None, Some(&mut styler))).unwrap();
+        let out = String::from_utf8(patch_sheet_xml(sheet.as_bytes(), &edits, None, Some(&mut styler), None)).unwrap();
         let new_styles = String::from_utf8(styler.apply(styles.as_bytes())).unwrap();
 
         assert!(out.contains("<c r=\"A1\" s=\"3\"><v>45424</v></c>"));
@@ -2142,6 +2357,38 @@ mod tests {
     }
 
     #[test]
+    fn test_format_only_and_row_heights() {
+        let styles = concat!(
+            "<styleSheet><fonts count=\"1\"><font><sz val=\"11\"/></font></fonts>",
+            "<fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>",
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>",
+            "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>"
+        );
+        let mut sw = StyleWriter::parse(styles.as_bytes()).unwrap();
+        let sheet = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row><row r=\"5\"><c r=\"A5\"><v>1</v></c></row></sheetData></worksheet>";
+        let mut edits = HashMap::new();
+        edits.insert(
+            "A1".into(),
+            CellEdit::FormatOnly {
+                fmt: FmtDelta {
+                    b: Some(true),
+                    fill: Some(Some("#FFFF00".into())),
+                    cache_key: "bold-yellow".into(),
+                    ..Default::default()
+                },
+                xf: None,
+            },
+        );
+        let mut rh = BTreeMap::new();
+        rh.insert(1, 28.5);
+        rh.insert(3, 20.0);
+        let out = String::from_utf8(patch_sheet_xml(sheet.as_bytes(), &edits, None, Some(&mut sw), Some(&rh))).unwrap();
+        assert!(out.contains("<row r=\"1\" ht=\"28.5\" customHeight=\"1\"><c r=\"A1\" t=\"s\" s=\"1\"><v>0</v></c></row>"));
+        assert!(out.contains("<row r=\"3\" ht=\"20\" customHeight=\"1\"/>"));
+        assert!(out.contains("<row r=\"5\"><c r=\"A5\"><v>1</v></c></row>"));
+    }
+
+    #[test]
     fn test_patch_full_xlsx_roundtrip_with_parse_xlsx() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/fixtures/excel-parity.xlsx");
@@ -2149,12 +2396,20 @@ mod tests {
             return;
         }
         let orig = std::fs::read(&path).expect("read fixture");
-        let req = br#"{"sheets":{"Lista":{"cells":{"A2":{"t":"s","v":"Nowa wartosc z UTF-8 zolc"},"B2":{"t":"n","v":12345.5},"Z99":{"t":"n","v":77}}}}}"#;
+        let req = br##"{"sheets":{"Lista":{"cells":{"A2":{"t":"s","v":"Nowa wartosc z UTF-8 zolc","fmt":{"b":true,"fill":"#FFF3CD"}},"B2":{"t":"n","v":12345.5},"Z99":{"t":"n","v":77}}}},"layouts":{"Lista":{"cols":{"0":25.5},"rows":{"0":30}}}}"##;
         let patched = patch_xlsx(&orig, req).expect("patch xlsx");
         // Sprawdzamy, że nasz własny parser `parse_xlsx` czyta zapisany plik bez błędów!
         let parsed = crate::xlsx_read::parse_xlsx(&patched).expect("reparse patched xlsx");
         assert!(!parsed.cells_bin.is_empty());
         let strings = String::from_utf8_lossy(&parsed.strings_buf);
         assert!(strings.contains("Nowa wartosc z UTF-8 zolc"));
+
+        // Test zip_list_json + zip_read_entry + zip_repack
+        let list = String::from_utf8(zip_list_json(&patched).unwrap()).unwrap();
+        assert!(list.contains("xl/workbook.xml"));
+        let wb = zip_read_entry(&patched, "xl/workbook.xml").unwrap().unwrap();
+        assert!(wb.windows(9).any(|w| w == b"workbook>"));
+        let repacked = zip_repack(&patched, br#"{"replace":{"xl/test_extra.xml":"<ok/>"},"remove":[]}"#).unwrap();
+        assert_eq!(zip_read_entry(&repacked, "xl/test_extra.xml").unwrap().unwrap(), b"<ok/>");
     }
 }

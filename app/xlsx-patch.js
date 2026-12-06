@@ -229,11 +229,19 @@ function buildCellXml(ref, payload, attrs, dateStyler) {
 }
 
 function colIndex0(ref) {
-  return XLSX.utils.decode_cell(ref).c;
+  let c = 0;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref.charCodeAt(i);
+    if (ch >= 65 && ch <= 90) c = c * 26 + (ch - 64);
+    else break;
+  }
+  return c - 1;
 }
 
 function rowNum(ref) {
-  return XLSX.utils.decode_cell(ref).r + 1;
+  let i = 0;
+  while (i < ref.length && ref.charCodeAt(i) >= 65 && ref.charCodeAt(i) <= 90) i++;
+  return parseInt(ref.slice(i), 10);
 }
 
 // Wstawia nową komórkę w istniejącym wierszu (zachowuje rosnącą kolejność kolumn).
@@ -1258,49 +1266,158 @@ async function applySheetNotes(zip, sheetPath, sheetXml, notes) {
   return sheet;
 }
 
-// Sprawdza, czy bieżący zestaw edycji mieści się w szybkim torze Rust/WASM (raw-copy ZIP
-// + bajtowy patch <sheetData> w Web Workerze). Rzadsze operacje (formatowanie stylów,
-// notatki VML, layout kolumn/wierszy, dopisywanie wierszy z tabelami, tablice dynamiczne)
-// korzystają z dotychczasowego toru JS — łatwo to zawężać wraz z przenoszeniem kolejnych modułów.
-function canUseWasmPatch(edits, opts) {
-  if (opts && opts.grow && Object.keys(opts.grow).length) return false;
-  if (opts && opts.layout) {
-    for (const l of Object.values(opts.layout)) {
-      if (l && ((l.cols && Object.keys(l.cols).length) || (l.rows && Object.keys(l.rows).length))) return false;
-    }
+function hasAnyLayoutChanges(layout) {
+  if (!layout) return false;
+  for (const l of Object.values(layout)) {
+    if (l && ((l.cols && Object.keys(l.cols).length) || (l.rows && Object.keys(l.rows).length))) return true;
   }
-  if (typeof currentTables !== "undefined" && currentTables && typeof workbook !== "undefined" && workbook) {
-    for (const t of Object.values(currentTables)) {
-      if (t && Array.isArray(t.calcNew) && t.calcNew.some(Boolean)) return false;
-    }
+  return false;
+}
+
+function collectCalcColumnUpdates() {
+  if (typeof swbGrow === "undefined" || typeof currentTables === "undefined" || !currentTables || typeof workbook === "undefined" || !workbook) {
+    return [];
   }
+  return [...new Set(Object.values(currentTables))]
+    .filter((t) => t && Array.isArray(t.calcNew) && t.path && t.sheetName && workbook.Sheets[t.sheetName])
+    .map((t) => {
+      let g;
+      try { g = XLSX.utils.decode_range(t.ref); } catch { return null; }
+      const ws = workbook.Sheets[t.sheetName];
+      const r1 = g.s.r + (t.headerRows ?? 1);
+      const calcNew = t.calcNew.map((f, i) => {
+        const x = ws[XLSX.utils.encode_cell({ r: r1, c: g.s.c + i })];
+        return f && x && x.f === f ? f : null;
+      });
+      return calcNew.some(Boolean) ? { path: t.path, calcNew } : null;
+    })
+    .filter(Boolean);
+}
+
+// Pełny tor zapisu przez Rust/WASM (raw-copy ZIP + bajtowy patch <sheetData> + StyleWriter + layout)
+// z hybrydowym WasmZipProxy dla niszowych modułów pobocznych (notatki VML, grow/tabele, metadata.xml).
+// Eliminuje ciężkie JSZip.loadAsync / JSZip.generateAsync dla 100% operacji zapisu.
+async function buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, opts) {
+  const valueEdits = {};
+  const notesBySheet = {};
+  let hasValueEdits = false;
+  let hasNotes = false;
+  const spillRefs = [];
+
   for (const sheetName of Object.keys(edits || {})) {
     const cells = edits[sheetName];
     if (!cells) continue;
+    const vCells = {};
+    const nCells = {};
+    let vCount = 0;
+    let nCount = 0;
     for (const ref of Object.keys(cells)) {
       const p = cells[ref];
-      if (!p) continue;
-      if ("note" in p || p.fmt || p.dyn) return false;
-      if (p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets && workbook.Sheets[sheetName]) {
-        const wsCell = workbook.Sheets[sheetName][ref];
-        if (wsCell && wsCell.F && wsCell.F.split(":")[0] === ref && typeof FormulaEngine !== "undefined") {
-          try {
-            if (FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" }))) return false;
-          } catch { /* nie jest formułą rozlewaną */ }
+      if (p === undefined) continue;
+      if (p && "note" in p) {
+        nCells[ref] = p.note;
+        nCount++;
+      }
+      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.f))) {
+        vCells[ref] = p;
+        vCount++;
+        if (p && p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets && workbook.Sheets[sheetName]) {
+          const wsCell = workbook.Sheets[sheetName][ref];
+          if (wsCell && wsCell.F && wsCell.F.split(":")[0] === ref && typeof FormulaEngine !== "undefined") {
+            let dyn = false;
+            try { dyn = FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" })); } catch { dyn = false; }
+            if (dyn) spillRefs.push({ sheetName, ref, newRef: wsCell.F });
+          }
         }
       }
     }
+    if (vCount) { valueEdits[sheetName] = vCells; hasValueEdits = true; }
+    if (nCount) { notesBySheet[sheetName] = nCells; hasNotes = true; }
   }
-  return true;
+
+  const hasLayout = hasAnyLayoutChanges(opts && opts.layout);
+  const hasGrow = !!(opts && opts.grow && Object.keys(opts.grow).length && typeof swbGrow !== "undefined");
+  const calcColTables = collectCalcColumnUpdates();
+
+  let curBytes = originalBytes;
+
+  // 1. Tablice dynamiczne (xl/metadata.xml + oczyszczenie starego zakresu spillu przed zapisem <sheetData>)
+  if (spillRefs.length) {
+    if (typeof wasmApi.createWasmZipProxy !== "function") return null;
+    const preProxy = await wasmApi.createWasmZipProxy(curBytes);
+    if (!preProxy) return null;
+    try {
+      const sheetPaths = await resolveSheetPaths(preProxy);
+      const dynCm = await ensureDynamicArrayMetadata(preProxy);
+      for (const { sheetName, ref, newRef } of spillRefs) {
+        const vCells = valueEdits[sheetName];
+        if (!vCells || !vCells[ref]) continue;
+        vCells[ref] = { ...vCells[ref], dyn: true, ref: newRef, cm: dynCm };
+        const path = sheetPaths[sheetName];
+        const f = path ? preProxy.file(path) : null;
+        if (f && typeof XLSX !== "undefined") {
+          const xml = await f.async("string");
+          const old = new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*>\\s*<f\\b[^>]*\\bref="([A-Z]+\\d+:[A-Z]+\\d+)"`).exec(xml);
+          if (old) {
+            const go = XLSX.utils.decode_range(old[1]);
+            const gn = XLSX.utils.decode_range(newRef);
+            for (let rr = go.s.r; rr <= go.e.r; rr++) for (let cc = go.s.c; cc <= go.e.c; cc++) {
+              const mref = XLSX.utils.encode_cell({ r: rr, c: cc });
+              if (mref === ref || (rr >= gn.s.r && rr <= gn.e.r && cc >= gn.s.c && cc <= gn.e.c) || mref in vCells) continue;
+              vCells[mref] = null;
+            }
+          }
+        }
+      }
+      if (preProxy.hasChanges()) curBytes = await preProxy.commit();
+    } finally {
+      await preProxy.close();
+    }
+  }
+
+  // 2. Główny tor Rust/WASM w Web Workerze: <sheetData> + styles.xml (daty i fmt) + layout + workbook + calcChain
+  if (hasValueEdits || hasLayout || (!hasNotes && !hasGrow && !calcColTables.length)) {
+    const out = await wasmApi.patchXlsxAsync(curBytes, valueEdits, formulaMaps, opts);
+    if (!out || out.byteLength <= 22) return null;
+    curBytes = out;
+  }
+
+  // 3. Moduły poboczne (notatki VML, grow tabel/filtrów/CF/DV, calcColumns) na lekkim WasmZipProxy (raw-copy)
+  if (hasNotes || hasGrow || calcColTables.length) {
+    if (typeof wasmApi.createWasmZipProxy !== "function") return null;
+    const proxy = await wasmApi.createWasmZipProxy(curBytes);
+    if (!proxy) return null;
+    try {
+      const sheetPaths = await resolveSheetPaths(proxy);
+
+      if (hasNotes) {
+        for (const sheetName of Object.keys(notesBySheet)) {
+          const path = sheetPaths[sheetName];
+          const f = path ? proxy.file(path) : null;
+          if (!f) continue;
+          const xml = await f.async("string");
+          const patched = await applySheetNotes(proxy, path, xml, notesBySheet[sheetName]);
+          if (patched !== xml) zipWriteUtf8Xml(proxy, path, patched);
+        }
+      }
+      if (hasGrow) await swbGrow.growZip(proxy, sheetPaths, opts.grow);
+      if (calcColTables.length) await swbGrow.writeCalcColumns(proxy, calcColTables);
+      if (proxy.hasChanges()) curBytes = await proxy.commit();
+    } finally {
+      await proxy.close();
+    }
+  }
+
+  return curBytes;
 }
 
 async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {}) {
-  // Szybki tor Rust/WASM w Web Workerze (raw-copy ZIP + bezregexowy patch <sheetData>).
-  // W razie braku WASM, błędu lub nieobsługiwanego dodatku — cichy fallback na JSZip poniżej.
+  // Szybki tor Rust/WASM (raw-copy ZIP + bezregexowy patch <sheetData> + StyleWriter + layout).
+  // W razie braku WASM lub błędu — cichy fallback na dotychczasowy JSZip poniżej.
   const wasmApi = typeof globalThis !== "undefined" ? /** @type {any} */ (globalThis).SWB_XLSX_WASM : null;
-  if (wasmApi && typeof wasmApi.patchXlsxAsync === "function" && canUseWasmPatch(edits, opts)) {
+  if (wasmApi && typeof wasmApi.patchXlsxAsync === "function") {
     try {
-      const wasmOut = await wasmApi.patchXlsxAsync(originalBytes, edits, formulaMaps);
+      const wasmOut = await buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, opts);
       if (wasmOut && wasmOut.byteLength > 22) return wasmOut;
     } catch {
       // Cichy fallback na dotychczasowy JSZip

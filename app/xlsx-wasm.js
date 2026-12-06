@@ -55,12 +55,14 @@
   }
 
   /**
-   * Serializuje obiekt `edits` + `formulaMaps` z aplikacji do bajtów UTF-8 JSON dla `wasm_patch_xlsx`.
+   * Serializuje obiekt `edits` + `formulaMaps` + opcjonalne `opts.layout` do bajtów UTF-8 JSON
+   * dla `wasm_patch_xlsx`.
    * @param {Record<string, Record<string, any>>} edits
    * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @param {{ layout?: Record<string, any> }} [opts]
    * @returns {Uint8Array}
    */
-  function serializePatchRequest(edits, formulaMaps) {
+  function serializePatchRequest(edits, formulaMaps, opts) {
     /** @type {Record<string, { cells: Record<string, any>, formulas?: Record<string, string> }>} */
     const sheets = {};
     for (const sheetName of Object.keys(edits || {})) {
@@ -72,32 +74,44 @@
       for (const ref of Object.keys(srcCells)) {
         const p = srcCells[ref];
         if (p === undefined) continue;
-        count++;
         if (p === null) {
           outCells[ref] = null;
+          count++;
           continue;
         }
+        const hasFmt = !!(p.fmt && typeof p.fmt === "object");
         if (p.clear) {
-          outCells[ref] = { clear: true };
+          outCells[ref] = hasFmt ? { clear: true, fmt: p.fmt } : { clear: true };
+          count++;
           continue;
         }
         /** @type {Record<string, any>} */
         const item = {};
         if (Number.isInteger(p.xf) && p.xf > 0) item.xf = p.xf;
+        if (hasFmt) item.fmt = p.fmt;
         if (p.f) {
           item.f = String(p.f);
           if ("t" in p && p.t != null) item.t = String(p.t);
           if (p.err != null) item.err = String(p.err);
+          if (p.dyn && p.ref) {
+            item.dyn = true;
+            item.ref = String(p.ref);
+            if (p.cm) item.cm = Number(p.cm);
+          }
           const v = p.v;
           if (v instanceof Date) item.v = dateToExcelSerial(v);
           else if (typeof v === "number") { if (Number.isFinite(v)) item.v = v; }
           else if (typeof v === "boolean") item.v = v;
           else if (typeof v === "string") item.v = v;
           outCells[ref] = item;
+          count++;
           continue;
         }
         if (!("t" in p)) {
-          if (item.xf) outCells[ref] = item;
+          if (hasFmt || item.xf) {
+            outCells[ref] = item;
+            count++;
+          }
           continue;
         }
         item.t = String(p.t);
@@ -116,6 +130,7 @@
           item.v = Number.isFinite(num) ? num : null;
         }
         outCells[ref] = item;
+        count++;
       }
       if (!count) continue;
       /** @type {{ cells: Record<string, any>, formulas?: Record<string, string> }} */
@@ -124,7 +139,27 @@
       if (fm && Object.keys(fm).length) entry.formulas = fm;
       sheets[sheetName] = entry;
     }
-    return utf8Enc.encode(JSON.stringify({ sheets }));
+
+    /** @type {Record<string, any>} */
+    const payload = { sheets };
+    if (opts && opts.layout) {
+      /** @type {Record<string, { cols?: Record<string, number>, rows?: Record<string, number> }>} */
+      const layouts = {};
+      let hasAnyLayout = false;
+      for (const name of Object.keys(opts.layout)) {
+        const l = opts.layout[name];
+        if (!l) continue;
+        const cKeys = Object.keys(l.cols || {});
+        const rKeys = Object.keys(l.rows || {});
+        if (!cKeys.length && !rKeys.length) continue;
+        layouts[name] = {};
+        if (cKeys.length) layouts[name].cols = l.cols;
+        if (rKeys.length) layouts[name].rows = l.rows;
+        hasAnyLayout = true;
+      }
+      if (hasAnyLayout) payload.layouts = layouts;
+    }
+    return utf8Enc.encode(JSON.stringify(payload));
   }
 
   /**
@@ -167,10 +202,105 @@
    * @param {Uint8Array} bytes
    * @param {Record<string, Record<string, any>>} edits
    * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @param {{ layout?: Record<string, any> }} [opts]
    * @returns {Uint8Array}
    */
-  function patchXlsx(bytes, edits, formulaMaps) {
-    return patchXlsxBytes(bytes, serializePatchRequest(edits, formulaMaps));
+  function patchXlsx(bytes, edits, formulaMaps, opts) {
+    return patchXlsxBytes(bytes, serializePatchRequest(edits, formulaMaps, opts));
+  }
+
+  /**
+   * Zwraca listę nazw wpisów archiwum ZIP (tylko odczyt Central Directory — ~0,05 ms).
+   * @param {Uint8Array} bytes
+   * @returns {string[]}
+   */
+  function zipList(bytes) {
+    if (!wasm || typeof wasm.wasm_zip_list !== "function") {
+      throw new Error("sheet-core WASM (zip_list) nie jest załadowany");
+    }
+    const inLen = bytes.byteLength;
+    const inPtr = wasm.wasm_input_ptr(inLen);
+    new Uint8Array(wasm.memory.buffer, inPtr, inLen).set(bytes);
+    const ok = wasm.wasm_zip_list(inLen);
+    if (!ok) {
+      const ePtr = wasm.wasm_error_ptr();
+      const eLen = wasm.wasm_error_len();
+      const msg = eLen ? utf8.decode(new Uint8Array(wasm.memory.buffer, ePtr, eLen)) : "Błąd zip_list";
+      wasm.wasm_release();
+      throw new Error(msg);
+    }
+    const outLen = wasm.wasm_output_len();
+    const text = outLen ? utf8.decode(new Uint8Array(wasm.memory.buffer, wasm.wasm_output_ptr(), outLen)) : "[]";
+    wasm.wasm_release();
+    return JSON.parse(text);
+  }
+
+  /**
+   * Odczytuje zdekompresowane bajty jednego wpisu archiwum ZIP (albo `null`, gdy brak).
+   * @param {Uint8Array} bytes
+   * @param {string} entryPath
+   * @returns {Uint8Array|null}
+   */
+  function zipReadEntry(bytes, entryPath) {
+    if (!wasm || typeof wasm.wasm_zip_read !== "function") {
+      throw new Error("sheet-core WASM (zip_read) nie jest załadowany");
+    }
+    const inLen = bytes.byteLength;
+    const inPtr = wasm.wasm_input_ptr(inLen);
+    new Uint8Array(wasm.memory.buffer, inPtr, inLen).set(bytes);
+    const pathBytes = utf8Enc.encode(entryPath);
+    const pPtr = wasm.wasm_req_ptr(pathBytes.byteLength);
+    new Uint8Array(wasm.memory.buffer, pPtr, pathBytes.byteLength).set(pathBytes);
+
+    const status = wasm.wasm_zip_read(inLen, pathBytes.byteLength);
+    if (status === 2) {
+      wasm.wasm_release();
+      return null;
+    }
+    if (status !== 1) {
+      const ePtr = wasm.wasm_error_ptr();
+      const eLen = wasm.wasm_error_len();
+      const msg = eLen ? utf8.decode(new Uint8Array(wasm.memory.buffer, ePtr, eLen)) : "Błąd zip_read";
+      wasm.wasm_release();
+      throw new Error(msg);
+    }
+    const outLen = wasm.wasm_output_len();
+    const outBytes = new Uint8Array(outLen);
+    if (outLen > 0) outBytes.set(new Uint8Array(wasm.memory.buffer, wasm.wasm_output_ptr(), outLen));
+    wasm.wasm_release();
+    return outBytes;
+  }
+
+  /**
+   * Przepakowuje archiwum ZIP metodą raw-copy (`reqBytes` = UTF-8 JSON `{ replace, remove }`).
+   * @param {Uint8Array} bytes
+   * @param {Uint8Array} reqBytes
+   * @returns {Uint8Array}
+   */
+  function zipRepackBytes(bytes, reqBytes) {
+    if (!wasm || typeof wasm.wasm_zip_repack !== "function") {
+      throw new Error("sheet-core WASM (zip_repack) nie jest załadowany");
+    }
+    const inLen = bytes.byteLength;
+    const inPtr = wasm.wasm_input_ptr(inLen);
+    new Uint8Array(wasm.memory.buffer, inPtr, inLen).set(bytes);
+    const reqLen = reqBytes.byteLength;
+    const reqPtr = wasm.wasm_req_ptr(reqLen);
+    new Uint8Array(wasm.memory.buffer, reqPtr, reqLen).set(reqBytes);
+
+    const ok = wasm.wasm_zip_repack(inLen, reqLen);
+    if (!ok) {
+      const ePtr = wasm.wasm_error_ptr();
+      const eLen = wasm.wasm_error_len();
+      const msg = eLen ? utf8.decode(new Uint8Array(wasm.memory.buffer, ePtr, eLen)) : "Błąd zip_repack";
+      wasm.wasm_release();
+      throw new Error(msg);
+    }
+    const outLen = wasm.wasm_output_len();
+    const outBytes = new Uint8Array(outLen);
+    if (outLen > 0) outBytes.set(new Uint8Array(wasm.memory.buffer, wasm.wasm_output_ptr(), outLen));
+    wasm.wasm_release();
+    return outBytes;
   }
 
   function assetVersionQuery() {
@@ -182,17 +312,20 @@
     return "";
   }
 
+  // Zapamiętujemy adres skryptu w chwili ładowania (później `document.currentScript` to `null`!)
+  const SCRIPT_SRC =
+    typeof document !== "undefined" && document.currentScript
+      ? /** @type {HTMLScriptElement} */ (document.currentScript).src || ""
+      : "";
+
   function defaultWasmUrl() {
-    if (typeof document !== "undefined" && document.currentScript) {
-      const src = /** @type {HTMLScriptElement} */ (document.currentScript).src;
-      if (src) {
-        const u = new URL("wasm/sheet-core.wasm", src);
-        const cur = new URL(src);
-        if (cur.search) u.search = cur.search;
-        return u.href;
-      }
+    if (SCRIPT_SRC) {
+      const u = new URL("wasm/sheet-core.wasm", SCRIPT_SRC);
+      const cur = new URL(SCRIPT_SRC);
+      if (cur.search) u.search = cur.search;
+      return u.href;
     }
-    if (typeof self !== "undefined" && self.location && self.location.href) {
+    if (typeof document === "undefined" && typeof self !== "undefined" && self.location && self.location.href) {
       const u = new URL("wasm/sheet-core.wasm", self.location.href);
       if (self.location.search) u.search = self.location.search;
       return u.href;
@@ -427,6 +560,7 @@
 
         const btype = flags & 0x0f;
         const hasF = (flags & 0x10) !== 0;
+        const hasArrayRef = (flags & 0x20) !== 0;
         const addr = colName(c0) + (r0 + 1);
 
         /** @type {any} */
@@ -478,7 +612,7 @@
           const dt = new Date(iso);
           cell = Number.isNaN(dt.getTime()) ? { t: "s", v: iso } : { t: "d", v: dt };
         } else {
-          cell = { t: "z" };
+          cell = hasF ? { t: "z", v: 0 } : { t: "z" };
         }
 
         if (hasF) {
@@ -486,6 +620,12 @@
           const fLen = dv.getUint32(pos + 4, true);
           pos += 8;
           if (fLen > 0) cell.f = utf8.decode(stringsBuf.subarray(fOff, fOff + fLen));
+        }
+        if (hasArrayRef) {
+          const aOff = dv.getUint32(pos, true);
+          const aLen = dv.getUint32(pos + 4, true);
+          pos += 8;
+          if (aLen > 0) cell.F = utf8.decode(stringsBuf.subarray(aOff, aOff + aLen));
         }
 
         if (xf >= 0) {
@@ -562,7 +702,7 @@
         const p = readPending.get(msg.id);
         if (!p) return;
         readPending.delete(msg.id);
-        if (msg.ok) p.resolve(msg.op === "patch" ? msg.result : msg.buffers);
+        if (msg.ok) p.resolve(msg.op === "parse" || !msg.op ? msg.buffers : msg.result);
         else p.reject(new Error(msg.error || "Błąd workera XLSX"));
       };
       w.onerror = () => {
@@ -611,18 +751,19 @@
   }
 
   /**
-   * Asynchroniczny zapis `.xlsx` (raw-copy ZIP + bajtowy patch) w tym samym Web Workerze,
-   * z cichym fallbackiem na lokalny WASM w głównym wątku.
+   * Asynchroniczny zapis `.xlsx` (raw-copy ZIP + bajtowy patch + StyleWriter + layout)
+   * w tym samym Web Workerze, z cichym fallbackiem na lokalny WASM w głównym wątku.
    * @param {Uint8Array} bytes
    * @param {Record<string, Record<string, any>>} edits
    * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @param {{ layout?: Record<string, any> }} [opts]
    * @returns {Promise<Uint8Array|null>}
    */
-  async function patchXlsxAsync(bytes, edits, formulaMaps) {
+  async function patchXlsxAsync(bytes, edits, formulaMaps, opts) {
     if (!bytes || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
       return null;
     }
-    const reqBytes = serializePatchRequest(edits, formulaMaps);
+    const reqBytes = serializePatchRequest(edits, formulaMaps, opts);
     const w = getReadWorker();
     if (w) {
       try {
@@ -647,6 +788,198 @@
     return patchXlsxBytes(bytes, reqBytes);
   }
 
+  /**
+   * Asynchroniczne raw-copy przepakowanie ZIP w Web Workerze (tylko zmienione/usunięte wpisy).
+   * @param {Uint8Array} bytes
+   * @param {Record<string, string>} replaceMap
+   * @param {string[]} removeList
+   * @returns {Promise<Uint8Array|null>}
+   */
+  async function zipRepackAsync(bytes, replaceMap, removeList) {
+    if (!bytes || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      return null;
+    }
+    const reqBytes = utf8Enc.encode(JSON.stringify({ replace: replaceMap, remove: removeList }));
+    const w = getReadWorker();
+    if (w) {
+      try {
+        const id = ++readJobSeq;
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const reqCopy = new Uint8Array(reqBytes.byteLength);
+        reqCopy.set(reqBytes);
+        /** @type {Uint8Array} */
+        const result = await new Promise((resolve, reject) => {
+          readPending.set(id, { resolve, reject });
+          w.postMessage({ id, op: "repack", bytes: copy, reqBytes: reqCopy }, [copy.buffer, reqCopy.buffer]);
+        });
+        return result;
+      } catch {
+        // Fallback na lokalny WASM
+      }
+    }
+    const ok = await initWasm();
+    if (!ok) return null;
+    return zipRepackBytes(bytes, reqBytes);
+  }
+
+  let zipSessionSeq = 0;
+
+  /**
+   * Wysyła pojedyncze zlecenie do Web Workera z opcjonalnym Transferable.
+   * @param {Worker} w
+   * @param {Record<string, any>} payload
+   * @param {Transferable[]} [xfer]
+   * @returns {Promise<any>}
+   */
+  function callWorker(w, payload, xfer) {
+    const id = ++readJobSeq;
+    return new Promise((resolve, reject) => {
+      readPending.set(id, { resolve, reject });
+      if (xfer && xfer.length) w.postMessage({ id, ...payload }, xfer);
+      else w.postMessage({ id, ...payload });
+    });
+  }
+
+  /**
+   * Tworzy lekki obiekt kompatybilny z podzbiorem API `JSZip` (`.files`, `.file(path)`,
+   * `.file(path, data)`, `.remove(path)`), oparty w 100% na Rust/WASM raw-copy ZIP.
+   * W przeglądarce cała sesja biegnie w Web Workerze (jeden WASM w RAM, zero kolizji z CSP);
+   * w Node.js używa bezpośrednio lokalnego modułu WASM.
+   * @param {Uint8Array} bytes
+   */
+  async function createWasmZipProxy(bytes) {
+    if (!bytes || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      return null;
+    }
+
+    const w = getReadWorker();
+    /** @type {number} */ let sid = 0;
+    /** @type {string[]} */ let names;
+    let useWorker = false;
+
+    if (w) {
+      try {
+        sid = ++zipSessionSeq;
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        names = await callWorker(w, { op: "zipOpen", sid, bytes: copy }, [copy.buffer]);
+        useWorker = true;
+      } catch {
+        useWorker = false;
+      }
+    }
+
+    if (!useWorker) {
+      const ok = await initWasm();
+      if (!ok || typeof wasm.wasm_zip_list !== "function") return null;
+      names = zipList(bytes);
+    }
+
+    /** @type {Record<string, boolean>} */
+    const files = {};
+    /** @type {Map<string, string>} */
+    const lowerToCanon = new Map();
+    for (const n of names) {
+      files[n] = true;
+      lowerToCanon.set(n.toLowerCase(), n);
+    }
+
+    /** @type {Map<string, string>} */
+    const readCache = new Map();
+    /** @type {Map<string, string>} */
+    const dirty = new Map();
+    /** @type {Set<string>} */
+    const removed = new Set();
+    let closed = false;
+
+    const norm = (/** @type {string} */ p) => String(p || "").replace(/^\/+/, "").replace(/\\/g, "/");
+    const canonOf = (/** @type {string} */ p) => {
+      const n = norm(p);
+      return lowerToCanon.get(n.toLowerCase()) || n;
+    };
+
+    const proxy = {
+      files,
+      /** @param {string} path @param {string|Uint8Array} [data] */
+      file(path, data) {
+        const key = canonOf(path);
+        if (arguments.length >= 2) {
+          const text = data instanceof Uint8Array ? utf8.decode(data) : String(data ?? "");
+          removed.delete(key);
+          dirty.set(key, text);
+          readCache.set(key, text);
+          files[key] = true;
+          lowerToCanon.set(key.toLowerCase(), key);
+          return proxy;
+        }
+        if (removed.has(key) || !files[key]) return null;
+        return {
+          /** @param {string} [type] */
+          async async(type) {
+            if (dirty.has(key)) {
+              const s = /** @type {string} */ (dirty.get(key));
+              return type === "uint8array" ? utf8Enc.encode(s) : s;
+            }
+            if (readCache.has(key)) {
+              const s = /** @type {string} */ (readCache.get(key));
+              return type === "uint8array" ? utf8Enc.encode(s) : s;
+            }
+            /** @type {Uint8Array|null} */
+            const raw = useWorker && w
+              ? await callWorker(w, { op: "zipRead", sid, path: key })
+              : zipReadEntry(bytes, key);
+            if (!raw) return type === "uint8array" ? new Uint8Array(0) : "";
+            const s = utf8.decode(raw);
+            readCache.set(key, s);
+            return type === "uint8array" ? raw : s;
+          },
+        };
+      },
+      /** @param {string} path */
+      remove(path) {
+        const key = canonOf(path);
+        dirty.delete(key);
+        readCache.delete(key);
+        delete files[key];
+        removed.add(key);
+        return proxy;
+      },
+      hasChanges() {
+        return dirty.size > 0 || removed.size > 0;
+      },
+      async close() {
+        if (closed) return;
+        closed = true;
+        if (useWorker && w) {
+          try { await callWorker(w, { op: "zipClose", sid }); } catch { /* noop */ }
+        }
+      },
+      async commit() {
+        if (!dirty.size && !removed.size) {
+          await proxy.close();
+          return bytes;
+        }
+        /** @type {Record<string, string>} */
+        const replaceObj = {};
+        dirty.forEach((v, k) => { replaceObj[k] = v; });
+        const reqBytes = utf8Enc.encode(JSON.stringify({ replace: replaceObj, remove: Array.from(removed) }));
+        if (useWorker && w) {
+          closed = true;
+          const reqCopy = new Uint8Array(reqBytes.byteLength);
+          reqCopy.set(reqBytes);
+          /** @type {Uint8Array} */
+          const out = await callWorker(w, { op: "zipCommit", sid, reqBytes: reqCopy }, [reqCopy.buffer]);
+          return out;
+        }
+        const out = zipRepackBytes(bytes, reqBytes);
+        if (!out) throw new Error("WASM zip_repack niedostępny");
+        return out;
+      },
+    };
+    return proxy;
+  }
+
   const API = {
     initWasm,
     isWasmReady,
@@ -658,6 +991,11 @@
     patchXlsxBytes,
     patchXlsx,
     patchXlsxAsync,
+    zipList,
+    zipReadEntry,
+    zipRepackBytes,
+    zipRepackAsync,
+    createWasmZipProxy,
   };
   /** @type {any} */ (global).SWB_XLSX_WASM = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;

@@ -215,49 +215,54 @@ async function runBrowserWorkerTest() {
         },
       }, {}, { grow: {}, layout: { [sh]: { cols: {}, rows: {} } } });
 
-      // Cykl 2 (podwójny zapis, nadal bez JSZip!)
+      // Cykl 2 (podwójny zapis: czyszczenie + formatowanie fmt + layout + notatka VML — nadal BEZ JSZip!)
       const p2 = await buildPatchedXlsx(p1, {
         [sh]: {
-          A2: { t: "s", v: "Worker WASM 2 🔥" },
+          A2: { t: "s", v: "Worker WASM 2 🔥", fmt: { b: true, fill: "#FFF3CD", h: "right" }, note: { text: "Notatka z WASM", author: "Tester" } },
           Z40: null,
         },
-      }, {}, { grow: {}, layout: {} });
+      }, {}, { grow: {}, layout: { [sh]: { cols: { 0: 25.5 }, rows: { 0: 28 } } } });
 
       // Odczyt wyniku w tym samym Workerze (Rust/WASM)
       const parsed2 = await window.SWB_XLSX_WASM.parseXlsxAsync(p2);
       const ws2 = parsed2.workbook.Sheets[sh];
 
-      // 2) Fallback dla operacji spoza fazy (np. fmt) po doładowaniu JSZip
+      // 2) Test cichego fallbacku na JSZip przy symulowanym błędzie WASM
       await ensureXlsxLibs(false);
-      const pFmt = await buildPatchedXlsx(p2, {
+      window.SWB_XLSX_WASM.patchXlsxAsync = async () => { throw new Error("symulowany blad WASM"); };
+      const pFallback = await buildPatchedXlsx(p2, {
         [sh]: {
-          A2: { t: "s", v: "Po fallbacku fmt", fmt: { b: true } },
+          A2: { t: "s", v: "Po fallbacku JSZip" },
         },
       }, {});
-      const parsedFmt = await window.SWB_XLSX_WASM.parseXlsxAsync(pFmt);
+      const parsedFallback = await window.SWB_XLSX_WASM.parseXlsxAsync(pFallback);
       window.SWB_XLSX_WASM.patchXlsxAsync = origPatchAsync;
 
       return {
         jszipWasUndefined,
         wasmPatchCalls,
         a2: ws2.A2 && ws2.A2.v,
+        a2HasNote: !!(ws2.A2 && Array.isArray(ws2.A2.c) && ws2.A2.c.some((c) => /Notatka z WASM/.test(c.t))),
+        a2ColWidth: ws2["!cols"] && ws2["!cols"][0] && ws2["!cols"][0].width,
         b2: ws2.B2 && ws2.B2.v,
         c2IsDate: !!(ws2.C2 && ws2.C2.t === "d"),
         z40Cleared: !ws2.Z40 || ws2.Z40.t === "z",
-        fmtVal: parsedFmt.workbook.Sheets[sh].A2 && parsedFmt.workbook.Sheets[sh].A2.v,
+        fallbackVal: parsedFallback.workbook.Sheets[sh].A2 && parsedFallback.workbook.Sheets[sh].A2.v,
       };
     }, fixtureBytes);
 
     assert(res.jszipWasUndefined, "JSZip nie powinien być załadowany w teście czystego WASM");
-    assert(res.wasmPatchCalls === 2, `Oczekiwano dokładnie 2 wywołań patchXlsxAsync (dla pustych grow/layout), było: ${res.wasmPatchCalls}`);
+    assert(res.wasmPatchCalls === 2, `Oczekiwano dokładnie 2 wywołań patchXlsxAsync, było: ${res.wasmPatchCalls}`);
     assert(res.a2 === "Worker WASM 2 🔥", `Zła wartość A2: ${res.a2}`);
+    assert(res.a2HasNote, "Notatka VML z WasmZipProxy (bez JSZip) zaginęła");
+    assert(Math.abs(Number(res.a2ColWidth) - 25.5) < 0.01, `Szerokość kolumny A z layout WASM zła: ${res.a2ColWidth}`);
     assert(res.b2 === 777.5, `Zła wartość B2: ${res.b2}`);
     assert(res.c2IsDate, "C2 powinno pozostać datą po zapisie WASM");
     assert(res.z40Cleared, "Z40 powinno zostać wyczyszczone w cyklu 2");
-    assert(res.fmtVal === "Po fallbacku fmt", `Fallback fmt nie zadziałał: ${res.fmtVal}`);
+    assert(res.fallbackVal === "Po fallbacku JSZip", `Fallback przy błędzie WASM nie zadziałał: ${res.fallbackVal}`);
     assert(errors.length === 0, `Błędy konsoli (${ENGINE}): ${errors.join("; ")}`);
 
-    console.log(`  OK [Browser Worker ${ENGINE}] podwójny zapis bez JSZip + fallback fmt`);
+    console.log(`  OK [Browser Worker ${ENGINE}] podwójny zapis (wartości + fmt + layout + notatka VML) bez JSZip + fallback`);
   } finally {
     await browser.close();
   }

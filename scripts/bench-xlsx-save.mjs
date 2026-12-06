@@ -44,6 +44,7 @@ class MiniDOMParser {
 }
 
 const patchSrc = fs.readFileSync(path.join(root, "app", "xlsx-patch.js"), "utf8");
+const layoutSrc = fs.readFileSync(path.join(root, "app", "xlsx-layout.js"), "utf8");
 const sandbox = {
   module: { exports: {} },
   exports: {},
@@ -55,8 +56,10 @@ const sandbox = {
   Date,
   URL,
   console,
-  SWB_XLSX_WASM: null,
+  globalThis: {},
 };
+vm.runInNewContext(layoutSrc + "\nglobalThis.swbLayout = swbLayout;", sandbox);
+sandbox.swbLayout = sandbox.globalThis.swbLayout;
 vm.runInNewContext(patchSrc, sandbox);
 const { buildPatchedXlsx } = sandbox.module.exports;
 
@@ -162,6 +165,37 @@ async function buildCases() {
       edits: { [sh]: bulk },
       formulaMaps: {},
     });
+
+    const fmtBulk = {};
+    for (let r = 2; r <= 51; r++) {
+      fmtBulk[`B${r}`] = { fmt: { b: true, fill: "#FFF3CD", color: "#1A1A1A", h: "right", numFmt: "#,##0.00" } };
+    }
+    cases.push({
+      label: "stress-test Deflate (50x fmt)",
+      bytes: deflatedBytes,
+      runs: 5,
+      edits: { [sh]: fmtBulk },
+      formulaMaps: {},
+      opts: {},
+    });
+
+    cases.push({
+      label: "stress-test Deflate (layout kol+w)",
+      bytes: deflatedBytes,
+      runs: 5,
+      edits: {},
+      formulaMaps: {},
+      opts: { layout: { [sh]: { cols: { 0: 24.5, 1: 18.25 }, rows: { 0: 28, 1: 22 } } } },
+    });
+
+    cases.push({
+      label: "stress-test Deflate (notatka VML)",
+      bytes: deflatedBytes,
+      runs: 5,
+      edits: { [sh]: { B2: { note: { text: "Sprawdzić kwotę", author: "Tester" } } } },
+      formulaMaps: {},
+      opts: {},
+    });
   }
 
   return cases;
@@ -179,11 +213,13 @@ async function main() {
 
   for (const c of await buildCases()) {
     const origKb = (c.bytes.byteLength / 1024).toFixed(0).padStart(4);
-    const js = await benchAsync(() => buildPatchedXlsx(c.bytes, c.edits, c.formulaMaps), c.runs, 1);
+    const js = await benchAsync(() => buildPatchedXlsx(c.bytes, c.edits, c.formulaMaps, c.opts || {}), c.runs, 1);
     const jsKb = (js.last.byteLength / 1024).toFixed(0).padStart(4);
 
     if (hasWasmPatch) {
-      const rs = await benchAsync(() => Promise.resolve(wasmMod.patchXlsx(c.bytes, c.edits, c.formulaMaps)), c.runs, 1);
+      sandbox.globalThis.SWB_XLSX_WASM = wasmMod;
+      const rs = await benchAsync(() => buildPatchedXlsx(c.bytes, c.edits, c.formulaMaps, c.opts || {}), c.runs, 1);
+      sandbox.globalThis.SWB_XLSX_WASM = null;
       const rsKb = (rs.last.byteLength / 1024).toFixed(0).padStart(4);
       const speedup = (js.median / rs.median).toFixed(2);
       console.log(

@@ -470,6 +470,7 @@ fn parse_sheet_xml(
     let mut f_text = String::new();
     let mut f_shared_si: Option<u32> = None;
     let mut f_shared_is_master = false;
+    let mut f_array_ref: Option<String> = None;
     let mut has_f = false;
     let mut is_text = String::new();
 
@@ -487,6 +488,7 @@ fn parse_sheet_xml(
                          f_text: &str,
                          f_shared_si: Option<u32>,
                          f_shared_is_master: bool,
+                         f_array_ref: Option<&str>,
                          shared_masters: &mut HashMap<u32, SharedFormulaMaster>,
                          strings_buf: &mut Vec<u8>,
                          cells_bin: &mut Vec<u8>| {
@@ -604,7 +606,9 @@ fn parse_sheet_xml(
         if c_col < min_c { min_c = c_col; }
         if c_col > max_c { max_c = c_col; }
 
-        let flags = bin_type | if resolved_f.is_some() { 0x10 } else { 0 };
+        let flags = bin_type
+            | if resolved_f.is_some() { 0x10 } else { 0 }
+            | if f_array_ref.is_some() { 0x20 } else { 0 };
         push_u32(cells_bin, c_row);
         push_u16(cells_bin, c_col as u16);
         push_i16(cells_bin, c_xf);
@@ -627,6 +631,11 @@ fn parse_sheet_xml(
             push_u32(cells_bin, off);
             push_u32(cells_bin, len);
         }
+        if let Some(aref) = f_array_ref {
+            let (off, len) = push_string(strings_buf, aref);
+            push_u32(cells_bin, off);
+            push_u32(cells_bin, len);
+        }
 
         cell_count += 1;
     };
@@ -645,6 +654,7 @@ fn parse_sheet_xml(
                         is_text.clear();
                         f_shared_si = None;
                         f_shared_is_master = false;
+                        f_array_ref = None;
                         has_f = false;
                         c_xf = -1;
                         c_type = 0;
@@ -692,9 +702,12 @@ fn parse_sheet_xml(
                     b"f" if in_cell => {
                         in_f = true;
                         has_f = true;
-                        if attr_raw(attrs, b"t") == Some(b"shared") {
+                        let ft = attr_raw(attrs, b"t");
+                        if ft == Some(b"shared") {
                             f_shared_si = attr_val(attrs, b"si").and_then(|s| s.parse().ok());
                             f_shared_is_master = attr_raw(attrs, b"ref").is_some();
+                        } else if ft == Some(b"array") {
+                            f_array_ref = attr_val(attrs, b"ref");
                         }
                     }
                     b"is" if in_cell => in_is = true,
@@ -776,7 +789,7 @@ fn parse_sheet_xml(
                         if !got_ref { next_col0 += 1; }
                         if xf >= 0 {
                             emit_cell(
-                                r0, c0, xf, 0, "", "", false, "", None, false,
+                                r0, c0, xf, 0, "", "", false, "", None, false, None,
                                 &mut shared_masters, strings_buf, cells_bin,
                             );
                         }
@@ -853,8 +866,8 @@ fn parse_sheet_xml(
                         in_cell = false;
                         emit_cell(
                             c_row, c_col, c_xf, c_type, &v_text, &is_text, has_f, &f_text,
-                            f_shared_si, f_shared_is_master, &mut shared_masters, strings_buf,
-                            cells_bin,
+                            f_shared_si, f_shared_is_master, f_array_ref.as_deref(),
+                            &mut shared_masters, strings_buf, cells_bin,
                         );
                     }
                     b"row" => {

@@ -150,6 +150,71 @@ impl<'a> XmlScanner<'a> {
     }
 }
 
+/// Iterator po atrybutach zachowujący pełną surową nazwę klucza (z prefiksem przestrzeni nazw,
+/// np. `x14ac:knownFonts` albo `x14ac:dyDescent`), zwracający `(raw_key, local_key, raw_value)`.
+pub struct RawAttrIter<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> RawAttrIter<'a> {
+    #[inline(always)]
+    pub fn new(attrs: &'a [u8]) -> Self {
+        Self { data: attrs, pos: 0 }
+    }
+}
+
+impl<'a> Iterator for RawAttrIter<'a> {
+    type Item = (&'a [u8], &'a [u8], &'a [u8]);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let d = self.data;
+        let len = d.len();
+        while self.pos < len && (d[self.pos].is_ascii_whitespace() || d[self.pos] == b'/') {
+            self.pos += 1;
+        }
+        if self.pos >= len {
+            return None;
+        }
+        let k_start = self.pos;
+        while self.pos < len && d[self.pos] != b'=' && !d[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+        let key = &d[k_start..self.pos];
+        while self.pos < len && d[self.pos] != b'=' {
+            self.pos += 1;
+        }
+        if self.pos >= len {
+            return None;
+        }
+        self.pos += 1;
+        while self.pos < len && d[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+        if self.pos >= len {
+            return None;
+        }
+        let quote = d[self.pos];
+        if quote == b'"' || quote == b'\'' {
+            self.pos += 1;
+            let v_start = self.pos;
+            while self.pos < len && d[self.pos] != quote {
+                self.pos += 1;
+            }
+            let val = &d[v_start..self.pos];
+            if self.pos < len { self.pos += 1; }
+            Some((key, local_name(key), val))
+        } else {
+            let v_start = self.pos;
+            while self.pos < len && !d[self.pos].is_ascii_whitespace() {
+                self.pos += 1;
+            }
+            Some((key, local_name(key), &d[v_start..self.pos]))
+        }
+    }
+}
+
 /// Iterator po atrybutach `(local_key, raw_value)` wewnątrz wycinka `attrs`.
 pub struct AttrIter<'a> {
     data: &'a [u8],

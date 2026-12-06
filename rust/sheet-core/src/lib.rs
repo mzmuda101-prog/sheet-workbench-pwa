@@ -10,7 +10,9 @@
 pub mod deflate;
 pub mod formula_shift;
 pub mod inflate;
+pub mod layout_patch;
 pub mod styles;
+pub mod styles_patch;
 pub mod xlsx_patch;
 pub mod xlsx_read;
 pub mod xml_scan;
@@ -19,7 +21,7 @@ pub mod zip_writer;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi {
-    use crate::xlsx_patch::patch_xlsx;
+    use crate::xlsx_patch::{patch_xlsx, zip_list_json, zip_read_entry, zip_repack};
     use crate::xlsx_read::{parse_xlsx, ParsedWorkbook};
     use std::cell::UnsafeCell;
 
@@ -89,6 +91,69 @@ mod wasm_abi {
         s.output.clear();
         s.last_error.clear();
         match patch_xlsx(&s.input[..input_len], &s.req[..req_len]) {
+            Ok(bytes) => {
+                s.output = bytes;
+                1
+            }
+            Err(err) => {
+                s.last_error = err.into_bytes();
+                0
+            }
+        }
+    }
+
+    /// Zwraca JSON-ową listę nazw wpisów w archiwum ZIP (`wasm_output_*`).
+    #[no_mangle]
+    pub extern "C" fn wasm_zip_list(input_len: usize) -> i32 {
+        let s = state_mut();
+        s.output.clear();
+        s.last_error.clear();
+        match zip_list_json(&s.input[..input_len]) {
+            Ok(bytes) => {
+                s.output = bytes;
+                1
+            }
+            Err(err) => {
+                s.last_error = err.into_bytes();
+                0
+            }
+        }
+    }
+
+    /// Odczytuje zdekompresowane bajty jednego wpisu ZIP (ścieżka w `req`).
+    /// Zwraca: `1` = znaleziono (dane w `wasm_output_*`), `2` = brak wpisu, `0` = błąd.
+    #[no_mangle]
+    pub extern "C" fn wasm_zip_read(input_len: usize, path_len: usize) -> i32 {
+        let s = state_mut();
+        s.output.clear();
+        s.last_error.clear();
+        let path = match std::str::from_utf8(&s.req[..path_len]) {
+            Ok(p) => p,
+            Err(_) => {
+                s.last_error = b"Niepoprawna sciezka UTF-8".to_vec();
+                return 0;
+            }
+        };
+        match zip_read_entry(&s.input[..input_len], path) {
+            Ok(Some(bytes)) => {
+                s.output = bytes;
+                1
+            }
+            Ok(None) => 2,
+            Err(err) => {
+                s.last_error = err.into_bytes();
+                0
+            }
+        }
+    }
+
+    /// Przepakowuje archiwum ZIP metodą raw-copy (`req` = JSON `{ replace, remove }`).
+    #[no_mangle]
+    pub extern "C" fn wasm_zip_repack(input_len: usize, req_len: usize) -> i32 {
+        let s = state_mut();
+        s.output.clear();
+        s.last_error.clear();
+        match zip_repack(&s.input[..input_len], &s.req[..req_len]) {
             Ok(bytes) => {
                 s.output = bytes;
                 1

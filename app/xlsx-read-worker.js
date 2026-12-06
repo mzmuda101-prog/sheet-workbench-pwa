@@ -8,6 +8,10 @@ const wasmUrl = "wasm/sheet-core.wasm" + self.location.search;
 const api = /** @type {any} */ (self).SWB_XLSX_WASM;
 const readyPromise = api ? api.initWasm(wasmUrl) : Promise.resolve(false);
 
+/** Krótkotrwały cache otwartego archiwum dla sesji WasmZipProxy (bytes wysyłane do Workera tylko raz). */
+/** @type {Map<number, Uint8Array>} */
+const zipSessions = new Map();
+
 self.onmessage = async (event) => {
   const msg = event.data || {};
   const id = msg.id;
@@ -18,6 +22,41 @@ self.onmessage = async (event) => {
     if (op === "patch") {
       const result = api.patchXlsxBytes(msg.bytes, msg.reqBytes);
       /** @type {any} */ (self).postMessage({ id, op: "patch", ok: true, result }, [result.buffer]);
+      return;
+    }
+    if (op === "repack") {
+      const result = api.zipRepackBytes(msg.bytes, msg.reqBytes);
+      /** @type {any} */ (self).postMessage({ id, op: "repack", ok: true, result }, [result.buffer]);
+      return;
+    }
+    if (op === "zipOpen") {
+      zipSessions.set(msg.sid, msg.bytes);
+      const list = api.zipList(msg.bytes);
+      /** @type {any} */ (self).postMessage({ id, op: "zipOpen", ok: true, result: list });
+      return;
+    }
+    if (op === "zipRead") {
+      const bytes = zipSessions.get(msg.sid);
+      if (!bytes) throw new Error("Nieznana sesja ZIP");
+      const entry = api.zipReadEntry(bytes, msg.path);
+      if (entry) {
+        /** @type {any} */ (self).postMessage({ id, op: "zipRead", ok: true, result: entry }, [entry.buffer]);
+      } else {
+        /** @type {any} */ (self).postMessage({ id, op: "zipRead", ok: true, result: null });
+      }
+      return;
+    }
+    if (op === "zipCommit") {
+      const bytes = zipSessions.get(msg.sid);
+      zipSessions.delete(msg.sid);
+      if (!bytes) throw new Error("Nieznana sesja ZIP");
+      const result = api.zipRepackBytes(bytes, msg.reqBytes);
+      /** @type {any} */ (self).postMessage({ id, op: "zipCommit", ok: true, result }, [result.buffer]);
+      return;
+    }
+    if (op === "zipClose") {
+      zipSessions.delete(msg.sid);
+      /** @type {any} */ (self).postMessage({ id, op: "zipClose", ok: true, result: true });
       return;
     }
     const buffers = api.parseXlsxToBuffers(msg.bytes);
