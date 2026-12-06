@@ -42,6 +42,136 @@
   }
 
   const utf8 = new TextDecoder("utf-8");
+  const utf8Enc = new TextEncoder();
+
+  /** Date -> numer seryjny Excela (system 1900, lokalne składowe — identycznie jak app/xlsx-patch.js). */
+  function dateToExcelSerial(date) {
+    const epoch = Date.UTC(1899, 11, 30);
+    const utc = Date.UTC(
+      date.getFullYear(), date.getMonth(), date.getDate(),
+      date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds()
+    );
+    return (utc - epoch) / 86400000;
+  }
+
+  /**
+   * Serializuje obiekt `edits` + `formulaMaps` z aplikacji do bajtów UTF-8 JSON dla `wasm_patch_xlsx`.
+   * @param {Record<string, Record<string, any>>} edits
+   * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @returns {Uint8Array}
+   */
+  function serializePatchRequest(edits, formulaMaps) {
+    /** @type {Record<string, { cells: Record<string, any>, formulas?: Record<string, string> }>} */
+    const sheets = {};
+    for (const sheetName of Object.keys(edits || {})) {
+      const srcCells = edits[sheetName];
+      if (!srcCells) continue;
+      /** @type {Record<string, any>} */
+      const outCells = {};
+      let count = 0;
+      for (const ref of Object.keys(srcCells)) {
+        const p = srcCells[ref];
+        if (p === undefined) continue;
+        count++;
+        if (p === null) {
+          outCells[ref] = null;
+          continue;
+        }
+        if (p.clear) {
+          outCells[ref] = { clear: true };
+          continue;
+        }
+        /** @type {Record<string, any>} */
+        const item = {};
+        if (Number.isInteger(p.xf) && p.xf > 0) item.xf = p.xf;
+        if (p.f) {
+          item.f = String(p.f);
+          if ("t" in p && p.t != null) item.t = String(p.t);
+          if (p.err != null) item.err = String(p.err);
+          const v = p.v;
+          if (v instanceof Date) item.v = dateToExcelSerial(v);
+          else if (typeof v === "number") { if (Number.isFinite(v)) item.v = v; }
+          else if (typeof v === "boolean") item.v = v;
+          else if (typeof v === "string") item.v = v;
+          outCells[ref] = item;
+          continue;
+        }
+        if (!("t" in p)) {
+          if (item.xf) outCells[ref] = item;
+          continue;
+        }
+        item.t = String(p.t);
+        if (p.t === "s") {
+          item.v = String(p.v ?? "");
+        } else if (p.t === "e") {
+          item.err = p.err != null ? String(p.err) : "";
+        } else if (p.t === "d") {
+          const num = p.v instanceof Date ? dateToExcelSerial(p.v) : Number(p.v);
+          item.v = Number.isFinite(num) ? num : null;
+        } else if (p.t === "b") {
+          const num = Number(p.v);
+          item.v = Number.isFinite(num) ? num : null;
+        } else {
+          const num = Number(p.v);
+          item.v = Number.isFinite(num) ? num : null;
+        }
+        outCells[ref] = item;
+      }
+      if (!count) continue;
+      /** @type {{ cells: Record<string, any>, formulas?: Record<string, string> }} */
+      const entry = { cells: outCells };
+      const fm = formulaMaps && formulaMaps[sheetName];
+      if (fm && Object.keys(fm).length) entry.formulas = fm;
+      sheets[sheetName] = entry;
+    }
+    return utf8Enc.encode(JSON.stringify({ sheets }));
+  }
+
+  /**
+   * Synchroniczny zapis (ZIP raw-copy + bajtowy patch) z gotowego bufora JSON `reqBytes`.
+   * Wywoływane w Web Workerze lub bezpośrednio w Node.js.
+   * @param {Uint8Array} bytes
+   * @param {Uint8Array} reqBytes
+   * @returns {Uint8Array}
+   */
+  function patchXlsxBytes(bytes, reqBytes) {
+    if (!wasm || typeof wasm.wasm_patch_xlsx !== "function") {
+      throw new Error("sheet-core WASM (patch) nie jest załadowany");
+    }
+    const inLen = bytes.byteLength;
+    const inPtr = wasm.wasm_input_ptr(inLen);
+    new Uint8Array(wasm.memory.buffer, inPtr, inLen).set(bytes);
+
+    const reqLen = reqBytes.byteLength;
+    const reqPtr = wasm.wasm_req_ptr(reqLen);
+    new Uint8Array(wasm.memory.buffer, reqPtr, reqLen).set(reqBytes);
+
+    const ok = wasm.wasm_patch_xlsx(inLen, reqLen);
+    if (!ok) {
+      const ePtr = wasm.wasm_error_ptr();
+      const eLen = wasm.wasm_error_len();
+      const msg = eLen ? utf8.decode(new Uint8Array(wasm.memory.buffer, ePtr, eLen)) : "Błąd zapisu XLSX w WASM";
+      wasm.wasm_release();
+      throw new Error(msg);
+    }
+
+    const outLen = wasm.wasm_output_len();
+    const outBytes = new Uint8Array(outLen);
+    if (outLen > 0) outBytes.set(new Uint8Array(wasm.memory.buffer, wasm.wasm_output_ptr(), outLen));
+    wasm.wasm_release();
+    return outBytes;
+  }
+
+  /**
+   * Synchroniczny zapis `.xlsx` w Rust/WASM (Node.js / fallback bez Web Workera).
+   * @param {Uint8Array} bytes
+   * @param {Record<string, Record<string, any>>} edits
+   * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @returns {Uint8Array}
+   */
+  function patchXlsx(bytes, edits, formulaMaps) {
+    return patchXlsxBytes(bytes, serializePatchRequest(edits, formulaMaps));
+  }
 
   function assetVersionQuery() {
     const ver = /** @type {any} */ (global).APP_BUILD_VERSION;
@@ -432,7 +562,7 @@
         const p = readPending.get(msg.id);
         if (!p) return;
         readPending.delete(msg.id);
-        if (msg.ok) p.resolve(msg.buffers);
+        if (msg.ok) p.resolve(msg.op === "patch" ? msg.result : msg.buffers);
         else p.reject(new Error(msg.error || "Błąd workera XLSX"));
       };
       w.onerror = () => {
@@ -480,7 +610,55 @@
     return parseXlsx(bytes, XLSXRef);
   }
 
-  const API = { initWasm, isWasmReady, parseXlsxToBuffers, materializeWorkbook, parseXlsx, parseXlsxAsync };
+  /**
+   * Asynchroniczny zapis `.xlsx` (raw-copy ZIP + bajtowy patch) w tym samym Web Workerze,
+   * z cichym fallbackiem na lokalny WASM w głównym wątku.
+   * @param {Uint8Array} bytes
+   * @param {Record<string, Record<string, any>>} edits
+   * @param {Record<string, Record<string, string>>} [formulaMaps]
+   * @returns {Promise<Uint8Array|null>}
+   */
+  async function patchXlsxAsync(bytes, edits, formulaMaps) {
+    if (!bytes || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      return null;
+    }
+    const reqBytes = serializePatchRequest(edits, formulaMaps);
+    const w = getReadWorker();
+    if (w) {
+      try {
+        const id = ++readJobSeq;
+        // Kopiujemy bajty wejściowe (originalFileBytes musi pozostać nietknięte dla kolejnych zapisów)
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const reqCopy = new Uint8Array(reqBytes.byteLength);
+        reqCopy.set(reqBytes);
+        /** @type {Uint8Array} */
+        const result = await new Promise((resolve, reject) => {
+          readPending.set(id, { resolve, reject });
+          w.postMessage({ id, op: "patch", bytes: copy, reqBytes: reqCopy }, [copy.buffer, reqCopy.buffer]);
+        });
+        return result;
+      } catch {
+        // Fallback na lokalny WASM w tym samym wątku
+      }
+    }
+    const ok = await initWasm();
+    if (!ok) return null;
+    return patchXlsxBytes(bytes, reqBytes);
+  }
+
+  const API = {
+    initWasm,
+    isWasmReady,
+    parseXlsxToBuffers,
+    materializeWorkbook,
+    parseXlsx,
+    parseXlsxAsync,
+    serializePatchRequest,
+    patchXlsxBytes,
+    patchXlsx,
+    patchXlsxAsync,
+  };
   /** @type {any} */ (global).SWB_XLSX_WASM = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;
 })(typeof self !== "undefined" ? self : globalThis);

@@ -1258,7 +1258,55 @@ async function applySheetNotes(zip, sheetPath, sheetXml, notes) {
   return sheet;
 }
 
+// Sprawdza, czy bieżący zestaw edycji mieści się w szybkim torze Rust/WASM (raw-copy ZIP
+// + bajtowy patch <sheetData> w Web Workerze). Rzadsze operacje (formatowanie stylów,
+// notatki VML, layout kolumn/wierszy, dopisywanie wierszy z tabelami, tablice dynamiczne)
+// korzystają z dotychczasowego toru JS — łatwo to zawężać wraz z przenoszeniem kolejnych modułów.
+function canUseWasmPatch(edits, opts) {
+  if (opts && opts.grow && Object.keys(opts.grow).length) return false;
+  if (opts && opts.layout) {
+    for (const l of Object.values(opts.layout)) {
+      if (l && ((l.cols && Object.keys(l.cols).length) || (l.rows && Object.keys(l.rows).length))) return false;
+    }
+  }
+  if (typeof currentTables !== "undefined" && currentTables && typeof workbook !== "undefined" && workbook) {
+    for (const t of Object.values(currentTables)) {
+      if (t && Array.isArray(t.calcNew) && t.calcNew.some(Boolean)) return false;
+    }
+  }
+  for (const sheetName of Object.keys(edits || {})) {
+    const cells = edits[sheetName];
+    if (!cells) continue;
+    for (const ref of Object.keys(cells)) {
+      const p = cells[ref];
+      if (!p) continue;
+      if ("note" in p || p.fmt || p.dyn) return false;
+      if (p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets && workbook.Sheets[sheetName]) {
+        const wsCell = workbook.Sheets[sheetName][ref];
+        if (wsCell && wsCell.F && wsCell.F.split(":")[0] === ref && typeof FormulaEngine !== "undefined") {
+          try {
+            if (FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" }))) return false;
+          } catch { /* nie jest formułą rozlewaną */ }
+        }
+      }
+    }
+  }
+  return true;
+}
+
 async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {}) {
+  // Szybki tor Rust/WASM w Web Workerze (raw-copy ZIP + bezregexowy patch <sheetData>).
+  // W razie braku WASM, błędu lub nieobsługiwanego dodatku — cichy fallback na JSZip poniżej.
+  const wasmApi = typeof globalThis !== "undefined" ? /** @type {any} */ (globalThis).SWB_XLSX_WASM : null;
+  if (wasmApi && typeof wasmApi.patchXlsxAsync === "function" && canUseWasmPatch(edits, opts)) {
+    try {
+      const wasmOut = await wasmApi.patchXlsxAsync(originalBytes, edits, formulaMaps);
+      if (wasmOut && wasmOut.byteLength > 22) return wasmOut;
+    } catch {
+      // Cichy fallback na dotychczasowy JSZip
+    }
+  }
+
   if (typeof JSZip === "undefined") throw new Error("JSZip niedostępny");
   const zip = await JSZip.loadAsync(originalBytes);
   const sheetPaths = await resolveSheetPaths(zip);

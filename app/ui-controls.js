@@ -2416,7 +2416,8 @@ function buildSheetFormulaMaps() {
 async function buildOutputBytes(ext) {
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
   let bytes = null;
-  if (originalFileBytes && typeof buildPatchedXlsx === "function" && typeof JSZip !== "undefined") {
+  const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
+  if (originalFileBytes && typeof buildPatchedXlsx === "function" && (typeof JSZip !== "undefined" || wasmPatchReady)) {
     try {
       // grow: dane urosły w dół (nowe wiersze) → tabele, filtry, CF i listy wyboru rosną razem z nimi
       const grow = typeof swbRowGrow !== "undefined" ? swbRowGrow.growInfo() : null;

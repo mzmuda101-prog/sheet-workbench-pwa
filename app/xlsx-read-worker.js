@@ -1,5 +1,6 @@
 // @ts-check
-// Dedykowany Web Worker do odczytu .xlsx w Rust/WASM (zero blokowania głównego wątku).
+// Dedykowany Web Worker do odczytu i zapisu (ZIP-patch) plików .xlsx w Rust/WASM
+// (zero blokowania głównego wątku, jeden egzemplarz sheet-core.wasm w pamięci RAM).
 // Używa tego samego ?v=... co precache Service Workera, dzięki czemu działa również offline.
 importScripts("xlsx-wasm.js" + self.location.search);
 
@@ -10,9 +11,15 @@ const readyPromise = api ? api.initWasm(wasmUrl) : Promise.resolve(false);
 self.onmessage = async (event) => {
   const msg = event.data || {};
   const id = msg.id;
+  const op = msg.op || "parse";
   try {
     const ok = await readyPromise;
     if (!ok) throw new Error("WASM niedostępny");
+    if (op === "patch") {
+      const result = api.patchXlsxBytes(msg.bytes, msg.reqBytes);
+      /** @type {any} */ (self).postMessage({ id, op: "patch", ok: true, result }, [result.buffer]);
+      return;
+    }
     const buffers = api.parseXlsxToBuffers(msg.bytes);
     /** @type {Transferable[]} */
     const xfer = [
@@ -21,8 +28,8 @@ self.onmessage = async (event) => {
       buffers.sharedOffsets.buffer,
       buffers.cellsBuf.buffer,
     ];
-    /** @type {any} */ (self).postMessage({ id, ok: true, buffers }, xfer);
+    /** @type {any} */ (self).postMessage({ id, op: "parse", ok: true, buffers }, xfer);
   } catch (err) {
-    self.postMessage({ id, ok: false, error: String(err && /** @type {Error} */ (err).message ? /** @type {Error} */ (err).message : err) });
+    self.postMessage({ id, op, ok: false, error: String(err && /** @type {Error} */ (err).message ? /** @type {Error} */ (err).message : err) });
   }
 };

@@ -7,15 +7,28 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ZipEntry {
+    pub version_made_by: u16,
+    pub version_needed: u16,
+    pub flags: u16,
     pub method: u16,
+    pub mod_time: u16,
+    pub mod_date: u16,
+    pub crc32: u32,
     pub comp_size: usize,
     pub uncomp_size: usize,
+    pub internal_attrs: u16,
+    pub external_attrs: u32,
     pub local_header_offset: usize,
+    /// Położenie oryginalnej nazwy pliku w Central Directory (do bezalokacyjnego raw-copy).
+    pub cd_name_offset: usize,
+    pub cd_name_len: usize,
 }
 
 pub struct ZipArchive<'a> {
     data: &'a [u8],
     entries: HashMap<String, ZipEntry>,
+    /// Oryginalna kolejność wpisów w Central Directory (zachowywana przy raw-copy).
+    order: Vec<String>,
     /// Mapa nazw małymi literami (niektóre generatory piszą `xl/SharedStrings.xml`).
     lower_index: HashMap<String, String>,
 }
@@ -93,6 +106,7 @@ impl<'a> ZipArchive<'a> {
         }
 
         let mut entries = HashMap::with_capacity(cd_entries.min(1024));
+        let mut order = Vec::with_capacity(cd_entries.min(1024));
         let mut lower_index = HashMap::with_capacity(cd_entries.min(1024));
         let mut pos = cd_offset;
         let cd_end = cd_offset + cd_size;
@@ -101,12 +115,20 @@ impl<'a> ZipArchive<'a> {
             if data[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
                 break;
             }
+            let version_made_by = read_u16(data, pos + 4);
+            let version_needed = read_u16(data, pos + 6);
+            let flags = read_u16(data, pos + 8);
             let method = read_u16(data, pos + 10);
+            let mod_time = read_u16(data, pos + 12);
+            let mod_date = read_u16(data, pos + 14);
+            let crc32 = read_u32(data, pos + 16);
             let mut comp_size = read_u32(data, pos + 20) as usize;
             let mut uncomp_size = read_u32(data, pos + 24) as usize;
             let name_len = read_u16(data, pos + 28) as usize;
             let extra_len = read_u16(data, pos + 30) as usize;
             let comment_len = read_u16(data, pos + 32) as usize;
+            let internal_attrs = read_u16(data, pos + 36);
+            let external_attrs = read_u32(data, pos + 38);
             let mut local_header_offset = read_u32(data, pos + 42) as usize;
 
             let name_start = pos + 46;
@@ -145,14 +167,27 @@ impl<'a> ZipArchive<'a> {
 
             let raw_name = String::from_utf8_lossy(&data[name_start..name_start + name_len]);
             let norm_name = raw_name.trim_start_matches('/').replace('\\', "/");
+            if !entries.contains_key(&norm_name) {
+                order.push(norm_name.clone());
+            }
             lower_index.insert(norm_name.to_ascii_lowercase(), norm_name.clone());
             entries.insert(
                 norm_name,
                 ZipEntry {
+                    version_made_by,
+                    version_needed,
+                    flags,
                     method,
+                    mod_time,
+                    mod_date,
+                    crc32,
                     comp_size,
                     uncomp_size,
+                    internal_attrs,
+                    external_attrs,
                     local_header_offset,
+                    cd_name_offset: name_start,
+                    cd_name_len: name_len,
                 },
             );
             pos = next_pos;
@@ -161,6 +196,7 @@ impl<'a> ZipArchive<'a> {
         Ok(ZipArchive {
             data,
             entries,
+            order,
             lower_index,
         })
     }
@@ -200,5 +236,53 @@ impl<'a> ZipArchive<'a> {
 
     pub fn file_names(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(|s| s.as_str())
+    }
+
+    /// Zwraca kanoniczną nazwę wpisu z archiwum (niewrażliwe na wielkość liter).
+    pub fn canonical_name(&self, path: &str) -> Option<&str> {
+        let norm = path.trim_start_matches('/').replace('\\', "/");
+        if let Some((k, _)) = self.entries.get_key_value(&norm) {
+            return Some(k.as_str());
+        }
+        self.lower_index
+            .get(&norm.to_ascii_lowercase())
+            .map(|s| s.as_str())
+    }
+
+    pub fn has_entry(&self, path: &str) -> bool {
+        self.canonical_name(path).is_some()
+    }
+
+    /// Zwraca listę wpisów w oryginalnej kolejności z Central Directory.
+    pub fn ordered_entries(&self) -> impl Iterator<Item = (&str, &ZipEntry)> {
+        self.order
+            .iter()
+            .filter_map(|name| self.entries.get(name).map(|e| (name.as_str(), e)))
+    }
+
+    /// Oryginalne bajty nazwy wpisu z Central Directory.
+    #[inline]
+    pub fn entry_raw_name(&self, entry: &ZipEntry) -> &'a [u8] {
+        &self.data[entry.cd_name_offset..entry.cd_name_offset + entry.cd_name_len]
+    }
+
+    /// Wycina surowe skompresowane bajty wpisu prosto z archiwum (zero dekompresji i alokacji).
+    pub fn raw_compressed_slice(&self, entry: &ZipEntry) -> Result<&'a [u8], String> {
+        let off = entry.local_header_offset;
+        if off + 30 > self.data.len() || self.data[off..off + 4] != [0x50, 0x4b, 0x03, 0x04] {
+            return Err("Uszkodzony nagłówek lokalny w archiwum ZIP".into());
+        }
+        let name_len = read_u16(self.data, off + 26) as usize;
+        let extra_len = read_u16(self.data, off + 28) as usize;
+        let data_start = off + 30 + name_len + extra_len;
+        let data_end = data_start + entry.comp_size;
+        if data_end > self.data.len() {
+            return Err("Obcięte surowe dane wpisu ZIP".into());
+        }
+        Ok(&self.data[data_start..data_end])
+    }
+
+    pub fn total_len(&self) -> usize {
+        self.data.len()
     }
 }

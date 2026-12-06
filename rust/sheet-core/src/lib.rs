@@ -7,20 +7,26 @@
 //   - `xlsx_read`: główny strumieniowy parser skoroszytu (`quick-xml`) → 3 płaskie bufory binarne
 //   - `wasm_abi`: cienka granica `extern "C"` dla przeglądarki / Web Workera / Node.js
 
+pub mod deflate;
 pub mod formula_shift;
 pub mod inflate;
 pub mod styles;
+pub mod xlsx_patch;
 pub mod xlsx_read;
 pub mod xml_scan;
 pub mod zip_reader;
+pub mod zip_writer;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi {
+    use crate::xlsx_patch::patch_xlsx;
     use crate::xlsx_read::{parse_xlsx, ParsedWorkbook};
     use std::cell::UnsafeCell;
 
     struct State {
         input: Vec<u8>,
+        req: Vec<u8>,
+        output: Vec<u8>,
         parsed: Option<ParsedWorkbook>,
         last_error: Vec<u8>,
     }
@@ -30,6 +36,8 @@ mod wasm_abi {
 
     static STATE: GlobalState = GlobalState(UnsafeCell::new(State {
         input: Vec::new(),
+        req: Vec::new(),
+        output: Vec::new(),
         parsed: None,
         last_error: Vec::new(),
     }));
@@ -45,6 +53,14 @@ mod wasm_abi {
         let s = state_mut();
         s.input.resize(len, 0);
         s.input.as_mut_ptr()
+    }
+
+    /// Rezerwuje bufor na żądanie JSON dla operacji zapisu (`wasm_patch_xlsx`).
+    #[no_mangle]
+    pub extern "C" fn wasm_req_ptr(len: usize) -> *mut u8 {
+        let s = state_mut();
+        s.req.resize(len, 0);
+        s.req.as_mut_ptr()
     }
 
     /// Parsuje wgrany plik `.xlsx`. Zwraca `1` przy sukcesie, `0` przy błędzie (opis w `wasm_error_*`).
@@ -65,6 +81,25 @@ mod wasm_abi {
         }
     }
 
+    /// Nanosi edycje (ZIP raw-copy + bajtowy patch `<sheetData>`) na wgrany plik `.xlsx`.
+    /// Zwraca `1` przy sukcesie (wynik w `wasm_output_*`), `0` przy błędzie (`wasm_error_*`).
+    #[no_mangle]
+    pub extern "C" fn wasm_patch_xlsx(input_len: usize, req_len: usize) -> i32 {
+        let s = state_mut();
+        s.output.clear();
+        s.last_error.clear();
+        match patch_xlsx(&s.input[..input_len], &s.req[..req_len]) {
+            Ok(bytes) => {
+                s.output = bytes;
+                1
+            }
+            Err(err) => {
+                s.last_error = err.into_bytes();
+                0
+            }
+        }
+    }
+
     /// Zwalnia wewnętrzne bufory po odczytaniu wyniku przez JS (minimalizuje RAM na iOS).
     #[no_mangle]
     pub extern "C" fn wasm_release() {
@@ -72,12 +107,21 @@ mod wasm_abi {
         s.parsed = None;
         s.input.clear();
         s.input.shrink_to_fit();
+        s.req.clear();
+        s.req.shrink_to_fit();
+        s.output.clear();
+        s.output.shrink_to_fit();
     }
 
     #[no_mangle]
     pub extern "C" fn wasm_error_ptr() -> *const u8 { state_mut().last_error.as_ptr() }
     #[no_mangle]
     pub extern "C" fn wasm_error_len() -> usize { state_mut().last_error.len() }
+
+    #[no_mangle]
+    pub extern "C" fn wasm_output_ptr() -> *const u8 { state_mut().output.as_ptr() }
+    #[no_mangle]
+    pub extern "C" fn wasm_output_len() -> usize { state_mut().output.len() }
 
     #[no_mangle]
     pub extern "C" fn wasm_meta_ptr() -> *const u8 {
