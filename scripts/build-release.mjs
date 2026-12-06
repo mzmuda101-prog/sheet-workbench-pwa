@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
 
-const COPY_DIRS = ["assets", "lib", "docs/images"];
+const COPY_DIRS = ["assets", "lib", "docs/images", "app/wasm"];
 const COPY_FILES = ["manifest.json", "index.html", "sw.js", "README.md", "LICENSE"];
 
 function readVersion() {

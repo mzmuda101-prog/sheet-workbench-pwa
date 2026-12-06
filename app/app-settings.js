@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.15", pl: [
+    "Szybsze otwieranie dużych plików Excela (.xlsx) w tle — nowy silnik w Rust/WebAssembly skraca czas wczytywania na telefonach i iPadach bez zamrażania ekranu.",
+  ], en: [
+    "Faster opening of large Excel (.xlsx) files in the background — a new Rust/WebAssembly engine cuts loading time on phones and iPads without freezing the screen.",
+  ] },
   { v: "v1.14.14", pl: [
     "„Co nowego” znów aktualne: po aktualizacji pokazuje to, co doszło od Twojej poprzedniej wersji; pełna lista — z wersji w menu ⋯.",
   ], en: [

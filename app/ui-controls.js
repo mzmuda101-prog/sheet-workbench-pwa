@@ -1127,10 +1127,23 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     pendingLayout = {}; // (po operacji na arkuszu układ jest już w pliku — też od zera)
     if (typeof swbNotesOnly !== "undefined") swbNotesOnly = false; // filtr notatek nie przechodzi na inny plik
     if (!opts.reopen && typeof swbChangedReset === "function") swbChangedReset(); // nowy plik: „zmienione od otwarcia” od zera
-    try {
-      workbook = XLSX.read(data, { cellDates: true, cellStyles: true });
-    } catch {
-      workbook = XLSX.read(data, { cellDates: true });
+    let wasmParsed = null;
+    const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
+    if (wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
+      try {
+        wasmParsed = await wasmApi.parseXlsxAsync(originalFileBytes, XLSX);
+      } catch {
+        wasmParsed = null;
+      }
+    }
+    if (wasmParsed && wasmParsed.workbook) {
+      workbook = wasmParsed.workbook;
+    } else {
+      try {
+        workbook = XLSX.read(data, { cellDates: true, cellStyles: true });
+      } catch {
+        workbook = XLSX.read(data, { cellDates: true });
+      }
     }
     // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
     // rzucał wyjątek i przełączenie na taki arkusz po cichu nie działało
@@ -1139,14 +1152,24 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     swbFillMissingCellText(workbook); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
     // Odzyskaj mapę indeksów stylów z surowego pliku (font/kolor/rozmiar jak w Excelu).
     bumpSheetDataStamp(); // nowy skoroszyt -> cache'e liczone na starych danych do kosza
-    currentStyleIndexMap = await buildStyleIndexMap(originalFileBytes, workbook);
+    currentStyleIndexMap = wasmParsed && wasmParsed.styleIndexMap && wasmParsed.styleIndexMap.size
+      ? wasmParsed.styleIndexMap
+      : await buildStyleIndexMap(originalFileBytes, workbook);
     // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
     await buildConditionalFormatting(originalFileBytes, workbook);
     // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
     // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
     if (typeof buildDataValidations === "function") await buildDataValidations(originalFileBytes, workbook);
-    currentWorkbookActiveSheet = await readActiveSheetName(originalFileBytes, workbook);
-    currentFrozenRowsBySheet = await readFrozenRows(originalFileBytes, workbook);
+    if (wasmParsed && wasmParsed.workbook) {
+      currentWorkbookActiveSheet = wasmParsed.activeSheet || await readActiveSheetName(originalFileBytes, workbook);
+      currentFrozenRowsBySheet = wasmParsed.frozenRows || new Map();
+      currentFrozenColsBySheet = wasmParsed.frozenCols || new Map();
+      currentSheetViewBySheet = wasmParsed.sheetViews || new Map();
+      excelStartViewDone.clear();
+    } else {
+      currentWorkbookActiveSheet = await readActiveSheetName(originalFileBytes, workbook);
+      currentFrozenRowsBySheet = await readFrozenRows(originalFileBytes, workbook);
+    }
     if (autoHeaderRowEl) autoHeaderRowEl.checked = autoHeaderPreferred(); // nowy plik = preferencja
     releaseSharedZipTextCache(); // rozpakowany XML nie jest już potrzebny
     sheetSelect.replaceChildren();

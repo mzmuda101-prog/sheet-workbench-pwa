@@ -1,0 +1,18 @@
+[package]
+name = "sheet-core"
+version = "0.1.0"
+edition = "2021"
+description = "Szybki, bez-zależnościowy silnik odczytu/zapisu XLSX dla Sheet Workbench PWA (Rust -> WebAssembly)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Zero zewnętrznych zależności: kompilacja w <1s w 100% offline i ultramały plik .wasm.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

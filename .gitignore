@@ -39,3 +39,4 @@ output
 .venv
 __pycache__
 .test-cache/
+rust/*/target/

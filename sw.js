@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.14.14";
+const CACHE_VERSION = "v1.14.15";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -43,6 +43,9 @@ const SHELL_ASSETS = [
   `./app/excel-date-format.js?v=${ASSET_V}`,
   `./app/excel-fonts.js?v=${ASSET_V}`,
   `./app/workbook.js?v=${ASSET_V}`,
+  `./app/xlsx-wasm.js?v=${ASSET_V}`,
+  `./app/xlsx-read-worker.js?v=${ASSET_V}`,
+  `./app/wasm/sheet-core.wasm?v=${ASSET_V}`,
   `./app/xlsx-patch.js?v=${ASSET_V}`,
   `./app/xlsx-grow.js?v=${ASSET_V}`,
   `./app/xlsx-layout.js?v=${ASSET_V}`,
@@ -117,7 +120,7 @@ const HEAVY_ASSETS = [
 ];
 
 function isStaticAsset(url) {
-  return /\.(?:css|js|png|svg|jpg|jpeg|gif|webp|ico|woff2?|mp4)$/i.test(url.pathname);
+  return /\.(?:css|js|wasm|png|svg|jpg|jpeg|gif|webp|ico|woff2?|mp4)$/i.test(url.pathname);
 }
 
 function isHeavyAsset(url) {
