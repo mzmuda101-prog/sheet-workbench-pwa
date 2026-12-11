@@ -116,13 +116,15 @@ const swbSheetOpsUi = (() => {
       await reopen(bytes, target);
       undoStack = [];
       redoStack = [];
-      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes });
+      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes, undoKey: opts.undoKey, redoKey: opts.redoKey });
       if (typeof updateUndoButtons === "function") updateUndoButtons();
       toast(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
       return true;
     } catch (err) {
-      const key = err && /^sheet[A-Z]/.test(err.message) ? err.message : "sheetOpFailed";
-      toast(t(key), key === "sheetOpFailed" ? "error" : "warning");
+      // err.i18nKey (+ i18nParams): odmowa z powodem (row-ops-ui.js), plik bez zmian
+      const failKey = opts.failKey || "sheetOpFailed";
+      const key = err && (err.i18nKey || (/^sheet[A-Z]/.test(err.message) ? err.message : null)) || failKey;
+      toast(t(key, err && err.i18nParams), key === failKey ? "error" : "warning");
       log(`Operacja na arkuszu nie powiodła się: ${(err && err.message) || err}`, "error");
       return false;
     } finally {
@@ -155,7 +157,7 @@ const swbSheetOpsUi = (() => {
       }
       if (!ok) return false;
       const undone = r.includes(inverse);
-      toast(t(undone ? "fileStepUndone" : "fileStepRedone", { name: step.label }), "info", {
+      toast(t(undone ? (step.undoKey || "fileStepUndone") : (step.redoKey || "fileStepRedone"), { name: step.label }), "info", {
         action: t(undone ? "redoAction" : "undoAction"),
         onAction: () => (undone ? redoLast() : undoLast()),
       });
@@ -362,7 +364,8 @@ const swbSheetOpsUi = (() => {
     return { s: { r: idx[0], c: currentStartCol + rect.colMin }, e: { r: idx[idx.length - 1], c: currentStartCol + Math.min(rect.colMax, real - 1) } };
   }
 
-  return { newWorkbook, addSheet, renameSheet, deleteSheet, setStartSheet, formatAsTable, fileStep, menuActions, init, isBusy: () => busy };
+  // apply/currentBytes — także dla wstawiania i usuwania wierszy/kolumn (row-ops-ui.js)
+  return { newWorkbook, addSheet, renameSheet, deleteSheet, setStartSheet, formatAsTable, fileStep, menuActions, init, apply, currentBytes, isBusy: () => busy };
 })();
 
 document.addEventListener("DOMContentLoaded", () => swbSheetOpsUi.init());

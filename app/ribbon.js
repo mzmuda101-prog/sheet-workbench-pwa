@@ -381,6 +381,9 @@ const swbRibbon = (() => {
     // ten sam fill co dawny pasek dotykowy i Ctrl/⌘+D / R (table.js fillSelection)
     fillDown: () => typeof fillSelection === "function" && fillSelection("down"),
     fillRight: () => typeof fillSelection === "function" && fillSelection("right"),
+    // Komórki: Wstaw ▾ / Usuń ▾ — wiersze i kolumny arkusza (row-ops-ui.js)
+    rowOpsIns: (b) => typeof swbRowOpsUi !== "undefined" && swbRowOpsUi.openMenu("ins", b, { from: b }),
+    rowOpsDel: (b) => typeof swbRowOpsUi !== "undefined" && swbRowOpsUi.openMenu("del", b, { from: b }),
     explain: () => {
       const row = typeof focusedCellState !== "undefined" && focusedCellState && typeof getRowByKey === "function" ? getRowByKey(focusedCellState.rowKey) : null;
       const item = row && typeof cellMenuExplainItem === "function" ? cellMenuExplainItem({ row, col: focusedCellState.colIndex0 }) : null;
@@ -393,7 +396,7 @@ const swbRibbon = (() => {
   function onCmd(e) {
     const b = e.target.closest("[data-rb-act], [data-rb-panel]");
     if (!b) return;
-    if (b.dataset.rbAct) ACTS[b.dataset.rbAct]?.();
+    if (b.dataset.rbAct) ACTS[b.dataset.rbAct]?.(b);
     else { closeMenus(); closePhSheet(); openPanel(b.dataset.rbPanel); }
   }
   rbCmds?.addEventListener("click", onCmd);

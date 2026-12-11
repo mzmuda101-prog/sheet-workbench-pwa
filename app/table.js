@@ -3207,6 +3207,13 @@ function renderTable(modelOrHeaders, maybeRows) {
 function buildRows(sheet, headerRow, wb) {
   const originalRange = XLSX.utils.decode_range(sheet["!ref"]);
   const range = computeEffectiveSheetRange(sheet, headerRow);
+  // wiersze i kolumny wstawione w tej sesji są widoczne, choć puste (row-ops-ui.js; kopia w build-rows-core.js)
+  const kept = typeof swbRowOpsUi !== "undefined" && swbRowOpsUi ? swbRowOpsUi.kept(currentSheetName) : null;
+  const keptRows = new Set(kept ? kept.rows : []);
+  if (kept) {
+    kept.rows.forEach((r) => { if (r > range.e.r) range.e.r = r; });
+    kept.cols.forEach((c) => { if (c < range.s.c) range.s.c = c; if (c > range.e.c) range.e.c = c; });
+  }
   const colMeta = sheet["!cols"] || [];
   const rowMeta = sheet["!rows"] || [];
   const merges = Array.isArray(sheet["!merges"]) ? sheet["!merges"] : [];
@@ -3282,7 +3289,7 @@ function buildRows(sheet, headerRow, wb) {
       cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
       if (v !== null && v !== "") any = true;
     }
-    if (!any && !mergeRows.has(r)) continue;
+    if (!any && !mergeRows.has(r) && !keptRows.has(r)) continue;
     rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles, recalcCells });
   }
   // Wymiary z Excela: szerokości kolumn (z !cols, wyrównane do wyświetlanego zakresu od range.s.c)
@@ -3338,6 +3345,7 @@ function collectBuildRowsWorkerOptions() {
     displayMode: displayModeEl ? displayModeEl.value : "values",
     locale: (typeof I18N !== "undefined" && I18N[currentLang]) ? I18N[currentLang].locale : "pl-PL",
     lang: typeof currentLang !== "undefined" ? currentLang : "pl",
+    kept: typeof swbRowOpsUi !== "undefined" && swbRowOpsUi ? swbRowOpsUi.kept(currentSheetName) : null,
   };
 }
 

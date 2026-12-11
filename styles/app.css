@@ -7330,6 +7330,8 @@ body.en-active .toast-container {
 
 /* ===================== Menu komórki (prawy klik / przytrzymanie) ===================== */
 .cell-menu {
+  overflow-y: auto; /* wysokie menu na niskim ekranie przewija się (filter-bar.js openCellMenu) */
+  overscroll-behavior: contain;
   position: fixed;
   z-index: 520;
   min-width: 210px;
@@ -7671,6 +7673,10 @@ body.en-active .toast-container {
 @media (pointer: coarse) {
   .app-menu-item { min-height: 44px; }
 }
+/* Wstaw ▾ / Usuń ▾ i menu numeru wiersza / litery kolumny (row-ops-ui.js) — nad menu komórki */
+.ro-menu { z-index: 530; min-width: 230px; max-width: min(340px, calc(100vw - 16px)); }
+.ro-menu .app-menu-item svg { flex: none; color: var(--muted); }
+.ro-menu .app-menu-item.is-danger, .ro-menu .app-menu-item.is-danger svg { color: var(--danger); }
 
 /* ── pasek nad tabelą ── */
 .table-toolbar { flex-wrap: wrap; justify-content: flex-start; }

@@ -461,6 +461,13 @@
     const styleIndexMap = opts.styleIndexEntries ? new Map(opts.styleIndexEntries) : null;
     const originalRange = XLSX.utils.decode_range(sheet["!ref"]);
     const range = computeEffectiveSheetRange(sheet, headerRow);
+    // wiersze i kolumny wstawione w tej sesji są widoczne, choć puste (kopia z table.js buildRows)
+    const kept = opts.kept || null;
+    const keptRows = new Set(kept ? kept.rows : []);
+    if (kept) {
+      kept.rows.forEach((r) => { if (r > range.e.r) range.e.r = r; });
+      kept.cols.forEach((c) => { if (c < range.s.c) range.s.c = c; if (c > range.e.c) range.e.c = c; });
+    }
     const colMeta = sheet["!cols"] || [];
     const rowMeta = sheet["!rows"] || [];
     const merges = Array.isArray(sheet["!merges"]) ? sheet["!merges"] : [];
@@ -514,7 +521,7 @@
         cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
         if (v !== null && v !== "") any = true;
       }
-      if (!any && !mergeRows.has(r)) continue;
+      if (!any && !mergeRows.has(r) && !keptRows.has(r)) continue;
       rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles });
     }
     const colWidths = headers.map((_, i) => colMeta[range.s.c + i] || null);

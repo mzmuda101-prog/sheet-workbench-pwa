@@ -828,3 +828,7 @@ body.swb-nofile .table-foot { display: none !important; }
 body.swb-nofile:not(.rb-on) :is(.table-toolbar, #panelHandle, #heroGrip) { display: none !important; }
 /* bez pliku szyny nie ma — tabela/ekran startowy bez odstępu zarezerwowanego na nią */
 body.rb-on.swb-nofile .main { margin-left: 0 !important; }
+
+/* strzałka przy Wstaw ▾ / Usuń ▾ (row-ops-ui.js) — mała i przygaszona, także na telefonie */
+.rb-btn svg.rb-chev { color: var(--muted); inline-size: 12px; block-size: 12px; }
+.ph-sheet #rbCmds .rb-panel .rb-btn svg.rb-chev { inline-size: 12px; block-size: 12px; color: var(--muted); }

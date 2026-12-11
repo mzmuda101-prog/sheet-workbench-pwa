@@ -489,6 +489,7 @@ function cellMenuItems(target) {
       { id: "copy", label: t("cellMenuMultiCopy"), run: () => { closeCellMenu(); copySelectionToClipboard(); } },
       paste,
       pasteValues,
+      ...(typeof swbRowOpsUi !== "undefined" ? swbRowOpsUi.cellMenuItems() : []), // wstaw/usuń wiersz (jak Excel)
       cellMenuClearItem(),
       ...cellMenuFillItems(target),
       filterItem({ id: "show", label: t("cellMenuMultiShow"), run: () => applyCellFilter(false) }),
@@ -513,6 +514,7 @@ function cellMenuItems(target) {
     { id: "copy", label: t("cellMenuCopy"), run: () => { closeCellMenu(); copySelectionToClipboard(); } },
     paste,
     pasteValues,
+    ...(typeof swbRowOpsUi !== "undefined" ? swbRowOpsUi.cellMenuItems() : []), // wstaw/usuń wiersz (jak Excel)
     cellMenuClearItem(),
     filterItem({ id: "show", label: t(empty ? "cellMenuShowEmpty" : "cellMenuShowOnly"), run: () => applyCellFilter(false) }),
     filterItem({ id: "hide", label: t(empty ? "cellMenuHideEmpty" : "cellMenuHide"), run: () => applyCellFilter(true) }),
@@ -581,11 +583,18 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
   const vw = vv ? vv.width : window.innerWidth;
   const vh = vv ? vv.height : window.innerHeight;
   let x = point ? point.x : rect.left;
-  let y = point ? point.y : rect.bottom + 4;
+  cellMenuEl.style.maxHeight = "";
   const mw = cellMenuEl.offsetWidth;
-  const mh = cellMenuEl.offsetHeight;
+  let mh = cellMenuEl.offsetHeight;
   if (x + mw > vw - 8) x = Math.max(8, vw - mw - 8);
-  if (y + mh > vh - 8) y = Math.max(8, (point ? point.y : rect.top) - mh - 4);
+  // pod punktem/komórką, a gdy brak miejsca — nad nią; gdy nie mieści się nigdzie, po stronie z większą
+  // ilością miejsca i przewija się. Nigdy NA komórce: drugie stuknięcie dwutapu ma trafić w komórkę.
+  const below = vh - (point ? point.y : rect.bottom) - 12;
+  const above = (point ? point.y : rect.top) - 12;
+  const up = mh > below && (mh <= above || above > below);
+  if (mh > (up ? above : below)) { mh = Math.max(120, up ? above : below); cellMenuEl.style.maxHeight = `${Math.round(mh)}px`; }
+  let y = up ? (point ? point.y : rect.top) - mh - 4 : (point ? point.y : rect.bottom) + 4;
+  y = Math.max(8, y);
   // rect/clientX liczą się od WIDOCZNEGO obszaru, a position:fixed (iOS) od layout viewportu —
   // przy klawiaturze albo po pinch-zoomie menu lądowało obok komórki (jak cell-suggest w ui-controls.js)
   cellMenuEl.style.left = `${Math.round(x + (vv ? vv.offsetLeft : 0))}px`;

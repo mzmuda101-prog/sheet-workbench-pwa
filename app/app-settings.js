@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.21", pl: [
+    "Wstawianie i usuwanie wierszy oraz kolumn w środku arkusza — z menu pod prawym klikiem (także na numerze wiersza i literze kolumny), ze wstążki (Narzędzia główne → Wstaw / Usuń) i skrótami Ctrl/⌘++ / Ctrl/⌘+−. Formuły, scalenia, formatowanie i tabele przesuwają się jak w Excelu.",
+    "Menu komórki na niskim ekranie przewija się zamiast zasłaniać komórkę.",
+  ], en: [
+    "Insert and delete rows and columns in the middle of a sheet — from the right-click menu (also on row numbers and column letters), from the ribbon (Home → Insert / Delete) and with Ctrl/⌘++ / Ctrl/⌘+−. Formulas, merges, formatting and tables shift just like in Excel.",
+    "The cell menu scrolls on short screens instead of covering the cell.",
+  ] },
   { v: "v1.14.19", pl: [
     "Numery wierszy zostają po lewej przy przewijaniu w bok, także bez zablokowanej pierwszej kolumny.",
     "Telefon poziomo: tabela mieści się na ekranie razem z dolnym paskiem, wstążka chowa się przy przewijaniu, a panel boczny nie zasłania tabeli na starcie.",
