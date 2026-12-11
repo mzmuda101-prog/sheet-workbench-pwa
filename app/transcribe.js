@@ -1116,6 +1116,21 @@ function trRenderCard() {
     }
     head.appendChild(srcRow);
     trCardEl.appendChild(head);
+    // Koniec listy widać w karcie, nie w dymku u góry (zasłaniał Postęp/Pola/×) — testerzy AI 2026-12-11
+    if (trDoneInView() >= trRows.length && trRows.length) {
+      const done = document.createElement("div");
+      done.className = "tr-all-done";
+      done.setAttribute("role", "status");
+      const msg = document.createElement("span");
+      msg.textContent = t("trAllDoneCount", { n: trRows.length });
+      const end = document.createElement("button");
+      end.type = "button";
+      end.className = "btn btn-sm";
+      end.textContent = t("trFinish");
+      end.addEventListener("click", () => closeTranscribe());
+      done.append(msg, end);
+      trCardEl.appendChild(done);
+    }
 
     cols.forEach((ci) => {
       const field = document.createElement("div");
@@ -1220,7 +1235,10 @@ function trMarkAndNext(options = {}) {
   trMarkSig(key, row);
   trViewUsed();
   const before = trPos;
-  if (trHideDone) {
+  const allDone = trDoneInView() >= trRows.length && trRows.length > 0;
+  if (allDone && !trHideDone) {
+    // ostatni brakujący wiersz: zostajemy na nim (dawniej skok na następny, już spisany)
+  } else if (trHideDone) {
     const keep = trPos;
     trRebuildOrder(null);
     trPos = Math.max(0, Math.min(keep, Math.max(0, trOrder.length - 1)));
@@ -1230,7 +1248,6 @@ function trMarkAndNext(options = {}) {
   const moved = trHideDone ? true : trPos !== before;
   trResetScroll();
   trRenderCard();
-  if (!options.quiet && trDoneInView() >= trRows.length && trRows.length) toast(t("trAllDone"), "success");
   return { key, wasDone, moved };
 }
 

@@ -565,13 +565,24 @@ const swbEntry = (() => {
       });
     } else if (ui.panel === "log") {
       const fmt = (ms) => new Date(ms).toLocaleTimeString(currentLang === "en" ? "en-GB" : "pl-PL", { hour: "2-digit", minute: "2-digit" });
+      // ostatni zapis (kartka albo „naraz”) — ile wierszy cofnie (testerzy AI 2026-12-11: Cofnij był tylko w znikającym dymku)
+      const top = ui.sessionLog[0];
+      const lastN = top ? ui.sessionLog.filter((x) => top.g != null && x.g === top.g).length || 1 : 0;
       slot.innerHTML = `<section class="tr-card en-card en-panel" id="enLog" aria-label="${esc(t("entryLogTitle"))}">
         <h2 class="en-panel-title">${esc(t("entryLogTitle"))}</h2>
+        ${top ? `<button class="btn btn-sm ghost" type="button" id="enLogUndo">${esc(t("entryLogUndo", { n: lastN }))}</button>` : ""}
         ${ui.sessionLog.length ? `<ul class="en-fieldlist">${ui.sessionLog.map((x) => `<li class="en-fieldrow">
           <span class="en-log-key">${esc(x.key)} · ${esc(t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
           <button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button></li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
       slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
+      slot.querySelector("#enLogUndo")?.addEventListener("click", () => {
+        if (!swbEntry.undoCard()) { toast(t("entryUndoGone"), "info"); return; }
+        const g = ui.sessionLog[0] && ui.sessionLog[0].g;
+        ui.sessionLog = g != null ? ui.sessionLog.filter((x) => x.g !== g) : ui.sessionLog.slice(1);
+        toast(t("entryUndone"), "info");
+        render();
+      });
     } else {
       slot.innerHTML = "";
     }
@@ -1298,7 +1309,8 @@ const swbEntry = (() => {
 
   function afterCommit(res) {
     const row = swbEntry.rowAt(res.rowIndex0);
-    ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now() });
+    ui.logGroup = (ui.logGroup || 0) + 1; // jeden zapis = jedna grupa (Cofnij w „Ostatnich wpisach” cofa całą)
+    ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now(), g: ui.logGroup });
     ui.profiles.clear();
     toast(t("entryDone", { n: excelRow(res.rowIndex0) }), "success", {
       action: t("entryDoneUndo"),
@@ -1884,7 +1896,9 @@ const swbEntry = (() => {
         return;
       }
       if (res.reason === "write-failed") toast(t("entryWriteFailed", { n: res.failed.map((f) => excelRow(f.rowIndex0)).join(", ") }), "error");
-      res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now() }));
+      ui.logGroup = (ui.logGroup || 0) + 1;
+      const g = ui.logGroup;
+      res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
       ui.profiles.clear();
       const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);

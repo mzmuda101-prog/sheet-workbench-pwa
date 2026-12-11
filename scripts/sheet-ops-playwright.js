@@ -136,6 +136,8 @@ async function run() {
   // 3. nowy arkusz
   await dropToasts();
   await sheetOp("add");
+  // operacja buduje plik (zapis WASM) przed wczytaniem — idle() potrafił minąć, zanim się zaczęła
+  await p.waitForFunction(() => workbook.SheetNames.length === 2 && currentSheetName === "Arkusz2", null, { timeout: 15000 }).catch(() => {});
   await idle();
   await sleep(500);
   s = await state();

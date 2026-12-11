@@ -360,9 +360,17 @@ async function serve(name, device, dir, theme, engineArg) {
           const cy = Math.min(vh - 1, Math.max(0, r.top + r.height / 2));
           const hit = document.elementFromPoint(cx, cy);
           if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) continue;
-          if (el.scrollWidth > el.clientWidth + 4 && clipped.length < 5) {
+          // niewidoczny obszar dotyku (::after 44 px) poszerza scrollWidth — wtedy mierzymy sam tekst
+          const af = getComputedStyle(el, "::after");
+          let contentW = el.scrollWidth;
+          if (af.content !== "none" && af.position === "absolute") {
+            const rg = document.createRange();
+            rg.selectNodeContents(el);
+            contentW = rg.getBoundingClientRect().width;
+          }
+          if (contentW > el.clientWidth + 4 && clipped.length < 5) {
             const label = (/** @type {HTMLElement} */ (el).innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 40);
-            if (label) clipped.push({ label, scrollW: Math.round(el.scrollWidth), clientW: Math.round(el.clientWidth) });
+            if (label) clipped.push({ label, scrollW: Math.round(contentW), clientW: Math.round(el.clientWidth) });
           }
         }
 
@@ -625,6 +633,10 @@ async function serve(name, device, dir, theme, engineArg) {
 
   // ---- odczucie: każda czynność mierzona.
   // Ulepszenie: jeśli zmienił się widok (zakładka/modal), nie zliczamy tego jako niechciany skok (jumpPx).
+  // Zrzuty do porównania ukrywają dymki (znikający stary dymek nie może udawać reakcji), więc NOWY
+  // dymek liczymy osobno — inaczej „Skopiowano…” po Kopiuj wyglądało na martwe stuknięcie (2026-12-11).
+  const toastSig = () => page.evaluate(() => [...document.querySelectorAll(".toast, #toast")]
+    .filter((e) => e.getBoundingClientRect().height > 0).map((e) => (e.textContent || "").trim()).join("|")).catch(() => "");
   const CMP_SHOT = { scale: /** @type {"css"} */ ("css"), caret: /** @type {"hide"} */ ("hide"), style: ".toast, #toast, .cursor-hint{visibility:hidden!important}" };
   const MEASURED = new Set(["tap", "hold", "type", "clear", "key", "paste", "drag", "scroll", "open-file"]);
   const feelLog = path.join(dir, "feel.jsonl");
@@ -691,13 +703,14 @@ async function serve(name, device, dir, theme, engineArg) {
         const chooserBefore = chooser;
         const viewBefore = await readViewKey();
         const shot0 = await page.screenshot(CMP_SHOT).catch(() => null);
+        const toast0 = await toastSig();
         await feelBefore();
         result = await fn(args, at);
         const viewAfter = await readViewKey();
         const feel = await feelAfter(cmd, viewBefore !== viewAfter);
         if (feel && shot0) {
           const shot1 = await page.screenshot(CMP_SHOT).catch(() => null);
-          feel.dead = !!shot1 && shot0.equals(shot1) && !feel.selMoved && chooser === chooserBefore && viewBefore === viewAfter;
+          feel.dead = !!shot1 && shot0.equals(shot1) && !feel.selMoved && chooser === chooserBefore && viewBefore === viewAfter && (await toastSig()) === toast0;
           if (feel.dead) feel.reactMs = null;
         }
         if (feel) delete feel.selMoved;

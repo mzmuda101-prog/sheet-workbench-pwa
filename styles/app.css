@@ -3829,6 +3829,21 @@ thead th {
   background: linear-gradient(var(--panel), var(--panel)), var(--surface);
 }
 .table-wrap thead .guide-row .corner-cell { z-index: 8; }
+/* Numery wierszy (i narożnik) zostają po lewej przy przewijaniu w bok — też jak w Excelu, bez blokady
+   kolumn (testerzy AI 2026-12-11). Jedna kolumna: w nowym silniku tabeli w DOM są dziesiątki wierszy,
+   w starym (≤ 200 wierszy) najwyżej 200 komórek — połowa kosztu zmierzonego przy blokadzie
+   (freeze-pane.js). :where — reguły blokady kolumn i podświetlenia wierszy wygrywają jak dotąd. */
+:where(.table-wrap) tbody td.row-head,
+:where(.table-wrap) tbody td.ghost-head,
+:where(.table-wrap) thead tr.pre-row > td.row-head,
+:where(.table-wrap) thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+}
+:where(.table-wrap) tbody td.row-head,
+:where(.table-wrap) tbody td.ghost-head { background: linear-gradient(var(--panel), var(--panel)), var(--surface); }
+:where(.table-wrap) thead th:first-child { z-index: 9; }
 
 /* Blokada pierwszej kolumny: przyklejona kolumna numerów (1.) + pierwsza kolumna danych (2.).
    Offset 2. kolumny = szerokość kolumny numerów (--row-head-w, ustawiane w renderTable).
@@ -6468,6 +6483,19 @@ body.tr-active { overflow: hidden; }
   cursor: pointer;
   transition: background var(--t), color var(--t), border-color var(--t);
 }
+/* Spisywanie: koniec listy w karcie (transcribe.js) */
+.tr-all-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-md, 8px);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
 .tr-chip.is-done {
   background: var(--success-bg);
   border-color: var(--success);
@@ -7088,6 +7116,24 @@ body.en-active .toast-container {
   /* Szybkie chipy zakresu dni — sekundarne, inline: umiarkowany wzrost
      (nie pełne 44px, bo balonowałyby i łamały zawijanie), ale wygodniejsze. */
   .chip { min-height: 34px; padding-top: 7px; padding-bottom: 7px; }
+
+  /* Wpisywanie / Spisywanie (testerzy AI 2026-12-11): × i „Aa”, chip „Do spisania” i „▾ jeszcze N”
+     wyglądają jak dotąd, a trafienie palcem ma 44 px — niewidoczne ::after wokół przycisku. */
+  .modal-close,
+  .tr-chip { position: relative; }
+  #enFontBtn,
+  #trFontBtn { min-width: 44px; }
+  .modal-close::after,
+  .tr-chip::after,
+  .tr-scroll-more::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* =========================================================================

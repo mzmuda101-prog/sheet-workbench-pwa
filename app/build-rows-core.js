@@ -227,6 +227,15 @@
     return out ? { ...style, border: out, hasBorder: hasCustomBorder(out) } : style;
   }
 
+  // jawna czcionka = domyślna czcionka skoroszytu (Fonts[0]), znana → rysujemy jak bez stylu (kopia z table.js)
+  function sameAsWbFont(wb, fontName) {
+    const f0 = (wb?.Styles?.Fonts || [])[0];
+    const n0 = f0 ? String(f0.name || f0.Name || "") : "";
+    if (!n0) return false;
+    if (typeof global.swbIsKnownExcelFont === "function" && !global.swbIsKnownExcelFont(n0)) return false;
+    return String(fontName).trim().toLowerCase() === n0.trim().toLowerCase();
+  }
+
   function extractCellStyle(cell, wb, xfStyle = null) {
     const cellS = cell && cell.s && typeof cell.s === "object" ? cell.s : null;
     if (!cellS && !xfStyle) return null;
@@ -260,7 +269,8 @@
       fontColor,
       hasCustomFontColor,
       fontColorIsDefaultLike,
-      fontFamily: fontName
+      // jawna czcionka = domyślna skoroszytu → jak bez stylu (kopia z table.js)
+      fontFamily: fontName && !sameAsWbFont(wb, fontName)
         ? excelFontToCssStack(fontName, !!(font.bold || font.b || font.Bold), !!(font.italic || font.i || font.Italic))
         : (defaultUnknown ? excelFontToCssStack(defaultFontName) : ""),
       fontScale: rawFontSize > 0 && baseFontSize > 0 ? rawFontSize / baseFontSize : 0,

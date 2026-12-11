@@ -155,6 +155,27 @@ async function run() {
   await page.evaluate(() => [...document.querySelectorAll(".toast .toast-action")].find((b) => b.textContent === "Cofnij")?.click());
   await sleep(300);
   ok("6. Cofnij z dymku — D4 wraca do 1", (await cellText(3, 3)) === "1", await cellText(3, 3));
+  // 6b. Cofnij z „Ostatnich wpisów” (testerzy AI 2026-12-11: był tylko w znikającym dymku), z liczbą wierszy
+  await typeTarget("anna nowak");
+  await page.press("#enTargetInput", "Enter");
+  await sleep(200);
+  await page.fill(field(3), "7");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await sleep(200);
+  await page.check('#entryOverlay [data-en-overwrite="3"]');
+  await page.click("#enCommitBtn");
+  await sleep(400);
+  ok("6b. D4 = 7", (await cellText(3, 3)) === "7", await cellText(3, 3));
+  await page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+  await page.click("#enLogBtn");
+  await sleep(250);
+  const ub = await page.$eval("#enLogUndo", (b) => b.textContent).catch(() => null);
+  ok("6b. „Ostatnie wpisy”: Cofnij ostatni wpis (wierszy: 1)", /wierszy: 1/.test(ub || ""), ub);
+  await page.click("#enLogUndo");
+  await sleep(300);
+  ok("6b. Cofnij z „Ostatnich wpisów” — D4 wraca do 1", (await cellText(3, 3)) === "1", await cellText(3, 3));
+  await page.click("#enLogBtn").catch(() => {});
+  await sleep(150);
 
   // 7. przypinanie
   await typeTarget("Piotr Zając");

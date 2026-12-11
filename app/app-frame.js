@@ -595,7 +595,8 @@ const appFrame = (() => {
     if (rootEl.style.getPropertyValue(name) !== value) rootEl.style.setProperty(name, value);
   }
   function dockedInitialOpen() {
-    if (!isDocked()) return typeof matchMedia === "function" && matchMedia("(min-width: 769px)").matches;
+    // niski ekran (telefon poziomo) — panel zasłaniałby tabelę, startuje zamknięty
+    if (!isDocked()) return typeof matchMedia === "function" && matchMedia("(min-width: 769px) and (min-height: 501px)").matches;
     // Pasek ikon (frame-compact.js): na starcie panel jest otwarty tylko wtedy, gdy
     // użytkownik go przypiął — inaczej tabela dostaje całą szerokość.
     try { return localStorage.getItem("swb-panel-pinned-v1") === "1" && localStorage.getItem(DOCK_KEY) !== "0"; } catch (_) { return false; }

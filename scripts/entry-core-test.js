@@ -131,7 +131,7 @@ const dl = C.parseTargetList("031, 032, 031", H);
 eq([dl.items, dl.dupes], [["031", "032"], ["031"]], "lista: duplikaty usunięte i zgłoszone");
 eq(L("031,"), null, "nie lista: jedna pozycja z przecinkiem (pisanie w trakcie)");
 
-// ── resolveList: pozycje kolejki → wiersze (tylko dokładne trafienia) ──
+// ── resolveList: pozycje kolejki → wiersze (dokładne trafienia albo jedyny wiersz z całymi słowami) ──
 const rl = [{ rowIndex0: 1, values: ["031"] }, { rowIndex0: 2, values: ["032"] }, { rowIndex0: 3, values: ["Ewa Lis"] }, { rowIndex0: 4, values: ["Ewa Lis"] }, { rowIndex0: 5, values: [32] }];
 const res = C.resolveList(["031", "Ewa Lis", "099", "Ewa Lyss", "32"], rl, 0);
 eq(res.map((x) => [x.text, x.status, x.rowIndex0 ?? null, x.options || null]), [
@@ -143,6 +143,18 @@ eq(res.map((x) => [x.text, x.status, x.rowIndex0 ?? null, x.options || null]), [
 ], "kolejka: ok / kilka wierszy / brak; bez literówek; numer = numer");
 const res2 = C.resolveList(["031", "31"], rl, 0);
 eq(res2.map((x) => x.status), ["ok", "same-row"], "kolejka: dwie pozycje na ten sam wiersz — druga oznaczona");
+// skrót z kartki (testerzy AI 2026-12-11): wszystkie słowa jako CAŁE słowa i tylko jeden wiersz → ok;
+// kilka wierszy → wybór; początek słowa / literówka dalej nie (bezpieczeństwo kolejki)
+const rz = [{ rowIndex0: 1, values: ["Zadanie A-09"] }, { rowIndex0: 2, values: ["Zadanie B-10"] }, { rowIndex0: 3, values: ["Zadanie C-11"] },
+  { rowIndex0: 4, values: ["Projekt X-01"] }, { rowIndex0: 5, values: ["Zadanie X-01"] }];
+const res3 = C.resolveList(["A-09", "b-10", "X-01", "A-0", "C-12"], rz, 0);
+eq(res3.map((x) => [x.text, x.status, x.rowIndex0 ?? null, x.options || null]), [
+  ["A-09", "ok", 1, null],
+  ["b-10", "ok", 2, null],
+  ["X-01", "ambiguous", null, [4, 5]],
+  ["A-0", "missing", null, null],
+  ["C-12", "missing", null, null],
+], "kolejka: skrót z kartki = jedyny wiersz z tymi słowami; kilka = wybór; bez początków słów i literówek");
 
 console.log(`entry-core: ${passes} ✓, ${fails} ✗`);
 process.exit(fails ? 1 : 0);

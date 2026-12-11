@@ -686,7 +686,7 @@ function clipCellOf(row, col) {
 
 async function copySelectionToClipboard({ quiet = false } = {}) {
   const rect = rangeCellsToCopy();
-  if (!rect) return;
+  if (!rect) { if (!quiet) toast(t("fmtPickCell"), "info"); return; } // dawniej cisza (testerzy AI 2026-12-11)
   swbCancelCut(); // nowa kopia kończy poprzednie wycinanie (jak w Excelu)
   const tsv = serializeRangeToTsv(rect);
   const count = rect.rowCount * rect.colCount;
@@ -746,7 +746,7 @@ function swbSelectionSheetBlock() {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return null;
   if (!workbook || !currentDisplayModel || currentDisplayModel.mode !== "wide") { toast(t("editWideOnly"), "info"); return null; }
   const rect = rangeCellsToCopy();
-  if (!rect) return null;
+  if (!rect) { toast(t("fmtPickCell"), "info"); return null; }
   const idx = [];
   for (let r = rect.rowStart; r <= rect.rowEnd; r++) {
     const row = rect.model.rows[r];
@@ -2130,7 +2130,14 @@ function extractCellStyle(cell, wb, xfStyle = null) {
   const fontName = (font && (font.name || font.Name || font.rFont)) || "";
   const rawFontSize = font ? Number(font.sz ?? font.Sz ?? font.size ?? font.Size) : 0;
   const baseFontSize = getWorkbookDefaultFontSize(wb);
-  const fontFamily = fontName
+  // jawna czcionka = domyślna czcionka skoroszytu (np. „Calibri” po wklejeniu i zapisie) — jak komórka
+  // bez stylu (czcionka aplikacji), bo w Excelu wyglądają tak samo (testerzy AI 2026-12-11).
+  // Kopia w build-rows-core.js.
+  const wbFont0 = (wb?.Styles?.Fonts || [])[0];
+  const wbFontName = wbFont0 ? String(wbFont0.name || wbFont0.Name || "") : "";
+  const wbFontKnown = !wbFontName || typeof swbIsKnownExcelFont !== "function" || swbIsKnownExcelFont(wbFontName);
+  const sameAsDefault = !!fontName && wbFontKnown && fontName.trim().toLowerCase() === wbFontName.trim().toLowerCase();
+  const fontFamily = fontName && !sameAsDefault
     ? excelFontToCssStack(fontName, !!(font.bold || font.b || font.Bold), !!(font.italic || font.i || font.Italic))
     : (defaultUnknown ? excelFontToCssStack(defaultFontName) : "");
   const fontScale = rawFontSize > 0 && baseFontSize > 0 ? rawFontSize / baseFontSize : 0;

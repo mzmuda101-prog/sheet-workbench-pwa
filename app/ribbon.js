@@ -588,7 +588,8 @@ const swbRibbon = (() => {
   const PREFS_KEY = "swb-rb-prefs-v1";
   const SHOWS = ["pin", "auto", "tabs"];
   const fineMq = matchMedia("(any-pointer: fine)");
-  const portraitMq = matchMedia("(orientation: portrait)");
+  // pionowo albo niski ekran (telefon poziomo) — tam wstążka chowa się przy przewijaniu
+  const portraitMq = matchMedia("(orientation: portrait), (max-height: 500px)");
   const saved = (() => {
     try { const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); return { show: SHOWS.includes(p.show) ? p.show : null, dens: ["mouse", "touch"].includes(p.dens) ? p.dens : null, layout: p.layout === "classic" ? "classic" : null }; }
     catch (_) { return { show: null, dens: null, layout: null }; }
@@ -697,7 +698,8 @@ const swbRibbon = (() => {
     }
   }, { passive: true });
   // po zwinięciu/rozwinięciu (koniec przejścia) tabela dostaje nową wysokość
-  r2?.addEventListener("transitionend", (/** @type {TransitionEvent} */ e) => { if (e.target === r2 && e.propertyName === "block-size") relayout(); });
+  // Chromium zgłasza koniec przejścia block-size jako „height”
+  r2?.addEventListener("transitionend", (/** @type {TransitionEvent} */ e) => { if (e.target === r2 && (e.propertyName === "block-size" || e.propertyName === "height")) relayout(); });
   r2?.addEventListener("focusin", () => tuck(false)); // Tab do poleceń
   const onDevice = () => { if (!saved.show || !saved.dens) syncPrefs(); };
   for (const mq of [fineMq, portraitMq]) { if (mq.addEventListener) mq.addEventListener("change", onDevice); else mq.addListener(onDevice); }

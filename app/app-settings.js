@@ -8,6 +8,23 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.19", pl: [
+    "Numery wierszy zostają po lewej przy przewijaniu w bok, także bez zablokowanej pierwszej kolumny.",
+    "Telefon poziomo: tabela mieści się na ekranie razem z dolnym paskiem, wstążka chowa się przy przewijaniu, a panel boczny nie zasłania tabeli na starcie.",
+    "Wpisywanie: kolejka „A-09, B-10” znajduje wiersze po fragmencie nazwy, a w „Ostatnie wpisy” jest przycisk Cofnij ostatni wpis.",
+    "Spisywanie: na końcu listy wyraźny pasek „Wszystko spisane” z przyciskiem Zakończ.",
+    "Kopiuj i Wytnij bez zaznaczonej komórki mówią, co zrobić, zamiast milczeć.",
+    "Komórki w domyślnej czcionce pliku wyglądają tak samo jak reszta arkusza.",
+    "Większe przyciski do stukania na telefonie i iPadzie (Zamknij, przyciski przy szukaniu, listy w kolejce).",
+  ], en: [
+    "Row numbers stay on the left when scrolling sideways, even without a frozen first column.",
+    "Phone in landscape: the table fits on screen with the bottom bar, the ribbon hides while scrolling, and the side panel no longer covers the table at start.",
+    "Entry: the queue “A-09, B-10” finds rows by part of their name, and “Recent entries” has an Undo last entry button.",
+    "Transcribe: a clear “All done” bar with a Finish button at the end of the list.",
+    "Copy and Cut without a selected cell tell you what to do instead of staying silent.",
+    "Cells in the file's default font look the same as the rest of the sheet.",
+    "Bigger tap targets on phone and iPad (Close, buttons by the search field, lists in the queue).",
+  ] },
   { v: "v1.14.18", pl: [
     "Daty jak w polskim Excelu: zwykła data pokazuje się jako 11.12.2026 (dawniej 12/11/26 albo 11-12-26).",
     "Formuły zapisane w pliku bez wyniku (np. z innych programów) liczą się przy otwarciu zamiast pokazywać 0.",

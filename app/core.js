@@ -889,7 +889,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.14.18";
+const APP_BUILD_VERSION = "v1.14.19";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1439,7 +1439,8 @@ function readTableViewportHeight() {
   const pad = appEl ? parseFloat(getComputedStyle(appEl).paddingBottom) || 0 : 0;
   const bottomGap = Math.max(12, Math.ceil(pad));
   const available = Math.floor(viewportHeight - rect.top - bottomGap);
-  const minHeight = window.matchMedia("(max-width: 768px)").matches ? 320 : 420;
+  // minimum nie większe niż pół ekranu: telefon poziomo (390 px) inaczej wypychał pasek dolny i karty arkuszy
+  const minHeight = Math.min(window.matchMedia("(max-width: 768px)").matches ? 320 : 420, Math.round(viewportHeight / 2));
   tablePanelEl.style.setProperty("--table-panel-height", `${Math.max(minHeight, available)}px`);
 }
 

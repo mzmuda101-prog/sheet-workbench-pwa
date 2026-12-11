@@ -605,7 +605,7 @@ function replayPop(el, cls) {
 // powyżej mieści się panel (~311px) + użyteczna tabela (~690px) obok siebie, jak na laptopie,
 // więc drawer nie ma sensu. Zwykłe iPady w pionie (≤834px) nadal są drawerem.
 const sidebarDrawerMQ = typeof matchMedia === "function"
-  ? matchMedia("(max-width: 768px), (orientation: portrait) and (max-width: 900px)")
+  ? matchMedia("(max-width: 768px), (orientation: portrait) and (max-width: 900px), (max-height: 500px)")
   : null;
 function sidebarIsDrawer() { return !sidebarDrawerMQ || sidebarDrawerMQ.matches; }
 
@@ -1180,6 +1180,9 @@ async function handleFile(file, fileHandle = null, opts = {}) {
       sheetSelect.appendChild(opt);
     });
     buildSheetTabs();
+    // panel-nakładka (iPad pionowo, 769–1023 px) otwarty od startu zasłaniał pół tabeli po wczytaniu
+    // pliku bez stuknięcia obok (np. otwarcie z systemu) — testerzy AI 2026-12-11
+    if (typeof sidebarIsDrawer === "function" && sidebarIsDrawer() && isSidebarOpen()) setSidebarOpen(false);
     currentWorkbookStats = collectWorkbookStats(workbook, file.name);
     if (typeof swbFormulaPrewarm === "function") swbFormulaPrewarm(); // indeks formuł w tle — pierwsza edycja bez czekania
     if (typeof swbFormulaRecalcUncached === "function") swbFormulaRecalcUncached(); // formuły bez wyniku w pliku — jak Excel przy otwarciu

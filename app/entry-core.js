@@ -223,7 +223,11 @@ const SwbEntryCore = (() => {
   function resolveList(items, rows, keyCol, opts = {}) {
     const used = new Set();
     return (items || []).map((text) => {
-      const exact = findTargets(rows, keyCol, text, { fuzzy: false, limit: 50, foldCache: opts.foldCache }).filter((x) => x.score === 3);
+      const hits = findTargets(rows, keyCol, text, { fuzzy: false, limit: 50, foldCache: opts.foldCache });
+      let exact = hits.filter((x) => x.score === 3);
+      // skrót z kartki („A-09” → „Zadanie A-09”): wszystkie słowa jako CAŁE słowa wiersza (score ≥ 1, bez
+      // początków słów i literówek) — tylko gdy nie ma trafienia dokładnego (testerzy AI 2026-12-11)
+      if (!exact.length) exact = hits.filter((x) => x.score >= 1);
       if (!exact.length) return { text, status: "missing" };
       if (exact.length > 1) return { text, status: "ambiguous", options: exact.map((x) => x.rowIndex0) };
       const r = exact[0].rowIndex0;

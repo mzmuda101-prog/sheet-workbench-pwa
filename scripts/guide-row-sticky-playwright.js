@@ -46,6 +46,23 @@ async function run() {
     ok(`1. ${label}: litery u góry po przewinięciu`, Math.abs(g1.guide - g1.wrap) <= 2 && g1.letter === "A", g1);
     ok(`2. ${label}: nagłówek danych odjechał (bez blokady)`, g1.header < g1.wrap, g1);
 
+    // 4. numery wierszy zostają po lewej przy przewijaniu w bok (też bez blokady kolumn)
+    await page.evaluate(() => { freezeFirstColEl.checked = false; applyFreezeFirstColumn(); });
+    await sleep(200);
+    await page.evaluate(async () => { const w = document.getElementById("tableWrap"); w.scrollLeft = 400; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+    await sleep(300);
+    const g4 = await page.evaluate(() => {
+      const wrap = document.getElementById("tableWrap").getBoundingClientRect().left;
+      const tr = [...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].find((x) => x.getBoundingClientRect().top > document.getElementById("tableWrap").getBoundingClientRect().top + 60);
+      const head = tr && tr.querySelector("td.row-head");
+      const corner = document.querySelector("#dataTable thead .guide-row .corner-cell");
+      const hit = head ? document.elementFromPoint(head.getBoundingClientRect().left + 5, head.getBoundingClientRect().top + 5) : null;
+      return { wrap: Math.round(wrap), head: head ? Math.round(head.getBoundingClientRect().left) : null, num: head ? head.textContent.trim() : null, corner: corner ? Math.round(corner.getBoundingClientRect().left) : null, onTop: !!hit && (hit === head || head.contains(hit)) };
+    });
+    ok(`4. ${label}: numery wierszy po lewej po przewinięciu w bok`, g4.head != null && Math.abs(g4.head - g4.wrap) <= 2 && /^\d+$/.test(g4.num || "") && g4.onTop, g4);
+    ok(`4. ${label}: narożnik też zostaje`, g4.corner != null && Math.abs(g4.corner - g4.wrap) <= 2, g4);
+    await page.evaluate(() => { document.getElementById("tableWrap").scrollLeft = 0; freezeFirstColEl.checked = true; applyFreezeFirstColumn(); });
+
     await setFreeze(true);
     await scrollTo(0);
     await scrollTo(600);
