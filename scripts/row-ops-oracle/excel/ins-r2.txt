@@ -1,0 +1,187 @@
+Dane autofilter A1:F13
+Dane cf A3:D13 expression  ['$C3>200']
+Dane cf B6:B7 expression  ['LEN(B6)>2']
+Dane cf C3:C13 cellIs greaterThan ['100']
+Dane cf G3 expression  ['G1<>""']
+Dane cf G4 H6:H9 expression  ['G3<>""']
+Dane col 2-2 w=20.0 hidden=False
+Dane col 5-5 w=13.0 hidden=True
+Dane dv A6:A7 whole 1 $C$6
+Dane dv D3:D13 custom D3>DATE(2020,1,1) None
+Dane freeze B2
+Dane link B4 https://example.com/ 
+Dane link B9  Inne!A1
+Dane localname Lokalna Dane!$B$6
+Dane merge A21:B22
+Dane merge G11:H11
+Dane merge G5:G8
+Dane merge H3:I3
+Dane note C4 'notatka C3'
+Dane note C9 'notatka C8'
+Dane printarea 'Dane'!$A$1:$F$13
+Dane row 10 ht=None hidden=True
+Dane row 8 ht=30.0 hidden=False
+Dane table Tabela1 K1:M14 af=K1:M13 totals=1 cols=['Kto', 'Ile', 'Razy']
+Dane!A1 = 'Nr'
+Dane!A10 = 8
+Dane!A11 = 9
+Dane!A12 = 10
+Dane!A13 = 11
+Dane!A3 = 1
+Dane!A4 = 2
+Dane!A5 = 3
+Dane!A6 = 4
+Dane!A7 = 5
+Dane!A8 = 6
+Dane!A9 = 7
+Dane!B1 = 'Nazwa'
+Dane!B10 = 'N9'
+Dane!B11 = 'N10'
+Dane!B12 = 'N11'
+Dane!B13 = 'N12'
+Dane!B3 = 'N2'
+Dane!B4 = 'N3'
+Dane!B5 = 'N4'
+Dane!B6 = 'N5'
+Dane!B7 = 'N6'
+Dane!B8 = 'N7'
+Dane!B9 = 'N8'
+Dane!C1 = 'Kwota'
+Dane!C10 = 90
+Dane!C11 = 100
+Dane!C12 = 110
+Dane!C13 = 120
+Dane!C3 = 20
+Dane!C4 = 30
+Dane!C5 = 40
+Dane!C6 = 50
+Dane!C7 = 60
+Dane!C8 = 70
+Dane!C9 = 80
+Dane!D1 = 'Data'
+Dane!D10 = datetime.datetime(2024, 1, 9, 0, 0)
+Dane!D11 = datetime.datetime(2024, 1, 10, 0, 0)
+Dane!D12 = datetime.datetime(2024, 1, 11, 0, 0)
+Dane!D13 = datetime.datetime(2024, 1, 12, 0, 0)
+Dane!D3 = datetime.datetime(2024, 1, 2, 0, 0)
+Dane!D4 = datetime.datetime(2024, 1, 3, 0, 0)
+Dane!D5 = datetime.datetime(2024, 1, 4, 0, 0)
+Dane!D6 = datetime.datetime(2024, 1, 5, 0, 0)
+Dane!D7 = datetime.datetime(2024, 1, 6, 0, 0)
+Dane!D8 = datetime.datetime(2024, 1, 7, 0, 0)
+Dane!D9 = datetime.datetime(2024, 1, 8, 0, 0)
+Dane!E1 = 'Dwa'
+Dane!E10 = '=C10*2'
+Dane!E11 = '=C11*2'
+Dane!E12 = '=C12*2'
+Dane!E13 = '=C13*2'
+Dane!E3 = '=C3*2'
+Dane!E4 = '=C4*2'
+Dane!E5 = '=C5*2'
+Dane!E6 = '=C6*2'
+Dane!E7 = '=C7*2'
+Dane!E8 = '=C8*2'
+Dane!E9 = '=C9*2'
+Dane!F1 = 'Wzory'
+Dane!F10 = '=Inne!B2'
+Dane!F11 = '=SUM(C3:C5)'
+Dane!F12 = '=SUM(C6:C6)'
+Dane!F13 = '=C5+C13'
+Dane!F15 = '=SUM(Kwoty)'
+Dane!F16 = '=SUM(Tabela1[Ile])'
+Dane!F17 = '=Tabela1[[#Totals],[Ile]]'
+Dane!F18 = '=INDEX(C:C,5)'
+Dane!F19 = '=SUM(A1:I1)'
+Dane!F20 = '=$D6'
+Dane!F21 = '=SUM(B3:D13)'
+Dane!F3 = '=SUM(C3:C13)'
+Dane!F4 = '=SUM($C$3:$C$13)'
+Dane!F5 = '=C6'
+Dane!F6 = '=C$7+$C8'
+Dane!F7 = '=SUM(C:C)'
+Dane!F8 = '=COUNTA(B6:B7)'
+Dane!F9 = '=C14'
+Dane!G1 = 'Scal'
+Dane!G14 = '{array G14:G15} =C3:C4*2'
+Dane!G15 = 60
+Dane!H1 = 'H'
+Dane!I1 = 'I'
+Dane!K1 = 'Kto'
+Dane!K10 = 'K9'
+Dane!K11 = 'K10'
+Dane!K12 = 'K11'
+Dane!K13 = 'K12'
+Dane!K14 = 'Suma'
+Dane!K3 = 'K2'
+Dane!K4 = 'K3'
+Dane!K5 = 'K4'
+Dane!K6 = 'K5'
+Dane!K7 = 'K6'
+Dane!K8 = 'K7'
+Dane!K9 = 'K8'
+Dane!L1 = 'Ile'
+Dane!L10 = 9
+Dane!L11 = 10
+Dane!L12 = 11
+Dane!L13 = 12
+Dane!L14 = '=SUBTOTAL(109,Tabela1[Ile])'
+Dane!L3 = 2
+Dane!L4 = 3
+Dane!L5 = 4
+Dane!L6 = 5
+Dane!L7 = 6
+Dane!L8 = 7
+Dane!L9 = 8
+Dane!M1 = 'Razy'
+Dane!M10 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M11 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M12 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M13 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M3 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M4 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M5 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M6 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M7 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M8 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M9 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!P10 = '=C$5+C10'
+Dane!P11 = '=C$5+C11'
+Dane!P12 = '=C$5+C12'
+Dane!P13 = '=C$5+C13'
+Dane!P3 = '=C$5+C3'
+Dane!P4 = '=C$5+C4'
+Dane!P5 = '=C$5+C5'
+Dane!P6 = '=C$5+C6'
+Dane!P7 = '=C$5+C7'
+Dane!P8 = '=C$5+C8'
+Dane!P9 = '=C$5+C9'
+Inne!A1 = 'tak'
+Inne!A2 = 'nie'
+Inne!A3 = 'może'
+Inne!B10 = '=SUM(Dane!C5:C6)'
+Inne!B11 = '=Dane!$C$13'
+Inne!B2 = '=Dane!C9'
+Inne!B3 = '=SUM(Dane!C3:C13)'
+Inne!B4 = '=SUM(Dane!6:7)'
+Inne!B5 = '=SUM(Dane!B:B)'
+Inne!B6 = '=Dane!C6'
+Inne!B7 = '=Dane!F13'
+Inne!B8 = '=SUM(Kwoty)'
+Inne!B9 = '=Dane!C6:C7'
+Inne!C10 = '=Dane!C11*3'
+Inne!C11 = '=Dane!C12*3'
+Inne!C12 = '=Dane!C13*3'
+Inne!C2 = '=Dane!C3*3'
+Inne!C3 = '=Dane!C4*3'
+Inne!C4 = '=Dane!C5*3'
+Inne!C5 = '=Dane!C6*3'
+Inne!C6 = '=Dane!C7*3'
+Inne!C7 = '=Dane!C8*3'
+Inne!C8 = '=Dane!C9*3'
+Inne!C9 = '=Dane!C10*3'
+name Jedna Dane!$C$9
+name Kwoty Dane!$C$3:$C$13
+name Wiersze Dane!$6:$7
+xl/worksheets/sheet1.xml dimension A1:P22
+xl/worksheets/sheet1.xml x14dv B3:B13 ['Inne!$A$1:$A$3']
+xl/worksheets/sheet2.xml dimension A1:C12

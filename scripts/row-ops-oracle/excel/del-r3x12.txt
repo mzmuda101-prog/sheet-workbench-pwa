@@ -1,0 +1,71 @@
+Dane autofilter A1:F2
+Dane cf A2:D2 expression  ['$C2>200']
+Dane cf C2 cellIs greaterThan ['100']
+Dane cf G2 expression  ['G1<>""']
+Dane col 2-2 w=20.0 hidden=False
+Dane col 5-5 w=13.0 hidden=True
+Dane dv D2 custom D2>DATE(2020,1,1) None
+Dane freeze B2
+Dane localname Lokalna Dane!#REF!
+Dane merge A8:B9
+Dane merge H2:I2
+Dane printarea 'Dane'!$A$1:$F$2
+Dane table Tabela1 K1:M2 af=K1:M2 totals=None cols=['Kto', 'Ile', 'Razy']
+Dane!A1 = 'Nr'
+Dane!A2 = 1
+Dane!B1 = 'Nazwa'
+Dane!B2 = 'N2'
+Dane!C1 = 'Kwota'
+Dane!C2 = 20
+Dane!D1 = 'Data'
+Dane!D2 = datetime.datetime(2024, 1, 2, 0, 0)
+Dane!E1 = 'Dwa'
+Dane!E2 = '=C2*2'
+Dane!F1 = 'Wzory'
+Dane!F2 = '=SUM(C2:C2)'
+Dane!F3 = '=SUM(Tabela1[Ile])'
+Dane!F4 = '=Tabela1[[#Totals],[Ile]]'
+Dane!F5 = '=INDEX(C:C,5)'
+Dane!F6 = '=SUM(A1:I1)'
+Dane!F7 = '=#REF!'
+Dane!F8 = '=SUM(B2:D2)'
+Dane!G1 = 'Scal'
+Dane!H1 = 'H'
+Dane!I1 = 'I'
+Dane!K1 = 'Kto'
+Dane!K2 = 'K2'
+Dane!L1 = 'Ile'
+Dane!L2 = 2
+Dane!M1 = 'Razy'
+Dane!M2 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!P2 = '=#REF!+C2'
+Inne!A1 = 'tak'
+Inne!A2 = 'nie'
+Inne!A3 = 'może'
+Inne!B10 = '=SUM(Dane!#REF!)'
+Inne!B11 = '=Dane!#REF!'
+Inne!B2 = '=Dane!#REF!'
+Inne!B3 = '=SUM(Dane!C2:C2)'
+Inne!B4 = '=SUM(Dane!#REF!)'
+Inne!B5 = '=SUM(Dane!B:B)'
+Inne!B6 = '=Dane!#REF!'
+Inne!B7 = '=Dane!#REF!'
+Inne!B8 = '=SUM(Kwoty)'
+Inne!B9 = '=Dane!#REF!'
+Inne!C10 = '=Dane!#REF!*3'
+Inne!C11 = '=Dane!#REF!*3'
+Inne!C12 = '=Dane!#REF!*3'
+Inne!C2 = '=Dane!C2*3'
+Inne!C3 = '=Dane!#REF!*3'
+Inne!C4 = '=Dane!#REF!*3'
+Inne!C5 = '=Dane!#REF!*3'
+Inne!C6 = '=Dane!#REF!*3'
+Inne!C7 = '=Dane!#REF!*3'
+Inne!C8 = '=Dane!#REF!*3'
+Inne!C9 = '=Dane!#REF!*3'
+name Jedna Dane!#REF!
+name Kwoty Dane!$C$2:$C$2
+name Wiersze Dane!#REF!
+xl/worksheets/sheet1.xml dimension A1:P9
+xl/worksheets/sheet1.xml x14dv B2 ['Inne!$A$1:$A$3']
+xl/worksheets/sheet2.xml dimension A1:C12

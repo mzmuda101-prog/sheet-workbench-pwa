@@ -1,0 +1,165 @@
+Dane autofilter A1:F10
+Dane cf A2:D10 expression  ['$C2>200']
+Dane cf C2:C10 cellIs greaterThan ['100']
+Dane cf G2:G3 H6 expression  ['G1<>""']
+Dane cf H5 expression  ['#REF!<>""']
+Dane col 2-2 w=20.0 hidden=False
+Dane col 5-5 w=13.0 hidden=True
+Dane dv D2:D10 custom D2>DATE(2020,1,1) None
+Dane freeze B2
+Dane link B3 https://example.com/ 
+Dane link B6  Inne!A1
+Dane localname Lokalna Dane!#REF!
+Dane merge A18:B19
+Dane merge G4:G5
+Dane merge G8:H8
+Dane merge H2:I2
+Dane note C3 'notatka C3'
+Dane note C6 'notatka C8'
+Dane printarea 'Dane'!$A$1:$F$10
+Dane row 5 ht=30.0 hidden=False
+Dane row 7 ht=None hidden=True
+Dane table Tabela1 K1:M11 af=K1:M10 totals=1 cols=['Kto', 'Ile', 'Razy']
+Dane!A1 = 'Nr'
+Dane!A10 = 11
+Dane!A2 = 1
+Dane!A3 = 2
+Dane!A4 = 3
+Dane!A5 = 6
+Dane!A6 = 7
+Dane!A7 = 8
+Dane!A8 = 9
+Dane!A9 = 10
+Dane!B1 = 'Nazwa'
+Dane!B10 = 'N12'
+Dane!B2 = 'N2'
+Dane!B3 = 'N3'
+Dane!B4 = 'N4'
+Dane!B5 = 'N7'
+Dane!B6 = 'N8'
+Dane!B7 = 'N9'
+Dane!B8 = 'N10'
+Dane!B9 = 'N11'
+Dane!C1 = 'Kwota'
+Dane!C10 = 120
+Dane!C2 = 20
+Dane!C3 = 30
+Dane!C4 = 40
+Dane!C5 = 70
+Dane!C6 = 80
+Dane!C7 = 90
+Dane!C8 = 100
+Dane!C9 = 110
+Dane!D1 = 'Data'
+Dane!D10 = datetime.datetime(2024, 1, 12, 0, 0)
+Dane!D2 = datetime.datetime(2024, 1, 2, 0, 0)
+Dane!D3 = datetime.datetime(2024, 1, 3, 0, 0)
+Dane!D4 = datetime.datetime(2024, 1, 4, 0, 0)
+Dane!D5 = datetime.datetime(2024, 1, 7, 0, 0)
+Dane!D6 = datetime.datetime(2024, 1, 8, 0, 0)
+Dane!D7 = datetime.datetime(2024, 1, 9, 0, 0)
+Dane!D8 = datetime.datetime(2024, 1, 10, 0, 0)
+Dane!D9 = datetime.datetime(2024, 1, 11, 0, 0)
+Dane!E1 = 'Dwa'
+Dane!E10 = '=C10*2'
+Dane!E2 = '=C2*2'
+Dane!E3 = '=C3*2'
+Dane!E4 = '=C4*2'
+Dane!E5 = '=C5*2'
+Dane!E6 = '=C6*2'
+Dane!E7 = '=C7*2'
+Dane!E8 = '=C8*2'
+Dane!E9 = '=C9*2'
+Dane!F1 = 'Wzory'
+Dane!F10 = '=C4+C10'
+Dane!F12 = '=SUM(Kwoty)'
+Dane!F13 = '=SUM(Tabela1[Ile])'
+Dane!F14 = '=Tabela1[[#Totals],[Ile]]'
+Dane!F15 = '=INDEX(C:C,5)'
+Dane!F16 = '=SUM(A1:I1)'
+Dane!F17 = '=#REF!'
+Dane!F18 = '=SUM(B2:D10)'
+Dane!F2 = '=SUM(C2:C10)'
+Dane!F3 = '=SUM($C$2:$C$10)'
+Dane!F4 = '=#REF!'
+Dane!F5 = '=COUNTA(#REF!)'
+Dane!F6 = '=C11'
+Dane!F7 = '=Inne!B2'
+Dane!F8 = '=SUM(C2:C4)'
+Dane!F9 = '=SUM(#REF!)'
+Dane!G1 = 'Scal'
+Dane!G11 = '{array G11:G12} =C2:C3*2'
+Dane!G12 = 60
+Dane!H1 = 'H'
+Dane!I1 = 'I'
+Dane!K1 = 'Kto'
+Dane!K10 = 'K12'
+Dane!K11 = 'Suma'
+Dane!K2 = 'K2'
+Dane!K3 = 'K3'
+Dane!K4 = 'K4'
+Dane!K5 = 'K7'
+Dane!K6 = 'K8'
+Dane!K7 = 'K9'
+Dane!K8 = 'K10'
+Dane!K9 = 'K11'
+Dane!L1 = 'Ile'
+Dane!L10 = 12
+Dane!L11 = '=SUBTOTAL(109,Tabela1[Ile])'
+Dane!L2 = 2
+Dane!L3 = 3
+Dane!L4 = 4
+Dane!L5 = 7
+Dane!L6 = 8
+Dane!L7 = 9
+Dane!L8 = 10
+Dane!L9 = 11
+Dane!M1 = 'Razy'
+Dane!M10 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M2 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M3 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M4 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M5 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M6 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M7 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M8 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!M9 = '=Tabela1[[#This Row],[Ile]]*2'
+Dane!P10 = '=C$4+C10'
+Dane!P2 = '=C$4+C2'
+Dane!P3 = '=C$4+C3'
+Dane!P4 = '=C$4+C4'
+Dane!P5 = '=C$4+C5'
+Dane!P6 = '=C$4+C6'
+Dane!P7 = '=C$4+C7'
+Dane!P8 = '=C$4+C8'
+Dane!P9 = '=C$4+C9'
+Inne!A1 = 'tak'
+Inne!A2 = 'nie'
+Inne!A3 = 'może'
+Inne!B10 = '=SUM(Dane!C4:C4)'
+Inne!B11 = '=Dane!$C$10'
+Inne!B2 = '=Dane!C6'
+Inne!B3 = '=SUM(Dane!C2:C10)'
+Inne!B4 = '=SUM(Dane!#REF!)'
+Inne!B5 = '=SUM(Dane!B:B)'
+Inne!B6 = '=Dane!#REF!'
+Inne!B7 = '=Dane!F10'
+Inne!B8 = '=SUM(Kwoty)'
+Inne!B9 = '=Dane!#REF!'
+Inne!C10 = '=Dane!C8*3'
+Inne!C11 = '=Dane!C9*3'
+Inne!C12 = '=Dane!C10*3'
+Inne!C2 = '=Dane!C2*3'
+Inne!C3 = '=Dane!C3*3'
+Inne!C4 = '=Dane!C4*3'
+Inne!C5 = '=Dane!#REF!*3'
+Inne!C6 = '=Dane!#REF!*3'
+Inne!C7 = '=Dane!C5*3'
+Inne!C8 = '=Dane!C6*3'
+Inne!C9 = '=Dane!C7*3'
+name Jedna Dane!$C$6
+name Kwoty Dane!$C$2:$C$10
+name Wiersze Dane!#REF!
+xl/worksheets/sheet1.xml dimension A1:P19
+xl/worksheets/sheet1.xml x14dv B2:B10 ['Inne!$A$1:$A$3']
+xl/worksheets/sheet2.xml dimension A1:C12

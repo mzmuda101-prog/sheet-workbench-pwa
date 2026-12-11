@@ -1,0 +1,72 @@
+{
+ "ins-r2x2": {
+  "op": [
+   "row",
+   "ins",
+   2,
+   2
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>4</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!$B$4:$B$22</c:f>"
+ },
+ "ins-r6x2": {
+  "op": [
+   "row",
+   "ins",
+   6,
+   2
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>2</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!$B$2:$B$22</c:f>"
+ },
+ "del-r5x2": {
+  "op": [
+   "row",
+   "del",
+   5,
+   2
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>2</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!$B$2:$B$18</c:f>"
+ },
+ "del-r1": {
+  "op": [
+   "row",
+   "del",
+   1,
+   1
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>1</row></from>",
+  "chart": "<c:f>Dane!#REF!</c:f> <c:f>Dane!$B$1:$B$19</c:f>"
+ },
+ "del-r2x30": {
+  "op": [
+   "row",
+   "del",
+   2,
+   30
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>1</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!#REF!</c:f>"
+ },
+ "ins-cE": {
+  "op": [
+   "col",
+   "ins",
+   5,
+   1
+  ],
+  "anchors": "<oneCellAnchor><from><col>6</col><row>2</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!$B$2:$B$20</c:f>"
+ },
+ "del-cG": {
+  "op": [
+   "col",
+   "del",
+   7,
+   1
+  ],
+  "anchors": "<oneCellAnchor><from><col>5</col><row>2</row></from>",
+  "chart": "<c:f>Dane!$B$1</c:f> <c:f>Dane!$B$2:$B$20</c:f>"
+ }
+}

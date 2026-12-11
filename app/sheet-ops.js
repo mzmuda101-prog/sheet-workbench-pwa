@@ -471,7 +471,9 @@ const swbSheetOps = (() => {
     });
   }
 
-  return { nameProblem, nextName, quoteName, rewriteFormula, rewriteXmlFormulas, addSheet, renameSheet, deleteSheet, setStartSheet, startSheetName, newWorkbook, workbookInfo, addTable, tableColumnNames };
+  // util: drobne narzędzia tekstowe do paczki — używa ich też row-ops.js (wstawianie/usuwanie wierszy)
+  const util = { attr, setAttr, dropAttr, read, write, relsPathOf, dirOf, resolveTarget, relsOf, decodeXml, escText, escAttr, dropCalcChain };
+  return { nameProblem, nextName, quoteName, rewriteFormula, rewriteXmlFormulas, addSheet, renameSheet, deleteSheet, setStartSheet, startSheetName, newWorkbook, workbookInfo, addTable, tableColumnNames, util };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbSheetOps;
