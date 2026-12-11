@@ -22,6 +22,11 @@ const swbRail = (() => {
   };
   const btns = /** @type {HTMLButtonElement[]} */ (Array.from(rail.querySelectorAll(".rb-rail-btn[data-rb-rail]")));
   let current = null; // { key, panels, title }
+  // Stopka „Filtruj / Reset filtrów” leży na końcu długiej grupy filtrów — na telefonie ~1700 px niżej
+  // (testerzy AI 2026-12-11). Przy panelu Filtry wychodzi z przewijanej części na stały dół panelu;
+  // position:sticky odpada (rozjeżdżał trafianie palcem na iOS, app.css przy .sidebar-top).
+  const filtersFoot = document.querySelector("#group-filters .sidebar-group-foot");
+  const filtersFootHome = filtersFoot ? filtersFoot.parentElement : null;
   let releaseTimer = 0;
 
   // etap 7c: telefon z plikiem (body.ph-on) — ten sam tryb jednego panelu, panel na cały ekran (CSS)
@@ -37,6 +42,12 @@ const swbRail = (() => {
     const set = new Set(on ? current.panels : []);
     sidebar.querySelectorAll("details.panel").forEach((d) => d.classList.toggle("rb-pane-on", set.has(d.id)));
     sidebar.querySelectorAll(".sidebar-group").forEach((g) => g.classList.toggle("rb-pane-group", !!g.querySelector("details.panel.rb-pane-on")));
+    if (filtersFoot && filtersFootHome) {
+      const pinned = on && current.key === "filters";
+      if (pinned && filtersFoot.parentElement !== sidebar) sidebar.appendChild(filtersFoot);
+      else if (!pinned && filtersFoot.parentElement !== filtersFootHome) filtersFootHome.appendChild(filtersFoot);
+      filtersFoot.classList.toggle("sidebar-foot-pinned", pinned);
+    }
     titleEl.hidden = !on;
     titleEl.textContent = on ? (current.title ? tr(current.title) : panelTitle(current.panels[0])) : "";
     btns.forEach((b) => b.setAttribute("aria-pressed", String(on && isOpen() && current.key === b.dataset.rbRail)));

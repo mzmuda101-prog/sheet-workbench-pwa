@@ -758,7 +758,7 @@ const swbEntry = (() => {
       input.setAttribute("aria-expanded", "true");
       input.setAttribute("aria-activedescendant", "enCand0");
       const opt = box.querySelector("[data-en-queue]");
-      opt.addEventListener("pointerdown", (e) => e.preventDefault());
+      opt.addEventListener("mousedown", (e) => e.preventDefault()); // fokus zostaje w polu (nie pointerdown: WebKit kasuje wtedy click po dotyku)
       opt.addEventListener("click", () => openQueue(ui.list));
       const keyHint = overlay.querySelector("#enKeyHint");
       if (keyHint) /** @type {HTMLElement} */ (keyHint).hidden = false;
@@ -793,7 +793,7 @@ const swbEntry = (() => {
     if (ui.active >= 0) input.setAttribute("aria-activedescendant", `enCand${ui.active}`); else input.removeAttribute("aria-activedescendant");
     box.querySelectorAll(".en-cand").forEach((el, i) => { // przycisk „wszystkie do kolejki” nie jest opcją listy
       // indeks = pozycja wśród opcji (podpowiedź o zapytaniu nie jest opcją)
-      el.addEventListener("pointerdown", (e) => e.preventDefault()); // fokus zostaje w polu
+      el.addEventListener("mousedown", (e) => e.preventDefault()); // fokus zostaje w polu (nie pointerdown: WebKit kasuje wtedy click po dotyku)
       el.addEventListener("click", () => { ui.active = i; choose(); });
     });
     if (q && !ui.targets.length) live(t(ui.queryMode ? "entryQueryNone" : "entryNoMatch"));

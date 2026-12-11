@@ -1052,6 +1052,10 @@ async function pasteClipboardToSelection(opts = {}) {
     swbPasteCut();
     return;
   }
+  // Wycięte w INNYM arkuszu: przenoszenie działa w obrębie arkusza — wklejamy kopię i mówimy to wprost
+  // (testerzy AI 2026-12-11: źródło zostawało bez słowa, wyglądało na zgubione „Wytnij”).
+  const cutElsewhere = swbCutSource && swbCutSource.wb === workbook && swbCutSource.sheet !== currentSheetName
+    && swbCutSource.clip === internalClipboard && (got.source === "app" || got.text === internalClipboard?.tsv) ? swbCutSource.sheet : null;
   if (swbCutSource) swbCancelCut(); // w schowku jest już coś innego
   const grid = parseTsvClipboard(got.text);
   if (!grid.length || !grid[0].length) return;
@@ -1064,6 +1068,7 @@ async function pasteClipboardToSelection(opts = {}) {
   const startCol = isRange ? rect.colMin : focusedCellState.colIndex0;
   let changed = 0;
   let skippedFormula = 0;
+  let outside = 0; // poza tabelą (za ostatnią kolumną / wierszem) — dawniej ginęło po cichu
   const bump = (res) => {
     if (res === "ok") changed += 1;
     else if (res === "formula") skippedFormula += 1;
@@ -1077,7 +1082,10 @@ async function pasteClipboardToSelection(opts = {}) {
   } else {
     grid.forEach((cells, rOff) => {
       const row = model.rows[anchorRowIdx + rOff];
-      cells.forEach((raw, cOff) => bump(writeClipCell(model, row, startCol + cOff, cellAt(rOff, cOff), raw, withFormat)));
+      cells.forEach((raw, cOff) => {
+        if (!row || startCol + cOff >= model.headers.length) { outside += 1; return; }
+        bump(writeClipCell(model, row, startCol + cOff, cellAt(rOff, cOff), raw, withFormat));
+      });
     });
   }
 
@@ -1092,6 +1100,8 @@ async function pasteClipboardToSelection(opts = {}) {
     toast(t("editToolNoChange"), "info");
   }
   if (skippedFormula > 0) toast(t("pasteSkippedFormulas", { count: skippedFormula }), "warning");
+  if (outside > 0) toast(t("pasteOutside", { count: outside }), "warning");
+  if (cutElsewhere && changed > 0) toast(t("cutPastedAsCopy", { sheet: cutElsewhere }), "info");
 }
 
 // Komórka z własnej kopii: najpierw format (Cofnij łapie stan „przed” przy pierwszym dotyku),

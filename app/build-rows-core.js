@@ -416,10 +416,26 @@
     return shown.replace(DATE_WORDS_RE, (w) => DATE_WORDS_MAP.get(w) || w);
   }
 
+  // Kopia SWB_PL_SHORT_DATE z workbook.js: wbudowane 14/22 po polsku („11.12.2026”, „1.05.2026 08:30”).
+  const PL_SHORT_DATE = { "m/d/yy": "d\\.mm\\.yyyy", "m/d/yy h:mm": "d\\.mm\\.yyyy hh:mm" };
+  function plShortDate(cell) {
+    let v = cell.v;
+    if (v instanceof Date) {
+      if (Number.isNaN(v.getTime())) return null;
+      v = (Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours(), v.getMinutes(), v.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
+    }
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    try { return XLSX.SSF.format(PL_SHORT_DATE[cell.z], v); } catch { return null; }
+  }
+
   function localizeCellText(shown, cell, lang) {
     if (lang === "en" || typeof shown !== "string" || !cell) return shown;
     if (cell.t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
     if (cell.t === "e") return ERR_PL[shown] || shown;
+    if ((cell.t === "n" || cell.t === "d") && PL_SHORT_DATE[cell.z] && cell.v != null) {
+      const w = plShortDate(cell);
+      if (w != null) return w;
+    }
     if ((cell.t === "n" || cell.t === "d") && isDateFormatCode(cell.z)) return localizeDateWords(shown, cell.z);
     if (cell.t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
     if (isDateFormatCode(cell.z)) return shown;

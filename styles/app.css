@@ -3818,6 +3818,18 @@ thead th {
   z-index: 8;
 }
 
+/* Litery kolumn (A, B, C…) i narożnik — u góry ZAWSZE, jak w Excelu, także bez „Zablokuj nagłówek”
+   (testerzy AI 2026-12-11: po przewinięciu nie było wiadomo, jaka to kolumna). Jeden rząd komórek,
+   więc bez kosztu przewijania, który przy zamrożonych kolumnach łagodzi freeze-pane.js.
+   Numery wierszy (po lewej) dalej tylko z blokadą kolumn — tam przyklejonych komórek są setki. */
+.table-wrap thead .guide-row th {
+  position: sticky;
+  top: 0;
+  z-index: 7;
+  background: linear-gradient(var(--panel), var(--panel)), var(--surface);
+}
+.table-wrap thead .guide-row .corner-cell { z-index: 8; }
+
 /* Blokada pierwszej kolumny: przyklejona kolumna numerów (1.) + pierwsza kolumna danych (2.).
    Offset 2. kolumny = szerokość kolumny numerów (--row-head-w, ustawiane w renderTable).
 
@@ -7960,6 +7972,12 @@ body.en-active .toast-container {
 
 /* Stopka grupy „Filtry” (dawne „Akcje”): Filtruj + Wyczyść obok siebie */
 .sidebar-group-foot { display: flex; gap: 8px; }
+/* panel Filtry: stopka poza przewijaną częścią (rail.js) — zawsze pod ręką */
+.sidebar > .sidebar-group-foot.sidebar-foot-pinned {
+  flex: 0 0 auto;
+  padding: 8px 2px 2px 0;
+  border-top: 1px solid var(--border);
+}
 .sidebar-group-foot > .btn { flex: 1; width: auto; justify-content: center; }
 /* Zapisz / Zapisz jako… na końcu „Plik i arkusz” */
 .panel-row-actions { display: flex; gap: 8px; }

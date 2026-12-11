@@ -539,6 +539,25 @@ function swbFormulaRecalcCells(keys) {
   }
 }
 
+// Formuły zapisane bez wyniku (pliki ze skryptów, np. openpyxl): czytnik daje pustą komórkę
+// (t:"z", v:0), a Excel liczy je przy otwarciu. Tu tak samo — raz po wczytaniu pliku
+// (testerzy AI 2026-12-11, docs/AUDYT-TESTERZY.md nr 3; dawniej było widać 0).
+function swbFormulaRecalcUncached() {
+  if (!FC || typeof workbook === "undefined" || !workbook) return 0;
+  const keys = [];
+  for (const name of workbook.SheetNames || []) {
+    const ws = workbook.Sheets[name];
+    if (!ws) continue;
+    for (const ref in ws) {
+      if (ref.charCodeAt(0) === 33) continue;
+      const cell = ws[ref];
+      if (cell && cell.f && (cell.t === "z" || cell.v == null)) keys.push(`${name}\u0000${ref}`);
+    }
+  }
+  if (keys.length) swbFormulaRecalcCells(keys);
+  return keys.length;
+}
+
 function fcFlush() {
   const pending = fcPending;
   fcPending = null;

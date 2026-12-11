@@ -1182,6 +1182,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     buildSheetTabs();
     currentWorkbookStats = collectWorkbookStats(workbook, file.name);
     if (typeof swbFormulaPrewarm === "function") swbFormulaPrewarm(); // indeks formuł w tle — pierwsza edycja bez czekania
+    if (typeof swbFormulaRecalcUncached === "function") swbFormulaRecalcUncached(); // formuły bez wyniku w pliku — jak Excel przy otwarciu
     currentSheetStats = null;
     currentKpiEntries = [];
     currentKpiAnchorRow = 1;
@@ -3415,8 +3416,9 @@ function qsRenderTokenSuggest(ctx) {
       cnt.textContent = typeof formatRowCount === "function" ? formatRowCount(n) : String(n);
       item.appendChild(cnt);
     }
-    // palec/mysz na pozycji nie zabiera fokusu polu (iOS schowałby klawiaturę)
-    item.addEventListener("pointerdown", (e) => e.preventDefault());
+    // palec/mysz na pozycji nie zabiera fokusu polu (iOS schowałby klawiaturę); mousedown, bo
+    // preventDefault na pointerdown kasuje w WebKit click po dotyku (scripts/touch-tap-options-playwright.js)
+    item.addEventListener("mousedown", (e) => e.preventDefault());
     item.addEventListener("click", () => qsInsertToken(ctx, qsTokenContext(ctx.inputEl) || tc, entry));
     ctx.liveEl.appendChild(item);
   });
@@ -5601,6 +5603,13 @@ if (theadEl) theadEl.addEventListener("dblclick", onGridCellDblClick);
 });
 
 searchQueryEl.addEventListener("input", syncQuickSearchInputs);
+// Enter w polu tekstowym panelu Filtry = „Filtruj” (klawiatura iPhone'a pokazuje „Szukaj”, enterkeyhint;
+// testerzy AI 2026-12-11: tekst w panelu nie filtrował, a „Filtruj” było daleko w dole)
+[searchQueryEl, searchQuery2El].forEach((el) => el && el.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing || e.shiftKey || swbMod(e)) return;
+  e.preventDefault();
+  applyFilterBtn.click();
+}));
 filterModeEl.addEventListener("change", syncQuickSearchModeControls);
 filterNegateEl.addEventListener("change", syncQuickSearchModeControls);
 if (filterOperatorsEl) {

@@ -44,8 +44,10 @@ async function run() {
     const check = () => {
       const wb = tableWrapEl.getBoundingClientRect();
       const head = document.querySelector("thead tr.header-row th").getBoundingClientRect();
+      // rząd liter A, B, C… jest przyklejony zawsze (guide-row-sticky) — dane zaczynają się pod nim
+      const guide = document.querySelector("thead tr.guide-row th").getBoundingClientRect();
       let holes = 0; const idx = [];
-      for (let y = Math.max(wb.top, head.bottom) + 4; y < dataBottom(wb.bottom) - 4; y += 8) {
+      for (let y = Math.max(wb.top, head.bottom, guide.bottom) + 4; y < dataBottom(wb.bottom) - 4; y += 8) {
         const el = document.elementFromPoint(wb.left + 60, y);
         const tr = el && el.closest("#dataTable tbody tr[data-row-key]");
         if (!tr) holes++; else idx.push(+tr.dataset.rowIndex);

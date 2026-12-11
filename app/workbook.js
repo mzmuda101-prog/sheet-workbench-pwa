@@ -389,9 +389,14 @@ function swbEscapeFormatDots(code) {
   return out;
 }
 
+// Wbudowane krótkie daty (14, 22) Excel pokazuje wg ustawień systemu — polski: „d.mm.rrrr”
+// i „d.mm.rrrr gg:mm” (wyrocznia Excela 2026-12-11: 1.05.2026, 11.12.2026 08:30). SSF dawał
+// amerykańskie „12/11/26”. Kopia w build-rows-core.js (wątek roboczy).
+const SWB_PL_SHORT_DATE = { "m/d/yy": "d\\.mm\\.yyyy", "m/d/yy h:mm": "d\\.mm\\.yyyy hh:mm" };
 function swbSsfFormat(code, value) {
   const ssf = typeof XLSX !== "undefined" && XLSX.SSF;
   if (!ssf || code == null) return null;
+  if ((typeof currentLang !== "string" || currentLang !== "en") && SWB_PL_SHORT_DATE[code]) code = SWB_PL_SHORT_DATE[code];
   // SSF bierze Date jako UTC, a daty w aplikacji to lokalny czas „ścienny” (swbLocalizeFileDates)
   // — do SSF idzie liczba seryjna z lokalnych składowych, jak przy zapisie (xlsx-patch).
   if (value instanceof Date) {
@@ -489,6 +494,10 @@ function swbLocalizeCellText(shown, cell, lang) {
   if (lang === "en" || typeof shown !== "string" || !cell) return shown;
   if (cell.t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
   if (cell.t === "e") return SWB_ERR_PL[shown] || shown;
+  if ((cell.t === "n" || cell.t === "d") && SWB_PL_SHORT_DATE[cell.z] && cell.v != null) {
+    const w = swbSsfFormat(cell.z, cell.v);
+    if (w != null) return w;
+  }
   if ((cell.t === "n" || cell.t === "d") && swbIsDateFormat(cell.z)) return swbLocalizeDateWords(shown, cell.z);
   if (cell.t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
   if (swbIsDateFormat(cell.z)) return shown;
@@ -505,6 +514,12 @@ function swbGeneralText(value) {
   }
   if (typeof value === "number" && Number.isFinite(value)) return String(Number(value.toPrecision(15))).replace(".", ",");
   if (typeof value === "boolean") return value ? "PRAWDA" : "FAŁSZ";
+  // data bez formatu (np. wpisana w komórkę Ogólny) — Excel nadaje jej krótką datę (14), zapis też
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const timed = value.getHours() || value.getMinutes() || value.getSeconds();
+    const w = swbSsfFormat(timed ? "m/d/yy h:mm" : "m/d/yy", value);
+    if (w != null) return w;
+  }
   return toDisplay(value);
 }
 

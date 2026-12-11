@@ -8,6 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.18", pl: [
+    "Daty jak w polskim Excelu: zwykła data pokazuje się jako 11.12.2026 (dawniej 12/11/26 albo 11-12-26).",
+    "Formuły zapisane w pliku bez wyniku (np. z innych programów) liczą się przy otwarciu zamiast pokazywać 0.",
+    "Filtry: przycisk „Filtruj” zawsze widoczny na dole panelu, a Enter w polu szukania od razu filtruje.",
+    "Litery kolumn (A, B, C…) zostają u góry przy przewijaniu, także bez zamrożonego nagłówka.",
+    "Na iPhonie i iPadzie stuknięcie w podpowiedź wiersza we Wpisywaniu i w szybkim szukaniu znów działa.",
+    "Wklejanie mówi, gdy część komórek nie zmieściła się w tabeli, a wycięte w innym arkuszu wkleja jako kopię i o tym informuje.",
+  ], en: [
+    "Dates as in Excel: a plain date shows as 11.12.2026 in Polish (previously 12/11/26 or 11-12-26).",
+    "Formulas saved without a result (e.g. by other programs) are calculated on open instead of showing 0.",
+    "Filters: the “Filter” button is always visible at the bottom of the panel, and Enter in the search field filters right away.",
+    "Column letters (A, B, C…) stay on top while scrolling, even without a frozen header.",
+    "On iPhone and iPad, tapping a row suggestion in Entry and in quick search works again.",
+    "Paste tells you when some cells did not fit in the table, and cells cut on another sheet are pasted as a copy with a clear note.",
+  ] },
   { v: "v1.14.15", pl: [
     "Szybsze otwieranie dużych plików Excela (.xlsx) w tle — nowy silnik w Rust/WebAssembly skraca czas wczytywania na telefonach i iPadach bez zamrażania ekranu.",
   ], en: [
