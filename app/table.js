@@ -2336,17 +2336,6 @@ function applyTableHeaderStyle(cellEl, rowIndex0, colAbs) {
   cellEl.style.fontWeight = "700";
 }
 
-// Wiersze pod górnym wierszem scaleń wielowierszowych (do 500 wierszy na scalenie — bez kosztu
-// przy scaleniach na cały arkusz). Wspólne z build-rows-core.js (kopia w wątku roboczym).
-function swbRowsInsideMerges(merges) {
-  const out = new Set();
-  (Array.isArray(merges) ? merges : []).forEach((m) => {
-    if (!m || !m.s || !m.e || m.e.r <= m.s.r || m.e.r - m.s.r > 500) return;
-    for (let r = m.s.r + 1; r <= m.e.r; r++) out.add(r);
-  });
-  return out;
-}
-
 function computeMergeLayout(rowsShown, colCount) {
   if (!Array.isArray(currentMerges) || !currentMerges.length || !rowsShown.length) return null;
   const rowPosByAbs = new Map();
@@ -3204,12 +3193,16 @@ function renderTable(modelOrHeaders, maybeRows) {
   if (typeof swbSpill !== "undefined") swbSpill.invalidate(); // tekst na puste komórki obok (nowy układ kolumn)
 }
 
+// Pusty odstęp w środku danych (widoczny jak w Excelu) to nie rekord — raport i Spisywanie go pomijają.
+function swbRowHasData(row) {
+  return !!row && Array.isArray(row.values) && row.values.some((v) => v !== null && v !== undefined && String(v).trim() !== "");
+}
+
 function buildRows(sheet, headerRow, wb) {
   const originalRange = XLSX.utils.decode_range(sheet["!ref"]);
   const range = computeEffectiveSheetRange(sheet, headerRow);
   // wiersze i kolumny wstawione w tej sesji są widoczne, choć puste (row-ops-ui.js; kopia w build-rows-core.js)
   const kept = typeof swbRowOpsUi !== "undefined" && swbRowOpsUi ? swbRowOpsUi.kept(currentSheetName) : null;
-  const keptRows = new Set(kept ? kept.rows : []);
   if (kept) {
     kept.rows.forEach((r) => { if (r > range.e.r) range.e.r = r; });
     kept.cols.forEach((c) => { if (c < range.s.c) range.s.c = c; if (c > range.e.c) range.e.c = c; });
@@ -3235,8 +3228,8 @@ function buildRows(sheet, headerRow, wb) {
   let formulaMissingResultCount = 0;
   let commentCount = 0;
   let hyperlinkCount = 0;
-  // Puste wiersze wewnątrz scalenia (np. notatka na 4 wiersze) zostają — inaczej scalenie się rozpada.
-  const mergeRows = swbRowsInsideMerges(sheet["!merges"]);
+  // Puste wiersze W ŚRODKU danych są zawsze widoczne, jak w Excelu (Mateusz, 2026-12-11);
+  // puste na końcu odpadają same, bo zakres kończy się na ostatnim wierszu z treścią.
   for (let r = headerRow; r <= range.e.r; r++) {
     const values = [];
     const display = [];
@@ -3244,7 +3237,6 @@ function buildRows(sheet, headerRow, wb) {
     // Mapa „ta komórka pokazuje wynik PRZELICZONY na dziś, a w pliku było co innego".
     // Alokowana leniwie — na typowym arkuszu takich komórek nie ma wcale.
     let recalcCells = null;
-    let any = false;
     for (let c = range.s.c; c <= range.e.c; c++) {
       const ref = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[ref];
@@ -3287,9 +3279,7 @@ function buildRows(sheet, headerRow, wb) {
       values.push(v);
       display.push(shown);
       cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
-      if (v !== null && v !== "") any = true;
     }
-    if (!any && !mergeRows.has(r) && !keptRows.has(r)) continue;
     rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles, recalcCells });
   }
   // Wymiary z Excela: szerokości kolumn (z !cols, wyrównane do wyświetlanego zakresu od range.s.c)

@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.22", pl: [
+    "Puste wiersze między danymi są widoczne jak w Excelu — także po ponownym otwarciu pliku — więc numery wierszy i odstępy zgadzają się z arkuszem. Raport i Spisywanie nie liczą ich jako rekordów.",
+  ], en: [
+    "Empty rows between your data are shown just like in Excel — also after reopening the file — so row numbers and gaps match the sheet. Report and Transcribe don't count them as records.",
+  ] },
   { v: "v1.14.21", pl: [
     "Wstawianie i usuwanie wierszy oraz kolumn w środku arkusza — z menu pod prawym klikiem (także na numerze wiersza i literze kolumny), ze wstążki (Narzędzia główne → Wstaw / Usuń) i skrótami Ctrl/⌘++ / Ctrl/⌘+−. Formuły, scalenia, formatowanie i tabele przesuwają się jak w Excelu.",
     "Menu komórki na niskim ekranie przewija się zamiast zasłaniać komórkę.",

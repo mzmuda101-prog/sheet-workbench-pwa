@@ -2264,7 +2264,7 @@ function openTranscribe() {
     return;
   }
 
-  trRows = model.rows.slice();
+  trRows = model.rows.filter(swbRowHasData); // pusty odstęp w środku danych to nie rekord
   trHeaders = model.headers.slice();
   trRowHeadFormatter = typeof model.rowHeadFormatter === "function" ? model.rowHeadFormatter : null;
   trScope = trScopeKey(model);

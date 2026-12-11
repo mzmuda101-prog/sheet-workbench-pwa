@@ -12,8 +12,8 @@
 // „cały plik” (sheet-ops-ui.js apply), w dymku przycisk Cofnij. Usuwanie bez okna potwierdzenia.
 // Filtr (wyrocznia Excela, plan pkt 3): usuwamy dokładnie zaznaczone, widoczne wiersze arkusza;
 // wstawianie działa normalnie. Sortowanie jest u nas tylko w widoku: „powyżej” = nad tym wierszem w pliku.
-// Tabela pokazuje tylko wiersze z danymi — wstawione puste wiersze/kolumny są trzymane na liście
-// `kept` i rysowane mimo pustki (table.js buildRows, build-rows-core.js), do końca pracy z plikiem.
+// Puste wiersze w środku danych tabela pokazuje zawsze; lista `kept` trzyma wstawione kolumny i wiersze
+// za ostatnim wierszem z danymi, żeby zakres tabeli je obejmował (table.js buildRows, build-rows-core.js).
 
 const swbRowOpsUi = (() => {
   // ── wstawione puste wiersze/kolumny do pokazania (0-based, indeksy arkusza) ──

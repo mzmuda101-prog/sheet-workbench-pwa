@@ -338,7 +338,7 @@
       if (!isMeaningfulSheetCell(anchor)) return;
       minCol = Math.min(minCol, merge.s.c);
       maxCol = Math.max(maxCol, merge.e.c);
-      if (merge.e.r >= headerIndex0) maxRow = Math.max(maxRow, merge.e.r);
+      if (merge.e.r >= headerIndex0 && merge.e.r - merge.s.r <= 500) maxRow = Math.max(maxRow, merge.e.r);
     });
     return {
       s: { r: fallback.s.r, c: Math.max(fallback.s.c, minCol) },
@@ -461,9 +461,9 @@
     const styleIndexMap = opts.styleIndexEntries ? new Map(opts.styleIndexEntries) : null;
     const originalRange = XLSX.utils.decode_range(sheet["!ref"]);
     const range = computeEffectiveSheetRange(sheet, headerRow);
-    // wiersze i kolumny wstawione w tej sesji są widoczne, choć puste (kopia z table.js buildRows)
+    // wiersze i kolumny wstawione w tej sesji są widoczne, choć puste (kopia z table.js buildRows);
+    // puste wiersze W ŚRODKU danych są zawsze widoczne, jak w Excelu — tu tylko wydłużamy zakres
     const kept = opts.kept || null;
-    const keptRows = new Set(kept ? kept.rows : []);
     if (kept) {
       kept.rows.forEach((r) => { if (r > range.e.r) range.e.r = r; });
       kept.cols.forEach((c) => { if (c < range.s.c) range.s.c = c; if (c > range.e.c) range.e.c = c; });
@@ -488,17 +488,10 @@
     let formulaMissingResultCount = 0;
     let commentCount = 0;
     let hyperlinkCount = 0;
-    // puste wiersze wewnątrz scalenia zostają (kopia swbRowsInsideMerges z table.js)
-    const mergeRows = new Set();
-    merges.forEach((m) => {
-      if (!m || !m.s || !m.e || m.e.r <= m.s.r || m.e.r - m.s.r > 500) return;
-      for (let rr = m.s.r + 1; rr <= m.e.r; rr++) mergeRows.add(rr);
-    });
     for (let r = headerRow; r <= range.e.r; r++) {
       const values = [];
       const display = [];
       const cellStyles = [];
-      let any = false;
       for (let c = range.s.c; c <= range.e.c; c++) {
         const ref = XLSX.utils.encode_cell({ r, c });
         const cell = sheet[ref];
@@ -519,9 +512,7 @@
         values.push(v);
         display.push(shown);
         cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
-        if (v !== null && v !== "") any = true;
       }
-      if (!any && !mergeRows.has(r) && !keptRows.has(r)) continue;
       rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles });
     }
     const colWidths = headers.map((_, i) => colMeta[range.s.c + i] || null);

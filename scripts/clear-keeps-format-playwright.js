@@ -9,7 +9,8 @@
 //   2. to samo przez Delete na zaznaczeniu,
 //   3. nowa liczba wpisana w wyczyszczoną komórkę kwoty dostaje format „zł”,
 //   4. pusta, ale sformatowana komórka z PLIKU (bez obiektu komórki) pokazuje format z xf,
-//   5. wyczyszczony wiersz nie staje się „pełnym” wierszem (zaślepka liczy się jako pusta).
+//   5. wyczyszczony wiersz nie staje się „pełnym” wierszem (zaślepka liczy się jako pusta);
+//      od v1.14.22 pusty wiersz w środku danych zostaje widoczny jak w Excelu — ale bez danych.
 
 const pw = require("playwright");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
@@ -98,9 +99,12 @@ async function run() {
     for (let c = 0; c < currentHeaders.length; c++) updateSheetCell(20, c, null);
   });
   await page.evaluate(() => loadBtn.click());
-  await page.waitForFunction((n) => baseRows.length === n - 1, rowsBefore, { timeout: 8000 }).catch(() => {});
-  const rowsAfter = await page.evaluate(() => ({ n: baseRows.length, has21: baseRows.some((r) => r.rowIndex0 === 20) }));
-  ok("5. wyczyszczony wiersz (z zaślepkami formatu) znika z tabeli jak pusty", rowsAfter.n === rowsBefore - 1 && !rowsAfter.has21, { rowsBefore, rowsAfter });
+  await sleep(1500);
+  const rowsAfter = await page.evaluate(() => {
+    const r21 = baseRows.find((r) => r.rowIndex0 === 20);
+    return { n: baseRows.length, has21: !!r21, data21: r21 ? swbRowHasData(r21) : null };
+  });
+  ok("5. wyczyszczony wiersz (z zaślepkami formatu) zostaje jako pusty, bez danych", rowsAfter.n === rowsBefore && rowsAfter.has21 && rowsAfter.data21 === false, { rowsBefore, rowsAfter });
 
   // 6. wpisywane wartości: liczba to liczba (wcześniej „42” zapisywało się jako 10.02.1900),
   // polski przecinek, odstęp tysięcy; daty tylko z zapisem daty; telefon/adres zostają tekstem.

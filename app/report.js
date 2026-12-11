@@ -467,9 +467,9 @@ function rpSortedLikeTable(rows) {
 }
 
 function rpScopeRows(scope = rpScope) {
-  if (scope.kind === "all") return rpSortedLikeTable(baseRows.slice());
+  if (scope.kind === "all") return rpSortedLikeTable(baseRows.filter(swbRowHasData));
   if (scope.kind === "query") return rpSortedLikeTable(rpQueryRows(scope.q));
-  return Array.isArray(viewRows) ? viewRows : [];
+  return Array.isArray(viewRows) ? viewRows.filter(swbRowHasData) : [];
 }
 
 // Zakres jako „stan widoku” (kształt jak captureViewState) — do opisu na kartce, do porównania
@@ -727,7 +727,7 @@ function rpWithScopeRows(rows, fn) {
 
 function rpCollect() {
   const rows = rpScopeRows();
-  const total = Array.isArray(baseRows) ? baseRows.length : rows.length;
+  const total = Array.isArray(baseRows) ? baseRows.filter(swbRowHasData).length : rows.length;
   const view = rpScopeViewState();
   const filtering = rpScope.kind === "view"
     ? !!(typeof lastAppliedFilters !== "undefined" && lastAppliedFilters && lastAppliedFilters.filtering)

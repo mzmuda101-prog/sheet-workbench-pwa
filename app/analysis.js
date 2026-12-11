@@ -1482,7 +1482,8 @@ function computeEffectiveSheetRange(sheet, headerRow) {
     if (!isMeaningfulSheetCell(anchor)) return;
     minCol = Math.min(minCol, merge.s.c);
     maxCol = Math.max(maxCol, merge.e.c);
-    if (merge.e.r >= headerIndex0) {
+    // scalenie na cały arkusz nie wydłuża tabeli o miliony pustych wierszy (limit jak dawniej: 500)
+    if (merge.e.r >= headerIndex0 && merge.e.r - merge.s.r <= 500) {
       maxRow = Math.max(maxRow, merge.e.r);
     }
   });
