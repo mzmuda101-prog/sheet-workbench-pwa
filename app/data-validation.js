@@ -194,15 +194,30 @@ function getCellDataValidation(sheetName, r, c) {
 }
 
 // Wczytaj reguły z całego skoroszytu (wołane przy otwarciu pliku, obok CF).
-async function buildDataValidations(bytes, wb) {
+async function buildDataValidations(bytes, wb, wasmMeta = null) {
   dvRulesBySheet = null;
   dvNameRefs = new Map();
-  if (typeof JSZip === "undefined" || !bytes || !wb) return;
+  if (!wb) return;
   try {
     const names = wb.Workbook && wb.Workbook.Names;
     if (Array.isArray(names)) {
       names.forEach((n) => { if (n && n.Name && n.Ref && !dvNameRefs.has(n.Name)) dvNameRefs.set(n.Name, n.Ref); });
     }
+    // Szybki tor z jednego przebiegu Rust/WASM (bez ponownego JSZip.loadAsync na głównym wątku).
+    if (wasmMeta && typeof wasmMeta === "object") {
+      const map = new Map();
+      const tails = wasmMeta.sheetTailXml;
+      if (tails && typeof tails.forEach === "function") {
+        tails.forEach((xml, name) => {
+          if (!xml || xml.indexOf("dataValidation") === -1) return;
+          const rules = parseSheetDataValidations(xml);
+          if (rules.length) map.set(name, rules);
+        });
+      }
+      dvRulesBySheet = map.size ? map : null;
+      return;
+    }
+    if (typeof JSZip === "undefined" || !bytes) return;
     const zip = await getSharedWorkbookZip(bytes);
     if (!zip) return;
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");

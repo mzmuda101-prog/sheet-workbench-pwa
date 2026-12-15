@@ -425,13 +425,41 @@ function cfSheetPathsFromRels(relsXml) {
   });
   return map;
 }
-async function buildConditionalFormatting(bytes, wb) {
+async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
   currentDxfs = [];
   currentCFRules = null;
   cfEvalCache = new Map();
   currentTables = {};
   cfClearFormulaAstCache();
-  if (typeof JSZip === "undefined" || !bytes || !wb) return;
+  if (!wb) return;
+  // Szybki tor z jednego przebiegu Rust/WASM (bez ponownego JSZip.loadAsync na głównym wątku).
+  if (wasmMeta && typeof wasmMeta === "object") {
+    try {
+      if (Array.isArray(wasmMeta.tables) && wasmMeta.tables.length) {
+        currentTables = parseTablesFromEntries(
+          wasmMeta.tables.map((t) => ({ path: t.p, sheetName: t.s || null, xml: t.x }))
+        );
+        cfClearFormulaAstCache();
+      }
+      if (wasmMeta.dxfsXml) currentDxfs = parseDxfs(wasmMeta.dxfsXml);
+      const rules = new Map();
+      const tails = wasmMeta.sheetTailXml;
+      if (tails && typeof tails.forEach === "function") {
+        tails.forEach((xml, name) => {
+          if (!xml || xml.indexOf("conditionalFormatting") === -1) return;
+          const blocks = parseSheetCF(xml);
+          if (blocks.length) rules.set(name, blocks);
+        });
+      }
+      currentCFRules = rules.size ? rules : null;
+      return;
+    } catch {
+      currentDxfs = [];
+      currentCFRules = null;
+      currentTables = {};
+    }
+  }
+  if (typeof JSZip === "undefined" || !bytes) return;
   try {
     const zip = await getSharedWorkbookZip(bytes);
     if (!zip) return;
@@ -702,11 +730,56 @@ function evalSheetCF(sheetName) {
   return map;
 }
 
+function parseTablesFromEntries(entries) {
+  const tables = {};
+  for (const entry of entries || []) {
+    const f = entry.path;
+    const xml = entry.xml;
+    if (!xml) continue;
+    const refM = xml.match(/\bref="([A-Z]+\d+:[A-Z]+\d+|[A-Z]+\d+)"/);
+    if (!refM) continue;
+    let startCol;
+    try { startCol = XLSX.utils.decode_range(refM[1]).s.c; } catch { continue; }
+    const cols = {};
+    let cm, idx = 0;
+    const colRe = /<tableColumn\b[^>]*\bname="([^"]+)"/g;
+    while ((cm = colRe.exec(xml))) { cols[decodeXmlEntities(cm[1]).toLowerCase()] = startCol + idx; idx++; }
+    const colNames = [];
+    const colNameRe = /<tableColumn\b[^>]*\bname="([^"]+)"/g;
+    let cn;
+    while ((cn = colNameRe.exec(xml))) colNames.push(decodeXmlEntities(cn[1]).replace(/_x000a_/gi, "\n"));
+    const meta = {
+      columns: cols,
+      colNames, // kolejność kolumn — do odwołań Tabela[Kolumna] w silniku formuł
+      ref: refM[1],
+      sheetName: entry.sheetName || null,
+      totalsRowShown: /\btotalsRowShown="1"/.test(xml),
+      headerRows: Number((xml.match(/\bheaderRowCount="(\d+)"/) || [])[1] ?? 1),
+      totalsRows: Number((xml.match(/\btotalsRowCount="(\d+)"/) || [])[1] ?? 0),
+      // styl tabeli (paski wierszy) — table.js tableBandColorAt
+      styleName: ((xml.match(/<tableStyleInfo\b[^>]*\bname="([^"]+)"/) || [])[1]) || "",
+      rowStripes: /<tableStyleInfo\b[^>]*\bshowRowStripes="1"/.test(xml),
+      // formuły kolumn obliczeniowych (w kolejności kolumn; null = zwykła kolumna) — zapis jak Excel:
+      // tekst formuły dla PIERWSZEGO wiersza danych, angielskie nazwy (row-grow.js: nowe wiersze, zapis)
+      calc: Array.from(xml.matchAll(/<tableColumn\b[^>]*?(?:\/>|>([\s\S]*?)<\/tableColumn>)/g)).map((m) => {
+        const fc = m[1] && /<calculatedColumnFormula\b[^>]*>([\s\S]*?)<\/calculatedColumnFormula>/.exec(m[1]);
+        return fc ? decodeXmlEntities(fc[1]) : null;
+      }),
+      path: f,
+    };
+    const nameM = xml.match(/<table\b[^>]*\bname="([^"]+)"/);
+    const dispM = xml.match(/\bdisplayName="([^"]+)"/);
+    meta.displayName = decodeXmlEntities((dispM || nameM || [])[1] || ""); // z wielkością liter (anonimizacja: opis kolumn)
+    if (nameM) tables[decodeXmlEntities(nameM[1]).toLowerCase()] = meta;
+    if (dispM) tables[decodeXmlEntities(dispM[1]).toLowerCase()] = meta;
+  }
+  return tables;
+}
+
 // Parsuje xl/tables/*.xml → currentTables: nazwa/displayName(lower) ->
 // { columns: {kol(lower): absColIndex}, ref, sheetName, totalsRowShown }.
 // sheetName potrzebny m.in. do DV list ze structured ref (Tabela[Kolumna]).
 async function parseTables(zip) {
-  const tables = {};
   const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
   const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
   const pathToSheetName = {};
@@ -740,47 +813,13 @@ async function parseTables(zip) {
     }
   }
   const files = Object.keys(zip.files).filter((f) => /xl\/tables\/table\d+\.xml$/i.test(f));
+  const entries = [];
   for (const f of files) {
     let xml;
     try { xml = await zip.file(f).async("string"); } catch { continue; }
-    const refM = xml.match(/\bref="([A-Z]+\d+:[A-Z]+\d+|[A-Z]+\d+)"/);
-    if (!refM) continue;
-    let startCol;
-    try { startCol = XLSX.utils.decode_range(refM[1]).s.c; } catch { continue; }
-    const cols = {};
-    let cm, idx = 0;
-    const colRe = /<tableColumn\b[^>]*\bname="([^"]+)"/g;
-    while ((cm = colRe.exec(xml))) { cols[decodeXmlEntities(cm[1]).toLowerCase()] = startCol + idx; idx++; }
-    const colNames = [];
-    const colNameRe = /<tableColumn\b[^>]*\bname="([^"]+)"/g;
-    let cn;
-    while ((cn = colNameRe.exec(xml))) colNames.push(decodeXmlEntities(cn[1]).replace(/_x000a_/gi, "\n"));
-    const meta = {
-      columns: cols,
-      colNames, // kolejność kolumn — do odwołań Tabela[Kolumna] w silniku formuł
-      ref: refM[1],
-      sheetName: tableToSheet[f] || null,
-      totalsRowShown: /\btotalsRowShown="1"/.test(xml),
-      headerRows: Number((xml.match(/\bheaderRowCount="(\d+)"/) || [])[1] ?? 1),
-      totalsRows: Number((xml.match(/\btotalsRowCount="(\d+)"/) || [])[1] ?? 0),
-      // styl tabeli (paski wierszy) — table.js tableBandColorAt
-      styleName: ((xml.match(/<tableStyleInfo\b[^>]*\bname="([^"]+)"/) || [])[1]) || "",
-      rowStripes: /<tableStyleInfo\b[^>]*\bshowRowStripes="1"/.test(xml),
-      // formuły kolumn obliczeniowych (w kolejności kolumn; null = zwykła kolumna) — zapis jak Excel:
-      // tekst formuły dla PIERWSZEGO wiersza danych, angielskie nazwy (row-grow.js: nowe wiersze, zapis)
-      calc: Array.from(xml.matchAll(/<tableColumn\b[^>]*?(?:\/>|>([\s\S]*?)<\/tableColumn>)/g)).map((m) => {
-        const f = m[1] && /<calculatedColumnFormula\b[^>]*>([\s\S]*?)<\/calculatedColumnFormula>/.exec(m[1]);
-        return f ? decodeXmlEntities(f[1]) : null;
-      }),
-      path: f,
-    };
-    const nameM = xml.match(/<table\b[^>]*\bname="([^"]+)"/);
-    const dispM = xml.match(/\bdisplayName="([^"]+)"/);
-    meta.displayName = decodeXmlEntities((dispM || nameM || [])[1] || ""); // z wielkością liter (anonimizacja: opis kolumn)
-    if (nameM) tables[decodeXmlEntities(nameM[1]).toLowerCase()] = meta;
-    if (dispM) tables[decodeXmlEntities(dispM[1]).toLowerCase()] = meta;
+    entries.push({ path: f, sheetName: tableToSheet[f] || null, xml });
   }
-  return tables;
+  return parseTablesFromEntries(entries);
 }
 
 // Zamienia odwołania strukturalne dla BIEŻĄCEGO wiersza na zwykłe A1, np.

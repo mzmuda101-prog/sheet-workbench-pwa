@@ -420,6 +420,233 @@ struct ParsedSheetInfo {
     hyperlinks: Vec<HyperlinkEntry>,
     comments: Vec<CommentEntry>,
     view: SheetViewInfo,
+    cf_dv_xml: Option<String>,
+}
+
+struct TableXmlEntry {
+    path: String,
+    sheet_name: Option<String>,
+    xml: String,
+}
+
+fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    let first = needle[0];
+    let limit = hay.len() - needle.len();
+    let mut i = 0;
+    while i <= limit {
+        if hay[i] == first && &hay[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn rfind_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    let first = needle[0];
+    let mut i = hay.len() - needle.len();
+    loop {
+        if hay[i] == first && &hay[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+    }
+}
+
+/// Znajduje otwierający znacznik korzenia `<[prefix:]local_tag ...>` w XML, pomijając prolog i komentarze.
+fn find_root_open_tag<'a>(xml: &'a [u8], local_tag: &[u8]) -> Option<(usize, usize, &'a [u8])> {
+    let mut i = 0;
+    while i < xml.len() {
+        if xml[i] == b'<' {
+            let start = i;
+            let mut p = i + 1;
+            if p >= xml.len() {
+                return None;
+            }
+            if xml[p] == b'!' && p + 2 < xml.len() && xml[p + 1] == b'-' && xml[p + 2] == b'-' {
+                if let Some(end_c) = find_subslice(&xml[p + 3..], b"-->") {
+                    i = p + 3 + end_c + 3;
+                    continue;
+                }
+                return None;
+            }
+            if xml[p] == b'?' || xml[p] == b'!' || xml[p] == b'/' {
+                i += 1;
+                continue;
+            }
+            let name_start = p;
+            while p < xml.len() && !xml[p].is_ascii_whitespace() && xml[p] != b'>' && xml[p] != b'/' {
+                p += 1;
+            }
+            let full_name = &xml[name_start..p];
+            let (prefix, local) = match full_name.iter().position(|&b| b == b':') {
+                Some(colon) => (&full_name[..=colon], &full_name[colon + 1..]),
+                None => (&full_name[..0], full_name),
+            };
+            if local == local_tag {
+                let mut q: u8 = 0;
+                let mut end = p;
+                while end < xml.len() {
+                    let b = xml[end];
+                    if q != 0 {
+                        if b == q { q = 0; }
+                    } else if b == b'"' || b == b'\'' {
+                        q = b;
+                    } else if b == b'>' {
+                        return Some((start, end + 1, prefix));
+                    }
+                    end += 1;
+                }
+                return None;
+            }
+            i = p;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Wycina z XML arkusza sam nagłówek `<worksheet ...>` + ogon po `</sheetData>`,
+/// wyłącznie gdy zawiera `conditionalFormatting` lub `dataValidation`.
+fn extract_sheet_cf_dv_xml(xml: &[u8]) -> Option<String> {
+    if let Some((root_start, root_end, prefix)) = find_root_open_tag(xml, b"worksheet") {
+        let mut close_tag = Vec::with_capacity(prefix.len() + 12);
+        close_tag.extend_from_slice(b"</");
+        close_tag.extend_from_slice(prefix);
+        close_tag.extend_from_slice(b"sheetData>");
+
+        let after_root = &xml[root_end..];
+        let tail_rel = if let Some(pos) = rfind_subslice(after_root, &close_tag) {
+            Some(pos + close_tag.len())
+        } else {
+            let mut open_sd = Vec::with_capacity(prefix.len() + 10);
+            open_sd.push(b'<');
+            open_sd.extend_from_slice(prefix);
+            open_sd.extend_from_slice(b"sheetData");
+            find_subslice(after_root, &open_sd).and_then(|pos| {
+                let mut p = pos + open_sd.len();
+                let next_ok = p < after_root.len()
+                    && (after_root[p].is_ascii_whitespace() || after_root[p] == b'/');
+                if !next_ok {
+                    return None;
+                }
+                while p < after_root.len() {
+                    if after_root[p] == b'>' {
+                        return if p > pos && after_root[p - 1] == b'/' {
+                            Some(p + 1)
+                        } else {
+                            None
+                        };
+                    }
+                    p += 1;
+                }
+                None
+            })
+        };
+
+        if let Some(rel) = tail_rel {
+            let tail = &after_root[rel..];
+            if find_subslice(tail, b"conditionalFormatting").is_none()
+                && find_subslice(tail, b"dataValidation").is_none()
+            {
+                return None;
+            }
+            let root_open = &xml[root_start..root_end];
+            let mut out = Vec::with_capacity(root_open.len() + tail.len());
+            out.extend_from_slice(root_open);
+            out.extend_from_slice(tail);
+            return Some(String::from_utf8_lossy(&out).into_owned());
+        }
+    }
+
+    if find_subslice(xml, b"conditionalFormatting").is_some()
+        || find_subslice(xml, b"dataValidation").is_some()
+    {
+        return Some(String::from_utf8_lossy(xml).into_owned());
+    }
+    None
+}
+
+/// Wycina z `xl/styles.xml` wyłącznie sekcję `<dxfs>...</dxfs>` owiniętą w korzeń `<styleSheet>`.
+fn extract_dxfs_xml(xml: &[u8]) -> Option<String> {
+    if find_subslice(xml, b"dxf").is_none() {
+        return None;
+    }
+    if let Some((root_start, root_end, prefix)) = find_root_open_tag(xml, b"styleSheet") {
+        let mut open_dxfs = Vec::with_capacity(prefix.len() + 5);
+        open_dxfs.push(b'<');
+        open_dxfs.extend_from_slice(prefix);
+        open_dxfs.extend_from_slice(b"dxfs");
+
+        let after_root = &xml[root_end..];
+        if let Some(pos) = find_subslice(after_root, &open_dxfs) {
+            let after_name = pos + open_dxfs.len();
+            if after_name < after_root.len()
+                && (after_root[after_name].is_ascii_whitespace()
+                    || after_root[after_name] == b'>'
+                    || after_root[after_name] == b'/')
+            {
+                if let Some(gt_rel) = after_root[after_name..].iter().position(|&b| b == b'>') {
+                    let gt = after_name + gt_rel;
+                    if gt > pos && after_root[gt - 1] == b'/' {
+                        if find_subslice(&after_root[gt + 1..], b"<dxf").is_none() {
+                            return None;
+                        }
+                    } else {
+                        let mut close_dxfs = Vec::with_capacity(prefix.len() + 7);
+                        close_dxfs.extend_from_slice(b"</");
+                        close_dxfs.extend_from_slice(prefix);
+                        close_dxfs.extend_from_slice(b"dxfs>");
+                        if let Some(close_rel) = find_subslice(&after_root[gt + 1..], &close_dxfs) {
+                            let dxfs_end = gt + 1 + close_rel + close_dxfs.len();
+                            let root_open = &xml[root_start..root_end];
+                            let dxfs_block = &after_root[pos..dxfs_end];
+                            let mut out = Vec::with_capacity(
+                                root_open.len() + dxfs_block.len() + prefix.len() + 14,
+                            );
+                            out.extend_from_slice(root_open);
+                            out.extend_from_slice(dxfs_block);
+                            out.extend_from_slice(b"</");
+                            out.extend_from_slice(prefix);
+                            out.extend_from_slice(b"styleSheet>");
+                            return Some(String::from_utf8_lossy(&out).into_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if find_subslice(xml, b"<dxf").is_some() || find_subslice(xml, b":dxf").is_some() {
+        return Some(String::from_utf8_lossy(xml).into_owned());
+    }
+    None
+}
+
+/// Dopasowuje `/xl\/tables\/table\d+\.xml$/i` (identycznie jak `parseTables` w JS).
+fn is_table_xml_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let tail = match lower.strip_prefix("xl/tables/table") {
+        Some(t) => t,
+        None => match lower.rsplit_once("/xl/tables/table") {
+            Some((_, t)) => t,
+            None => return false,
+        },
+    };
+    let digits = match tail.strip_suffix(".xml") {
+        Some(d) => d,
+        None => return false,
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn parse_sheet_xml(
@@ -439,6 +666,7 @@ fn parse_sheet_xml(
         hyperlinks: Vec::new(),
         comments: Vec::new(),
         view: SheetViewInfo::default(),
+        cf_dv_xml: None,
     };
 
     // Miejsce na `cell_count: u32` na początku bloku arkusza — uzupełnimy na końcu.
@@ -990,10 +1218,13 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
 
     let (sheets_meta, defined_names, active_tab, date1904) = parse_workbook_xml(&wb_xml, &wb_rels);
 
-    // Style i motywy
-    let styles = match zip.read_bytes("xl/styles.xml")? {
-        Some(b) => parse_styles(&b),
-        None => WorkbookStyles::default(),
+    // Style i motywy (+ lekki wycinek <dxfs> dla formatowania warunkowego bez drugiego ZIP)
+    let (styles, dxfs_xml) = match zip.read_bytes("xl/styles.xml")? {
+        Some(b) => {
+            let dxfs = extract_dxfs_xml(&b);
+            (parse_styles(&b), dxfs)
+        }
+        None => (WorkbookStyles::default(), None),
     };
     let theme_colors = match zip.read_bytes("xl/theme/theme1.xml")? {
         Some(b) => parse_theme(&b),
@@ -1021,6 +1252,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
 
     // Parsuj każdy arkusz po kolei
     let mut parsed_sheets: Vec<ParsedSheetInfo> = Vec::with_capacity(sheets_meta.len());
+    let mut table_to_sheet: HashMap<String, String> = HashMap::new();
     for sm in &sheets_meta {
         let base_dir = sm.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("xl/worksheets");
         let file_name = sm.path.rsplit_once('/').map(|(_, f)| f).unwrap_or(&sm.path);
@@ -1031,7 +1263,11 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         };
 
         let mut info = match zip.read_bytes(&sm.path)? {
-            Some(sxml) => parse_sheet_xml(&sxml, &sheet_rels, &styles, &is_date_xf, &mut strings_buf, &mut cells_bin),
+            Some(sxml) => {
+                let mut si = parse_sheet_xml(&sxml, &sheet_rels, &styles, &is_date_xf, &mut strings_buf, &mut cells_bin);
+                si.cf_dv_xml = extract_sheet_cf_dv_xml(&sxml);
+                si
+            }
             None => {
                 push_u32(&mut cells_bin, 0);
                 ParsedSheetInfo {
@@ -1043,16 +1279,30 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
                     hyperlinks: Vec::new(),
                     comments: Vec::new(),
                     view: SheetViewInfo::default(),
+                    cf_dv_xml: None,
                 }
             }
         };
 
-        // Komentarze zwykłe i wątkowe powiązane z tym arkuszem przez jego `_rels`
+        // Komentarze zwykłe/wątkowe i mapowanie tabel Excela powiązanych przez `_rels` arkusza
         let mut has_threaded = false;
         let mut legacy_comments: Vec<CommentEntry> = Vec::new();
         let mut threaded_comments: Vec<CommentEntry> = Vec::new();
         for (target, rtype) in sheet_rels.values() {
-            if rtype.ends_with("/threadedComment") {
+            if rtype.ends_with("/table") || target.to_ascii_lowercase().contains("tables/table") {
+                let norm_target = target.replace('\\', "/");
+                let tpath = resolve_rel_path(base_dir, &norm_target);
+                let lower_tp = tpath.to_ascii_lowercase();
+                table_to_sheet.insert(lower_tp.clone(), sm.name.clone());
+                if !lower_tp.starts_with("xl/tables/") {
+                    if let Some(fname) = norm_target.rsplit('/').next() {
+                        let mut alt = String::with_capacity(10 + fname.len());
+                        alt.push_str("xl/tables/");
+                        alt.push_str(&fname.to_ascii_lowercase());
+                        table_to_sheet.insert(alt, sm.name.clone());
+                    }
+                }
+            } else if rtype.ends_with("/threadedComment") {
                 let cpath = resolve_rel_path(base_dir, target);
                 if let Some(cxml) = zip.read_bytes(&cpath)? {
                     let tc = parse_threaded_comments_xml(&cxml, &persons);
@@ -1084,6 +1334,21 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         }
 
         parsed_sheets.push(info);
+    }
+
+    // Tabele Excela (`xl/tables/table*.xml`) w kolejności z ZIP — bez ponownego JSZip na głównym wątku
+    let mut tables_xml: Vec<TableXmlEntry> = Vec::new();
+    for (entry_name, _) in zip.ordered_entries() {
+        if is_table_xml_path(entry_name) {
+            if let Some(tb) = zip.read_bytes(entry_name)? {
+                let sheet_name = table_to_sheet.get(&entry_name.to_ascii_lowercase()).cloned();
+                tables_xml.push(TableXmlEntry {
+                    path: entry_name.to_string(),
+                    sheet_name,
+                    xml: String::from_utf8_lossy(&tb).into_owned(),
+                });
+            }
+        }
     }
 
     // Zbuduj JSON metadanych
@@ -1144,6 +1409,27 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         json.push('}');
     }
     json.push_str("]}}");
+
+    // Wycinek <dxfs> z styles.xml oraz definicje tabel (xl/tables/table*.xml) dla CF/DV/formuł
+    if let Some(ref dxf) = dxfs_xml {
+        json_kv_str(&mut json, &mut top_f, "dxfsXml", dxf);
+    }
+    if !tables_xml.is_empty() {
+        json_comma(&mut json, &mut top_f);
+        json.push_str("\"tables\":[");
+        for (ti, tbl) in tables_xml.iter().enumerate() {
+            if ti > 0 { json.push(','); }
+            json.push('{');
+            let mut tf = true;
+            json_kv_str(&mut json, &mut tf, "p", &tbl.path);
+            if let Some(ref sn) = tbl.sheet_name {
+                json_kv_str(&mut json, &mut tf, "s", sn);
+            }
+            json_kv_str(&mut json, &mut tf, "x", &tbl.xml);
+            json.push('}');
+        }
+        json.push(']');
+    }
 
     // Arkusze (metadane per arkusz)
     json_comma(&mut json, &mut top_f);
@@ -1237,6 +1523,10 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         json_kv_u32(&mut json, &mut vf, "frozenCols", s.view.frozen_cols);
         json.push('}');
 
+        if let Some(ref cf_dv) = s.cf_dv_xml {
+            json_kv_str(&mut json, &mut sf, "cfDvXml", cf_dv);
+        }
+
         json.push('}');
     }
     json.push_str("]}");
@@ -1247,4 +1537,63 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         shared_offsets,
         cells_bin,
     })
+}
+
+#[cfg(test)]
+mod cf_dv_tests {
+    use super::{extract_dxfs_xml, extract_sheet_cf_dv_xml, is_table_xml_path};
+
+    #[test]
+    fn test_extract_sheet_cf_dv_xml_variants() {
+        let plain = b"<?xml version=\"1.0\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData></worksheet>";
+        assert!(extract_sheet_cf_dv_xml(plain).is_none());
+
+        let with_cf = b"<?xml version=\"1.0\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData><conditionalFormatting sqref=\"A1:A10\"><cfRule type=\"cellIs\" dxfId=\"0\" priority=\"1\"/></conditionalFormatting></worksheet>";
+        let got = extract_sheet_cf_dv_xml(with_cf).expect("expected CF tail");
+        assert!(got.starts_with("<worksheet "));
+        assert!(got.contains("conditionalFormatting"));
+        assert!(!got.contains("<row "));
+
+        let self_closing = b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/><dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"A1\"><formula1>\"a,b\"</formula1></dataValidation></dataValidations></worksheet>";
+        let got_dv = extract_sheet_cf_dv_xml(self_closing).expect("expected DV tail");
+        assert!(got_dv.contains("dataValidation"));
+        assert!(!got_dv.contains("sheetData"));
+
+        let prefixed = b"<!-- hdr --><x:worksheet xmlns:x=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\"><x:sheetData><x:row r=\"1\"/></x:sheetData><x:extLst><x:ext><x14:conditionalFormatting/></x:ext></x:extLst></x:worksheet>";
+        let got_p = extract_sheet_cf_dv_xml(prefixed).expect("expected prefixed CF tail");
+        assert!(got_p.starts_with("<x:worksheet "));
+        assert!(got_p.contains("x14:conditionalFormatting"));
+        assert!(!got_p.contains("x:row"));
+    }
+
+    #[test]
+    fn test_extract_dxfs_xml_variants() {
+        let none = b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cellXfs count=\"1\"/></styleSheet>";
+        assert!(extract_dxfs_xml(none).is_none());
+
+        let empty = b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><dxfs count=\"0\"/></styleSheet>";
+        assert!(extract_dxfs_xml(empty).is_none());
+
+        let some = b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cellXfs count=\"1\"><xf/></cellXfs><dxfs count=\"1\"><dxf><font><color rgb=\"FFFF0000\"/></font></dxf></dxfs></styleSheet>";
+        let got = extract_dxfs_xml(some).expect("expected dxfs");
+        assert!(got.starts_with("<styleSheet "));
+        assert!(got.ends_with("</styleSheet>"));
+        assert!(got.contains("<dxf>"));
+        assert!(!got.contains("cellXfs"));
+
+        let prefixed = b"<x:styleSheet xmlns:x=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><x:dxfs count=\"1\"><x:dxf/></x:dxfs></x:styleSheet>";
+        let got_p = extract_dxfs_xml(prefixed).expect("expected prefixed dxfs");
+        assert!(got_p.starts_with("<x:styleSheet "));
+        assert!(got_p.ends_with("</x:styleSheet>"));
+        assert!(got_p.contains("<x:dxf/>"));
+    }
+
+    #[test]
+    fn test_is_table_xml_path() {
+        assert!(is_table_xml_path("xl/tables/table1.xml"));
+        assert!(is_table_xml_path("XL/Tables/TABLE42.XML"));
+        assert!(!is_table_xml_path("xl/tables/table.xml"));
+        assert!(!is_table_xml_path("xl/tables/table1.xml.rels"));
+        assert!(!is_table_xml_path("xl/worksheets/sheet1.xml"));
+    }
 }

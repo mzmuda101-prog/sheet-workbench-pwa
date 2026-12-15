@@ -1152,14 +1152,15 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     swbFillMissingCellText(workbook); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
     // Odzyskaj mapę indeksów stylów z surowego pliku (font/kolor/rozmiar jak w Excelu).
     bumpSheetDataStamp(); // nowy skoroszyt -> cache'e liczone na starych danych do kosza
-    currentStyleIndexMap = wasmParsed && wasmParsed.styleIndexMap && wasmParsed.styleIndexMap.size
-      ? wasmParsed.styleIndexMap
+    currentStyleIndexMap = wasmParsed && wasmParsed.styleIndexMap instanceof Map
+      ? (wasmParsed.styleIndexMap.size ? wasmParsed.styleIndexMap : null)
       : await buildStyleIndexMap(originalFileBytes, workbook);
+    const wasmCfDvMeta = wasmParsed && wasmParsed.cfDvMeta ? wasmParsed.cfDvMeta : null;
     // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
-    await buildConditionalFormatting(originalFileBytes, workbook);
+    await buildConditionalFormatting(originalFileBytes, workbook, wasmCfDvMeta);
     // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
     // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
-    if (typeof buildDataValidations === "function") await buildDataValidations(originalFileBytes, workbook);
+    if (typeof buildDataValidations === "function") await buildDataValidations(originalFileBytes, workbook, wasmCfDvMeta);
     if (wasmParsed && wasmParsed.workbook) {
       currentWorkbookActiveSheet = wasmParsed.activeSheet || await readActiveSheetName(originalFileBytes, workbook);
       currentFrozenRowsBySheet = wasmParsed.frozenRows || new Map();

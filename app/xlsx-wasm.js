@@ -483,6 +483,8 @@
     const frozenCols = new Map();
     /** @type {Map<string, any>} */
     const sheetViews = new Map();
+    /** @type {Map<string, string>} */
+    const sheetTailXml = new Map();
 
     const sheetNames = meta.SheetNames || [];
     const sheetMetaList = meta.sheets || [];
@@ -664,6 +666,7 @@
         }
       }
 
+      if (typeof sm.cfDvXml === "string" && sm.cfDvXml) sheetTailXml.set(name, sm.cfDvXml);
       if (xfMap.size) styleIndexMap.set(name, xfMap);
       sheets[name] = ws;
     }
@@ -684,7 +687,13 @@
       bookType: "xlsx",
     };
 
-    return { workbook, styleIndexMap, activeSheet, frozenRows, frozenCols, sheetViews };
+    const cfDvMeta = {
+      dxfsXml: typeof meta.dxfsXml === "string" ? meta.dxfsXml : null,
+      tables: Array.isArray(meta.tables) ? meta.tables : [],
+      sheetTailXml,
+    };
+
+    return { workbook, styleIndexMap, activeSheet, frozenRows, frozenCols, sheetViews, cfDvMeta };
   }
 
   /** Synchroniczne parsowanie (Node.js / fallback gdy brak Web Workera). */
