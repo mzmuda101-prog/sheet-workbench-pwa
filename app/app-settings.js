@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.23", pl: [
+    "Jeszcze szybsze otwieranie dużych plików Excela — szczególnie na Safari, iPhonie i iPadzie. Formatowanie warunkowe, walidacja danych i tabele są teraz czytane w jednym przebiegu w tle (silnik Rust/WASM), bez ponownego rozpakowywania pliku.",
+  ], en: [
+    "Even faster opening of large Excel files — especially on Safari, iPhone and iPad. Conditional formatting, data validation and tables are now read in a single background pass (Rust/WASM engine) without unpacking the file again.",
+  ] },
   { v: "v1.14.22", pl: [
     "Puste wiersze między danymi są widoczne jak w Excelu — także po ponownym otwarciu pliku — więc numery wierszy i odstępy zgadzają się z arkuszem. Raport i Spisywanie nie liczą ich jako rekordów.",
   ], en: [
