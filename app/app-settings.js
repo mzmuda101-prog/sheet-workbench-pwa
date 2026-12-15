@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.24", pl: [
+    "Dwukrotnie szybsze otwieranie dużych plików Excela — szybsze formatowanie dat i liczb oraz sprawniejsze budowanie tabeli przy zachowaniu pełnej zgodności wyglądu.",
+  ], en: [
+    "Twice as fast opening of large Excel files — faster date and number formatting and quicker table building while keeping the exact same look.",
+  ] },
   { v: "v1.14.23", pl: [
     "Jeszcze szybsze otwieranie dużych plików Excela — szczególnie na Safari, iPhonie i iPadzie. Formatowanie warunkowe, walidacja danych i tabele są teraz czytane w jednym przebiegu w tle (silnik Rust/WASM), bez ponownego rozpakowywania pliku.",
   ], en: [
