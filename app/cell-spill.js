@@ -11,6 +11,9 @@
 //   • nie wylewa się: zawijanie, scalenie, wyrównanie „Wypełnij” / „Wyjustuj” / „Rozłożone”;
 //   • ukryte kolumny przeskakuje (u nas: kolumny poza widokiem po prostu nie są sąsiadami).
 //
+// ### (wyrocznia Excela 2026-12-15, kolumny 2/4/6/9 znaków): za wąska data, PRAWDA/FAŁSZ i liczba
+// w formacie innym niż Ogólny („0”, „#,##0.00”, „0.00%”) → same „#” na całą szerokość; tekst nigdy.
+//
 // Jak: komórka dostaje .cell-spill (overflow: visible) i clip-path przycięty do pustych
 // sąsiadów — szerokości kolumn z JEDNEGO pomiaru rzędu liter (A, B, C…) po renderze, nie
 // z mierzenia tekstu. Tekst siedzi w <span class="spill-t"> (flex:
@@ -96,6 +99,40 @@ const swbSpill = (() => {
     td.style.setProperty("--spill-r", `${Math.round(R)}px`);
   }
 
+  // ### zamiast za szerokiej liczby/daty. Szerokość tekstu z canvas (bez czytania układu strony).
+  const ctx2d = document.createElement("canvas").getContext("2d");
+  function hashFor(td, row, i, sheet) {
+    const v = row.values[i];
+    let num = v instanceof Date || typeof v === "boolean";
+    if (!num && typeof v === "number") {
+      const cell = sheet && typeof row.rowIndex0 === "number" ? sheet[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + i })] : null;
+      const z = cell && cell.z;
+      // shortcut: Ogólny Excel najpierw skraca (3,142 / 1E+08) i ### daje rzadko — tu zostaje ucięty tekst
+      num = !!z && z !== "General";
+    }
+    const text = td.textContent;
+    if (!num || !text || !ctx2d) return "";
+    let w = widths[i] || 0;
+    for (let k = 1; k < td.colSpan; k++) w += widths[i + k] || 0;
+    if (text.length * fontPx * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
+    const cs = getComputedStyle(td);
+    // z ### komórka ma font-size: 0 — wtedy rozmiar zapamiętany przy nadaniu ###
+    const fs = (td._swbHash ? parseFloat(td._swbHash.split("|")[1]) : parseFloat(cs.fontSize)) || fontPx;
+    ctx2d.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+    const inner = w - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    if (ctx2d.measureText(text).width <= inner) return "";
+    return "#".repeat(Math.max(1, Math.floor(inner / ctx2d.measureText("#").width))) + "|" + fs;
+  }
+  function setHash(td, h) {
+    if ((td._swbHash || "") === h) return;
+    td._swbHash = h;
+    if (!h) { td.classList.remove("cell-hash"); td.removeAttribute("data-hash"); td.style.removeProperty("--hash-fs"); return; }
+    const [marks, fs] = h.split("|");
+    td.dataset.hash = marks;
+    td.style.setProperty("--hash-fs", `${fs}px`);
+    td.classList.add("cell-hash");
+  }
+
   function spillRow(tr, row, opts) {
     const { sheet, frozen, off } = opts;
     const byCol = [];
@@ -109,6 +146,9 @@ const swbSpill = (() => {
       const v = row && row.values ? row.values[i] : null;
       const style = row && row.cellStyles ? row.cellStyles[i] : null;
       const h = String((style && style.horizontal) || "").toLowerCase();
+      // edycja wpisuje tekst prosto w <td> (i woła refreshRow) — przywróć zasady zawijania z table.js
+      if (td.classList.contains("cell-wrap") && !td.classList.contains("cell-editing") && typeof applyExcelWrap === "function") applyExcelWrap(td, v, true);
+      if (!off && row && !td.classList.contains("cell-editing")) setHash(td, hashFor(td, row, i, sheet));
       if (off || !row || !isText(v) || (i < frozen)
         || td.classList.contains("cell-merged") || td.classList.contains("cell-wrap") || td.classList.contains("cell-editing")
         || (style && style.userWrap) || NO_SPILL_ALIGN.has(h)) { clear(td); continue; }

@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.14.25", pl: [
+    "Wiersze mają dokładnie taką wysokość jak w Excelu — tekst zawinięty w komórce nie podnosi już pojedynczych wierszy, a za wąska data lub liczba pokazuje ### zamiast łamać się na dwie linie.",
+  ], en: [
+    "Rows now have exactly the same height as in Excel — wrapped text no longer makes single rows taller, and a date or number too wide for its column shows ### instead of breaking onto two lines.",
+  ] },
   { v: "v1.14.24", pl: [
     "Dwukrotnie szybsze otwieranie dużych plików Excela — szybsze formatowanie dat i liczb oraz sprawniejsze budowanie tabeli przy zachowaniu pełnej zgodności wyglądu.",
   ], en: [

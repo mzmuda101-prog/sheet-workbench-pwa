@@ -855,7 +855,7 @@ function attachResizeHandlers() {
       if (col) col.style.width = `${manualColumnWidths[active.index]}px`;
     } else {
       const tr = /** @type {HTMLTableRowElement | null} */ (tbodyEl.querySelector(`tr[data-row-index="${active.index}"]`));
-      if (tr) { tr.style.height = `${manualRowHeights[active.index]}px`; tr.classList.add("row-fixed-height"); }
+      if (tr) { setRowFixedHeight(tr, manualRowHeights[active.index]); tr.classList.add("row-fixed-height"); }
     }
   };
 

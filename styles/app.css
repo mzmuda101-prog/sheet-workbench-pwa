@@ -8802,6 +8802,12 @@ body.rp-active { overflow: hidden; }
 :root.swb-painting #dataTable tbody td:not(.row-head) { cursor: copy; }
 /* Zawijanie nadane ręcznie na pasku formatu */
 :is(#dataTable, .fz-clone, .flip-ghost-table) tbody td.cell-wrap { white-space: normal; word-break: break-word; }
+/* wiersz o ustalonej wysokości (--row-h, table.js setRowFixedHeight) ma ją dokładnie: nadmiar zawiniętego
+   tekstu się ucina jak w Excelu; bez --row-h blok rośnie (autodopasowanie). Odjęte: dopełnienie i ramka dołu. */
+.wrap-clip { max-height: calc(var(--row-h, 100000px) - 2px * var(--table-zoom) - 1px); overflow: hidden; }
+/* za wąska liczba / data / PRAWDA → ### jak w Excelu (cell-spill.js); sam tekst komórki zostaje w DOM */
+:is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash { font-size: 0 !important; text-overflow: clip; }
+:is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash::before { content: attr(data-hash); font-size: var(--hash-fs); }
 
 /* wyskakujące: kolory i obramowania */
 .fmt-pop { width: 248px; padding: 6px; }

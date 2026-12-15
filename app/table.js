@@ -1728,6 +1728,26 @@ function toPixelHeight(meta) {
   return null;
 }
 
+// Wysokość wiersza ustalona (z pliku, ręczna, „wszystkie wiersze”) jest DOKŁADNA, jak w Excelu: --row-h
+// ucina zawinięty tekst (.wrap-clip), bo sama komórka <td> rosłaby z treścią. Bez niej wiersz się dopasowuje.
+function setRowFixedHeight(tr, px) {
+  tr.style.height = px ? `${px}px` : "";
+  if (px) tr.style.setProperty("--row-h", `${px}px`);
+  else tr.style.removeProperty("--row-h");
+}
+
+// „Zawijaj tekst” jak w Excelu (wyrocznia 2026-12-15): zawija się tylko tekst — liczba, data i PRAWDA/FAŁSZ
+// nigdy (za wąskie pokazują ###, cell-spill.js). Zawinięty tekst siedzi w bloku ucinanym do --row-h.
+function applyExcelWrap(td, value, clip) {
+  if (typeof value !== "string") { td.classList.remove("cell-wrap"); return; }
+  td.classList.add("cell-wrap");
+  if (!clip || td.querySelector(".wrap-clip")) return;
+  const box = document.createElement("div");
+  box.className = "wrap-clip";
+  box.append(...td.childNodes);
+  td.appendChild(box);
+}
+
 function normalizeHexColor(input) {
   if (!input) return null;
   const raw = String(input).replace(/^#/, "").trim();
@@ -2613,12 +2633,8 @@ function refreshReusedRow(tr, row, rowPos, model, useExcelLayout, pulseMatches) 
 
   let rowH = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
   if (!rowH && useExcelLayout) rowH = excelFileRowHeight(row);
-  if (rowH) {
-    tr.style.height = `${rowH}px`;
-    classes.push("row-fixed-height");
-  } else {
-    tr.style.height = "";
-  }
+  setRowFixedHeight(tr, rowH);
+  if (rowH) classes.push("row-fixed-height");
   tr.className = classes.join(" ");
 
   const cells = tr.children;
@@ -2707,7 +2723,7 @@ function buildTableRow(ctx, row, rowPos) {
   let rowH = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
   if (!rowH && useExcelLayout) rowH = excelFileRowHeight(row);
   if (rowH) {
-    tr.style.height = `${rowH}px`;
+    setRowFixedHeight(tr, rowH);
     tr.classList.add("row-fixed-height");
   }
   const rowHead = document.createElement("td");
@@ -2768,8 +2784,8 @@ function buildTableRow(ctx, row, rowPos) {
     // „jeśli to zbliży do Excela — włącz”). Wysokość wiersza zostaje z pliku, nadmiar się ucina jak
     // w Excelu. Bez układu Excela zawijanie dalej tylko z przełącznika w Widoku / paska formatu.
     // (nie przy przewijaniu wirtualnym — jak wysokości z pliku: zawinięte wiersze rozjeżdżały mu pozycje)
-    if (useExcelLayout && row.cellStyles && row.cellStyles[i] && row.cellStyles[i].wrapText
-      ) td.classList.add("cell-wrap");
+    if ((useExcelLayout && row.cellStyles && row.cellStyles[i] && row.cellStyles[i].wrapText)
+      || td.classList.contains("cell-wrap")) applyExcelWrap(td, v, true);
     // scalenie: ramki z krawędzi scalenia (dół z ostatniego wiersza, prawa z ostatniej kolumny)
     if (useExcelLayout && td.classList.contains("cell-merged")) {
       const anchor = mergeLayout && mergeLayout.anchors.get(mergeKey);
@@ -2944,7 +2960,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
       if (preCfMap) applyCfToCell(td, preCfMap.get(XLSX.utils.encode_cell({ r: p.rowIndex0, c: currentStartCol + i })));
       // „Zawijaj tekst” z pliku w wierszach nad nagłówkiem (Wymiary z Excela) — jak nagłówek z th-wrap:
       // to tytuły i dopiski, którym Excel daje wysoki wiersz (np. „Aktualizacja 1.1: …” w 4 liniach).
-      if (useExcelLayout && p.cellStyles[i] && p.cellStyles[i].wrapText) td.classList.add("cell-wrap");
+      if ((useExcelLayout && p.cellStyles[i] && p.cellStyles[i].wrapText) || td.classList.contains("cell-wrap")) applyExcelWrap(td, p.values ? p.values[i] : text, false);
       const merge = anchors.get(k);
       if (merge) {
         if (merge.colspan > 1) td.colSpan = merge.colspan;
