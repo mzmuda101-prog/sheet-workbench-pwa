@@ -421,6 +421,65 @@ struct ParsedSheetInfo {
     comments: Vec<CommentEntry>,
     view: SheetViewInfo,
     cf_dv_xml: Option<String>,
+    has_volatile_date: bool,
+}
+
+/// Dopisuje tekst XML bez alokacji `String`, gdy bufor nie zawiera encji `&...;`.
+#[inline]
+fn push_unescaped_xml(dst: &mut String, raw: &[u8]) {
+    if !raw.contains(&b'&') {
+        match std::str::from_utf8(raw) {
+            Ok(s) => dst.push_str(s),
+            Err(_) => dst.push_str(&String::from_utf8_lossy(raw)),
+        }
+    } else {
+        dst.push_str(&unescape_xml(raw));
+    }
+}
+
+/// Sprawdza bez alokacji, czy formuła zawiera wywołanie `TODAY(` lub `NOW(`
+/// (z zachowaniem granicy słowa, zgodnie z `/\b(?:TODAY|NOW)\s*\(/i` w JS).
+fn has_volatile_date_formula(bytes: &[u8]) -> bool {
+    let n = bytes.len();
+    let mut i = 0;
+    while i + 3 < n {
+        let b = bytes[i];
+        let is_t = b == b'T' || b == b't';
+        let is_n = b == b'N' || b == b'n';
+        if is_t || is_n {
+            let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if prev_ok {
+                let end = if is_t && i + 5 <= n && bytes[i..i + 5].eq_ignore_ascii_case(b"TODAY") {
+                    Some(i + 5)
+                } else if is_n && i + 3 <= n && bytes[i..i + 3].eq_ignore_ascii_case(b"NOW") {
+                    Some(i + 3)
+                } else {
+                    None
+                };
+                if let Some(mut p) = end {
+                    while p < n && bytes[p].is_ascii_whitespace() {
+                        p += 1;
+                    }
+                    if p < n && bytes[p] == b'(' {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[inline]
+fn parse_u32_ascii(b: &[u8]) -> Option<u32> {
+    if b.is_empty() { return None; }
+    let mut v: u32 = 0;
+    for &ch in b {
+        if !ch.is_ascii_digit() { return None; }
+        v = v.checked_mul(10)?.checked_add((ch - b'0') as u32)?;
+    }
+    Some(v)
 }
 
 struct TableXmlEntry {
@@ -667,12 +726,14 @@ fn parse_sheet_xml(
         comments: Vec::new(),
         view: SheetViewInfo::default(),
         cf_dv_xml: None,
+        has_volatile_date: false,
     };
 
     // Miejsce na `cell_count: u32` na początku bloku arkusza — uzupełnimy na końcu.
     let count_pos = cells_bin.len();
     push_u32(cells_bin, 0);
     let mut cell_count: u32 = 0;
+    let mut has_volatile_date = false;
 
     let mut scanner = XmlScanner::new(xml);
 
@@ -855,6 +916,9 @@ fn parse_sheet_xml(
         }
 
         if let Some(ref f) = resolved_f {
+            if !has_volatile_date && has_volatile_date_formula(f.as_bytes()) {
+                has_volatile_date = true;
+            }
             let (off, len) = push_string(strings_buf, f);
             push_u32(cells_bin, off);
             push_u32(cells_bin, len);
@@ -941,14 +1005,16 @@ fn parse_sheet_xml(
                     b"is" if in_cell => in_is = true,
                     b"t" if in_is => in_is_t = true,
                     b"row" => {
-                        let r1 = attr_val(attrs, b"r").and_then(|s| s.parse::<u32>().ok());
+                        let r1 = attr_raw(attrs, b"r").and_then(parse_u32_ascii);
                         if let Some(r) = r1 {
                             if r > 0 { cur_row0 = r - 1; }
                         }
                         next_col0 = 0;
-                        let ht = attr_val(attrs, b"ht").and_then(|s| s.parse::<f64>().ok());
-                        let hidden = attr_val(attrs, b"hidden")
-                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        let ht = attr_raw(attrs, b"ht")
+                            .and_then(|v| std::str::from_utf8(v).ok())
+                            .and_then(|s| s.parse::<f64>().ok());
+                        let hidden = attr_raw(attrs, b"hidden")
+                            .map(|v| v == b"1" || v.eq_ignore_ascii_case(b"true"))
                             .unwrap_or(false);
                         if ht.is_some() || hidden {
                             info.rows.push(RowMeta { row0: cur_row0, hpt: ht, hidden });
@@ -1030,11 +1096,13 @@ fn parse_sheet_xml(
                         }
                     }
                     b"row" => {
-                        let r1 = attr_val(attrs, b"r").and_then(|s| s.parse::<u32>().ok());
+                        let r1 = attr_raw(attrs, b"r").and_then(parse_u32_ascii);
                         if let Some(r) = r1 { if r > 0 { cur_row0 = r - 1; } }
-                        let ht = attr_val(attrs, b"ht").and_then(|s| s.parse::<f64>().ok());
-                        let hidden = attr_val(attrs, b"hidden")
-                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        let ht = attr_raw(attrs, b"ht")
+                            .and_then(|v| std::str::from_utf8(v).ok())
+                            .and_then(|s| s.parse::<f64>().ok());
+                        let hidden = attr_raw(attrs, b"hidden")
+                            .map(|v| v == b"1" || v.eq_ignore_ascii_case(b"true"))
                             .unwrap_or(false);
                         if ht.is_some() || hidden {
                             info.rows.push(RowMeta { row0: cur_row0, hpt: ht, hidden });
@@ -1073,9 +1141,9 @@ fn parse_sheet_xml(
                 }
             }
             XmlEvent::Text(t) => {
-                if in_v { v_text.push_str(&unescape_xml(t)); }
-                else if in_f { f_text.push_str(&unescape_xml(t)); }
-                else if in_is_t { is_text.push_str(&unescape_xml(t)); }
+                if in_v { push_unescaped_xml(&mut v_text, t); }
+                else if in_f { push_unescaped_xml(&mut f_text, t); }
+                else if in_is_t { push_unescaped_xml(&mut is_text, t); }
             }
             XmlEvent::CData(t) => {
                 let s = String::from_utf8_lossy(t);
@@ -1149,6 +1217,7 @@ fn parse_sheet_xml(
         info.dim_ref = "A1".to_string();
     }
 
+    info.has_volatile_date = has_volatile_date;
     info
 }
 
@@ -1280,6 +1349,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
                     comments: Vec::new(),
                     view: SheetViewInfo::default(),
                     cf_dv_xml: None,
+                    has_volatile_date: false,
                 }
             }
         };
@@ -1526,6 +1596,9 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         if let Some(ref cf_dv) = s.cf_dv_xml {
             json_kv_str(&mut json, &mut sf, "cfDvXml", cf_dv);
         }
+        if s.has_volatile_date {
+            json_kv_bool(&mut json, &mut sf, "hasVolatileDate", true);
+        }
 
         json.push('}');
     }
@@ -1595,5 +1668,26 @@ mod cf_dv_tests {
         assert!(!is_table_xml_path("xl/tables/table.xml"));
         assert!(!is_table_xml_path("xl/tables/table1.xml.rels"));
         assert!(!is_table_xml_path("xl/worksheets/sheet1.xml"));
+    }
+
+    #[test]
+    fn test_has_volatile_date_formula() {
+        use super::{has_volatile_date_formula, push_unescaped_xml};
+        assert!(has_volatile_date_formula(b"TODAY()-A2"));
+        assert!(has_volatile_date_formula(b"IF(B2=\"\", today ( ) - A2, 0)"));
+        assert!(has_volatile_date_formula(b"NOW()"));
+        assert!(has_volatile_date_formula(b"ROUND(now()-E2,0)"));
+        assert!(!has_volatile_date_formula(b"ROUND(J2*(1+K2),2)"));
+        assert!(!has_volatile_date_formula(b"UNKNOWN(A1)"));
+        assert!(!has_volatile_date_formula(b"MY_TODAY(A1)"));
+        assert!(!has_volatile_date_formula(b"SNOW(A1)"));
+        assert!(!has_volatile_date_formula(b"\"TODAY\""));
+
+        let mut buf = String::new();
+        push_unescaped_xml(&mut buf, b"45292.5");
+        assert_eq!(buf, "45292.5");
+        buf.clear();
+        push_unescaped_xml(&mut buf, b"A1&gt;5");
+        assert_eq!(buf, "A1>5");
     }
 }

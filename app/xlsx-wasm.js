@@ -378,6 +378,143 @@
     return wasmPromise;
   }
 
+  const PAD2 = new Array(100);
+  for (let i = 0; i < 100; i++) PAD2[i] = i < 10 ? "0" + i : String(i);
+  const MONTH_EN_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  /** Kopia swbEscapeFormatDots z app/workbook.js — raz na styl XF zamiast na każdą komórkę. */
+  function escapeFormatDots(code) {
+    let out = "";
+    let quoted = false;
+    let bracket = false;
+    for (let i = 0; i < code.length; i++) {
+      const ch = code[i];
+      if (ch === "\\" && !quoted) { out += ch + (code[i + 1] ?? ""); i++; continue; }
+      if (ch === '"') quoted = !quoted;
+      else if (!quoted && ch === "[") bracket = true;
+      else if (!quoted && ch === "]") bracket = false;
+      else if (ch === "." && !quoted && !bracket && !/[0#?]/.test(code[i - 1] || "") && code[i + 1] !== "0") {
+        out += "\\.";
+        continue;
+      }
+      out += ch;
+    }
+    return out;
+  }
+
+  /** Grupuje cyfry całkowite co 3 przecinkiem (jak SSF: "1234567" -> "1,234,567"). */
+  function groupIntStr(s) {
+    const len = s.length;
+    if (len <= 3) return s;
+    let first = len % 3;
+    if (first === 0) first = 3;
+    let out = s.slice(0, first);
+    for (let i = first; i < len; i += 3) {
+      out += "," + s.slice(i, i + 3);
+    }
+    return out;
+  }
+
+  /**
+   * Kompiluje szybki formater daty dla popularnych masek Excela (100% zgodny z SSF / swbEscapeFormatDots).
+   * Zwraca funkcję `(y, m, d, H, M, S) => string` albo `null` (wtedy fallback na SSF).
+   * @param {string|undefined} code
+   * @returns {((y:number,m:number,d:number,H:number,M:number,S:number)=>string)|null}
+   */
+  function compileDateFormatter(code) {
+    if (!code || code === "General" || code === "@") return null;
+    if (code.indexOf("[") >= 0 || code.indexOf(";") >= 0 || code.indexOf('"') >= 0 || code.indexOf("*") >= 0 || code.indexOf("_") >= 0) {
+      return null;
+    }
+    const norm = code.indexOf("\\.") >= 0 ? code.replace(/\\\./g, ".").toLowerCase() : code.toLowerCase();
+    switch (norm) {
+      case "m/d/yy": return (y, m, d) => m + "/" + d + "/" + PAD2[y % 100];
+      case "m/d/yy h:mm": return (y, m, d, H, M) => m + "/" + d + "/" + PAD2[y % 100] + " " + H + ":" + PAD2[M];
+      case "d-mmm-yy": return (y, m, d) => d + "-" + MONTH_EN_SHORT[m - 1] + "-" + PAD2[y % 100];
+      case "dd-mmm-yy": return (y, m, d) => PAD2[d] + "-" + MONTH_EN_SHORT[m - 1] + "-" + PAD2[y % 100];
+      case "d-mmm": return (_y, m, d) => d + "-" + MONTH_EN_SHORT[m - 1];
+      case "mmm-yy": return (y, m) => MONTH_EN_SHORT[m - 1] + "-" + PAD2[y % 100];
+      case "yyyy-mm-dd": return (y, m, d) => y + "-" + PAD2[m] + "-" + PAD2[d];
+      case "dd-mm-yyyy": return (y, m, d) => PAD2[d] + "-" + PAD2[m] + "-" + y;
+      case "dd/mm/yyyy": return (y, m, d) => PAD2[d] + "/" + PAD2[m] + "/" + y;
+      case "mm/dd/yyyy": return (y, m, d) => PAD2[m] + "/" + PAD2[d] + "/" + y;
+      case "dd.mm.yyyy": return (y, m, d) => PAD2[d] + "." + PAD2[m] + "." + y;
+      case "d.mm.yyyy": return (y, m, d) => d + "." + PAD2[m] + "." + y;
+      case "dd.mm.yy": return (y, m, d) => PAD2[d] + "." + PAD2[m] + "." + PAD2[y % 100];
+      case "d.mm.yy": return (y, m, d) => d + "." + PAD2[m] + "." + PAD2[y % 100];
+      case "yyyy-mm-dd hh:mm": return (y, m, d, H, M) => y + "-" + PAD2[m] + "-" + PAD2[d] + " " + PAD2[H] + ":" + PAD2[M];
+      case "yyyy-mm-dd hh:mm:ss": return (y, m, d, H, M, S) => y + "-" + PAD2[m] + "-" + PAD2[d] + " " + PAD2[H] + ":" + PAD2[M] + ":" + PAD2[S];
+      case "dd.mm.yyyy hh:mm": return (y, m, d, H, M) => PAD2[d] + "." + PAD2[m] + "." + y + " " + PAD2[H] + ":" + PAD2[M];
+      case "dd.mm.yyyy h:mm": return (y, m, d, H, M) => PAD2[d] + "." + PAD2[m] + "." + y + " " + H + ":" + PAD2[M];
+      case "d.mm.yyyy hh:mm": return (y, m, d, H, M) => d + "." + PAD2[m] + "." + y + " " + PAD2[H] + ":" + PAD2[M];
+      case "dd.mm.yyyy hh:mm:ss": return (y, m, d, H, M, S) => PAD2[d] + "." + PAD2[m] + "." + y + " " + PAD2[H] + ":" + PAD2[M] + ":" + PAD2[S];
+      case "hh:mm": return (_y, _m, _d, H, M) => PAD2[H] + ":" + PAD2[M];
+      case "h:mm": return (_y, _m, _d, H, M) => H + ":" + PAD2[M];
+      case "hh:mm:ss": return (_y, _m, _d, H, M, S) => PAD2[H] + ":" + PAD2[M] + ":" + PAD2[S];
+      case "h:mm:ss": return (_y, _m, _d, H, M, S) => H + ":" + PAD2[M] + ":" + PAD2[S];
+      default: return null;
+    }
+  }
+
+  /**
+   * Kompiluje szybki formater liczb dla najczęstszych masek (0, 0.00, #,##0, #,##0.00, 0%, 0.00%,
+   * opcjonalny sufiks w cudzysłowie typu `#,##0.00 "zł"`). Zwraca `null` dla nietypowych masek lub brzegów.
+   * @param {string|undefined} code
+   * @returns {((v:number)=>string|null)|null}
+   */
+  function compileNumFormatter(code) {
+    if (!code || code === "General" || code === "@") return null;
+    if (code === "0") {
+      return (v) => {
+        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
+        const r = Math.round(v);
+        return r === 0 ? "0" : String(r);
+      };
+    }
+    if (code === "0.00") {
+      return (v) => {
+        if (!Number.isFinite(v) || v < 0 || v >= 1e12) return null;
+        const n = Math.floor(v * 100 + 0.5);
+        return Math.floor(n / 100) + "." + PAD2[n % 100];
+      };
+    }
+    if (code === "0%") {
+      return (v) => {
+        if (!Number.isFinite(v) || v < 0 || v >= 1e10) return null;
+        return Math.floor(v * 100 + 0.5) + "%";
+      };
+    }
+    if (code === "0.00%") {
+      return (v) => {
+        if (!Number.isFinite(v) || v <= -1e10 || v >= 1e10) return null;
+        const n = Math.floor(Math.abs(v) * 10000 + 0.5);
+        if (v < 0 && n === 0) return null;
+        return (v < 0 ? "-" : "") + Math.floor(n / 100) + "." + PAD2[n % 100] + "%";
+      };
+    }
+    const m = /^(#,##0(?:\.00)?)(\s*)"([^";\\[\]]*)"$/.exec(code);
+    const core = m ? m[1] : code;
+    const suffix = m ? m[2] + m[3] : "";
+    if (core === "#,##0") {
+      return (v) => {
+        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
+        const n = Math.floor(Math.abs(v) + 0.5);
+        if (v < 0 && n === 0) return null;
+        return (v < 0 ? "-" : "") + groupIntStr(String(n)) + suffix;
+      };
+    }
+    if (core === "#,##0.00") {
+      return (v) => {
+        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
+        const s = Math.abs(v).toFixed(2);
+        if (v < 0 && s === "0.00") return null;
+        const cut = s.length - 3;
+        return (v < 0 ? "-" : "") + groupIntStr(s.slice(0, cut)) + s.slice(cut) + suffix;
+      };
+    }
+    return null;
+  }
+
   /** Serial Excela → Date w czasie UTC (tak jak SheetJS { cellDates: true }, przed swbLocalizeFileDates). */
   function excelSerialToUtcDate(serial, date1904) {
     if (!Number.isFinite(serial)) return null;
@@ -390,6 +527,48 @@
     const adjDays = days < 60 ? days + 1 : days;
     const ms = Math.round((adjDays - 25569 + frac) * 86400000);
     return new Date(ms);
+  }
+
+  /**
+   * Rozkłada numer seryjny Excela na składowe kalendarzowe `(y, m, d, H, M, S, msPart)` czystą arytmetyką
+   * całkowitą (algorytm Hinnanta) i zwraca od razu `Date` (lokalny lub UTC) bez podwójnej alokacji.
+   */
+  const _civilOut = { y: 0, m: 0, d: 0, H: 0, M: 0, S: 0, ms: 0, unixMs: 0 };
+  function decodeExcelSerialCivil(serial, date1904) {
+    if (!Number.isFinite(serial)) return false;
+    let unixMs;
+    if (date1904) {
+      unixMs = Math.round((serial - 24107) * 86400000);
+    } else {
+      const days = Math.floor(serial);
+      const frac = serial - days;
+      const adjDays = days < 60 ? days + 1 : days;
+      unixMs = Math.round((adjDays - 25569 + frac) * 86400000);
+    }
+    const totalDays = Math.floor(unixMs / 86400000);
+    let rem = unixMs - totalDays * 86400000;
+    const H = Math.floor(rem / 3600000); rem -= H * 3600000;
+    const M = Math.floor(rem / 60000); rem -= M * 60000;
+    const S = Math.floor(rem / 1000); const ms = rem - S * 1000;
+    const z = totalDays + 719468;
+    const era = Math.floor((z >= 0 ? z : z - 146096) / 146097);
+    const doe = z - era * 146097;
+    const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+    let y = yoe + era * 400;
+    const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+    const mp = Math.floor((5 * doy + 2) / 153);
+    const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+    const m = mp < 10 ? mp + 3 : mp - 9;
+    if (m <= 2) y += 1;
+    _civilOut.y = y;
+    _civilOut.m = m;
+    _civilOut.d = d;
+    _civilOut.H = H;
+    _civilOut.M = M;
+    _civilOut.S = S;
+    _civilOut.ms = ms;
+    _civilOut.unixMs = unixMs;
+    return true;
   }
 
   /**
@@ -437,8 +616,10 @@
    * zgodny 1:1 ze strukturą SheetJS + `styleIndexMap`, `activeSheet`, `frozenRows`, `sheetViews`.
    * @param {{ metaBytes: Uint8Array, stringsBuf: Uint8Array, sharedOffsets: Uint32Array, cellsBuf: Uint8Array }} buffers
    * @param {any} [XLSXRef]
+   * @param {{ localDates?: boolean }} [opts]
    */
-  function materializeWorkbook(buffers, XLSXRef) {
+  function materializeWorkbook(buffers, XLSXRef, opts) {
+    const localDates = !!(opts && opts.localDates);
     const { metaBytes, stringsBuf, sharedOffsets, cellsBuf } = buffers;
     const meta = JSON.parse(utf8.decode(metaBytes));
 
@@ -458,17 +639,57 @@
     const xfCount = cellXfs.length;
     /** @type {(string|undefined)[]} */ const xfFmt = new Array(xfCount);
     /** @type {any[]} */ const xfFill = new Array(xfCount);
+    /** @type {(((y:number,m:number,d:number,H:number,M:number,S:number)=>string)|null)[]} */ const xfDateFast = new Array(xfCount);
+    /** @type {(((v:number)=>string|null)|null)[]} */ const xfNumFast = new Array(xfCount);
+    /** @type {(string|null|undefined)[]} */ const xfSafeSsf = new Array(xfCount);
     for (let i = 0; i < xfCount; i++) {
       const xf = cellXfs[i];
       const fid = xf.numFmtId || 0;
       const code = customNumFmt[fid] !== undefined ? customNumFmt[fid] : BUILTIN_NUM_FMT[fid];
       xfFmt[i] = code;
+      xfDateFast[i] = compileDateFormatter(code);
+      xfNumFast[i] = compileNumFormatter(code);
+      xfSafeSsf[i] = undefined;
       const fill = fills[xf.fillId || 0];
       xfFill[i] = fill && (fill.patternType || fill.gradient) ? fill : undefined;
     }
 
     const ssf = XLSXRef && XLSXRef.SSF && typeof XLSXRef.SSF.format === "function" ? XLSXRef.SSF : null;
     const date1904 = !!meta.date1904;
+
+    /**
+     * Formatuje przez SSF z jednorazowym sprawdzeniem escapowania kropek per styl XF
+     * (zero wyjątków na komórkę dla nietypowych masek dat z kropkami).
+     */
+    function formatWithSafeSsf(xfIdx, fmt, val) {
+      if (!ssf) return null;
+      let safe = xfSafeSsf[xfIdx];
+      if (safe === undefined) {
+        try {
+          const w = ssf.format(fmt, val);
+          xfSafeSsf[xfIdx] = fmt;
+          return w != null && w !== "" ? w : null;
+        } catch {
+          const fixed = escapeFormatDots(fmt);
+          if (fixed !== fmt) {
+            try {
+              const w = ssf.format(fixed, val);
+              xfSafeSsf[xfIdx] = fixed;
+              return w != null && w !== "" ? w : null;
+            } catch { /* poniżej null */ }
+          }
+          xfSafeSsf[xfIdx] = null;
+          return null;
+        }
+      }
+      if (safe === null) return null;
+      try {
+        const w = ssf.format(safe, val);
+        return w != null && w !== "" ? w : null;
+      } catch {
+        return null;
+      }
+    }
 
     const cellsLen = cellsBuf.byteLength;
     const dv = new DataView(cellsBuf.buffer, cellsBuf.byteOffset, cellsLen);
@@ -485,6 +706,9 @@
     const sheetViews = new Map();
     /** @type {Map<string, string>} */
     const sheetTailXml = new Map();
+    /** @type {Set<string>} */
+    const volatileDateSheets = new Set();
+    let hasUnfilled = !ssf;
 
     const sheetNames = meta.SheetNames || [];
     const sheetMetaList = meta.sheets || [];
@@ -574,16 +798,23 @@
         } else if (btype === 2) {
           const serial = dv.getFloat64(pos, true);
           pos += 8;
-          const dt = excelSerialToUtcDate(serial, date1904);
-          cell = dt ? { t: "d", v: dt } : { t: "n", v: serial };
-          if (dt && ssf) {
-            const fmt = xf >= 0 ? xfFmt[xf] : undefined;
-            if (fmt && fmt !== "General") {
-              try {
-                const w = ssf.format(fmt, serial);
+          if (decodeExcelSerialCivil(serial, date1904)) {
+            const dt = localDates
+              ? new Date(_civilOut.y, _civilOut.m - 1, _civilOut.d, _civilOut.H, _civilOut.M, _civilOut.S, _civilOut.ms)
+              : new Date(_civilOut.unixMs);
+            cell = { t: "d", v: dt };
+            if (xf >= 0 && ssf) {
+              const fmt = xfFmt[xf];
+              if (fmt && fmt !== "General") {
+                const fastFn = !date1904 && serial >= 61 && serial < 2958466 && _civilOut.ms < 500 ? xfDateFast[xf] : null;
+                const w = fastFn
+                  ? fastFn(_civilOut.y, _civilOut.m, _civilOut.d, _civilOut.H, _civilOut.M, _civilOut.S)
+                  : formatWithSafeSsf(xf, fmt, serial);
                 if (w != null && w !== "") cell.w = w;
-              } catch { /* uzupełni swbFillMissingCellText */ }
+              }
             }
+          } else {
+            cell = { t: "n", v: serial };
           }
         } else if (btype === 3) {
           const sIdx = dv.getUint32(pos, true);
@@ -612,7 +843,15 @@
           pos += 8;
           const iso = slen === 0 ? "" : utf8.decode(stringsBuf.subarray(off, off + slen));
           const dt = new Date(iso);
-          cell = Number.isNaN(dt.getTime()) ? { t: "s", v: iso } : { t: "d", v: dt };
+          if (Number.isNaN(dt.getTime())) {
+            cell = { t: "s", v: iso };
+          } else {
+            const locDt = localDates
+              ? new Date(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), dt.getUTCHours(), dt.getUTCMinutes(), dt.getUTCSeconds(), dt.getUTCMilliseconds())
+              : dt;
+            cell = { t: "d", v: locDt };
+            hasUnfilled = true;
+          }
         } else {
           cell = hasF ? { t: "z", v: 0 } : { t: "z" };
         }
@@ -636,10 +875,9 @@
           if (fmt !== undefined) {
             cell.z = fmt;
             if (btype === 1 && fmt !== "General" && fmt !== "@" && ssf) {
-              try {
-                const w = ssf.format(fmt, cell.v);
-                if (w != null && w !== "") cell.w = w;
-              } catch { /* fallback do swbFillMissingCellText */ }
+              const fastFn = xfNumFast[xf];
+              const w = fastFn ? (fastFn(cell.v) ?? formatWithSafeSsf(xf, fmt, cell.v)) : formatWithSafeSsf(xf, fmt, cell.v);
+              if (w != null && w !== "") cell.w = w;
             }
           }
           const fill = xfFill[xf];
@@ -667,6 +905,7 @@
       }
 
       if (typeof sm.cfDvXml === "string" && sm.cfDvXml) sheetTailXml.set(name, sm.cfDvXml);
+      if (sm.hasVolatileDate) volatileDateSheets.add(name);
       if (xfMap.size) styleIndexMap.set(name, xfMap);
       sheets[name] = ws;
     }
@@ -693,12 +932,23 @@
       sheetTailXml,
     };
 
-    return { workbook, styleIndexMap, activeSheet, frozenRows, frozenCols, sheetViews, cfDvMeta };
+    return {
+      workbook,
+      styleIndexMap,
+      activeSheet,
+      frozenRows,
+      frozenCols,
+      sheetViews,
+      cfDvMeta,
+      datesLocalized: localDates,
+      missingTextFilled: !hasUnfilled,
+      volatileDateSheets,
+    };
   }
 
   /** Synchroniczne parsowanie (Node.js / fallback gdy brak Web Workera). */
-  function parseXlsx(bytes, XLSXRef) {
-    return materializeWorkbook(parseXlsxToBuffers(bytes), XLSXRef);
+  function parseXlsx(bytes, XLSXRef, opts) {
+    return materializeWorkbook(parseXlsxToBuffers(bytes), XLSXRef, opts);
   }
 
   function getReadWorker() {
@@ -732,8 +982,9 @@
    * (Rust/WASM), a 4 płaskie bufory wracają przez Transferable bez kopiowania.
    * @param {Uint8Array} bytes
    * @param {any} [XLSXRef]
+   * @param {{ localDates?: boolean }} [opts]
    */
-  async function parseXlsxAsync(bytes, XLSXRef) {
+  async function parseXlsxAsync(bytes, XLSXRef, opts) {
     // Szybki test sygnatury ZIP ("PK\x03\x04") — stare .xls natychmiast spadają do SheetJS bez uruchamiania Workera
     if (!bytes || bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
       return null;
@@ -749,14 +1000,14 @@
           readPending.set(id, { resolve, reject });
           w.postMessage({ id, bytes: copy }, [copy.buffer]);
         });
-        return materializeWorkbook(buffers, XLSXRef);
+        return materializeWorkbook(buffers, XLSXRef, opts);
       } catch {
         // Fallback na lokalny WASM w tym samym wątku
       }
     }
     const ok = await initWasm();
     if (!ok) return null;
-    return parseXlsx(bytes, XLSXRef);
+    return parseXlsx(bytes, XLSXRef, opts);
   }
 
   /**

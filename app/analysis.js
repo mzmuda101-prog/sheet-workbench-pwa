@@ -1444,22 +1444,33 @@ function computeEffectiveSheetRange(sheet, headerRow) {
   let maxRow = headerIndex0;
   let found = false;
 
-  Object.keys(sheet).forEach((key) => {
-    if (!key || key[0] === "!") return;
+  for (const key in sheet) {
+    if (!key || key.charCodeAt(0) === 33) continue;
     const cell = sheet[key];
-    if (!isMeaningfulSheetCell(cell)) return;
-    const ref = XLSX.utils.decode_cell(key);
-    if (ref.r < headerIndex0) {
-      minCol = Math.min(minCol, ref.c);
-      maxCol = Math.max(maxCol, ref.c);
-      found = true;
-      return;
+    if (!isMeaningfulSheetCell(cell)) continue;
+    let c = 0;
+    let i = 0;
+    const len = key.length;
+    while (i < len) {
+      const ch = key.charCodeAt(i);
+      if (ch >= 65 && ch <= 90) { c = c * 26 + (ch - 64); i++; }
+      else break;
     }
-    minCol = Math.min(minCol, ref.c);
-    maxCol = Math.max(maxCol, ref.c);
-    maxRow = Math.max(maxRow, ref.r);
+    if (i === 0 || i === len) continue;
+    let r = 0;
+    while (i < len) {
+      const ch = key.charCodeAt(i);
+      if (ch >= 48 && ch <= 57) { r = r * 10 + (ch - 48); i++; }
+      else { r = 0; break; }
+    }
+    if (r <= 0) continue;
+    c -= 1;
+    r -= 1;
+    if (c < minCol) minCol = c;
+    if (c > maxCol) maxCol = c;
+    if (r >= headerIndex0 && r > maxRow) maxRow = r;
     found = true;
-  });
+  }
 
   for (let c = fallback.s.c; c <= fallback.e.c; c++) {
     const cell = sheet[XLSX.utils.encode_cell({ r: headerIndex0, c })];

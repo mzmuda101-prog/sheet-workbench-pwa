@@ -306,22 +306,33 @@
     let maxCol = fallback.s.c;
     let maxRow = headerIndex0;
     let found = false;
-    Object.keys(sheet).forEach((key) => {
-      if (!key || key[0] === "!") return;
+    for (const key in sheet) {
+      if (!key || key.charCodeAt(0) === 33) continue;
       const cell = sheet[key];
-      if (!isMeaningfulSheetCell(cell)) return;
-      const ref = XLSX.utils.decode_cell(key);
-      if (ref.r < headerIndex0) {
-        minCol = Math.min(minCol, ref.c);
-        maxCol = Math.max(maxCol, ref.c);
-        found = true;
-        return;
+      if (!isMeaningfulSheetCell(cell)) continue;
+      let c = 0;
+      let i = 0;
+      const len = key.length;
+      while (i < len) {
+        const ch = key.charCodeAt(i);
+        if (ch >= 65 && ch <= 90) { c = c * 26 + (ch - 64); i++; }
+        else break;
       }
-      minCol = Math.min(minCol, ref.c);
-      maxCol = Math.max(maxCol, ref.c);
-      maxRow = Math.max(maxRow, ref.r);
+      if (i === 0 || i === len) continue;
+      let r = 0;
+      while (i < len) {
+        const ch = key.charCodeAt(i);
+        if (ch >= 48 && ch <= 57) { r = r * 10 + (ch - 48); i++; }
+        else { r = 0; break; }
+      }
+      if (r <= 0) continue;
+      c -= 1;
+      r -= 1;
+      if (c < minCol) minCol = c;
+      if (c > maxCol) maxCol = c;
+      if (r >= headerIndex0 && r > maxRow) maxRow = r;
       found = true;
-    });
+    }
     for (let c = fallback.s.c; c <= fallback.e.c; c++) {
       const cell = sheet[XLSX.utils.encode_cell({ r: headerIndex0, c })];
       if (!isMeaningfulSheetCell(cell)) continue;
@@ -368,11 +379,22 @@
     return String(value);
   }
 
+  const _zHintCache = new Map();
+  function hasMonthDayFmtHint(z) {
+    if (typeof z !== "string" || !z) return false;
+    const cached = _zHintCache.get(z);
+    if (cached !== undefined) return cached;
+    const res = /(?:mmm|ddd)/i.test(z);
+    if (_zHintCache.size >= 512) _zHintCache.clear();
+    _zHintCache.set(z, res);
+    return res;
+  }
+
   function localizeDisplayedDate(value, shown, cell, locale) {
     if (!shown || typeof shown !== "string") return shown;
     if (!(value instanceof Date) && typeof value !== "number" && typeof value !== "string") return shown;
-    const formatHint = String(cell?.z || cell?.w || "").toLowerCase();
-    if (!/(mmmm|mmm|dddd|ddd)/i.test(formatHint) && !/\b(jan|feb|sty|lut|mar|monday|poniedz)/i.test(shown.toLowerCase())) {
+    const z = cell && typeof cell.z === "string" ? cell.z : "";
+    if (!hasMonthDayFmtHint(z) && !/\b(jan|feb|sty|lut|mar|monday|poniedz)/i.test(shown)) {
       return shown;
     }
     let date = value instanceof Date ? value : null;
@@ -397,9 +419,16 @@
 
   // Kopia swbLocalizeCellText z workbook.js (wątek roboczy nie ma dostępu do wątku głównego):
   // SSF daje „1,234.50” / TRUE / #DIV/0!, polski Excel pokazuje „1 234,50” / PRAWDA / #DZIEL/0!.
+  const _isDateFmtCache = new Map();
   function isDateFormatCode(code) {
-    if (typeof code !== "string" || !code || code === "General") return false;
-    try { return !!(XLSX.SSF && XLSX.SSF.is_date(code)); } catch { return /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, "")); }
+    if (typeof code !== "string" || !code || code === "General" || code === "@") return false;
+    const cached = _isDateFmtCache.get(code);
+    if (cached !== undefined) return cached;
+    let res = false;
+    try { res = !!(XLSX.SSF && XLSX.SSF.is_date(code)); } catch { res = /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, "")); }
+    if (_isDateFmtCache.size >= 512) _isDateFmtCache.clear();
+    _isDateFmtCache.set(code, res);
+    return res;
   }
 
   // #DIV/0! → #DZIEL/0! — tylko tekst w widoku, cell.w/cell.v zostają angielskie (zapis, formuły).
@@ -428,10 +457,18 @@
 
   // Kopia SWB_PL_SHORT_DATE z workbook.js: wbudowane 14/22 po polsku („11.12.2026”, „1.05.2026 08:30”).
   const PL_SHORT_DATE = { "m/d/yy": "d\\.mm\\.yyyy", "m/d/yy h:mm": "d\\.mm\\.yyyy hh:mm" };
+  const PAD2 = Array.from({ length: 100 }, (_, i) => (i < 10 ? "0" + i : String(i)));
   function plShortDate(cell) {
     let v = cell.v;
     if (v instanceof Date) {
       if (Number.isNaN(v.getTime())) return null;
+      const y = v.getFullYear();
+      if (y >= 1000 && y <= 9999) {
+        const d = v.getDate();
+        const m = v.getMonth() + 1;
+        if (cell.z === "m/d/yy") return d + "." + PAD2[m] + "." + y;
+        if (cell.z === "m/d/yy h:mm") return d + "." + PAD2[m] + "." + y + " " + PAD2[v.getHours()] + ":" + PAD2[v.getMinutes()];
+      }
       v = (Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours(), v.getMinutes(), v.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
     }
     if (typeof v !== "number" || !Number.isFinite(v)) return null;
@@ -440,15 +477,18 @@
 
   function localizeCellText(shown, cell, lang) {
     if (lang === "en" || typeof shown !== "string" || !cell) return shown;
-    if (cell.t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
-    if (cell.t === "e") return ERR_PL[shown] || shown;
-    if ((cell.t === "n" || cell.t === "d") && PL_SHORT_DATE[cell.z] && cell.v != null) {
-      const w = plShortDate(cell);
-      if (w != null) return w;
+    const t = cell.t;
+    if (t === "s" || t === "z") return shown;
+    if (t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
+    if (t === "e") return ERR_PL[shown] || shown;
+    if (t === "n" || t === "d") {
+      if (PL_SHORT_DATE[cell.z] && cell.v != null) {
+        const w = plShortDate(cell);
+        if (w != null) return w;
+      }
+      if (isDateFormatCode(cell.z)) return localizeDateWords(shown, cell.z);
     }
-    if ((cell.t === "n" || cell.t === "d") && isDateFormatCode(cell.z)) return localizeDateWords(shown, cell.z);
-    if (cell.t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
-    if (isDateFormatCode(cell.z)) return shown;
+    if (t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
     return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
   }
 
@@ -472,13 +512,64 @@
     const rowMeta = sheet["!rows"] || [];
     const merges = Array.isArray(sheet["!merges"]) ? sheet["!merges"] : [];
     const xfStyleAt = (ref) => (styleIndexMap ? resolveXfStyleFromIndex(styleIndexMap.get(ref), wb) : null);
+    const xfsArr = wb && wb.Styles ? (wb.Styles.CellXf || wb.Styles.CellXfs || wb.Styles.cellXfs) : null;
+    const xfCount = Array.isArray(xfsArr) ? xfsArr.length : 0;
+    const xfBaseStyles = new Array(xfCount);
+    const xfFills = new Array(xfCount);
+    const xfCollapsed = new Array(xfCount * 4);
+    const xfTopW = new Uint8Array(xfCount);
+    const xfBotW = new Uint8Array(xfCount);
+    const xfLeftW = new Uint8Array(xfCount);
+    const xfRightW = new Uint8Array(xfCount);
+    xfTopW.fill(255);
+    function ensureXfStyle(sIdx) {
+      const xfStyle = resolveXfStyleFromIndex(sIdx, wb);
+      xfFills[sIdx] = xfStyle ? xfStyle.fill : null;
+      xfBaseStyles[sIdx] = xfStyle ? extractCellStyle(null, wb, xfStyle) : null;
+      const b = xfStyle && xfStyle.border;
+      xfTopW[sIdx] = b ? borderEdgeWeight(b.top || b.Top) : 0;
+      xfBotW[sIdx] = b ? borderEdgeWeight(b.bottom || b.Bottom) : 0;
+      xfLeftW[sIdx] = b ? borderEdgeWeight(b.left || b.Left) : 0;
+      xfRightW[sIdx] = b ? borderEdgeWeight(b.right || b.Right) : 0;
+    }
+    function collapsedXfStyle(sIdx, hideTop, hideLeft) {
+      const mask = (hideTop ? 1 : 0) | (hideLeft ? 2 : 0);
+      if (mask === 0) return xfBaseStyles[sIdx];
+      const slot = sIdx * 4 + mask;
+      let cached = xfCollapsed[slot];
+      if (cached !== undefined) return cached;
+      const base = xfBaseStyles[sIdx];
+      const b = base && base.border;
+      if (!b) { xfCollapsed[slot] = base; return base; }
+      const out = { ...b };
+      if (hideTop) { out.top = null; out.Top = null; }
+      if (hideLeft) { out.left = null; out.Left = null; }
+      cached = { ...base, border: out, hasBorder: hasCustomBorder(out) };
+      xfCollapsed[slot] = cached;
+      return cached;
+    }
+
+    const startCol = range.s.c;
+    const colCount = range.e.c - startCol + 1;
+    const colLetters = new Array(colCount);
+    for (let ci = 0; ci < colCount; ci++) colLetters[ci] = XLSX.utils.encode_col(startCol + ci);
+    const leftOfRangeCol = startCol > 0 ? XLSX.utils.encode_col(startCol - 1) : "";
+    const prevRowXf = new Int32Array(colCount);
+    prevRowXf.fill(-1);
+
     const rawHeaders = [];
     const headerStyles = [];
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const ref = XLSX.utils.encode_cell({ r: headerRow - 1, c });
+    const hdrRowStr = String(headerRow);
+    for (let ci = 0; ci < colCount; ci++) {
+      const c = startCol + ci;
+      const ref = colLetters[ci] + hdrRowStr;
       const cell = sheet[ref];
       const v = cell ? cell.v : null;
-      rawHeaders.push(v ? String(v).trim() : XLSX.utils.encode_col(c));
+      rawHeaders.push(v ? String(v).trim() : colLetters[ci]);
+      if (styleIndexMap) {
+        const sIdx = styleIndexMap.get(ref);
+        prevRowXf[ci] = sIdx !== undefined ? sIdx : -1;
+      }
       headerStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), headerRow - 1, c, xfStyleAt) : null);
     }
     const headers = makeHeadersUnique(rawHeaders, lang);
@@ -488,12 +579,16 @@
     let formulaMissingResultCount = 0;
     let commentCount = 0;
     let hyperlinkCount = 0;
+    const modeFormulas = displayMode === "formulas";
     for (let r = headerRow; r <= range.e.r; r++) {
-      const values = [];
-      const display = [];
-      const cellStyles = [];
-      for (let c = range.s.c; c <= range.e.c; c++) {
-        const ref = XLSX.utils.encode_cell({ r, c });
+      const rowStr = String(r + 1);
+      const values = new Array(colCount);
+      const display = new Array(colCount);
+      const cellStyles = new Array(colCount);
+      let prevXf = leftOfRangeCol && styleIndexMap ? (styleIndexMap.get(leftOfRangeCol + rowStr) ?? -1) : -1;
+      for (let ci = 0; ci < colCount; ci++) {
+        const c = startCol + ci;
+        const ref = colLetters[ci] + rowStr;
         const cell = sheet[ref];
         let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
         let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
@@ -505,13 +600,48 @@
         }
         if (cell && Array.isArray(cell.c) && cell.c.length) commentCount += 1;
         if (cell && cell.l && (cell.l.Target || cell.l.target)) hyperlinkCount += 1;
-        if (displayMode === "formulas" && cell && cell.f) {
+        if (modeFormulas && cell && cell.f) {
           v = "=" + cell.f;
           shown = v;
         }
-        values.push(v);
-        display.push(shown);
-        cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
+        values[ci] = v;
+        display[ci] = shown;
+
+        let style = null;
+        const sIdx = styleIndexMap ? (styleIndexMap.get(ref) ?? -1) : -1;
+        const topXf = prevRowXf[ci];
+        prevRowXf[ci] = sIdx;
+        if (wb) {
+          if (sIdx >= 0 && sIdx < xfCount) {
+            if (xfTopW[sIdx] === 255) ensureXfStyle(sIdx);
+            if (!cell || !cell.s || cell.s === xfFills[sIdx]) {
+              const base = xfBaseStyles[sIdx];
+              if (!base || !base.hasBorder || (xfTopW[sIdx] === 0 && xfLeftW[sIdx] === 0)) {
+                style = base;
+              } else {
+                let hideTop = false;
+                const wTop = xfTopW[sIdx];
+                if (wTop > 0 && topXf >= 0 && topXf < xfCount) {
+                  if (xfTopW[topXf] === 255) ensureXfStyle(topXf);
+                  if (xfBotW[topXf] >= wTop) hideTop = true;
+                }
+                let hideLeft = false;
+                const wLeft = xfLeftW[sIdx];
+                if (wLeft > 0 && prevXf >= 0 && prevXf < xfCount) {
+                  if (xfTopW[prevXf] === 255) ensureXfStyle(prevXf);
+                  if (xfRightW[prevXf] >= wLeft) hideLeft = true;
+                }
+                style = collapsedXfStyle(sIdx, hideTop, hideLeft);
+              }
+            } else {
+              style = collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt);
+            }
+          } else if (cell && cell.s) {
+            style = collapseSharedEdges(extractCellStyle(cell, wb, null), r, c, xfStyleAt);
+          }
+        }
+        prevXf = sIdx;
+        cellStyles[ci] = style;
       }
       rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles });
     }

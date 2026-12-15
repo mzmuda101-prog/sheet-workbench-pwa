@@ -393,10 +393,25 @@ function swbEscapeFormatDots(code) {
 // i „d.mm.rrrr gg:mm” (wyrocznia Excela 2026-12-11: 1.05.2026, 11.12.2026 08:30). SSF dawał
 // amerykańskie „12/11/26”. Kopia w build-rows-core.js (wątek roboczy).
 const SWB_PL_SHORT_DATE = { "m/d/yy": "d\\.mm\\.yyyy", "m/d/yy h:mm": "d\\.mm\\.yyyy hh:mm" };
+const SWB_PAD2 = Array.from({ length: 100 }, (_, i) => (i < 10 ? "0" + i : String(i)));
+function swbFormatPlShortDateFast(code, value) {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return null;
+  const y = value.getFullYear();
+  if (y < 1000 || y > 9999) return null;
+  const d = value.getDate();
+  const m = value.getMonth() + 1;
+  if (code === "m/d/yy") return d + "." + SWB_PAD2[m] + "." + y;
+  if (code === "m/d/yy h:mm") return d + "." + SWB_PAD2[m] + "." + y + " " + SWB_PAD2[value.getHours()] + ":" + SWB_PAD2[value.getMinutes()];
+  return null;
+}
 function swbSsfFormat(code, value) {
   const ssf = typeof XLSX !== "undefined" && XLSX.SSF;
   if (!ssf || code == null) return null;
-  if ((typeof currentLang !== "string" || currentLang !== "en") && SWB_PL_SHORT_DATE[code]) code = SWB_PL_SHORT_DATE[code];
+  if ((typeof currentLang !== "string" || currentLang !== "en") && SWB_PL_SHORT_DATE[code]) {
+    const fast = swbFormatPlShortDateFast(code, value);
+    if (fast !== null) return fast;
+    code = SWB_PL_SHORT_DATE[code];
+  }
   // SSF bierze Date jako UTC, a daty w aplikacji to lokalny czas „ścienny” (swbLocalizeFileDates)
   // — do SSF idzie liczba seryjna z lokalnych składowych, jak przy zapisie (xlsx-patch).
   if (value instanceof Date) {
@@ -452,9 +467,16 @@ function swbFillMissingCellText(wb) {
   return filled;
 }
 
+const _swbIsDateFmtCache = new Map();
 function swbIsDateFormat(code) {
-  if (typeof code !== "string" || !code || code === "General") return false;
-  try { return !!(XLSX.SSF && XLSX.SSF.is_date(code)); } catch { return /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, "")); }
+  if (typeof code !== "string" || !code || code === "General" || code === "@") return false;
+  const cached = _swbIsDateFmtCache.get(code);
+  if (cached !== undefined) return cached;
+  let res = false;
+  try { res = !!(XLSX.SSF && XLSX.SSF.is_date(code)); } catch { res = /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, "")); }
+  if (_swbIsDateFmtCache.size >= 512) _swbIsDateFmtCache.clear();
+  _swbIsDateFmtCache.set(code, res);
+  return res;
 }
 
 // SSF formatuje liczby po amerykańsku („1,234.50”, „12.5%”, TRUE), polski Excel pokazuje
@@ -492,16 +514,22 @@ function swbLocalizeDateWords(shown, code) {
 }
 function swbLocalizeCellText(shown, cell, lang) {
   if (lang === "en" || typeof shown !== "string" || !cell) return shown;
-  if (cell.t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
-  if (cell.t === "e") return SWB_ERR_PL[shown] || shown;
-  if ((cell.t === "n" || cell.t === "d") && SWB_PL_SHORT_DATE[cell.z] && cell.v != null) {
-    const w = swbSsfFormat(cell.z, cell.v);
-    if (w != null) return w;
+  const t = cell.t;
+  if (t === "s" || t === "z") return shown;
+  if (t === "b") return cell.v ? "PRAWDA" : "FAŁSZ";
+  if (t === "e") return SWB_ERR_PL[shown] || shown;
+  if (t === "n" || t === "d") {
+    const z = cell.z;
+    if (z && SWB_PL_SHORT_DATE[z] && cell.v != null) {
+      const fast = swbFormatPlShortDateFast(z, cell.v);
+      if (fast !== null) return fast;
+      const w = swbSsfFormat(z, cell.v);
+      if (w != null) return w;
+    }
+    if (swbIsDateFormat(z)) return swbLocalizeDateWords(shown, z);
   }
-  if ((cell.t === "n" || cell.t === "d") && swbIsDateFormat(cell.z)) return swbLocalizeDateWords(shown, cell.z);
-  if (cell.t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
-  if (swbIsDateFormat(cell.z)) return shown;
-  return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, " ").replace(".", ","));
+  if (t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
+  return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
 }
 
 // Wartość bez formatu (Ogólny) — jak pokazuje ją polski Excel: 12,5 zamiast 12.5,
@@ -563,8 +591,27 @@ function formatLocalizedDateDisplay(date, options = {}) {
     .trim();
 }
 
+const _zMonthDayHintCache = new Map();
+function swbHasMonthDayFmtHint(z) {
+  if (typeof z !== "string" || !z) return false;
+  const cached = _zMonthDayHintCache.get(z);
+  if (cached !== undefined) return cached;
+  const res = /(?:mmm|ddd)/i.test(z);
+  if (_zMonthDayHintCache.size >= 512) _zMonthDayHintCache.clear();
+  _zMonthDayHintCache.set(z, res);
+  return res;
+}
+const _SWB_HAS_LETTER_RE = /[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]/;
+const _SWB_ANY_DATE_WORD_RE = /\b(?:mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday|pon|poniedzialek|poniedziałek|wt|wtorek|sr|śr|sroda|środa|czw|czwartek|pt|piatek|piątek|sob|sobota|niedz|niedziela|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|sty|styczen|styczeń|lut|luty|marzec|kwi|kwiecien|kwiecień|maj|cze|czerwiec|lip|lipiec|sie|sierpien|sierpień|wrz|wrzesien|wrzesień|paz|paź|pazdziernik|październik|lis|listopad|gru|grudzien|grudzień)\b/i;
+
 function localizeDisplayedDate(value, shown, cell = null) {
   if (!shown || typeof shown !== "string") return shown;
+
+  const z = cell && typeof cell.z === "string" ? cell.z : "";
+  const zHasHint = z ? swbHasMonthDayFmtHint(z) : false;
+  if (!zHasHint) {
+    if (!_SWB_HAS_LETTER_RE.test(shown) || !_SWB_ANY_DATE_WORD_RE.test(shown)) return shown;
+  }
 
   const formatHint = String(cell?.z || cell?.w || "").toLowerCase();
   const hasMonthNameFormatHint = /(mmmm|mmm)/i.test(formatHint);

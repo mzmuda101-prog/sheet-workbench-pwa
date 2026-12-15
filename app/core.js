@@ -727,7 +727,12 @@ function sheetXmlWithoutData(xml) {
   return rootMatch[0] + xml.slice(tailStart);
 }
 
-function bumpSheetDataStamp() { sheetDataStamp += 1; }
+/** @type {Set<string>|null} */
+let currentVolatileDateSheets = null; // arkusze z TODAY()/NOW() (z WASM; null = sprawdź każdą formułę)
+function bumpSheetDataStamp() {
+  sheetDataStamp += 1;
+  currentVolatileDateSheets = null;
+}
 
 // <Relationship …/> → Map(Id → Target) BEZ względu na kolejność atrybutów. Excel pisze
 // Id przed Target, openpyxl/LibreOffice odwrotnie — regex „Id…Target” nie widział wtedy

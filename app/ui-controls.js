@@ -1131,7 +1131,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
     if (wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
       try {
-        wasmParsed = await wasmApi.parseXlsxAsync(originalFileBytes, XLSX);
+        wasmParsed = await wasmApi.parseXlsxAsync(originalFileBytes, XLSX, { localDates: true });
       } catch {
         wasmParsed = null;
       }
@@ -1148,10 +1148,15 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
     // rzucał wyjątek i przełączenie na taki arkusz po cichu nie działało
     (workbook.SheetNames || []).forEach((n) => { const ws = workbook.Sheets[n]; if (ws && !ws["!ref"]) ws["!ref"] = "A1"; });
-    swbLocalizeFileDates(workbook); // daty z pliku: czas „ścienny”, nie północ UTC (przed formatowaniem tekstu)
-    swbFillMissingCellText(workbook); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
+    if (!(wasmParsed && wasmParsed.datesLocalized)) {
+      swbLocalizeFileDates(workbook); // daty z pliku: czas „ścienny”, nie północ UTC (przed formatowaniem tekstu)
+    }
+    if (!(wasmParsed && wasmParsed.missingTextFilled)) {
+      swbFillMissingCellText(workbook); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
+    }
     // Odzyskaj mapę indeksów stylów z surowego pliku (font/kolor/rozmiar jak w Excelu).
     bumpSheetDataStamp(); // nowy skoroszyt -> cache'e liczone na starych danych do kosza
+    currentVolatileDateSheets = wasmParsed && wasmParsed.volatileDateSheets instanceof Set ? wasmParsed.volatileDateSheets : null;
     currentStyleIndexMap = wasmParsed && wasmParsed.styleIndexMap instanceof Map
       ? (wasmParsed.styleIndexMap.size ? wasmParsed.styleIndexMap : null)
       : await buildStyleIndexMap(originalFileBytes, workbook);

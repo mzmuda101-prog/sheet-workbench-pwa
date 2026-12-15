@@ -3212,13 +3212,72 @@ function buildRows(sheet, headerRow, wb) {
   const merges = Array.isArray(sheet["!merges"]) ? sheet["!merges"] : [];
   const styleIndexForSheet = currentStyleIndexMap ? currentStyleIndexMap.get(currentSheetName) : null;
   const xfStyleAt = (ref) => (styleIndexForSheet ? resolveXfStyleFromIndex(styleIndexForSheet.get(ref), wb) : null);
+
+  // Cache stylów i zwijania krawędzi per indeks XF — zamiast 200 tys. wywołań extractCellStyle
+  // i 600 tys. encode_cell na dużym arkuszu liczymy każdy unikalny styl XF raz.
+  const xfsArr = wb && wb.Styles ? (wb.Styles.CellXf || wb.Styles.CellXfs || wb.Styles.cellXfs) : null;
+  const xfCount = Array.isArray(xfsArr) ? xfsArr.length : 0;
+  /** @type {any[]} */ const xfBaseStyles = new Array(xfCount);
+  /** @type {any[]} */ const xfFills = new Array(xfCount);
+  /** @type {any[]} */ const xfCollapsed = new Array(xfCount * 4);
+  const xfTopW = new Uint8Array(xfCount);
+  const xfBotW = new Uint8Array(xfCount);
+  const xfLeftW = new Uint8Array(xfCount);
+  const xfRightW = new Uint8Array(xfCount);
+  xfTopW.fill(255);
+  function ensureXfStyle(sIdx) {
+    const xfStyle = resolveXfStyleFromIndex(sIdx, wb);
+    xfFills[sIdx] = xfStyle ? xfStyle.fill : null;
+    const base = xfStyle ? extractCellStyle(null, wb, xfStyle) : null;
+    xfBaseStyles[sIdx] = base;
+    const b = xfStyle && xfStyle.border;
+    xfTopW[sIdx] = b ? borderEdgeWeight(b.top || b.Top) : 0;
+    xfBotW[sIdx] = b ? borderEdgeWeight(b.bottom || b.Bottom) : 0;
+    xfLeftW[sIdx] = b ? borderEdgeWeight(b.left || b.Left) : 0;
+    xfRightW[sIdx] = b ? borderEdgeWeight(b.right || b.Right) : 0;
+  }
+  function collapsedXfStyle(sIdx, hideTop, hideLeft) {
+    const mask = (hideTop ? 1 : 0) | (hideLeft ? 2 : 0);
+    if (mask === 0) return xfBaseStyles[sIdx];
+    const slot = sIdx * 4 + mask;
+    let cached = xfCollapsed[slot];
+    if (cached !== undefined) return cached;
+    const base = xfBaseStyles[sIdx];
+    const b = base && base.border;
+    if (!b) {
+      xfCollapsed[slot] = base;
+      return base;
+    }
+    const out = { ...b };
+    if (hideTop) { out.top = null; out.Top = null; }
+    if (hideLeft) { out.left = null; out.Left = null; }
+    cached = { ...base, border: out, hasBorder: hasCustomBorder(out) };
+    xfCollapsed[slot] = cached;
+    return cached;
+  }
+
+  const startCol = range.s.c;
+  const colCount = range.e.c - startCol + 1;
+  /** @type {string[]} */
+  const colLetters = new Array(colCount);
+  for (let ci = 0; ci < colCount; ci++) colLetters[ci] = XLSX.utils.encode_col(startCol + ci);
+  const leftOfRangeCol = startCol > 0 ? XLSX.utils.encode_col(startCol - 1) : "";
+  const prevRowXf = new Int32Array(colCount);
+  prevRowXf.fill(-1);
+
   const rawHeaders = [];
   const headerStyles = [];
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const ref = XLSX.utils.encode_cell({ r: headerRow - 1, c });
+  const hdrRowStr = String(headerRow);
+  for (let ci = 0; ci < colCount; ci++) {
+    const c = startCol + ci;
+    const ref = colLetters[ci] + hdrRowStr;
     const cell = sheet[ref];
     const v = cell ? cell.v : null;
-    rawHeaders.push(v ? String(v).trim() : XLSX.utils.encode_col(c));
+    rawHeaders.push(v ? String(v).trim() : colLetters[ci]);
+    if (styleIndexForSheet) {
+      const sIdx = styleIndexForSheet.get(ref);
+      prevRowXf[ci] = sIdx !== undefined ? sIdx : -1;
+    }
     headerStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), headerRow - 1, c, xfStyleAt) : null);
   }
   const headers = makeHeadersUnique(rawHeaders);
@@ -3228,17 +3287,23 @@ function buildRows(sheet, headerRow, wb) {
   let formulaMissingResultCount = 0;
   let commentCount = 0;
   let hyperlinkCount = 0;
+  const modeFormulas = displayModeEl.value === "formulas";
+  const hasVolatileDates = !modeFormulas && recalcDateFormulas && typeof cfRecomputeCellFormula === "function"
+    && (currentVolatileDateSheets === null || currentVolatileDateSheets.has(currentSheetName));
   // Puste wiersze W ŚRODKU danych są zawsze widoczne, jak w Excelu (Mateusz, 2026-12-11);
   // puste na końcu odpadają same, bo zakres kończy się na ostatnim wierszu z treścią.
   for (let r = headerRow; r <= range.e.r; r++) {
-    const values = [];
-    const display = [];
-    const cellStyles = [];
+    const rowStr = String(r + 1);
+    const values = new Array(colCount);
+    const display = new Array(colCount);
+    const cellStyles = new Array(colCount);
     // Mapa „ta komórka pokazuje wynik PRZELICZONY na dziś, a w pliku było co innego".
     // Alokowana leniwie — na typowym arkuszu takich komórek nie ma wcale.
     let recalcCells = null;
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const ref = XLSX.utils.encode_cell({ r, c });
+    let prevXf = leftOfRangeCol && styleIndexForSheet ? (styleIndexForSheet.get(leftOfRangeCol + rowStr) ?? -1) : -1;
+    for (let ci = 0; ci < colCount; ci++) {
+      const c = startCol + ci;
+      const ref = colLetters[ci] + rowStr;
       const cell = sheet[ref];
       let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
       let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
@@ -3247,38 +3312,72 @@ function buildRows(sheet, headerRow, wb) {
       if (cell && cell.f) {
         formulaCount += 1;
         if (cell.v == null && cell.w == null) formulaMissingResultCount += 1;
-      }
-      // Odśwież formuły zależne od dziś (TODAY/NOW) — np. „Długość dni" liczone do
-      // bieżącej daty — żeby nie trzeba było wcześniej otwierać pliku w Excelu.
-      // Tylko PODGLĄD (nie zapisujemy); nieobsługiwane/między-arkuszowe → zostaje wartość z pliku.
-      if (cell && cell.f && recalcDateFormulas && displayModeEl.value !== "formulas"
-          && /\b(?:TODAY|NOW)\s*\(/i.test(cell.f) && typeof cfRecomputeCellFormula === "function") {
-        const rv = cfRecomputeCellFormula(sheet, cell.f, r);
-        if (rv !== null) {
-          const fromFile = shown; // co pokazywał Excel (wartość z dnia zapisu pliku)
-          if (typeof rv === "string") { v = rv; shown = rv; }
-          else if (typeof rv === "boolean") { v = rv; shown = rv ? "TRUE" : "FALSE"; }
-          else if (typeof rv === "number") {
-            const fmt = reuseNumberFormat(cell.w, rv);
-            if (fmt !== null) { v = rv; shown = fmt; }
-          }
-          // Znaczymy TYLKO realną różnicę. Formuła z TODAY(), która i tak daje to samo,
-          // nie ma o czym informować — znacznik ma być rzadki, żeby coś znaczył.
-          if (shown !== fromFile) {
-            if (!recalcCells) recalcCells = {};
-            recalcCells[c - range.s.c] = fromFile;
+        // Odśwież formuły zależne od dziś (TODAY/NOW) — np. „Długość dni" liczone do
+        // bieżącej daty — żeby nie trzeba było wcześniej otwierać pliku w Excelu.
+        // Tylko PODGLĄD (nie zapisujemy); nieobsługiwane/między-arkuszowe → zostaje wartość z pliku.
+        if (hasVolatileDates && /\b(?:TODAY|NOW)\s*\(/i.test(cell.f)) {
+          const rv = cfRecomputeCellFormula(sheet, cell.f, r);
+          if (rv !== null) {
+            const fromFile = shown; // co pokazywał Excel (wartość z dnia zapisu pliku)
+            if (typeof rv === "string") { v = rv; shown = rv; }
+            else if (typeof rv === "boolean") { v = rv; shown = rv ? "TRUE" : "FALSE"; }
+            else if (typeof rv === "number") {
+              const fmt = reuseNumberFormat(cell.w, rv);
+              if (fmt !== null) { v = rv; shown = fmt; }
+            }
+            // Znaczymy TYLKO realną różnicę. Formuła z TODAY(), która i tak daje to samo,
+            // nie ma o czym informować — znacznik ma być rzadki, żeby coś znaczył.
+            if (shown !== fromFile) {
+              if (!recalcCells) recalcCells = {};
+              recalcCells[ci] = fromFile;
+            }
           }
         }
       }
       if (cell && Array.isArray(cell.c) && cell.c.length) commentCount += 1;
       if (cell && cell.l && (cell.l.Target || cell.l.target)) hyperlinkCount += 1;
-      if (displayModeEl.value === "formulas" && cell && cell.f) {
+      if (modeFormulas && cell && cell.f) {
         v = "=" + cell.f;
         shown = v;
       }
-      values.push(v);
-      display.push(shown);
-      cellStyles.push(wb ? collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt) : null);
+      values[ci] = v;
+      display[ci] = shown;
+
+      let style = null;
+      const sIdx = styleIndexForSheet ? (styleIndexForSheet.get(ref) ?? -1) : -1;
+      const topXf = prevRowXf[ci];
+      prevRowXf[ci] = sIdx;
+      if (wb) {
+        if (sIdx >= 0 && sIdx < xfCount) {
+          if (xfTopW[sIdx] === 255) ensureXfStyle(sIdx);
+          if (!cell || !cell.s || cell.s === xfFills[sIdx]) {
+            const base = xfBaseStyles[sIdx];
+            if (!base || !base.hasBorder || (xfTopW[sIdx] === 0 && xfLeftW[sIdx] === 0)) {
+              style = base;
+            } else {
+              let hideTop = false;
+              const wTop = xfTopW[sIdx];
+              if (wTop > 0 && topXf >= 0 && topXf < xfCount) {
+                if (xfTopW[topXf] === 255) ensureXfStyle(topXf);
+                if (xfBotW[topXf] >= wTop) hideTop = true;
+              }
+              let hideLeft = false;
+              const wLeft = xfLeftW[sIdx];
+              if (wLeft > 0 && prevXf >= 0 && prevXf < xfCount) {
+                if (xfTopW[prevXf] === 255) ensureXfStyle(prevXf);
+                if (xfRightW[prevXf] >= wLeft) hideLeft = true;
+              }
+              style = collapsedXfStyle(sIdx, hideTop, hideLeft);
+            }
+          } else {
+            style = collapseSharedEdges(extractCellStyle(cell, wb, xfStyleAt(ref)), r, c, xfStyleAt);
+          }
+        } else if (cell && cell.s) {
+          style = collapseSharedEdges(extractCellStyle(cell, wb, null), r, c, xfStyleAt);
+        }
+      }
+      prevXf = sIdx;
+      cellStyles[ci] = style;
     }
     rows.push({ values, display, rawValues: values, rowIndex0: r, cellStyles, recalcCells });
   }
