@@ -42,3 +42,4 @@ declare var SPREADSHEETML_NS: string;
 declare var OOXML_REL_NS: string;
 declare var patchCommentsXml: any;
 declare var patchVmlXml: any;
+declare var SwbQuickWheel: any;

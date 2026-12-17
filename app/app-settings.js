@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.15.00", pl: [
+    "Szybkie koło poleceń: kliknij środkowym przyciskiem myszy (na touchpadzie przytrzymaj Q), a pod kursorem pojawi się koło z najczęstszymi poleceniami — Szukaj, Filtry, Wpisywanie, Zapisz, Raport, Spisywanie i dwoma ostatnio używanymi. Wybierzesz kliknięciem albo od razu: wciśnij, przeciągnij w stronę polecenia i puść.",
+  ], en: [
+    "Quick command wheel: click the middle mouse button (on a touchpad, hold Q) and a wheel with your most-used commands appears under the cursor — Search, Filters, Entry, Save, Report, Transcribe and your two most recent ones. Pick with a click, or at once: press, drag towards a command and release.",
+  ] },
   { v: "v1.14.25", pl: [
     "Wiersze mają dokładnie taką wysokość jak w Excelu — tekst zawinięty w komórce nie podnosi już pojedynczych wierszy, a za wąska data lub liczba pokazuje ### zamiast łamać się na dwie linie.",
   ], en: [

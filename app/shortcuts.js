@@ -69,6 +69,7 @@ const SWB_SHORTCUTS = [
   // aplikacja
   { cat: "app", keys: ["mod", "/"], text: "shortcutsPaletteShortcut" },
   { cat: "app", keys: ["mod", "alt", "/"], text: "themeQuickShortcut" },
+  { cat: "app", keys: ["Q"], text: "quickWheelShortcut" },
   { cat: "app", keys: ["Esc"], text: "closeModalPanel" },
 ];
 
