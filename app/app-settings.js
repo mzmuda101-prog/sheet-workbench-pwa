@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.15.01", pl: [
+    "Stuknięcie dwoma palcami na iPadzie otwiera koło poleceń pewniej: nie trzeba trafić w ułamek sekundy, a gest działa też, gdy do iPada podłączona jest klawiatura lub gładzik.",
+  ], en: [
+    "Tapping with two fingers on iPad now opens the command wheel more reliably: no split-second timing needed, and it also works when a keyboard or trackpad is attached.",
+  ] },
   { v: "v1.15.00", pl: [
     "Szybkie koło poleceń: kliknij środkowym przyciskiem myszy (na touchpadzie przytrzymaj Q), a pod kursorem pojawi się koło z najczęstszymi poleceniami — Szukaj, Filtry, Wpisywanie, Zapisz, Raport, Spisywanie i dwoma ostatnio używanymi. Wybierzesz kliknięciem albo od razu: wciśnij, przeciągnij w stronę polecenia i puść.",
   ], en: [

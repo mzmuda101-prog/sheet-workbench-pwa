@@ -21,9 +21,12 @@
 //     wybiera wycinek pod kursorem. KRÓTKIE STUKNIĘCIE klawisza jest odtwarzane jako zwykłe naciśnięcie
 //     (syntetyczny keydown/keyup na pierwotnym celu), więc pisanie „q” nie ginie; w polach edycji klawisz
 //     działa jak zawsze (moduł go nie rusza). Skutek uboczny: znak pojawia się przy puszczeniu klawisza.
-//   • stuknięcie dwoma palcami (opcja twoFingerTap: true | () => boolean, domyślnie wyłączona — dla tabletów dotykowych):
-//       dwa dotknięcia w odstępie ≤ 60 ms, oba puszczone w ≤ 250 ms, bez ruchu > 10 px → koło w środku między palcami
-//       (tryb sticky: wybór stuknięciem). Przewijanie i powiększanie dwoma palcami nie są blokowane.
+//   • stuknięcie dwoma palcami (opcja twoFingerTap: true | () => boolean, domyślnie wyłączona — dla tabletów):
+//       dwa dotknięcia typu touch w odstępie ≤ 140 ms, oba puszczone w ≤ 400 ms, bez ruchu > 14 px → koło w środku
+//       między palcami (tryb sticky: wybór stuknięciem). Przewijanie i powiększanie dwoma palcami nie są blokowane.
+//       To, czy urządzenie jest tabletem, rozstrzyga aplikacja w twoFingerTap (moduł nie patrzy na mysz ani klawiaturę).
+//   • diagnostyka: localStorage.setItem("qw-debug", "1") (potem odśwież stronę) — konsola wypisuje „[quick-wheel] …”:
+//       dane urządzenia i powód odrzucenia każdego gestu dwoma palcami (za wolno, przesunięcie, pointercancel, 3 palce…).
 //   • wheel.open(x, y) / wheel.open({ x, y, mode }) — miejsce na dodatkowe wyzwalacze (gest touchpada, długie przytrzymanie na dotyku…);
 //     mode: "sticky" (domyślnie; wybór kliknięciem/stuknięciem) albo "drag" (jak środkowy przycisk — patrz
 //     wheel.release(x, y), które aplikacja woła przy puszczeniu gestu).
@@ -376,36 +379,71 @@
     }
 
     // ── stuknięcie dwoma palcami (opcja twoFingerTap; domyślnie wyłączona) ──
-    // Dwa dotknięcia (touch) w odstępie ≤ 60 ms, oba puszczone w ≤ 250 ms od pierwszego, palce nie ruszyły się > 10 px.
+    // Dwa dotknięcia typu touch w odstępie ≤ 140 ms, oba puszczone w ≤ 400 ms od pierwszego, palce nie ruszyły się > 14 px.
+    // (Progi „ludzkie”: na prawdziwym iPadzie palce rzadko lądują w 60 ms; wcześniejsze 60/250/10 były za wąskie.)
     // Niczego nie blokujemy (żadnego preventDefault): przewijanie i powiększanie dwoma palcami działa jak zawsze —
     // gdy palce się ruszą, przytrzymają dłużej albo przeglądarka przejmie gest (pointercancel), nic się nie dzieje.
-    const TAP2 = { gap: 60, hold: 250, slop: 10 };
-    const touchDown = new Set();
+    // Diagnostyka: localStorage.setItem("qw-debug", "1") → konsola wypisuje „[quick-wheel] …” z powodem odrzucenia gestu.
+    const TAP2 = { gap: 140, hold: 400, slop: 14, stale: 1500 };
+    const touchDown = new Map(); // pointerId → czas zdarzenia (zgubione pointerup nie może zablokować gestu na zawsze)
     let tt = null;
     const tapEnabled = () => (typeof o.twoFingerTap === "function" ? !!o.twoFingerTap() : !!o.twoFingerTap);
+    const dbgOn = () => { try { return root.localStorage.getItem("qw-debug") === "1"; } catch { return false; } };
+    let dbgIntro = false;
+    function dbg(...a) {
+      if (!dbgOn()) return;
+      if (!dbgIntro) {
+        dbgIntro = true;
+        const mm = (q) => { try { return matchMedia(q).matches; } catch { return "?"; } };
+        console.info("[quick-wheel] diagnostyka włączona (wyłączysz: localStorage.removeItem('qw-debug')). Urządzenie:", {
+          ekran: `${screen.width}x${screen.height}`, okno: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio,
+          pointerCoarse: mm("(pointer: coarse)"), pointerFine: mm("(pointer: fine)"), anyPointerFine: mm("(any-pointer: fine)"), anyHover: mm("(any-hover: hover)"),
+          maxTouchPoints: navigator.maxTouchPoints, dwaPalce: tapEnabled(), ua: navigator.userAgent,
+        });
+      }
+      console.info("[quick-wheel]", ...a);
+    }
+    const reject = (g, why) => { if (g && !g.bad) { g.bad = why; dbg("gest odrzucony:", why); } };
     function tapDown(e) {
-      if (e.pointerType !== "touch") return;
-      touchDown.add(e.pointerId);
-      if (touchDown.size === 1) tt = tapEnabled() ? { t0: e.timeStamp, pts: new Map(), bad: false } : null;
+      if (e.pointerType !== "touch") { if (dbgOn()) dbg(`dotyk pominięty: pointerType=${e.pointerType}`); return; }
+      for (const [id, t] of touchDown) if (e.timeStamp - t > TAP2.stale) { touchDown.delete(id); dbg(`zgubione pointerup (id ${id}) — czyszczę`); }
+      touchDown.set(e.pointerId, e.timeStamp);
+      if (touchDown.size === 1) {
+        const on = tapEnabled();
+        tt = on ? { t0: e.timeStamp, pts: new Map(), bad: "" } : null;
+        dbg(on ? `palec 1 w dół (${Math.round(e.clientX)},${Math.round(e.clientY)})` : "dwa palce wyłączone przez aplikację (twoFingerTap = false, np. telefon)");
+      }
       if (!tt) return;
-      if (touchDown.size > 2 || e.timeStamp - tt.t0 > TAP2.gap) tt.bad = true;
+      const dt = Math.round(e.timeStamp - tt.t0);
+      if (touchDown.size > 2) reject(tt, "trzeci palec");
+      else if (dt > TAP2.gap) reject(tt, `drugi palec po ${dt} ms (limit ${TAP2.gap})`);
+      else if (touchDown.size === 2) dbg(`palec 2 w dół po ${dt} ms`);
       tt.pts.set(e.pointerId, { x0: e.clientX, y0: e.clientY });
     }
     function tapMove(e) {
       const p = tt && e.pointerType === "touch" && tt.pts.get(e.pointerId);
-      if (p && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > TAP2.slop) tt.bad = true;
+      if (!p) return;
+      const d = Math.round(Math.hypot(e.clientX - p.x0, e.clientY - p.y0));
+      if (d > TAP2.slop) reject(tt, `palec przesunął się o ${d} px (limit ${TAP2.slop})`);
     }
     function tapUp(e, cancelled) {
       if (e.pointerType !== "touch") return;
       touchDown.delete(e.pointerId);
       if (!tt) return;
-      if (cancelled) tt.bad = true;
+      if (cancelled) reject(tt, "przeglądarka przejęła gest (pointercancel — przewijanie/powiększanie)");
       if (touchDown.size) return;
       const g = tt; tt = null;
-      if (g.bad || g.pts.size !== 2 || e.timeStamp - g.t0 > TAP2.hold || s.open || (o.canOpen && !o.canOpen(e))) return;
+      const dur = Math.round(e.timeStamp - g.t0);
+      if (!g.bad && g.pts.size !== 2) reject(g, `tylko ${g.pts.size} palec (drugi nie dotarł jako pointerdown)`);
+      if (!g.bad && dur > TAP2.hold) reject(g, `palce puszczone po ${dur} ms (limit ${TAP2.hold})`);
+      if (!g.bad && s.open) reject(g, "koło już jest otwarte");
+      if (!g.bad && o.canOpen && !o.canOpen(e)) reject(g, "aplikacja zablokowała otwarcie (canOpen) w tym miejscu");
+      if (g.bad) return;
       const [a, b] = [...g.pts.values()];
+      const x = (a.x0 + b.x0) / 2, y = (a.y0 + b.y0) / 2;
+      dbg(`OK, dwa palce po ${dur} ms — otwieram koło w (${Math.round(x)},${Math.round(y)})`);
       // po zakończeniu bieżącego zdarzenia, żeby to samo pointerup nie trafiło już w otwarte koło
-      setTimeout(() => open({ x: (a.x0 + b.x0) / 2, y: (a.y0 + b.y0) / 2, mode: "sticky" }), 0);
+      setTimeout(() => open({ x, y, mode: "sticky" }), 0);
     }
 
     // ── wskaźnik ──

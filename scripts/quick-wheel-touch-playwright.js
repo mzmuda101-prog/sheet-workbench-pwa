@@ -1,7 +1,9 @@
 // quick-wheel-touch-playwright.js — koło poleceń na dotyku: stuknięcie DWOMA palcami na tablecie (iPad bez myszy).
 //
-// Zasady (decyzja Mateusza): telefon = koła nie ma; tablet dotykowy = stuknięcie dwoma palcami naraz otwiera koło
-// między palcami (dwa dotknięcia w ≤ 60 ms, oba puszczone w ≤ 250 ms, ruch każdego < 10 px), wybór stuknięciem wycinka.
+// Zasady (decyzja Mateusza): telefon = koła nie ma; tablet (krótszy bok ekranu ≥ 700 px, z myszą/gładzikiem/klawiaturą
+// albo bez) = stuknięcie dwoma palcami naraz otwiera koło między palcami (dwa dotknięcia typu touch w ≤ 140 ms, oba
+// puszczone w ≤ 400 ms, ruch każdego ≤ 14 px), wybór stuknięciem wycinka. Progi są „ludzkie”: na prawdziwym iPadzie palce
+// rzadko lądują w 60 ms (zgłoszenie Mateusza 2026-12-17: gest nie działał).
 // Palce, które się ruszają / trzymają dłużej / jest ich trzy / przeglądarka przejęła gest (przewijanie, powiększanie)
 // — nic nie otwierają i nic nie psują. Zdarzenia: syntetyczne PointerEvent (oba silniki) + prawdziwy dotyk przez CDP
 // (Chromium). Czego tu NIE ma: prawdziwego iPada (czasy dotyku iPadOS, Safari nie wystawia CDP).
@@ -68,6 +70,8 @@ async function run() {
   const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
 
   const { context, page, errors } = await open(browser);
+  const logs = [];
+  page.on("console", (m) => { if (m.text().startsWith("[quick-wheel]")) logs.push(m.text()); });
   const probe = await page.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, fine: matchMedia("(any-pointer: fine)").matches, side: Math.min(screen.width, screen.height) }));
   check("profil: tablet dotykowy (coarse, bez myszy, krótszy bok ≥ 700)", probe.coarse && !probe.fine && probe.side >= 700, probe);
 
@@ -77,6 +81,7 @@ async function run() {
   let st = await state(page);
   check("stuknięcie dwoma palcami otwiera koło", st.open, st);
   check("koło w środku między palcami (640, 410)", Math.abs(st.cx - 640) < 3 && Math.abs(st.cy - 410) < 3, st);
+  check("diagnostyka domyślnie wyłączona: konsola cicha", logs.length === 0, logs);
   // wybór stuknięciem wycinka (prawdziwy dotyk): N = Szukaj
   await page.touchscreen.tap(640, 410 - 100);
   await sleep(400);
@@ -93,11 +98,28 @@ async function run() {
   check("gest przy krawędzi (koło przesunięte do środka): zostaje otwarte, nic nie wybrało", st.open && (await page.evaluate(() => quickSearchPopupEl.classList.contains("hidden"))), st);
   await page.keyboard.press("Escape"); await sleep(250);
 
+  await page.evaluate(() => localStorage.setItem("qw-debug", "1")); // diagnostyka: powody odrzuceń w konsoli
+  // „ludzkie” stuknięcia (to właśnie padało na iPadzie przy progach 60/250/10)
+  const human = [
+    ["ludzkie stuknięcie: drugi palec po 100 ms, oba puszczone po ~200 ms", tap2({ second: { at: 100 }, up1: 200, up2: 215 })],
+    ["wolniejsze stuknięcie: drugi palec po 130 ms, puszczone po ~330 ms", tap2({ second: { at: 130 }, up1: 330, up2: 345 })],
+    ["stuknięcie z drżeniem palców o 8 px", [
+      { type: "pointerdown", id: 1, x: 600, y: 400, at: 0 }, { type: "pointerdown", id: 2, x: 680, y: 420, at: 90 },
+      { type: "pointermove", id: 1, x: 604, y: 407, at: 120 }, { type: "pointermove", id: 2, x: 676, y: 426, at: 130 },
+      { type: "pointerup", id: 1, x: 604, y: 407, at: 190 }, { type: "pointerup", id: 2, x: 676, y: 426, at: 200 }]],
+  ];
+  for (const [name, steps] of human) {
+    await gesture(page, steps); await sleep(350);
+    const hs = await state(page);
+    check(name + " → otwiera koło", hs.open, hs);
+    await page.keyboard.press("Escape"); await sleep(250);
+  }
+
   // nie otwiera
-  await gesture(page, tap2({ second: { at: 150 }, up1: 220, up2: 230 })); await sleep(300);
-  check("drugi palec po > 60 ms: nic", !(await state(page)).open, "");
-  await gesture(page, tap2({ up1: 450, up2: 460 })); await sleep(300);
-  check("palce trzymane > 250 ms: nic (przytrzymanie)", !(await state(page)).open, "");
+  await gesture(page, tap2({ second: { at: 260 }, up1: 330, up2: 340 })); await sleep(300);
+  check("drugi palec po 260 ms (> 140): nic", !(await state(page)).open, "");
+  await gesture(page, tap2({ up1: 650, up2: 660 })); await sleep(300);
+  check("palce trzymane 650 ms (> 400): nic (przytrzymanie)", !(await state(page)).open, "");
   await gesture(page, [
     { type: "pointerdown", id: 1, x: 600, y: 400, at: 0 }, { type: "pointerdown", id: 2, x: 680, y: 420, at: 15 },
     { type: "pointermove", id: 1, x: 600, y: 440, at: 40 }, { type: "pointermove", id: 2, x: 680, y: 460, at: 50 },
@@ -131,6 +153,13 @@ async function run() {
   ]); await sleep(300);
   check("dwa szybkie stuknięcia po kolei (podwójne stuknięcie): nic", !(await state(page)).open, "");
 
+  const all = logs.join("\n");
+  for (const [needle, what] of [["diagnostyka włączona", "dane urządzenia"], ["drugi palec po 2", "za późny drugi palec (≈260 ms)"], ["palce puszczone po 6", "za długie przytrzymanie"],
+    ["przesunął się o", "ruch"], ["pointercancel", "pointercancel"], ["trzeci palec", "trzeci palec"], ["tylko 1 palec", "jeden palec"], ["pointerType=mouse", "mysz pominięta"], ["OK, dwa palce", "przyjęty gest"]]) {
+    check(`diagnostyka (qw-debug=1) wypisuje: ${what}`, all.includes(needle), needle);
+  }
+  await page.evaluate(() => localStorage.removeItem("qw-debug"));
+
   // prawdziwy dotyk (CDP, Chromium): stuknięcie, przewijanie i powiększanie dwoma palcami
   if (ENGINE === "chromium") {
     const cdp = await context.newCDPSession(page);
@@ -162,10 +191,22 @@ async function run() {
 
   // wyłączone: z myszą (iPad z Magic Keyboard / komputer) i na telefonie
   {
+    // iPad z Magic Keyboard / gładzikiem: (any-pointer: fine) = true — gest MA działać (dotknięcia nadal są typu touch)
     const o2 = await open(browser, { fine: true });
-    await gesture(o2.page, tap2()); await sleep(300);
-    check("z myszą/gładzikiem (any-pointer: fine) stuknięcie dwoma palcami jest wyłączone", !(await state(o2.page)).open, "");
+    await gesture(o2.page, tap2({ second: { at: 100 }, up1: 200, up2: 215 })); await sleep(350);
+    check("iPad z klawiaturą/gładzikiem (any-pointer: fine): stuknięcie dwoma palcami otwiera koło", (await state(o2.page)).open, await state(o2.page));
+    await o2.page.keyboard.press("Escape"); await sleep(250);
     await o2.context.close();
+    // gładzik jako główne wejście (pointer: fine zamiast coarse) — iPadOS potrafi tak zgłaszać po użyciu gładzika
+    const o2b = await open(browser, { coarse: false, fine: true });
+    await gesture(o2b.page, tap2({ second: { at: 100 }, up1: 200, up2: 215 })); await sleep(350);
+    check("iPad, gładzik zgłasza się jako główne wejście (pointer: fine): gest nadal działa", (await state(o2b.page)).open, await state(o2b.page));
+    await o2b.context.close();
+    // mały ekran bez dotyku = nie tablet
+    const o2c = await open(browser, { w: 600, h: 500, coarse: false, fine: true });
+    await gesture(o2c.page, tap2()); await sleep(300);
+    check("okno/ekran krótszy niż 700 px: nic", !(await state(o2c.page)).open || (await o2c.page.evaluate(() => Math.min(screen.width, screen.height))) >= 700, "");
+    await o2c.context.close();
     const o3 = await open(browser, { w: 390, h: 844 });
     await gesture(o3.page, tap2()); await sleep(300);
     check("telefon (390 px, dotyk): stuknięcie dwoma palcami nie otwiera koła", !(await state(o3.page)).open, "");
