@@ -14,6 +14,12 @@
 //   3. zaznaczenie obejmuje dalej te same wiersze,
 //   4. Cofnij przywraca wszystkie wartości,
 //   5. ponowne sortowanie (klik nagłówka) układa wiersze od nowa.
+// Przy zapamiętanej kolejności (po pierwszej edycji) wiersze zostają na miejscach także po:
+//   6. edycji z edytora komórki, Wypełnij w dół, Cofnij i Ponów, wklejeniu,
+//   7. zmianie nazwy kolumny sortowania (odświeżenie, nie nowe sortowanie),
+//   8. dopisaniu wiersza („Nowy wiersz” trafia na koniec) i jego cofnięciu,
+//   9. a zmiana arkusza i powrót zeruje pamięć (wiersze w kolejności sortowania),
+//  10. przewinięte okno nowego silnika (3000 wierszy): Delete w połowie listy czyści dokładnie zaznaczone.
 // ENGINE=webkit — Safari.
 
 const pw = require("playwright");
@@ -25,13 +31,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCA
 const STATUS = 2;
 const N = 6;
 
-async function open(browser) {
+async function open(browser, rows = 300) {
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
+  if (ENGINE === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await context.addInitScript(() => { localStorage.setItem("introPlayed", "true"); });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(APP_URL + "?sample=300", { waitUntil: "load" });
+  await page.goto(APP_URL + "?sample=" + rows, { waitUntil: "load" });
   await page.evaluate(() => document.getElementById("heroSplash")?.remove());
   await page.evaluate(() => document.getElementById("loadSampleBtn")?.click());
   await page.waitForFunction(() => document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
@@ -95,6 +102,150 @@ async function scenario(page, name, via, failures) {
   ok("4. po Cofnij te same wiersze z wartościami", undone.every((r, i) => r.key === before[i].key && r.text === before[i].text), undone);
 }
 
+// Klucze wszystkich wierszy widoku i wartości Statusu (cała lista, nie tylko okno w DOM).
+const modelOrder = (page) => page.evaluate(() => currentDisplayModel.rows.map(getRowSelectionKey));
+const statusOf = (page, keys) => page.evaluate(({ keys, col }) => keys.map((k) => { const r = currentDisplayModel.rows.find((x) => getRowSelectionKey(x) === k); return r ? String(r.values[col] ?? "") : null; }), { keys, col: STATUS });
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const selectRange = async (page, k1, k2, col = STATUS) => {
+  await page.click(`#dataTable tbody tr[data-row-key="${k1}"] td[data-col-index="${col}"]`);
+  await page.click(`#dataTable tbody tr[data-row-key="${k2}"] td[data-col-index="${col}"]`, { modifiers: ["Shift"] });
+};
+
+// 6–9: edycje przy zapamiętanej kolejności (próbka 300, sort po Statusie rosnąco).
+async function heldEdits(browser, failures, allErrors) {
+  const { context, page, errors } = await open(browser);
+  const ok = (what, cond, got) => { if (!cond) failures.push(`pamięć kolejności: ${what} — dostałem: ${JSON.stringify(got)}`); };
+  await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
+  await sleep(600);
+  const top = (await domRows(page, 10)).map((r) => r.key);
+
+  // 6a. edytor komórki: górny wiersz dostaje „W trakcie” (w sortowaniu powinien zjechać niżej)
+  const order0 = await modelOrder(page);
+  await page.dblclick(td(top[0]));
+  await page.waitForSelector(`${td(top[0])} input.cell-editor`, { timeout: 5000 });
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("W trakcie");
+  await page.keyboard.press("Enter");
+  await sleep(700);
+  ok("6. edytor komórki: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
+  ok("6. edytor komórki: wartość wpisana", same(await statusOf(page, [top[0]]), ["W trakcie"]), await statusOf(page, [top[0]]));
+
+  // 6b. Wypełnij w dół (Ctrl+D) na 6 górnych: wszystkie „W trakcie”, wiersze na miejscach
+  await selectRange(page, top[0], top[5]);
+  await page.keyboard.press("ControlOrMeta+d");
+  await sleep(700);
+  ok("6. Wypełnij w dół: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
+  ok("6. Wypełnij w dół: wartości", (await statusOf(page, top.slice(0, 6))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(0, 6)));
+
+  // 6c. Cofnij i Ponów
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  ok("6. Cofnij: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
+  ok("6. Cofnij: wartości wróciły", same(await statusOf(page, top.slice(1, 6)), Array(5).fill("Nie zaczęte")), await statusOf(page, top.slice(0, 6)));
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await sleep(600);
+  ok("6. Ponów: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
+  ok("6. Ponów: wartości", (await statusOf(page, top.slice(0, 6))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(0, 6)));
+
+  // 6d. wklejenie: kopia górnej komórki („W trakcie”) na wiersze 7–9
+  await page.click(td(top[0]));
+  await page.keyboard.press("ControlOrMeta+c");
+  await sleep(200);
+  await selectRange(page, top[6], top[8]);
+  await page.keyboard.press("ControlOrMeta+v");
+  await sleep(900);
+  ok("6. wklejenie: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 10));
+  ok("6. wklejenie: wartości", (await statusOf(page, top.slice(6, 9))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(6, 9)));
+
+  // 7. zmiana nazwy kolumny sortowania: odświeżenie, nie nowe sortowanie
+  await page.click(`#dataTable thead tr.header-row th[data-col-index="${STATUS}"]`, { button: "right" });
+  await page.waitForSelector("#cellMenu .cmi-hdr-rename", { timeout: 5000 });
+  await page.click("#cellMenu .cmi-hdr-rename");
+  await sleep(200);
+  await page.keyboard.type("Stan");
+  await page.keyboard.press("Enter");
+  await sleep(700);
+  const ren = await page.evaluate(() => ({ h: currentHeaders[2], sort: multiSortState.map((r) => r.col) }));
+  ok("7. nazwa kolumny zmieniona, sort idzie za nią", ren.h === "Stan" && same(ren.sort, ["Stan"]), ren);
+  ok("7. zmiana nazwy kolumny: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
+
+  // 8. „Nowy wiersz”: zapamiętane wiersze na miejscach, nowy na końcu; Cofnij wpisu też nie przestawia
+  await page.click("#addRowBtn");
+  await sleep(400);
+  await page.keyboard.type("999");
+  await page.keyboard.press("Enter");
+  await sleep(800);
+  const grown = await modelOrder(page);
+  // Enter w nowym wierszu dokłada kolejny pusty szkic (row-grow.js) — oba są nowe i leżą na końcu
+  const added = grown.slice(order0.length);
+  ok("8. nowy wiersz: dawne wiersze na miejscach, nowe na końcu", same(grown.slice(0, order0.length), order0) && added.length >= 1 && added.every((k) => !order0.includes(k)), { len: grown.length, tail: grown.slice(-3) });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(800);
+  const undone = await modelOrder(page);
+  ok("8. Cofnij nowego wiersza: dawne wiersze na miejscach", same(undone.slice(0, order0.length), order0), { len: undone.length, head: undone.slice(0, 6) });
+
+  // 9. zmiana arkusza i powrót: pamięć wyzerowana, wiersze w kolejności sortowania
+  const tabs = page.locator("#sheetTabs [role=tab], #sheetTabs button");
+  await tabs.filter({ hasText: "Podsumowanie" }).first().click();
+  await sleep(800);
+  await tabs.filter({ hasText: "Obieg zadań" }).first().click();
+  await sleep(1200);
+  const back = await page.evaluate(() => {
+    const keys = currentDisplayModel.rows.map(getRowSelectionKey);
+    const copy = currentDisplayModel.rows.slice();
+    sortRowsForHeaders(copy, currentDisplayModel.headers);
+    return { held: !!swbRowOrderHold, sorted: JSON.stringify(copy.map(getRowSelectionKey)) === JSON.stringify(keys), sheet: currentSheetName };
+  });
+  ok("9. zmiana arkusza: pamięć wyzerowana, kolejność z sortowania", back.sheet === "Obieg zadań" && !back.held && back.sorted, back);
+
+  allErrors.push(...errors);
+  await context.close();
+}
+
+// 10. przewinięte okno nowego silnika (wirtualne przewijanie, 3000 wierszy)
+async function scrolledWindow(browser, failures, allErrors) {
+  const { context, page, errors } = await open(browser, 3000);
+  const ok = (what, cond, got) => { if (!cond) failures.push(`przewinięte okno: ${what} — dostałem: ${JSON.stringify(got)}`); };
+  await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
+  await sleep(600);
+  const info = await page.evaluate(() => ({ n: currentDisplayModel.rows.length, virt: typeof swbVirt !== "undefined" && swbVirt.isActive() }));
+  ok("arkusz ma ponad 1000 wierszy i działa nowy silnik", info.n > 1000 && info.virt, info);
+  // przewiń do połowy listy (granica „Nie zaczęte” / „W trakcie” leży wcześniej — tu same „W trakcie”/„Zamknięte”)
+  await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; });
+  await sleep(700);
+  const order0 = await modelOrder(page);
+  const vis = await page.evaluate((col) => {
+    const wrap = tableWrapEl.getBoundingClientRect();
+    return [...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].filter((tr) => { const r = tr.getBoundingClientRect(); return r.top > wrap.top + 120 && r.bottom < wrap.bottom - 60; })
+      .map((tr) => ({ key: tr.dataset.rowKey, text: (tr.querySelector(`td[data-col-index="${col}"]`)?.textContent || "").trim() }));
+  }, STATUS);
+  const pick = vis.slice(2, 2 + N);
+  const pos0 = pick.map((r) => order0.indexOf(r.key));
+  ok("okno w połowie listy", pick.length === N && pos0[0] > 1000 && pick.every((r) => r.text), { pos0, pick });
+  const snap0 = await sheetSnap(page);
+  await selectRange(page, pick[0].key, pick[N - 1].key);
+  const y0 = await page.evaluate((k) => Math.round(document.querySelector(`#dataTable tbody tr[data-row-key="${k}"]`).getBoundingClientRect().top), pick[0].key);
+  await page.keyboard.press("Delete");
+  await sleep(800);
+  const snap1 = await sheetSnap(page);
+  const changed = Object.keys(snap0).filter((k) => snap0[k] !== snap1[k]).sort();
+  const want = pick.map((r) => refOf(r.key)).sort();
+  ok("w danych zmienione dokładnie zaznaczone komórki", same(changed, want), { want, changed });
+  ok("wiersze na miejscach", same(await modelOrder(page), order0), null);
+  const after = await page.evaluate(({ keys, col }) => keys.map((k) => (document.querySelector(`#dataTable tbody tr[data-row-key="${k}"] td[data-col-index="${col}"]`)?.textContent ?? "brak").trim()), { keys: pick.map((r) => r.key), col: STATUS });
+  ok("na ekranie te komórki są puste", after.every((t) => t === ""), after);
+  const y1 = await page.evaluate((k) => Math.round(document.querySelector(`#dataTable tbody tr[data-row-key="${k}"]`)?.getBoundingClientRect().top ?? -1), pick[0].key);
+  // do pół wiersza: silnik po edycji mierzy wysokości od nowa (różnice kilku px), dawniej widok skakał na górę listy
+  ok("widok nie przeskoczył (zaznaczony wiersz w tym samym miejscu ekranu)", Math.abs(y1 - y0) <= 12, { y0, y1 });
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  const snap2 = await sheetSnap(page);
+  ok("Cofnij przywraca wszystko", Object.keys(snap0).every((k) => snap0[k] === snap2[k]), null);
+  allErrors.push(...errors);
+  await context.close();
+}
+
 async function run() {
   const browser = await pw[ENGINE].launch({ headless: true });
   const failures = [];
@@ -138,13 +289,16 @@ async function run() {
     await context.close();
   }
 
+  await heldEdits(browser, failures, allErrors);
+  await scrolledWindow(browser, failures, allErrors);
+
   await browser.close();
   if (allErrors.length) failures.push("błędy strony: " + allErrors.join(" | "));
   if (failures.length) {
-    console.error(`❌ clear-sorted (${ENGINE}):\n  - ` + failures.join("\n  - "));
+    console.error(`clear-sorted (${ENGINE}): BŁĘDY\n  - ` + failures.join("\n  - "));
     process.exit(1);
   }
-  console.log(`✅ clear-sorted (${ENGINE}): Wyczyść po sortowaniu, filtrze i ukryciu czyści dokładnie zaznaczone komórki, wiersze zostają na miejscach, Cofnij przywraca`);
+  console.log(`clear-sorted (${ENGINE}): OK — Wyczyść po sortowaniu, filtrze, ukryciu i w przewiniętym oknie czyści dokładnie zaznaczone komórki; po edycjach, wklejeniu, wypełnianiu, Cofnij/Ponów, zmianie nazwy kolumny i nowym wierszu wiersze zostają na miejscach`);
 }
 
 function ok5(failures, cond, got) {

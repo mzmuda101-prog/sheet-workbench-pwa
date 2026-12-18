@@ -3021,6 +3021,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
 // zwykłe kliknięcie/dwuklik (ui-controls.js) i zwykłe zaznaczenie — to wiersze „pre:N”
 // w widoku zaznaczenia (swbSelView). Dawny osobny edytor i pre-active usunięte.
 
+let _renderedSheet = { wb: null, name: "" }; // arkusz ostatniego renderu (przewinięcie zostaje w tym samym)
 function renderTable(modelOrHeaders, maybeRows) {
   const model = Array.isArray(modelOrHeaders)
     ? {
@@ -3080,6 +3081,14 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Otwarta edycja komórki: zatwierdź PRZED przebudową (Safari/iPad nie wysyła blur przy
   // usunięciu pola — wpis przepadał, a edycja zostawała zablokowana). ui-controls.js.
   if (typeof flushCellEditor === "function") flushCellEditor();
+  // Przewinięcie zostaje w tym samym arkuszu (jak w starym renderze, gdzie przeglądarka je trzyma).
+  // Opróżnienie <tbody> na chwilę skraca tabelę i przeglądarka ucina scrollTop do 0; nowy silnik
+  // (virt-rows.js) budował wtedy okno od góry, więc Wyczyść, Wklej czy przeliczenie formuł w połowie
+  // długiego arkusza przewijało widok na początek. Inny arkusz albo plik — od góry, jak dotąd.
+  const sameSheet = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName;
+  const keepScrollTop = sameSheet && tableWrapEl ? tableWrapEl.scrollTop : null;
+  const keepView = sameSheet && typeof swbVirt !== "undefined" && swbVirt.isActive() ? swbVirt.viewAnchor() : null;
+  _renderedSheet = { wb: workbook, name: currentSheetName };
   theadEl.replaceChildren();
   tbodyEl.replaceChildren();
 
@@ -3214,7 +3223,7 @@ function renderTable(modelOrHeaders, maybeRows) {
 
   const rowCtx = {
     model, headers, useExcelLayout, pulseMatches, mergeLayout, cfMapForRender, narrowCols,
-    canReuse, reuseMap: _rowNodeCache, nextRowNodes,
+    canReuse, reuseMap: _rowNodeCache, nextRowNodes, scrollTop: keepScrollTop, viewAnchor: keepView,
   };
   // Nowy silnik tabeli (virt-rows.js): w DOM tylko okno widocznych wierszy + zapas.
   // Sam decyduje, czy może przejąć ten render (włączony, dość wierszy, bez zawijania wszystkich

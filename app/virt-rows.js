@@ -548,7 +548,14 @@ const swbVirt = (() => {
     st.bodyTop = tbodyEl.getBoundingClientRect().top - wrapRect.top - tableWrapEl.clientTop + tableWrapEl.scrollTop;
     const clientH = tableWrapEl.clientHeight || 600;
     const maxTop = Math.max(0, st.prefix[n] - clientH);
-    const modelTop = Math.min(Math.max(0, tableWrapEl.scrollTop - st.bodyTop), maxTop);
+    // ctx.scrollTop: przewinięcie sprzed opróżnienia <tbody> (renderTable) — odczyt teraz dałby 0.
+    // ctx.viewAnchor: pierwszy widoczny wiersz sprzed przebudowy. Gdy stoi na tej samej pozycji listy
+    // (edycja, przeliczenie — nie sortowanie), trzymamy WIERSZ, nie piksele: po edycji wysokości są
+    // liczone od nowa, więc ten sam scrollTop pokazywałby inne wiersze.
+    const keepTop = Number.isFinite(ctx.scrollTop) ? ctx.scrollTop : null;
+    const va = ctx.viewAnchor;
+    const follow = va && keyIndex.get(va.key) === va.i ? va : null;
+    const modelTop = Math.min(Math.max(0, follow ? st.prefix[follow.i] - follow.off : (keepTop ?? tableWrapEl.scrollTop) - st.bodyTop), maxTop);
     const [ns, ne] = desiredRange(modelTop, clientH);
     const a = indexAt(modelTop);
     const anchor = { i: a, domTop: st.prefix[a] };
@@ -558,6 +565,10 @@ const swbVirt = (() => {
     st.buildCtx = { ...ctx, mergeLayout: layout || ctx.mergeLayout };
     place(ns, ne, anchor);
     st.buildCtx = buildCtx;
+    // wypełniacze mają już pełną wysokość, więc przewinięcie wraca bez ucięcia
+    const node = follow && follow.i >= st.s && follow.i <= st.e ? st.nodes[follow.i - st.s] : null;
+    if (node) tableWrapEl.scrollTop += node.getBoundingClientRect().top - tableWrapEl.getBoundingClientRect().top - follow.off;
+    else if (keepTop != null && Math.abs(tableWrapEl.scrollTop - keepTop) > 0.5) tableWrapEl.scrollTop = keepTop;
     return true;
   }
 
@@ -595,12 +606,25 @@ const swbVirt = (() => {
     return i < 0 ? null : ensureRowRendered(st.keys[i]);
   }
 
+  // Pierwszy wiersz widoczny pod nagłówkiem: klucz, pozycja w liście i odległość od góry okna.
+  // renderTable zapisuje go przed przebudową, a mount() stawia ten wiersz w tym samym miejscu ekranu.
+  function viewAnchor() {
+    if (!st || !st.nodes.length) return null;
+    const wrapTop = tableWrapEl.getBoundingClientRect().top;
+    const minTop = typeof theadEl !== "undefined" && theadEl ? theadEl.getBoundingClientRect().bottom : wrapTop; // nagłówek jest przyklejony
+    for (let k = 0; k < st.nodes.length; k++) {
+      const r = st.nodes[k].getBoundingClientRect();
+      if (r.bottom > minTop + 1) return { key: st.keys[st.s + k], i: st.s + k, off: r.top - wrapTop };
+    }
+    return null;
+  }
+
   function hasKey(key) { return !!(st && st.keyIndex.has(key)); }
   function indexOfKey(key) { return st ? (st.keyIndex.get(key) ?? -1) : -1; }
   function renderedRange() { return st ? { s: st.s, e: st.e, n: st.n, drift: st.drift } : null; }
 
   return {
     enabled, setEnabled, isForcedByUrl, isActive, mount, unmount, update, stats,
-    ensureRowRendered, ensureRowByIndex0, hasKey, indexOfKey, renderedRange,
+    ensureRowRendered, ensureRowByIndex0, hasKey, indexOfKey, renderedRange, viewAnchor,
   };
 })();
