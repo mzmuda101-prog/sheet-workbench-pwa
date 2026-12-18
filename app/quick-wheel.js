@@ -5,12 +5,44 @@
 // ── README ────────────────────────────────────────────────────────────────────────────────
 // Użycie (klasyczny <script>, bez modułów; globalnie dostępne SwbQuickWheel):
 //   const wheel = SwbQuickWheel.createQuickWheel({
-//     items: [ { id: "search", label: () => t("search"), icon: "<path d='…'/>", disabled: () => !hasFile } , … ],
-//     pool: [ …wszystkie polecenia, które mogą trafić na „ostatnio użyte”… ],   // domyślnie = items
-//     onPick: (item, info) => run(item.id),
+//     anchors: [ SEARCH, SAVE ],                       // 2 stałe kotwice: [góra, dół] — zawsze te same, niezależnie od miejsca
+//     items: (ctx) => ctx.target?.closest("th") ? [ A, B, C, D ] : [ E, F, G, H ],   // 4 polecenia ZALEŻNE OD MIEJSCA
+//     pool: () => [ …wszystkie polecenia, które mogą trafić na „ostatnio użyte”… ],
+//     onPick: (item, info) => run(item, info.context),
 //     storageKey: "app-quick-wheel-v1",
 //   });
 //   wheel.noteUsed("filters");   // aplikacja zgłasza polecenie użyte POZA kołem (wstążka, skrót) → trafia do „ostatnich”
+//
+// Układ — JEDEN dla wszystkich aplikacji rodziny (8 wycinków, zgodnie z ruchem wskazówek od góry):
+//        0 góra   = kotwica 1 (anchors[0])
+//        1 NE     = items[0]            ← prawy górny skos
+//        2 E      = items[1]            ← prawo
+//        3 SE     = ostatnio użyte #1   (dolne skosy; z puli `pool`, nigdy nie dublują kotwic ani poleceń z items)
+//        4 dół    = kotwica 2 (anchors[1])
+//        5 SW     = ostatnio użyte #2
+//        6 W      = items[2]            ← lewo
+//        7 NW     = items[3]            ← lewy górny skos
+//   Dlaczego tak: góra i dół to kierunki, które najłatwiej trafić na ślepo, więc stoją tam polecenia, których szuka się
+//   zawsze (kotwice nie zmieniają się od miejsca). Cztery boczne miejsca są kontekstowe, a dolne skosy uczą się nawyków.
+//   items może mieć mniej niż 4 pozycje albo `null` (pusty wycinek zostaje na swoim miejscu — pozycje się nie przesuwają).
+//
+// Kontekst otwarcia `ctx` (dostają go funkcje items / anchors / pool przy KAŻDYM otwarciu, a onPick w info.context):
+//   { target: Element | null,   // element pod kursorem w chwili otwarcia (document.elementFromPoint) — aplikacja sama
+//                               //   szuka najbliższego sensownego przodka (closest) i decyduje o zestawie poleceń
+//     event: Event | null,      // zdarzenie, które otworzyło koło (mousedown / keydown / pointerup), gdy jest
+//     x, y: number,             // punkt otwarcia (przed dosunięciem koła do krawędzi okna)
+//     mode: "sticky" | "drag" | "key" }
+//   Zestaw poleceń jest liczony raz, przy otwarciu: koło nie zmienia się pod kursorem.
+//
+// Polecenie (element items / anchors / pool):
+//   { id, label: string | () => string, icon?: string (wnętrze <svg viewBox="0 0 24 24">),
+//     desc?: string | () => string,   // JEDNO zdanie; po ~400 ms nad wycinkiem pokazuje się w środku koła
+//     hint?: string,                  // skrót klawiszowy, pokazywany pod opisem (aplikacja sama składa napis, np. swbKeysText)
+//     disabled?: () => boolean }      // wyszarzone: widać je, ale nie da się wybrać; dowolne własne pola zostają (np. run)
+//
+// Wysuwanie i podpowiedź: wycinek pod kursorem (jeszcze niekliknięty) wysuwa się o 4 px na zewnątrz, a jego ikona lekko
+//   rośnie; po 400 ms bez zmiany wycinka środek koła zamienia nazwę na `desc` + `hint`. Przy szybkim przesuwaniu nic nie
+//   miga (każda zmiana wycinka zeruje odliczanie). „Ogranicz ruch”: bez wysuwania, tylko podświetlenie.
 //
 // Jak się otwiera (wszystkie tryby kończą się tym samym wyborem po KĄCIE od środka koła, jak w Blenderze):
 //   • środkowy przycisk myszy (opcja middleButton, domyślnie włączona):
@@ -27,7 +59,7 @@
 //       To, czy urządzenie jest tabletem, rozstrzyga aplikacja w twoFingerTap (moduł nie patrzy na mysz ani klawiaturę).
 //   • diagnostyka: localStorage.setItem("qw-debug", "1") (potem odśwież stronę) — konsola wypisuje „[quick-wheel] …”:
 //       dane urządzenia i powód odrzucenia każdego gestu dwoma palcami (za wolno, przesunięcie, pointercancel, 3 palce…).
-//   • wheel.open(x, y) / wheel.open({ x, y, mode }) — miejsce na dodatkowe wyzwalacze (gest touchpada, długie przytrzymanie na dotyku…);
+//   • wheel.open(x, y) / wheel.open({ x, y, mode, event }) — miejsce na dodatkowe wyzwalacze (gest touchpada, długie przytrzymanie na dotyku…);
 //     mode: "sticky" (domyślnie; wybór kliknięciem/stuknięciem) albo "drag" (jak środkowy przycisk — patrz
 //     wheel.release(x, y), które aplikacja woła przy puszczeniu gestu).
 //   Esc, klik poza kołem, przewinięcie, zmiana rozmiaru okna = zamknięcie. Klawiatura: strzałki / Tab / Home / End
@@ -35,15 +67,15 @@
 //   po zamknięciu fokus wraca tam, skąd go zabrano (jeśli w ogóle zabrano — przy myszy edytor komórki nie traci fokusu).
 //
 // Opcje createQuickWheel(o):
-//   items        tablica ALBO funkcja zwracająca tablicę (wołana przy każdym otwarciu — etykiety zależą od języka/trybu):
-//                [{ id, label: string | () => string, icon?: string (wnętrze <svg viewBox="0 0 24 24">), hint?: string,
-//                   disabled?: () => boolean }]  — STAŁE wycinki, w kolejności zgodnej z ruchem wskazówek od góry
-//   pool         (tablica lub funkcja) jak items; kandydaci na „ostatnio użyte” (stałe z items są z niej wykluczane)
-//   recentCount  ile wycinków to „ostatnio użyte” (domyślnie 2); recentAt: indeksy ich miejsc (domyślnie [3, 5] dla 8)
+//   anchors      [góra, dół] albo (ctx) => [góra, dół]
+//   items        tablica ALBO (ctx) => tablica, do 4 poleceń kontekstowych (NE, E, W, NW); wołana przy każdym otwarciu
+//   pool         (tablica lub (ctx) => tablica) kandydaci na „ostatnio użyte”; wszystko, co jest już na kole, jest z niej wykluczane.
+//                Gdy historii brakuje, dolne skosy podpowiada początek puli (data-recent="suggested"). Do historii
+//                trafiają TYLKO polecenia z puli (kontekstowe nie wypychają z niej ostatnich).
 //   storageKey   klucz localStorage historii (domyślnie "quick-wheel-recent-v1"); storage: własny obiekt getItem/setItem
 //   getRecent    () => [id…]  — własne źródło historii zamiast storageKey (najnowsze pierwsze)
-//   onPick       (item, { via: "pointer"|"key"|"keyboard"|"api", index, recent }) => void
-//   onOpen / onClose  ({ mode, x, y }) / ({ picked })
+//   onPick       (item, { via: "pointer"|"key"|"keyboard"|"api", index, recent, context }) => void
+//   onOpen / onClose  ({ mode, x, y, context }) / ({ picked })
 //   onCustomize  jeśli podane — pod kołem pojawia się mała zębatka wołająca tę funkcję (miejsce na własny wybór poleceń)
 //   label        nazwa menu dla czytników ekranu ("Szybkie polecenia"; tekst albo funkcja); customizeLabel — opis zębatki
 //   middleButton true | false; holdKey "q" | null; holdDelay 230 (ms); size 300 (px, zmniejsza się do okna)
@@ -51,10 +83,11 @@
 //   isEditable   (element) => boolean — DODATKOWA reguła „to pole edycji” dla klawisza zastępczego (obok wbudowanej:
 //                input/textarea/select/contenteditable/role=textbox); klawisz nie otwiera też przy otwartym dialogu
 //   host         gdzie wstawić element koła (domyślnie document.body)
-// Zwraca: { open, release, close, isOpen, noteUsed, destroy } oraz stałe SwbQuickWheel.pickSector / resolveLayout / recordUse.
-// Zdarzenia (CustomEvent, bąbelkują z elementu .qw do document): "quickwheel:open" {mode,x,y}, "quickwheel:pick"
-//   {item,index,via}, "quickwheel:close" {picked}. Klasa body.qw-open jest ustawiona, dopóki koło jest widoczne.
-// Ruch: tylko transform/opacity; obsługa ruchu myszy w rAF; „ogranicz ruch” = samo pojawienie (CSS + JS).
+// Zwraca: { open, release, close, isOpen, noteUsed, destroy } oraz stałe SwbQuickWheel.pickSector / resolveLayout / recordUse / SLOTS.
+// Zdarzenia (CustomEvent, bąbelkują z elementu .qw do document): "quickwheel:open" {mode,x,y,context}, "quickwheel:pick"
+//   {item,index,via,context}, "quickwheel:close" {picked}. Klasa body.qw-open jest ustawiona, dopóki koło jest widoczne.
+// Ruch: tylko transform/opacity (translate/scale); obsługa ruchu myszy w rAF; „ogranicz ruch” = samo pojawienie (CSS + JS).
+// Testy: scripts/quick-wheel-test.js (logika układu), scripts/quick-wheel-playwright.js (mysz, klawisz, konteksty, wysuwanie, podpowiedź).
 (function (root) {
   "use strict";
 
@@ -76,51 +109,42 @@
     return list.slice(0, max || 12);
   }
 
-  /** Domyślne miejsca „ostatnich” wśród `slots` wycinków: 1 → naprzeciw góry, 2 → dolne skosy (3 i 5 z 8). */
-  function defaultRecentAt(slots, count) {
-    if (count <= 0) return [];
-    if (count === 1) return [Math.floor(slots / 2)];
-    const out = [];
-    for (let k = 0; k < count; k++) out.push(Math.round(slots * (3 + 2 * k) / 8) % slots);
-    return [...new Set(out)].sort((a, b) => a - b);
-  }
+  /** Miejsca na kole (indeksy wycinków, 0 = góra, zgodnie z ruchem wskazówek). Wspólne dla całej rodziny aplikacji. */
+  const SLOTS = { count: 8, anchors: [0, 4], context: [1, 2, 6, 7], recent: [3, 5] };
 
   /**
-   * Układ koła: stałe polecenia + `recentCount` wycinków „ostatnio użyte”.
-   * Ostatnio użyte nigdy nie dublują stałych (kolejne z historii), a gdy historii brakuje, uzupełnia je pula
-   * w jej kolejności (podpowiedź, `suggested`), żeby koło nie miało dziur. Zwraca tablicę wycinków {item, recent, suggested}.
+   * Układ koła (zawsze 8 miejsc): kotwice na górze i na dole, do 4 poleceń kontekstowych z boków, 2 „ostatnio użyte”
+   * w dolnych skosach. Ostatnie nie dublują kotwic ani poleceń kontekstowych (kolejne z historii), a gdy historii
+   * brakuje, uzupełnia je pula w jej kolejności (`suggested`). Brakujące miejsca to `null`.
+   * Zwraca tablicę 8 elementów { item, recent, suggested, anchor } | null.
    */
   function resolveLayout(cfg) {
-    const fixed = cfg.fixed || [];
-    const pool = cfg.pool || fixed;
-    const want = Math.max(0, cfg.recentCount | 0);
-    const fixedIds = new Set(fixed.map((x) => x.id));
+    const out = new Array(SLOTS.count).fill(null);
+    const taken = new Set();
+    const put = (pos, item, extra) => {
+      if (!item || taken.has(item.id)) return;
+      taken.add(item.id);
+      out[pos] = Object.assign({ item, recent: false, suggested: false, anchor: false }, extra);
+    };
+    (cfg.anchors || []).slice(0, 2).forEach((it, k) => put(SLOTS.anchors[k], it, { anchor: true }));
+    (cfg.context || []).slice(0, SLOTS.context.length).forEach((it, k) => put(SLOTS.context[k], it));
+    const pool = (cfg.pool || []).filter(Boolean);
     const byId = new Map(pool.map((x) => [x.id, x]));
     const chosen = [];
-    const seen = new Set(fixedIds);
     for (const id of cfg.recentIds || []) {
-      if (chosen.length >= want) break;
+      if (chosen.length >= SLOTS.recent.length) break;
       const it = byId.get(id);
-      if (it && !seen.has(id)) { seen.add(id); chosen.push({ item: it, recent: true, suggested: false }); }
+      if (it && !taken.has(id)) { taken.add(id); chosen.push({ item: it, recent: true, suggested: false, anchor: false }); }
     }
     for (const it of pool) {
-      if (chosen.length >= want) break;
-      if (!seen.has(it.id)) { seen.add(it.id); chosen.push({ item: it, recent: true, suggested: true }); }
+      if (chosen.length >= SLOTS.recent.length) break;
+      if (!taken.has(it.id)) { taken.add(it.id); chosen.push({ item: it, recent: true, suggested: true, anchor: false }); }
     }
-    const slots = fixed.length + chosen.length;
-    const at = (cfg.recentAt && cfg.recentAt.length ? cfg.recentAt : defaultRecentAt(slots, chosen.length)).slice(0, chosen.length);
-    const out = new Array(slots).fill(null);
-    at.forEach((pos, k) => { if (pos >= 0 && pos < slots && !out[pos]) out[pos] = chosen[k]; });
-    const left = chosen.filter((c) => !out.includes(c));
-    let fi = 0;
-    for (let i = 0; i < slots; i++) {
-      if (out[i]) continue;
-      out[i] = fi < fixed.length ? { item: fixed[fi++], recent: false, suggested: false } : left.shift();
-    }
+    chosen.forEach((c, k) => { out[SLOTS.recent[k]] = c; });
     return out;
   }
 
-  const api = { pickSector, recordUse, resolveLayout, defaultRecentAt };
+  const api = { pickSector, recordUse, resolveLayout, SLOTS };
   root.SwbQuickWheel = api;
   if (typeof document === "undefined") return;
 
@@ -129,6 +153,8 @@
   const DEAD = 0.34;     // martwa strefa w środku (ułamek promienia)
   const ITEM_R = 0.68;   // promień, na którym stoją ikony (ułamek promienia)
   const MOVE_PX = 6;     // poniżej tego ruchu przy środkowym przycisku to „klik”, nie przeciągnięcie
+const POP_PX = 4;      // o tyle wysuwa się wycinek pod kursorem
+const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
   const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
 
   const txt = (v) => (typeof v === "function" ? String(v() ?? "") : String(v ?? ""));
@@ -147,13 +173,13 @@
 
   function createQuickWheel(opts) {
     const o = Object.assign({
-      items: [], pool: null, isEditable: null, twoFingerTap: false, recentCount: 2, recentAt: null, storageKey: "quick-wheel-recent-v1", storage: null,
+      anchors: [], items: [], pool: null, isEditable: null, twoFingerTap: false, storageKey: "quick-wheel-recent-v1", storage: null,
       getRecent: null, onPick: null, onOpen: null, onClose: null, onCustomize: null,
       label: "Quick commands", customizeLabel: "Customize", middleButton: true, holdKey: "q", holdDelay: 230,
       size: 300, canOpen: null, host: null, maxHistory: 12,
     }, opts || {});
     const holdKey = o.holdKey ? String(o.holdKey).toLowerCase() : "";
-    const list = (v) => (typeof v === "function" ? v() : v) || []; // items / pool: tablica albo funkcja wołana przy każdym otwarciu
+    const list = (v, ctx) => (typeof v === "function" ? v(ctx) : v) || []; // anchors / items / pool: tablica albo funkcja(ctx) wołana przy każdym otwarciu
     const editable = (t) => isEditable(t) || (typeof o.isEditable === "function" && !!o.isEditable(t));
     const dialogOpen = () => Array.from(document.querySelectorAll('dialog[open], [aria-modal="true"]')).some((d) => d.getClientRects().length > 0);
 
@@ -171,7 +197,7 @@
     // stan
     const s = {
       open: false, mode: "", cx: 0, cy: 0, R: 150, x0: 0, y0: 0, px: 0, py: 0, travel: 0, leftDead: false,
-      layout: [], active: -1, kbd: false, raf: 0, hlRot: 0, hlOn: false, hideTimer: 0,
+      layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, hlRot: 0, hlOn: false, hideTimer: 0,
       prevFocus: null, movedFocus: false, downs: new Set(),
       keyState: "", keyTimer: 0, keyEvt: null, keyTarget: null,
     };
@@ -188,21 +214,22 @@
       rootEl.hidden = true;
       rootEl.dataset.state = "closed";
       rootEl.innerHTML = '<div class="qw-disc" role="menu" tabindex="-1"><div class="qw-glass"></div><svg class="qw-seps" viewBox="-100 -100 200 200" aria-hidden="true"></svg>' +
-        '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div><div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span></div></div>';
+        '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div><div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span><span class="qw-tip"><span class="qw-tip-desc"></span><kbd class="qw-tip-kbd"></kbd></span></div></div>';
       host.appendChild(rootEl);
       const disc = /** @type {HTMLElement} */ (rootEl.querySelector(".qw-disc"));
-      el = { root: rootEl, disc, hlWrap: rootEl.querySelector(".qw-hlwrap"), hl: rootEl.querySelector(".qw-hl"), seps: rootEl.querySelector(".qw-seps"), center: rootEl.querySelector(".qw-center-txt"), items: [], foot: null };
+      el = { root: rootEl, disc, hlWrap: rootEl.querySelector(".qw-hlwrap"), hl: rootEl.querySelector(".qw-hl"), seps: rootEl.querySelector(".qw-seps"), center: rootEl.querySelector(".qw-center-txt"), centerBox: rootEl.querySelector(".qw-center"), tipDesc: rootEl.querySelector(".qw-tip-desc"), tipKbd: rootEl.querySelector(".qw-tip-kbd"), items: [], foot: null };
       return el;
     }
 
-    function buildItems() {
+    function buildItems(ctx) {
       const d = ensureDom();
       d.disc.setAttribute("aria-label", txt(o.label));
-      const fixed = list(o.items).filter(Boolean);
-      s.layout = resolveLayout({ fixed, pool: o.pool ? list(o.pool) : fixed, recentIds: readHistory(), recentCount: o.recentCount, recentAt: o.recentAt });
+      const anchors = list(o.anchors, ctx), context = list(o.items, ctx), pool = list(o.pool, ctx).filter(Boolean);
+      s.layout = resolveLayout({ anchors, context, pool: pool.length ? pool : [...anchors, ...context].filter(Boolean), recentIds: readHistory() });
+      s.poolIds = new Set(pool.map((x) => x.id));
       const n = s.layout.length;
       const step = 360 / Math.max(n, 1);
-      d.items.forEach((b) => b.remove());
+      d.items.forEach((b) => b?.remove());
       d.items = [];
       d.hl.setAttribute("d", sectorPath(step, DEAD * 100, 98));
       d.seps.innerHTML = "";
@@ -214,6 +241,7 @@
         d.seps.appendChild(ln);
       }
       s.layout.forEach((slot, i) => {
+        if (!slot) { d.items.push(null); return; } // puste miejsce: pozycje pozostałych wycinków się nie przesuwają
         const it = slot.item;
         const a = (i * step * Math.PI) / 180;
         const b = document.createElement("button");
@@ -225,6 +253,8 @@
         b.dataset.id = it.id;
         if (slot.recent) b.dataset.recent = slot.suggested ? "suggested" : "used";
         b.style.setProperty("--i", String(i));
+        b.style.setProperty("--ox", Math.sin(a).toFixed(3)); // kierunek „na zewnątrz” dla wysuwania wycinka
+        b.style.setProperty("--oy", (-Math.cos(a)).toFixed(3));
         b.style.left = `${(50 + ITEM_R * 50 * Math.sin(a)).toFixed(2)}%`;
         b.style.top = `${(50 - ITEM_R * 50 * Math.cos(a)).toFixed(2)}%`;
         const ico = document.createElement("span");
@@ -233,8 +263,13 @@
         const lbl = document.createElement("span");
         lbl.className = "qw-lbl";
         lbl.textContent = txt(it.label);
-        b.append(ico, lbl);
+        const inner = document.createElement("span"); // to się wysuwa; sam przycisk zostaje na miejscu (cel dotyku, wejście z opóźnieniem)
+        inner.className = "qw-in";
+        inner.append(ico, lbl);
+        b.append(inner);
         b.setAttribute("aria-label", it.hint ? `${txt(it.label)} (${it.hint})` : txt(it.label));
+        const desc = txt(it.desc);
+        if (desc) b.setAttribute("aria-description", desc);
         if (isOff(it)) b.setAttribute("aria-disabled", "true");
         // klawiatura (Enter/Spacja na fokusie) → click z detail 0; kliknięcia myszą obsługuje pointerup po kącie
         b.addEventListener("click", (e) => { if (e.detail === 0 && s.open) pick(i, "keyboard"); });
@@ -254,12 +289,35 @@
         d.foot = g;
       }
       d.center.textContent = "";
+      hideTip();
       s.active = -1;
       s.hlOn = false;
       d.root.classList.remove("qw-hl-on");
     }
 
-    // ── podświetlenie ──
+    // ── podświetlenie, wysuwanie i podpowiedź ──
+    // Środek koła: nazwa wycinka od razu, a po TIP_MS bez zmiany wycinka — jedno zdanie opisu i skrót.
+    function hideTip() {
+      clearTimeout(s.tipTimer);
+      el?.centerBox.removeAttribute("data-tip");
+    }
+    function armTip(it) {
+      hideTip();
+      const desc = txt(it.desc);
+      if (!desc) return;
+      const slot = s.active;
+      s.tipTimer = setTimeout(() => {
+        if (!s.open || s.active !== slot) return;
+        el.tipDesc.textContent = desc;
+        el.tipKbd.textContent = it.hint || "";
+        el.tipKbd.hidden = !it.hint;
+        el.centerBox.setAttribute("data-tip", "");
+      }, TIP_MS);
+    }
+    // wskaźnik rośnie od środka tak, żeby jego zewnętrzny brzeg wysunął się o POP_PX (przy „ogranicz ruch” bez wysuwania)
+    const popScale = () => (reduceMq.matches ? 1 : 1 + POP_PX / (0.98 * s.R));
+    const hlTransform = (sc) => `rotate(${s.hlRot}deg) scale(${sc})`;
+
     function setActive(idx) {
       if (idx === s.active) return;
       const d = el;
@@ -272,14 +330,18 @@
         d.center.textContent = txt(it.label);
         d.center.classList.toggle("qw-off", off);
       } else d.center.textContent = "";
+      if (it && !off) armTip(it); else hideTip();
       const show = !!it && !off;
       if (show) {
         const step = 360 / s.layout.length;
         const dlt = ((((idx * step - s.hlRot) % 360) + 540) % 360) - 180; // najkrótszą drogą
-        // pojawiający się wskaźnik nie „dojeżdża” ze starego kąta: ten jeden raz animujemy tylko opacity
-        if (!s.hlOn) { d.hlWrap.style.transitionProperty = "opacity"; requestAnimationFrame(() => { d.hlWrap.style.transitionProperty = ""; }); }
         s.hlRot += dlt;
-        d.hlWrap.style.transform = `rotate(${s.hlRot}deg)`;
+        if (!s.hlOn) {
+          // pojawiający się wskaźnik nie „dojeżdża” ze starego kąta (tylko opacity), a wysuwa się z rozmiaru 1 w następnej klatce
+          d.hlWrap.style.transitionProperty = "opacity";
+          d.hlWrap.style.transform = hlTransform(1);
+          requestAnimationFrame(() => { d.hlWrap.style.transitionProperty = ""; d.hlWrap.style.transform = hlTransform(popScale()); });
+        } else d.hlWrap.style.transform = hlTransform(popScale());
       }
       if (show !== s.hlOn) { s.hlOn = show; d.root.classList.toggle("qw-hl-on", show); }
     }
@@ -287,7 +349,8 @@
     function sectorAt(x, y) {
       const dx = x - s.cx, dy = y - s.cy;
       if (s.mode === "sticky" && Math.hypot(dx, dy) > s.R) return -1; // w trybie sticky klik działa tylko nad kołem
-      return pickSector(dx, dy, s.layout.length, DEAD * s.R);
+      const i = pickSector(dx, dy, s.layout.length, DEAD * s.R);
+      return s.layout[i] ? i : -1; // puste miejsce = jak martwa strefa
     }
 
     // droga i „wyjście z martwej strefy” liczymy przy KAŻDYM ruchu (rAF zlewa szybkie ruchy w jeden, a szybki wypad i powrót to też gest)
@@ -308,7 +371,12 @@
       if (s.open) return false;
       const mode = p.mode || "sticky";
       const x = Number.isFinite(p.x) ? p.x : last.x, y = Number.isFinite(p.y) ? p.y : last.y;
-      buildItems();
+      // kontekst otwarcia: co jest pod kursorem (aplikacja sama wybiera zestaw poleceń), liczony raz, zanim koło zasłoni stronę
+      let target = null;
+      try { target = document.elementFromPoint(x, y); } catch { /* poza oknem */ }
+      if (target && target.closest(".qw")) target = null;
+      s.ctx = { target, event: p.event || null, x, y, mode };
+      buildItems(s.ctx);
       const d = el;
       clearTimeout(s.hideTimer);
       const foot = d.foot ? 40 : 0, pad = 8;
@@ -326,10 +394,10 @@
       void d.root.offsetWidth; // jedno wymuszenie układu przy otwarciu (nie w pętli ruchu): stan początkowy animacji
       d.root.dataset.state = "open";
       s.hlRot = 0;
-      d.hlWrap.style.transform = "rotate(0deg)";
+      d.hlWrap.style.transform = hlTransform(1);
       tick();
-      emit("quickwheel:open", { mode, x: s.cx, y: s.cy });
-      if (o.onOpen) o.onOpen({ mode, x: s.cx, y: s.cy });
+      emit("quickwheel:open", { mode, x: s.cx, y: s.cy, context: s.ctx });
+      if (o.onOpen) o.onOpen({ mode, x: s.cx, y: s.cy, context: s.ctx });
       return true;
     }
 
@@ -339,6 +407,7 @@
       s.open = false;
       s.mode = "";
       cancelAnimationFrame(s.raf); s.raf = 0;
+      hideTip();
       const d = el;
       if (s.movedFocus && s.prevFocus && s.prevFocus.isConnected) { try { /** @type {HTMLElement} */ (s.prevFocus).focus({ preventScroll: true }); } catch { /* element zniknął */ } }
       s.prevFocus = null; s.movedFocus = false;
@@ -348,7 +417,7 @@
       d.root.dataset.picked = picked >= 0 ? "1" : "";
       document.body.classList.remove("qw-open");
       clearTimeout(s.hideTimer);
-      const finish = () => { if (!s.open) { d.root.hidden = true; d.root.dataset.state = "closed"; d.items.forEach((b) => b.classList.remove("qw-picked")); } };
+      const finish = () => { if (!s.open) { d.root.hidden = true; d.root.dataset.state = "closed"; d.items.forEach((b) => b?.classList.remove("qw-picked")); } };
       if (reduceMq.matches) finish(); else s.hideTimer = setTimeout(finish, picked >= 0 ? 200 : 140);
       emit("quickwheel:close", { picked: picked >= 0 });
       if (o.onClose) o.onClose({ picked: picked >= 0 });
@@ -357,10 +426,10 @@
     function pick(i, via) {
       const slot = s.layout[i];
       if (!slot || isOff(slot.item)) { close(); return; }
-      noteUsed(slot.item.id);
-      const info = { via, index: i, recent: slot.recent };
+      if (s.poolIds.has(slot.item.id)) noteUsed(slot.item.id); // polecenia kontekstowe spoza puli nie wypychają „ostatnich”
+      const info = { via, index: i, recent: slot.recent, context: s.ctx };
       close({ pulse: i });
-      emit("quickwheel:pick", { item: slot.item, index: i, via });
+      emit("quickwheel:pick", { item: slot.item, index: i, via, context: s.ctx });
       if (o.onPick) o.onPick(slot.item, info);
     }
 
@@ -443,7 +512,7 @@
       const x = (a.x0 + b.x0) / 2, y = (a.y0 + b.y0) / 2;
       dbg(`OK, dwa palce po ${dur} ms — otwieram koło w (${Math.round(x)},${Math.round(y)})`);
       // po zakończeniu bieżącego zdarzenia, żeby to samo pointerup nie trafiło już w otwarte koło
-      setTimeout(() => open({ x, y, mode: "sticky" }), 0);
+      setTimeout(() => open({ x, y, mode: "sticky", event: e }), 0);
     }
 
     // ── wskaźnik ──
@@ -466,7 +535,7 @@
       }
       if (!o.middleButton || e.button !== 1 || (o.canOpen && !o.canOpen(e))) return;
       e.preventDefault(); // bez autoprzewijania przeglądarki i wklejania (Linux)
-      open({ x: e.clientX, y: e.clientY, mode: "drag" });
+      open({ x: e.clientX, y: e.clientY, mode: "drag", event: e });
     }
     function onPointerDown(e) {
       tapDown(e);
@@ -498,7 +567,7 @@
       let i = s.active;
       for (let k = 0; k < n; k++) {
         i = i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n;
-        if (!isOff(s.layout[i].item)) break;
+        if (s.layout[i] && !isOff(s.layout[i].item)) break;
       }
       focusItem(i);
     }
@@ -551,7 +620,7 @@
       s.keyTimer = setTimeout(() => {
         if (s.keyState !== "pending") return;
         s.keyState = "held";
-        if (!open({ x: last.x, y: last.y, mode: "key" })) s.keyState = "";
+        if (!open({ x: last.x, y: last.y, mode: "key", event: e })) s.keyState = "";
       }, o.holdDelay);
     }
     function onKeyUp(e) {

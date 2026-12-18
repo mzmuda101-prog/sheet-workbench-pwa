@@ -82,6 +82,8 @@ async function run() {
   check("stuknięcie dwoma palcami otwiera koło", st.open, st);
   check("koło w środku między palcami (640, 410)", Math.abs(st.cx - 640) < 3 && Math.abs(st.cy - 410) < 3, st);
   check("diagnostyka domyślnie wyłączona: konsola cicha", logs.length === 0, logs);
+  const tIds = await page.evaluate(() => [...document.querySelectorAll(".qw-item")].map((b) => b.dataset.id).join());
+  check("dwa palce nad komórką: koło ma zestaw komórki (Szukaj u góry, Zapisz na dole, Kopiuj / Pokaż / Ukryj / Edytuj z boków)", /^search,copy,show,[^,]+,save,[^,]+,hide,edit$/.test(tIds), tIds);
   // wybór stuknięciem wycinka (prawdziwy dotyk): N = Szukaj
   await page.touchscreen.tap(640, 410 - 100);
   await sleep(400);

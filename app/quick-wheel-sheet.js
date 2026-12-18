@@ -5,9 +5,17 @@
 // Otwarcie: środkowy przycisk myszy albo przytrzymane Q (touchpad Maca / iPad; krótkie stuknięcie Q pisze jak zawsze);
 // na tablecie dotykowym (iPad bez myszy) także stuknięcie dwoma palcami naraz. Na TELEFONIE koła nie ma (decyzja Mateusza:
 // palec zasłania wycinki, gesty są zajęte, a jest pasek poleceń).
-// Wycinki (8, zgodnie z ruchem wskazówek od góry): 6 stałych + 2 „ostatnio użyte” (dolne skosy). „Ostatnie” to
-// polecenia z puli poniżej, których ostatnio używasz — z koła, ze wstążki albo z szyny paneli; dopóki historia
-// jest pusta, koło podpowiada pierwsze z puli. Stałe polecenia nigdy nie dublują się w „ostatnich”.
+// Układ (jeden dla całej rodziny aplikacji, patrz README w quick-wheel.js): góra = Szukaj, dół = Zapisz (kotwice, zawsze te same),
+// dolne skosy = 2 „ostatnio użyte”, a 4 miejsca z boków (NE, E, W, NW) zależą od tego, nad czym otwarto koło:
+//   komórka          Kopiuj · Pokaż tylko takie · Ukryj takie · Edytuj komórkę
+//   zaznaczony zakres  Kopiuj · Pokaż tylko takie · Ukryj takie · Wyczyść zawartość   (komórka W OBRĘBIE zaznaczenia wielu komórek)
+//   nagłówek kolumny   Sortuj rosnąco · Sortuj malejąco · Szukaj w kolumnie · Zmień nazwę   (nagłówek albo litera kolumny)
+//   numer wiersza      Zaznacz wiersz · Wstaw wyżej · Wstaw niżej · Kopiuj wiersz (Usuń celowo bez koła: wybór po puszczeniu gestu)
+//   gdzie indziej      Filtry · Wpisywanie · Raport · Spisywanie  (jak dotąd)
+// Pierwsze trzy miejsca komórki i zakresu są te same, żeby ręka się nie myliła. Polecenia kontekstowe to te same działania,
+// co w menu prawego przycisku komórki / nagłówka / numeru wiersza — koło woła tamte funkcje, niczego nie powiela.
+// „Ostatnie” to polecenia z puli poniżej, których ostatnio używasz — z koła, ze wstążki albo z szyny paneli; dopóki historia
+// jest pusta, koło podpowiada pierwsze z puli. Nie dublują kotwic ani poleceń z boków (w komórce wskakują tam np. Filtry i Wpisywanie).
 
 const swbQuickWheel = (() => {
   if (typeof SwbQuickWheel === "undefined") return null;
@@ -26,7 +34,6 @@ const swbQuickWheel = (() => {
   };
   const btnOff = (id) => () => { const b = byId(id); return !hasFile() || !b || b.disabled; };
 
-  // Kolejność w `FIXED` = kolejność wycinków (góra, NE, E, [recent], S, [recent], W, NW).
   // track = selektor kontrolki, której kliknięcie poza kołem liczy się jako „użyte”.
   const ICON = {
     search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
@@ -45,21 +52,34 @@ const swbQuickWheel = (() => {
     anon: '<path d="M9.9 4.2A10 10 0 0 1 12 4c7 0 10 8 10 8a15 15 0 0 1-2.2 3.2M6.6 6.6A15 15 0 0 0 2 12s3 8 10 8a10 10 0 0 0 5.4-1.6M2 2l20 20"/>',
     exportCsv: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
     keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    showOnly: '<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/><path d="m9 8 1.5 1.5L13 7"/>',
+    hide: '<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/><path d="m8 6 4 4M12 6l-4 4"/>',
+    clear: '<path d="m7 21-4-4a2 2 0 0 1 0-2.8l10-10a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L12 21z"/><path d="M22 21H7M5 11l9 9"/>',
+    sortAsc: '<path d="m3 8 4-4 4 4M7 4v16M13 6h8M13 12h6M13 18h4"/>',
+    sortDesc: '<path d="m3 16 4 4 4-4M7 20V4M13 6h4M13 12h6M13 18h8"/>',
+    rename: '<path d="M9 4h6M9 20h6M12 4v16"/>',
+    editCell: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M12 9.5v5"/>',
+    searchCol: '<circle cx="10" cy="10" r="6"/><path d="m21 21-6.3-6.3M7 10h6"/>',
+    selectRow: '<rect x="3" y="9" width="18" height="6" rx="1"/><path d="M3 4h18M3 20h18"/>',
+    insAbove: '<rect x="3" y="12" width="18" height="8" rx="1"/><path d="M12 3v6M9 6h6"/>',
+    insBelow: '<rect x="3" y="4" width="18" height="8" rx="1"/><path d="M12 15v6M9 18h6"/>',
     resetFilters: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   };
-  const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), icon: ICON[icon], run, ...extra });
+  const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), desc: () => tr(`${key}Desc`), icon: ICON[icon], run, ...extra });
 
-  const FIXED = [
-    cmd("search", "qwSearch", "search", () => { if (typeof openQuickSearchPopup === "function") openQuickSearchPopup(); }, { disabled: needsFile, hint: "/" }),
-    cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, track: '[data-rb-rail="filters"], #panelToggle' }),
-    cmd("entry", "qwEntry", "entry", clickBtn("entryBtn"), { disabled: btnOff("entryBtn") }),
-    cmd("save", "qwSave", "save", () => { const b = byId("saveBtn"); if (b && !b.disabled) b.click(); else byId("saveAsBtn")?.click(); }, { disabled: btnOff("saveAsBtn"), hint: swbKeysText("Ctrl/⌘+S") }),
-    cmd("report", "qwReport", "report", clickBtn("reportBtn"), { disabled: btnOff("reportBtn") }),
-    cmd("transcribe", "qwTranscribe", "transcribe", clickBtn("transcribeBtn"), { disabled: btnOff("transcribeBtn") }),
-  ];
+  // ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
+  const SEARCH = cmd("search", "qwSearch", "search", () => { if (typeof openQuickSearchPopup === "function") openQuickSearchPopup(); }, { disabled: needsFile, hint: "/" });
+  const SAVE = cmd("save", "qwSave", "save", () => { const b = byId("saveBtn"); if (b && !b.disabled) b.click(); else byId("saveAsBtn")?.click(); }, { disabled: btnOff("saveAsBtn"), hint: swbKeysText("Ctrl/⌘+S") });
+  const FILTERS = cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, track: '[data-rb-rail="filters"], #panelToggle' });
+  const ENTRY = cmd("entry", "qwEntry", "entry", clickBtn("entryBtn"), { disabled: btnOff("entryBtn") });
+  const REPORT = cmd("report", "qwReport", "report", clickBtn("reportBtn"), { disabled: btnOff("reportBtn") });
+  const TRANSCRIBE = cmd("transcribe", "qwTranscribe", "transcribe", clickBtn("transcribeBtn"), { disabled: btnOff("transcribeBtn") });
+  const ANCHORS = [SEARCH, SAVE];
+  const DEFAULT_ITEMS = [FILTERS, ENTRY, REPORT, TRANSCRIBE]; // NE, E, W, NW
   // Pula „ostatnich”: kolejność = podpowiedź przy pustej historii. Reszta narzędzi aplikacji jest dalej we wstążce.
   const POOL = [
-    ...FIXED,
+    SEARCH, FILTERS, ENTRY, SAVE, REPORT, TRANSCRIBE,
     cmd("sort", "qwSort", "sort", rail("sort"), { disabled: needsFile, track: '[data-rb-rail="sort"]' }),
     cmd("editTools", "qwEditTools", "edit", panel("panel-edit-tools"), { disabled: needsFile, track: '[data-rb-panel="panel-edit-tools"]' }),
     cmd("agg", "qwAgg", "agg", panel("panel-aggregation-workbench"), { disabled: needsFile, track: '[data-rb-panel="panel-aggregation-workbench"]' }),
@@ -68,10 +88,106 @@ const swbQuickWheel = (() => {
     cmd("formulas", "qwFormulas", "formulas", rail("formulas"), { disabled: needsFile, track: '[data-rb-rail="formulas"]' }),
     cmd("view", "qwView", "view", panel("panel-view"), { track: '[data-rb-panel="panel-view"]' }),
     cmd("anon", "qwAnon", "anon", panel("panel-anonymize"), { track: '[data-rb-panel="panel-anonymize"]' }),
-    cmd("exportCsv", "qwExport", "exportCsv", clickBtn("exportCsvBtn"), { disabled: btnOff("exportCsvBtn"), track: "#exportCsvBtn" }),
-    cmd("resetFilters", "qwResetFilters", "resetFilters", clickBtn("resetFiltersBtn"), { disabled: needsFile, track: "#resetFiltersBtn" }),
-    cmd("shortcuts", "qwShortcuts", "keys", () => { if (typeof swbOpenShortcuts === "function") swbOpenShortcuts(); }, { track: "#shortcutsMenuItem" }),
+    cmd("exportCsv", "qwExport", "exportCsv", clickBtn("exportCsvBtn"), { disabled: btnOff("exportCsvBtn"), track: "#exportCsvBtn", hint: swbKeysText("Ctrl/⌘+Shift+E") }),
+    cmd("resetFilters", "qwResetFilters", "resetFilters", clickBtn("resetFiltersBtn"), { disabled: needsFile, track: "#resetFiltersBtn", hint: swbKeysText("Ctrl/⌘+Shift+X") }),
+    cmd("shortcuts", "qwShortcuts", "keys", () => { if (typeof swbOpenShortcuts === "function") swbOpenShortcuts(); }, { track: "#shortcutsMenuItem", hint: swbKeysText("Ctrl/⌘+/") }),
   ];
+
+  // ── konteksty: co leży pod kursorem w chwili otwarcia → 4 polecenia z boków (NE, E, W, NW) ──
+  // Polecenia kontekstowe to te same działania, co w menu prawego przycisku (filter-bar.js, header-edit.js, row-ops-ui.js);
+  // te z menu komórki uruchamiamy przez samo menu (openCellMenu + klik pozycji + zamknięcie w tej samej chwili, bez
+  // rysowania), więc zachowują się tak samo: zaznaczenie, filtr doklejany przez &&, schowek, cofnięcie.
+  const editable = () => hasFile() && typeof swbIsEditMode === "function" && swbIsEditMode() && currentDisplayModel?.mode === "wide";
+
+  /** @returns {{ kind: "cell"|"range"|"col"|"row"|"default", td?: Element, rowKey?: string, col?: number, x: number, y: number }} */
+  function contextAt(ctx) {
+    const base = { kind: /** @type {"default"} */ ("default"), x: ctx.x, y: ctx.y };
+    const el = ctx.target instanceof Element ? ctx.target : null;
+    if (!el || !hasFile() || !el.closest("#dataTable")) return base;
+    const rowHead = el.closest("tr[data-row-key] > td.row-head");
+    if (rowHead) return { ...base, kind: "row", rowKey: /** @type {HTMLElement} */ (rowHead.parentElement).dataset.rowKey };
+    const th = /** @type {HTMLTableCellElement | null} */ (el.closest("thead th"));
+    if (th) {
+      const col = th.classList.contains("guide-cell") ? th.cellIndex - 1 : parseInt(th.dataset.colIndex || "", 10);
+      return Number.isInteger(col) && currentHeaders[col] ? { ...base, kind: "col", col } : base;
+    }
+    const td = /** @type {HTMLElement | null} */ (el.closest("td[data-col-index]"));
+    const rowKey = td?.parentElement?.dataset.rowKey;
+    if (!td || td.classList.contains("row-head") || !rowKey) return base;
+    const col = parseInt(td.dataset.colIndex || "", 10);
+    const inRange = typeof cellMenuSelectionRect === "function" && !!cellMenuSelectionRect(td);
+    return { ...base, kind: inRange ? "range" : "cell", td, rowKey, col };
+  }
+
+  /** Pozycja menu komórki (id z filter-bar.js: copy, show, hide, clear…) uruchomiona bez pokazywania menu. */
+  function viaCellMenu(c, id) {
+    const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
+    if (!td || typeof openCellMenu !== "function" || !openCellMenu(td, { x: c.x, y: c.y })) return;
+    const b = /** @type {HTMLElement | null} */ (cellMenuEl.querySelector(`.cmi-${id}`));
+    if (b) b.click(); else closeCellMenu({ restoreFocus: false });
+  }
+  const preRow = (c) => !!c.td?.classList.contains("pre-cell"); // filtry dotyczą rekordów tabeli, nie tytułu nad nią
+
+  function cellItems(c, range) {
+    const view = (id, key, icon, extra) => cmd(id, key, icon, () => viaCellMenu(c, id), extra);
+    // pusta komórka: napisy jak w menu komórki (filter-bar.js: empty ? cellMenuShowEmpty : cellMenuShowOnly)
+    const row = range ? null : getRowByKey(c.rowKey);
+    const empty = !!row && !String(getDisplayValue(row, c.col) ?? "").trim();
+    return [
+      view("copy", "cellMenuCopy", "copy", { desc: () => tr(range ? "qwRangeCopyDesc" : "qwCellCopyDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
+      view("show", empty ? "cellMenuShowEmpty" : "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : empty ? "qwShowEmptyDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
+      view("hide", empty ? "cellMenuHideEmpty" : "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : empty ? "qwHideEmptyDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
+      range
+        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del" })
+        : cmd("edit", "cellMenuEdit", "editCell", () => {
+          const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
+          if (td && typeof openCellEditor === "function") openCellEditor(td);
+        }, { desc: () => tr("qwCellEditDesc"), disabled: () => !editable(), hint: "F2" }),
+    ];
+  }
+
+  function colItems(c) {
+    const name = () => currentHeaders[c.col];
+    return [
+      cmd("hdrSortAsc", "hdrSortAsc", "sortAsc", () => { if (name()) swbHeaderSort(name(), "asc"); }, { desc: () => tr("qwSortAscDesc"), disabled: needsFile }),
+      cmd("hdrSortDesc", "hdrSortDesc", "sortDesc", () => { if (name()) swbHeaderSort(name(), "desc"); }, { desc: () => tr("qwSortDescDesc"), disabled: needsFile }),
+      cmd("hdrSearch", "qwSearchCol", "searchCol", () => {
+        if (!name() || typeof openQuickSearchPopup !== "function" || !openQuickSearchPopup()) return;
+        // składnia „Kolumna:wartość” działa z włączonymi operatorami (tak samo robi „Pokaż tylko takie”)
+        if (quickSearchPopupOperatorsEl) quickSearchPopupOperatorsEl.checked = true;
+        quickSearchPopupInput.value = `${name()}:`;
+        quickSearchPopupInput.setSelectionRange(quickSearchPopupInput.value.length, quickSearchPopupInput.value.length);
+      }, { desc: () => tr("qwSearchColDesc"), disabled: needsFile }),
+      cmd("hdrRename", "hdrRenameItem", "rename", () => { if (typeof swbOpenHeaderEditor === "function") swbOpenHeaderEditor(c.col); },
+        { desc: () => tr("qwRenameDesc"), disabled: () => !swbIsEditMode() || !!swbHeaderRenameBlocker(c.col) }),
+    ];
+  }
+
+  function rowItems(c) {
+    // jak w menu numeru wiersza: klik poza zaznaczeniem najpierw zaznacza ten wiersz, a zaznaczenie kilku wierszy zostaje
+    const selectRow = () => {
+      const rect = typeof getSelectionRectangle === "function" ? getSelectionRectangle() : null;
+      if (!(rect && rect.rowKeys.has(c.rowKey) && rect.colMin === 0) && typeof swbSelectWholeRows === "function") swbSelectWholeRows(c.rowKey, c.rowKey);
+    };
+    const rowOp = (id) => () => { selectRow(); swbRowOpsUi.items("rows").find((x) => x.id === id)?.run(); };
+    // Bez „Usuń wiersz”: koło wybiera po puszczeniu gestu (przeciągnięcie, Q), więc destrukcyjne polecenie stałoby „po drodze”.
+    // Usuwanie zostaje w menu numeru wiersza (prawy klik) i pod Ctrl/⌘+−; tu jest bezpieczne Kopiuj wiersz.
+    return [
+      cmd("rowSelect", "qwSelectRow", "selectRow", selectRow, { desc: () => tr("qwSelectRowDesc"), disabled: needsFile }),
+      cmd("rowInsAbove", "qwInsAbove", "insAbove", rowOp("ins-row-above"), { desc: () => tr("qwInsAboveDesc"), disabled: () => !editable() }),
+      cmd("rowInsBelow", "qwInsBelow", "insBelow", rowOp("ins-row-below"), { desc: () => tr("qwInsBelowDesc"), disabled: () => !editable() }),
+      cmd("rowCopy", "qwCopyRow", "copy", () => { selectRow(); copySelectionToClipboard(); }, { desc: () => tr("qwCopyRowDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
+    ];
+  }
+
+  function itemsFor(ctx) {
+    const c = contextAt(ctx);
+    ctx.sheet = c; // onPick dostaje ten sam kontekst (testy i diagnostyka widzą, jaki zestaw wybrano)
+    if (c.kind === "cell" || c.kind === "range") return cellItems(c, c.kind === "range");
+    if (c.kind === "col") return colItems(c);
+    if (c.kind === "row") return rowItems(c);
+    return DEFAULT_ITEMS;
+  }
 
   // Telefon (dotyk jako główne wejście i krótszy bok ekranu < 700 px) = koła nie ma. Tablet = krótszy bok ≥ 700 px —
   // niezależnie od myszy, gładzika czy klawiatury (iPad z Magic Keyboard zgłasza (any-pointer: fine) i (czasem) pointer: fine,
@@ -82,8 +198,9 @@ const swbQuickWheel = (() => {
   const isTablet = () => shortSide() >= 700;
 
   const wheel = SwbQuickWheel.createQuickWheel({
-    items: () => FIXED,
-    pool: () => POOL,
+    anchors: ANCHORS,
+    items: itemsFor,
+    pool: POOL,
     storageKey: "swb-quick-wheel-v1",
     label: () => tr("qwLabel"),
     // nie otwieramy nad oknami (modal) ani nad paskiem, gdzie środkowy przycisk ma własne znaczenie przeglądarki (karty, linki)

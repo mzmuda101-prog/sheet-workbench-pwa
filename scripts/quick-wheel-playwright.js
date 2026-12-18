@@ -4,6 +4,8 @@
 // przeciągnięcie i puszczenie wybiera od razu, martwa strefa = nic. Przytrzymane Q (touchpad/iPad): wybór po
 // puszczeniu, krótkie Q pisze jak zawsze (odtworzone), w polu edycji Q nie rusza. Esc, „ostatnio użyte”,
 // wyszarzone polecenia bez pliku, klamra do okna (także telefon 390 px), ogranicz ruch, fokus po zamknięciu.
+// Koło 2.0: układ 2 kotwice (góra Szukaj, dół Zapisz) + 4 miejsca zależne od miejsca (komórka, zakres, nagłówek kolumny,
+// numer wiersza, domyślne) + 2 ostatnio użyte; wysuwanie wycinka pod kursorem, podpowiedź po 400 ms, ogranicz ruch.
 // ENGINE=webkit — Safari; MOBILE=1 — telefon 390 px (tylko klamra, API open i długie podpisy).
 //
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
@@ -50,6 +52,11 @@ const info = (page) => page.evaluate(() => {
   };
 });
 const settle = async (page) => { await sleep(320); };
+// Tabela przezroczysta dla myszy = pod kursorem nie ma komórki, więc koło ma układ domyślny (te same wycinki co dawniej);
+// konteksty (komórka, nagłówek…) testuje osobna sekcja z tbl(page, true).
+const tbl = (page, on) => page.evaluate((o) => { document.getElementById("dataTable").style.pointerEvents = o ? "" : "none"; }, on);
+const CELL = '#dataTable tbody tr[data-row-key] td[data-col-index="1"]';
+const clickCell = async (page) => { await tbl(page, true); await page.click(CELL); await tbl(page, false); };
 const popupOpen = (page) => page.evaluate(() => !!quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden"));
 const railKey = (page) => page.evaluate(() => (typeof swbRail !== "undefined" && swbRail.current() ? swbRail.current().key : ""));
 const hist = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("swb-quick-wheel-v1") || "[]"));
@@ -65,8 +72,9 @@ async function run() {
     const { context, page, errors } = await open(browser);
     await page.evaluate(() => {
       window.__long = SwbQuickWheel.createQuickWheel({
-        items: Array.from({ length: 8 }, (_, i) => ({ id: "L" + i, label: i % 2 ? "Podsumowanie miesięczne wszystkich oddziałów" : "Extraordinarily-long-unbroken-label-" + i, icon: "<circle cx='12' cy='12' r='8'/>" })),
-        recentCount: 0, storageKey: "qw-long-test", holdKey: null, middleButton: false,
+        anchors: [0, 1].map((i) => ({ id: "A" + i, label: "Extraordinarily-long-unbroken-label-" + i })),
+        items: Array.from({ length: 4 }, (_, i) => ({ id: "L" + i, label: i % 2 ? "Podsumowanie miesięczne wszystkich oddziałów" : "Extraordinarily-long-unbroken-label-" + i, icon: "<circle cx='12' cy='12' r='8'/>" })),
+        pool: [], storageKey: "qw-long-test", holdKey: null, middleButton: false,
       });
       window.__long.open(4, 4);
     });
@@ -100,6 +108,7 @@ async function run() {
 
   // ── z plikiem ──
   const { context, page, errors } = await open(browser);
+  await tbl(page, false);
   await page.evaluate(() => { window.__dp = null; window.addEventListener("mousedown", (e) => { if (e.button === 1) window.__dp = e.defaultPrevented; }); });
 
   // układ i środkowy klik
@@ -110,7 +119,7 @@ async function run() {
   await settle(page);
   let a = await info(page);
   check("szybki klik: koło zostaje otwarte", a.state === "open" && a.bodyOpen, a);
-  check("8 wycinków, kolejność: 6 stałych + 2 ostatnie (dolne skosy)", a.ids.join() === "search,filters,entry,sort,save,editTools,report,transcribe", a.ids);
+  check("układ domyślny: 8 wycinków (góra Szukaj, dół Zapisz, boki Filtry/Wpisywanie/Raport/Spisywanie, dolne skosy = ostatnie)", a.ids.join() === "search,filters,entry,sort,save,editTools,report,transcribe", a.ids);
   check("koło wycentrowane na punkcie kliknięcia", Math.abs(a.rect.cx - 700) < 2 && Math.abs(a.rect.cy - 450) < 2, a.rect);
 
   // wybór po kącie także daleko poza obręczą? w sticky tylko nad kołem — tu: nad kołem
@@ -198,7 +207,7 @@ async function run() {
   await page.keyboard.press("Escape"); await settle(page);
 
   // klawiatura: strzałki, Enter, fokus wraca
-  await page.click("#dataTable tbody tr[data-row-key] td[data-col-index=\"1\"]");
+  await clickCell(page);
   const focusBefore = await page.evaluate(() => document.activeElement?.tagName + "#" + (document.activeElement?.id || ""));
   await page.mouse.move(700, 450);
   await mid(page, "down"); await mid(page, "up");
@@ -265,7 +274,7 @@ async function run() {
   check("Q puszczone w martwej strefie: koło się zamyka, nic nie robi", (await info(page)).state === "closed" && !(await popupOpen(page)), "");
 
   // Q: krótkie stuknięcie na zaznaczonej komórce = pisanie (edytor z „q”)
-  await page.click("#dataTable tbody tr[data-row-key] td[data-col-index=\"1\"]");
+  await clickCell(page);
   await page.keyboard.press("q");
   await sleep(250);
   const ed = await page.evaluate(() => { const i = document.querySelector("input.cell-editor"); return i ? i.value : null; });
@@ -282,13 +291,274 @@ async function run() {
     await page.evaluate(() => { document.getElementById("quickSearch").value = ""; });
   }
   // Q z modyfikatorem i szybkie pisanie „qw”
-  await page.click("#dataTable tbody tr[data-row-key] td[data-col-index=\"1\"]");
+  await clickCell(page);
   await page.keyboard.down("q"); await page.keyboard.down("w"); await page.keyboard.up("q"); await page.keyboard.up("w");
   await sleep(250);
   const ed2 = await page.evaluate(() => { const i = document.querySelector("input.cell-editor"); return i ? i.value : null; });
   check("szybkie „qw” (Q w locie): nic nie ginie, koło się nie otwiera", ed2 === "qw" && (await info(page)).state !== "open", ed2);
   await page.keyboard.press("Escape");
   await sleep(150);
+
+  {
+  // ══ Koło 2.0: konteksty, kotwice, ostatnie bez dubli ══════════════════════════════════════════════
+  const { context: c3, page, errors: e3 } = await open(browser); // świeża strona: wcześniejsze kroki zostawiają otwarte okna (Wpisywanie, Spisywanie)
+  await tbl(page, true);
+  await page.evaluate(() => { localStorage.removeItem("swb-quick-wheel-v1"); });
+  const pt = (sel) => page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; }, sel);
+  const openOver = async (sel) => { const p = await pt(sel); await page.mouse.move(p.x, p.y); await mid(page, "down"); await mid(page, "up"); await settle(page); return p; };
+  const closeW = async () => { await page.keyboard.press("Escape"); await settle(page); };
+  // wycinki: N NE E SE S SW W NW → przesunięcie od środka koła (R = 150)
+  const DIR = { N: [0, -100], NE: [70, -70], E: [100, 0], SE: [70, 70], S: [0, 100], SW: [-70, 70], W: [-100, 0], NW: [-70, -70] };
+  const clickSlot = async (dir) => { const r = (await info(page)).rect; await page.mouse.click(r.cx + DIR[dir][0], r.cy + DIR[dir][1]); await settle(page); };
+  const hoverSlot = async (dir, steps = 4) => { const r = (await info(page)).rect; await page.mouse.move(r.cx + DIR[dir][0], r.cy + DIR[dir][1], { steps }); };
+  const CELL2 = '#dataTable tbody tr[data-row-key] td[data-col-index="2"]';
+  const HEAD2 = "#dataTable tr.header-row th[data-col-index=\"2\"]";
+  const GUIDE2 = "#dataTable thead tr.guide-row th.guide-cell:nth-child(4)"; // litera kolumny nad nagłówkiem (kolumna 2 = 4. komórka wiersza)
+  const ROWHEAD = "#dataTable tbody tr[data-row-key] td.row-head";
+  const CTX = {
+    cell: "search,copy,show,filters,save,entry,hide,edit",
+    range: "search,copy,show,filters,save,entry,hide,clear",
+    col: "search,hdrSortAsc,hdrSortDesc,filters,save,entry,hdrSearch,hdrRename",
+    row: "search,rowSelect,rowInsAbove,filters,save,entry,rowInsBelow,rowCopy",
+  };
+  const seen = {};
+  await openOver(CELL2); seen.cell = (await info(page)).ids; await closeW();
+  check("kontekst: komórka = Kopiuj, Pokaż tylko takie, Ukryj takie, Edytuj", seen.cell.join() === CTX.cell, seen.cell);
+  await openOver(HEAD2); seen.col = (await info(page)).ids; await closeW();
+  check("kontekst: nagłówek kolumny = Sortuj rosnąco/malejąco, Szukaj w kolumnie, Zmień nazwę", seen.col.join() === CTX.col, seen.col);
+  await openOver(GUIDE2); const guideIds = (await info(page)).ids; await closeW();
+  check("kontekst: litera kolumny działa jak nagłówek kolumny", guideIds.join() === CTX.col, guideIds);
+  await openOver(ROWHEAD); seen.row = (await info(page)).ids; await closeW();
+  check("kontekst: numer wiersza = Zaznacz, Wstaw wyżej/niżej, Kopiuj wiersz (bez Usuń: wybór po puszczeniu gestu)", seen.row.join() === CTX.row, seen.row);
+  // zakres: zaznacz kilka komórek, koło nad komórką W zaznaczeniu = zakres, nad komórką poza nim = zwykła komórka
+  await page.click(CELL2);
+  await page.click('#dataTable tbody tr[data-row-key]:nth-child(3) td[data-col-index="3"]', { modifiers: ["Shift"] });
+  await openOver(CELL2); seen.range = (await info(page)).ids; await closeW();
+  check("kontekst: zaznaczony zakres = Kopiuj, Pokaż tylko takie, Ukryj takie, Wyczyść", seen.range.join() === CTX.range, seen.range);
+  await openOver('#dataTable tbody tr[data-row-key]:nth-child(7) td[data-col-index="1"]'); const outIds = (await info(page)).ids; await closeW();
+  check("komórka poza zaznaczeniem zakresu = zwykła komórka", outIds.join() === CTX.cell, outIds);
+  await page.click('#dataTable tbody tr[data-row-key]:nth-child(12) td[data-col-index="1"]'); // zdejmuje zaznaczenie zakresu
+  await tbl(page, false);
+  await page.mouse.move(700, 450); await mid(page, "down"); await mid(page, "up"); await settle(page);
+  seen.def = (await info(page)).ids; await closeW();
+  check("miejsce bez kontekstu (nie tabela) = polecenia domyślne", seen.def.join() === "search,filters,entry,sort,save,editTools,report,transcribe", seen.def);
+  await tbl(page, true);
+  const all = Object.values(seen);
+  check("kotwice: góra = Szukaj, dół = Zapisz w KAŻDYM kontekście", all.every((ids) => ids[0] === "search" && ids[4] === "save"), all.map((x) => x[0] + "/" + x[4]));
+  check("żaden kontekst nie dubluje poleceń (8 różnych wycinków)", all.every((ids) => new Set(ids).size === 8 && ids.length === 8), all);
+
+  // „ostatnie” nie dublują kotwic ani poleceń kontekstowych: to, co w jednym kontekście stoi z boku, w innym może być „ostatnim”
+  await page.evaluate(() => localStorage.setItem("swb-quick-wheel-v1", JSON.stringify(["filters", "report", "sort"])));
+  await tbl(page, false);
+  await page.mouse.move(700, 450); await mid(page, "down"); await mid(page, "up"); await settle(page);
+  const defH = (await info(page)).ids; await closeW();
+  check("ostatnie bez dubli (domyślny): Filtry i Raport stoją z boku, więc ostatnie to Sortowanie + kolejna podpowiedź", defH.join() === "search,filters,entry,sort,save,editTools,report,transcribe", defH);
+  await tbl(page, true);
+  await openOver(CELL2); const cellH = (await info(page)).ids; await closeW();
+  check("ostatnie bez dubli (komórka): Filtry i Raport wskakują na dolne skosy", cellH.join() === "search,copy,show,filters,save,report,hide,edit", cellH);
+  await page.evaluate(() => { localStorage.setItem("swb-quick-wheel-v1", JSON.stringify(["search", "save", "sort"])); });
+  await openOver(CELL2); const cellH2 = (await info(page)).ids; await closeW();
+  check("ostatnie bez dubli: kotwice (Szukaj, Zapisz) w historii nie zajmują dolnych skosów", cellH2[3] === "sort" && cellH2[5] === "filters" && new Set(cellH2).size === 8, cellH2);
+  // wybór polecenia kontekstowego nie wypycha prawdziwych „ostatnich” z historii
+  await page.evaluate(() => localStorage.setItem("swb-quick-wheel-v1", JSON.stringify(["sort", "agg"])));
+  await openOver(HEAD2); await clickSlot("E");
+  check("wybór polecenia kontekstowego (Sortuj malejąco) nie trafia do historii „ostatnich”", JSON.stringify(await hist(page)) === JSON.stringify(["sort", "agg"]), await hist(page));
+  await page.evaluate(() => localStorage.removeItem("swb-quick-wheel-v1"));
+
+  // ── polecenia kontekstowe naprawdę działają (te same funkcje co menu prawego przycisku) ──
+  const colName = await page.evaluate(() => currentHeaders[2]);
+  await openOver(HEAD2); await clickSlot("E");
+  check("nagłówek → Sortuj malejąco: sortowanie po tej kolumnie malejąco", await page.evaluate((n) => sortState.col === n && sortState.dir === "desc", colName), await page.evaluate(() => sortState));
+  await openOver(HEAD2); await clickSlot("NE");
+  check("nagłówek → Sortuj rosnąco", await page.evaluate((n) => sortState.col === n && sortState.dir === "asc", colName), await page.evaluate(() => sortState));
+  await openOver(HEAD2); await clickSlot("W");
+  const qs = await page.evaluate(() => ({ open: !quickSearchPopupEl.classList.contains("hidden"), v: quickSearchPopupInput.value, ops: quickSearchPopupOperatorsEl.checked }));
+  check("nagłówek → Szukaj w kolumnie: okno szukania z „Kolumna:” i włączonymi operatorami", qs.open && qs.v === colName + ":" && qs.ops, qs);
+  await page.keyboard.press("Escape"); await sleep(250);
+  await openOver(HEAD2); await clickSlot("NW");
+  check("nagłówek → Zmień nazwę: pole nazwy w nagłówku", await page.evaluate(() => !!document.querySelector("th input.hdr-editor")), "");
+  await page.keyboard.press("Escape"); await sleep(200);
+  await page.evaluate(() => { setPrimarySort(""); renderActiveTable(); });
+  await sleep(200);
+
+  const textOf = () => page.evaluate((q) => String(document.querySelector(q).dataset.fullText ?? document.querySelector(q).textContent), CELL2);
+  let cellText = await textOf();
+  await openOver(CELL2); await clickSlot("NE");
+  const clip = await page.evaluate(() => internalClipboard && { tsv: internalClipboard.tsv, rows: internalClipboard.rows, cols: internalClipboard.cols });
+  check("komórka → Kopiuj: kopiuje komórkę pod kołem", clip && clip.tsv.trim() === cellText.trim() && clip.rows === 1 && clip.cols === 1, { clip, cellText });
+  await openOver(CELL2); await clickSlot("E");
+  const q1 = await page.evaluate(() => searchQueryEl.value);
+  check("komórka → Pokaż tylko takie: filtr „Kolumna:=…” w szukaniu", q1.startsWith(colName + ":=") && q1.includes(cellText.trim()), q1);
+  await page.evaluate(() => document.getElementById("resetFiltersBtn").click()); await sleep(250);
+  cellText = await textOf();
+  await openOver(CELL2); await clickSlot("W");
+  const q2 = await page.evaluate(() => searchQueryEl.value);
+  check("komórka → Ukryj takie: filtr „Kolumna:!=…”", q2.startsWith(colName + ":!=") && q2.includes(cellText.trim()), q2);
+  await page.evaluate(() => document.getElementById("resetFiltersBtn").click()); await sleep(250);
+  await page.click(CELL2); // zwykła komórka (bez zakresu)
+  await openOver(CELL2); await clickSlot("NW");
+  check("komórka → Edytuj komórkę: otwiera edytor tej komórki", await page.evaluate(() => !!document.querySelector("input.cell-editor")), "");
+  await page.keyboard.press("Escape"); await sleep(200);
+
+  await page.click(ROWHEAD);
+  await openOver(ROWHEAD); await clickSlot("NE");
+  const rs = await page.evaluate(() => { const r = getSelectionRectangle(); return r && { rows: r.rowCount, cols: r.colCount, all: r.colCount === currentDisplayModel.headers.length }; });
+  check("numer wiersza → Zaznacz wiersz: zaznacza cały wiersz", rs && rs.rows === 1 && rs.all, rs);
+  const rowsBefore = await page.evaluate(() => currentDisplayModel.rows.length);
+  await openOver(ROWHEAD); await clickSlot("E");
+  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n + 1, rowsBefore, { timeout: 15000 }).catch(() => {});
+  await sleep(1200); // tabela po wstawieniu wczytuje się od nowa; koło otwarte w trakcie nie miałoby jeszcze komórek pod sobą
+  const rowsIns = await page.evaluate(() => currentDisplayModel.rows.length);
+  check("numer wiersza → Wstaw wyżej: w tabeli jest o jeden wiersz więcej", rowsIns === rowsBefore + 1, { rowsBefore, rowsIns });
+  // Usuń wiersz celowo nie ma wycinka (wybór po puszczeniu gestu = ryzyko przypadkowego usunięcia): w kole nie ma żadnego polecenia usuwającego
+  const rowIdsAll = (await (async () => { await openOver(ROWHEAD); const i = (await info(page)).ids; await closeW(); return i; })());
+  check("numer wiersza: żaden wycinek nie usuwa wierszy", !rowIdsAll.some((x) => /del/i.test(x)), rowIdsAll);
+  await page.keyboard.press("ControlOrMeta+z"); // cofa wstawiony wiersz
+  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n, rowsBefore, { timeout: 15000 }).catch(() => {});
+  await sleep(800);
+  await page.click(ROWHEAD);
+  await page.evaluate(() => { internalClipboard = null; });
+  await openOver(ROWHEAD); await clickSlot("NW");
+  const rc = await page.evaluate(() => internalClipboard && { rows: internalClipboard.rows, cols: internalClipboard.cols, all: internalClipboard.cols === currentDisplayModel.headers.length });
+  check("numer wiersza → Kopiuj wiersz: kopiuje cały wiersz", rc && rc.rows === 1 && rc.all, rc);
+
+  // pusta komórka: napisy jak w menu komórki (Pokaż tylko puste / Ukryj puste), niepusta: Pokaż tylko takie / Ukryj takie
+  const emptySel = await page.evaluate(() => { for (const td of document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="3"]')) if (!String(td.dataset.fullText ?? td.textContent).trim()) return `#dataTable tbody tr[data-row-key][data-row-key="${td.parentElement.dataset.rowKey}"] td[data-col-index="3"]`; return null; });
+  check("jest pusta komórka do sprawdzenia", !!emptySel, emptySel);
+  if (emptySel) {
+    await page.click('#dataTable tbody tr[data-row-key]:nth-child(12) td[data-col-index="1"]');
+    await openOver(emptySel);
+    const lbl = () => page.evaluate(() => ({ show: document.querySelector('.qw-item[data-id="show"] .qw-lbl').textContent, hide: document.querySelector('.qw-item[data-id="hide"] .qw-lbl').textContent, t: [t("cellMenuShowEmpty"), t("cellMenuHideEmpty"), t("cellMenuShowOnly"), t("cellMenuHide")] }));
+    let lb = await lbl();
+    check("pusta komórka: na kole „Pokaż tylko puste” / „Ukryj puste” (jak w menu komórki)", lb.show === lb.t[0] && lb.hide === lb.t[1], lb);
+    await closeW();
+    await openOver(CELL2); lb = await lbl(); await closeW();
+    check("niepusta komórka: „Pokaż tylko takie” / „Ukryj takie”", lb.show === lb.t[2] && lb.hide === lb.t[3], lb);
+  }
+
+  await page.click(CELL2);
+  await page.click('#dataTable tbody tr[data-row-key]:nth-child(3) td[data-col-index="3"]', { modifiers: ["Shift"] });
+  const rangeBefore = await page.evaluate(() => { const r = getSelectionRectangle(); return r.rowCount * r.colCount; });
+  await openOver(CELL2); await clickSlot("NW");
+  const cleared = await page.evaluate(() => [...document.querySelectorAll('#dataTable tbody tr[data-row-key]:nth-child(-n+3) td[data-col-index="2"], #dataTable tbody tr[data-row-key]:nth-child(-n+3) td[data-col-index="3"]')].every((td) => !String(td.dataset.fullText ?? td.textContent).trim()));
+  check("zakres → Wyczyść zawartość: komórki zakresu są puste", rangeBefore >= 4 && cleared, { rangeBefore, cleared });
+  await page.keyboard.press("ControlOrMeta+z"); await sleep(300);
+
+  // ── puste miejsca i kontekst otwarcia w API modułu ──
+  const apiRes = await page.evaluate(async () => {
+    let got = null;
+    const w = SwbQuickWheel.createQuickWheel({
+      anchors: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      items: (ctx) => { got = ctx; return [{ id: "c0", label: "C0" }, null, { id: "c2", label: "C2" }]; },
+      pool: [], storageKey: "qw-api-test", holdKey: null, middleButton: false,
+    });
+    w.open({ x: 500, y: 400, mode: "sticky" });
+    await new Promise((r) => setTimeout(r, 300));
+    const roots = document.querySelectorAll(".qw");
+    const mine = roots[roots.length - 1];
+    const out = { ids: [...mine.querySelectorAll(".qw-item")].map((b) => b.dataset.i + ":" + b.dataset.id), ctx: got && { el: got.target instanceof Element, x: got.x, y: got.y, mode: got.mode } };
+    w.destroy();
+    return out;
+  });
+  check("API: puste miejsca zostają na swoich pozycjach (a=0, C0=1, B=4, C2=6)", apiRes.ids.join() === "0:a,1:c0,4:b,6:c2", apiRes.ids);
+  check("API: items dostaje kontekst otwarcia (element pod kursorem, x, y, tryb)", apiRes.ctx && apiRes.ctx.el && apiRes.ctx.x === 500 && apiRes.ctx.y === 400 && apiRes.ctx.mode === "sticky", apiRes.ctx);
+
+  // ══ Wysuwanie wycinka pod kursorem ═══════════════════════════════════════════════════════════════
+  await tbl(page, false);
+  await page.mouse.move(700, 450); await mid(page, "down"); await mid(page, "up"); await settle(page);
+  const pop = async () => page.evaluate(() => {
+    const act = document.querySelector(".qw-item[data-active]");
+    const other = [...document.querySelectorAll(".qw-item:not([data-active])")][0];
+    const tr = (e) => { const v = getComputedStyle(e.querySelector(".qw-in")).translate; const m = v.match(/-?[\d.]+/g); return v === "none" ? [0, 0] : [parseFloat(m[0]), parseFloat(m[1] ?? "0")]; };
+    return {
+      id: act?.dataset.id || "", move: act ? tr(act) : null, otherMove: other ? tr(other) : null,
+      ico: act ? getComputedStyle(act.querySelector(".qw-ico")).scale : "", icoOther: other ? getComputedStyle(other.querySelector(".qw-ico")).scale : "",
+      wedge: document.querySelector(".qw-hlwrap").style.transform,
+    };
+  });
+  await hoverSlot("E"); await sleep(400);
+  let pp = await pop();
+  check("wysuwanie: wycinek pod kursorem (E) wysunięty ok. 4 px w prawo, ikona urosła", pp.id === "entry" && Math.abs(pp.move[0] - 4) < 0.3 && Math.abs(pp.move[1]) < 0.3 && parseFloat(pp.ico) > 1.1, pp);
+  check("wysuwanie: pozostałe wycinki stoją w miejscu, ikony bez powiększenia", pp.otherMove[0] === 0 && pp.otherMove[1] === 0 && (pp.icoOther === "none" || pp.icoOther === "1"), pp);
+  check("wysuwanie: wskaźnik (tło wycinka) też rośnie o ok. 4 px", /scale\(1\.0[2-5]/.test(pp.wedge), pp.wedge);
+  await hoverSlot("NE"); await sleep(300);
+  pp = await pop();
+  check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 4 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - 4) < 0.4 && pp.move[0] > 2 && pp.move[1] < -2, pp);
+  const props = await page.evaluate(() => { const bad = []; const okP = new Set(["transform", "opacity", "translate", "scale", "color"]); document.querySelectorAll(".qw, .qw *").forEach((e) => { const cs = getComputedStyle(e); const dur = cs.transitionDuration.split(",").map((x) => x.trim()); cs.transitionProperty.split(",").map((x) => x.trim()).forEach((p, i) => { if ((dur[i] ?? dur[0]) !== "0s" && !okP.has(p)) bad.push((e.className?.baseVal ?? e.className) + ":" + p); }); }); return bad; });
+  check("ruch: koło animuje tylko transform / opacity / translate / scale (nic, co układa stronę od nowa)", props.length === 0, props);
+  const dur = await page.evaluate(() => { const a = document.querySelector(".qw-item[data-active] .qw-in"); return getComputedStyle(a).transitionDuration + "|" + getComputedStyle(a).transitionProperty; });
+  check("wysuwanie: płynne przejście (translate, 150 ms), nie skok", dur === "0.15s|translate", dur);
+
+  // ══ Podpowiedź w środku po 400 ms ════════════════════════════════════════════════════════════════
+  await hoverSlot("N", 3); // Szukaj
+  await sleep(150);
+  const tip = () => page.evaluate(() => ({ on: document.querySelector(".qw-center").hasAttribute("data-tip"), label: document.querySelector(".qw-center-txt").textContent, desc: document.querySelector(".qw-tip-desc").textContent, kbd: document.querySelector(".qw-tip-kbd").textContent, kbdHidden: document.querySelector(".qw-tip-kbd").hidden, vis: getComputedStyle(document.querySelector(".qw-tip")).opacity }));
+  let tp = await tip();
+  check("podpowiedź: po 150 ms jeszcze jej nie ma (tylko nazwa w środku)", !tp.on && tp.label === "Szukaj" && tp.vis === "0", tp);
+  await sleep(450);
+  tp = await tip();
+  const expDesc = await page.evaluate(() => t("qwSearchDesc"));
+  check("podpowiedź: po 400 ms w środku jedno zdanie opisu i skrót (Szukaj → „/”)", tp.on && tp.desc === expDesc && tp.kbd === "/" && !tp.kbdHidden && tp.vis === "1", tp);
+  await hoverSlot("S", 3); // Zapisz: tip znika od razu, wraca po 400 ms
+  await sleep(100);
+  tp = await tip();
+  check("podpowiedź: zmiana wycinka chowa ją od razu", !tp.on && tp.label === "Zapisz", tp);
+  await sleep(450);
+  tp = await tip();
+  const expKbd = await page.evaluate(() => swbKeysText("Ctrl/⌘+S"));
+  check("podpowiedź: dla Zapisz skrót z systemu (Ctrl/⌘+S)", tp.on && tp.kbd === expKbd && tp.desc === (await page.evaluate(() => t("qwSaveDesc"))), { tp, expKbd });
+  // szybkie przesuwanie nie miga: przez wszystkie wycinki co 90 ms — podpowiedź ani razu
+  let flicker = 0;
+  for (const d of ["NE", "E", "SE", "SW", "W", "NW", "N"]) { await hoverSlot(d, 2); await sleep(90); if ((await tip()).on) flicker++; }
+  check("podpowiedź: szybkie przesuwanie po wycinkach (90 ms na wycinek) nie wywołuje jej ani razu", flicker === 0, flicker);
+  await hoverSlot("W", 2); await sleep(150);
+  await page.mouse.move((await info(page)).rect.cx + DIR.W[0] + 5, (await info(page)).rect.cy + DIR.W[1] + 3, { steps: 2 }); // ruch W obrębie tego samego wycinka
+  await sleep(330);
+  check("podpowiedź: drobne ruchy w obrębie wycinka nie zerują odliczania", (await tip()).on, await tip());
+  await hoverSlot("N", 2);
+  await page.mouse.move((await info(page)).rect.cx, (await info(page)).rect.cy + 5, { steps: 2 }); // martwa strefa
+  await sleep(100);
+  check("podpowiedź: martwa strefa gasi ją i czyści środek", !(await tip()).on && (await info(page)).center === "", await tip());
+  await closeW();
+  const gone = await page.evaluate(() => document.querySelector(".qw-center").hasAttribute("data-tip"));
+  check("podpowiedź: po zamknięciu koła nie zostaje", !gone, "");
+
+  // długie opisy mieszczą się w środku (PL i EN: 6 najdłuższych każdego języka)
+  const longest = await (async () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "..", "app", "language.js"), "utf8");
+    const all = [...src.matchAll(/^\s+qw\w*Desc: "((?:[^"\\]|\\.)*)"/gm)].map((m) => m[1]).sort((x, y) => y.length - x.length);
+    return all.slice(0, 12);
+  })();
+  const fitRes = await page.evaluate(async (descs) => {
+    const bad = [];
+    const w = SwbQuickWheel.createQuickWheel({ anchors: [], items: () => [{ id: "t", label: "Etykieta", desc: () => "" }], pool: [], storageKey: "qw-fit-test", holdKey: null, middleButton: false });
+    for (const d of descs) {
+      w.destroy && 0;
+      const w2 = SwbQuickWheel.createQuickWheel({ anchors: [], items: () => [{ id: "t", label: "Etykieta", desc: d, hint: "Ctrl+Shift+E" }], pool: [], storageKey: "qw-fit-test", holdKey: null, middleButton: false });
+      w2.open({ x: 700, y: 450, mode: "sticky" });
+      await new Promise((r) => setTimeout(r, 250));
+      const roots = document.querySelectorAll(".qw"); const mine = roots[roots.length - 1];
+      const r = mine.querySelector(".qw-disc").getBoundingClientRect();
+      const ev = (type, x, y) => window.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerType: "mouse", bubbles: true }));
+      ev("pointermove", r.left + r.width / 2 + 45, r.top + r.height / 2 - 100);
+      await new Promise((r2) => setTimeout(r2, 520));
+      const box = mine.querySelector(".qw-center").getBoundingClientRect(), dsc = mine.querySelector(".qw-tip-desc"), kbd = mine.querySelector(".qw-tip-kbd");
+      const cx = box.left + box.width / 2, cy = box.top + box.height / 2, rad = box.width / 2;
+      // każda linia opisu i skrót leżą w kole środka (rogi prostokąta każdej linii, nie tylko jego kwadrat)
+      const rg = document.createRange(); rg.selectNodeContents(dsc);
+      const rects = [...rg.getClientRects(), kbd.getBoundingClientRect()];
+      const corners = rects.every((q) => [[q.left, q.top], [q.right, q.top], [q.left, q.bottom], [q.right, q.bottom]].every(([x, y]) => Math.hypot(x - cx, y - cy) <= rad - 1));
+      const inside = true;
+      if (!mine.querySelector(".qw-center").hasAttribute("data-tip") || !inside || !corners || dsc.scrollHeight > dsc.clientHeight + 1) bad.push({ d, on: mine.querySelector(".qw-center").hasAttribute("data-tip"), inside, corners, cut: dsc.scrollHeight > dsc.clientHeight + 1 });
+      w2.destroy();
+    }
+    return bad;
+  }, longest);
+  check("podpowiedź: 12 najdłuższych opisów (PL/EN) + skrót mieści się w kole środka, bez ucinania", fitRes.length === 0, fitRes);
+
+  check("koło 2.0: bez błędów strony", e3.length === 0, e3);
+  await c3.close();
+  }
 
   check("bez błędów strony", errors.length === 0, errors);
   await context.close();
@@ -304,6 +574,16 @@ async function run() {
       return { disc: d.transitionDuration, item: i.transitionDuration, hl: h.transitionDuration, tr: d.transform, op: i.opacity };
     });
     check("ogranicz ruch: bez przejść, samo pojawienie", /^0s(, 0s)*$/.test(css.disc) && /^0s(, 0s)*$/.test(css.item) && /^0s(, 0s)*$/.test(css.hl) && css.tr === "matrix(1, 0, 0, 1, 0, 0)" && css.op === "1", css);
+    // wysuwanie i animacja podpowiedzi znikają, podświetlenie i sama podpowiedź zostają
+    const rr = await p2.evaluate(() => { const r = document.querySelector(".qw-disc").getBoundingClientRect(); return { cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2 }; });
+    await p2.mouse.move(rr.cx + 100, rr.cy, { steps: 3 });
+    await sleep(500);
+    const rm = await p2.evaluate(() => {
+      const it = document.querySelector(".qw-item[data-active]");
+      return { active: !!it, move: it && getComputedStyle(it.querySelector(".qw-in")).translate, ico: it && getComputedStyle(it.querySelector(".qw-ico")).scale, wedge: document.querySelector(".qw-hlwrap").style.transform, tip: document.querySelector(".qw-center").hasAttribute("data-tip"), tipDur: getComputedStyle(document.querySelector(".qw-tip")).transitionDuration };
+    });
+    check("ogranicz ruch: wycinek pod kursorem tylko podświetlony (bez wysunięcia, bez powiększenia ikony, bez skali wskaźnika)", rm.active && rm.move === "none" && rm.ico === "none" && /scale\(1\)/.test(rm.wedge), rm);
+    check("ogranicz ruch: podpowiedź nadal się pokazuje po 400 ms, ale bez przejścia", rm.tip && /^0s(, 0s)*$/.test(rm.tipDur), rm);
     await p2.keyboard.press("Escape");
     await sleep(30);
     check("ogranicz ruch: zamknięcie natychmiast", (await info(p2)).state === "closed", "");
