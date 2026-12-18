@@ -319,7 +319,7 @@ async function run() {
     cell: "search,copy,show,filters,save,entry,hide,edit",
     range: "search,copy,show,filters,save,entry,hide,clear",
     col: "search,hdrSortAsc,hdrSortDesc,filters,save,entry,hdrSearch,hdrRename",
-    row: "search,rowSelect,rowInsAbove,filters,save,entry,rowInsBelow,rowDel",
+    row: "search,rowSelect,rowInsAbove,filters,save,entry,rowInsBelow,rowCopy",
   };
   const seen = {};
   await openOver(CELL2); seen.cell = (await info(page)).ids; await closeW();
@@ -329,7 +329,7 @@ async function run() {
   await openOver(GUIDE2); const guideIds = (await info(page)).ids; await closeW();
   check("kontekst: litera kolumny działa jak nagłówek kolumny", guideIds.join() === CTX.col, guideIds);
   await openOver(ROWHEAD); seen.row = (await info(page)).ids; await closeW();
-  check("kontekst: numer wiersza = Zaznacz, Wstaw wyżej/niżej, Usuń", seen.row.join() === CTX.row, seen.row);
+  check("kontekst: numer wiersza = Zaznacz, Wstaw wyżej/niżej, Kopiuj wiersz (bez Usuń: wybór po puszczeniu gestu)", seen.row.join() === CTX.row, seen.row);
   // zakres: zaznacz kilka komórek, koło nad komórką W zaznaczeniu = zakres, nad komórką poza nim = zwykła komórka
   await page.click(CELL2);
   await page.click('#dataTable tbody tr[data-row-key]:nth-child(3) td[data-col-index="3"]', { modifiers: ["Shift"] });
@@ -406,15 +406,35 @@ async function run() {
   check("numer wiersza → Zaznacz wiersz: zaznacza cały wiersz", rs && rs.rows === 1 && rs.all, rs);
   const rowsBefore = await page.evaluate(() => currentDisplayModel.rows.length);
   await openOver(ROWHEAD); await clickSlot("E");
-  await page.waitForFunction((n) => currentDisplayModel.rows.length === n + 1, rowsBefore, { timeout: 15000 }).catch(() => {});
+  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n + 1, rowsBefore, { timeout: 15000 }).catch(() => {});
   await sleep(1200); // tabela po wstawieniu wczytuje się od nowa; koło otwarte w trakcie nie miałoby jeszcze komórek pod sobą
   const rowsIns = await page.evaluate(() => currentDisplayModel.rows.length);
   check("numer wiersza → Wstaw wyżej: w tabeli jest o jeden wiersz więcej", rowsIns === rowsBefore + 1, { rowsBefore, rowsIns });
-  await openOver(ROWHEAD); await clickSlot("NW");
-  await page.waitForFunction((n) => currentDisplayModel.rows.length === n, rowsBefore, { timeout: 15000 }).catch(() => {});
+  // Usuń wiersz celowo nie ma wycinka (wybór po puszczeniu gestu = ryzyko przypadkowego usunięcia): w kole nie ma żadnego polecenia usuwającego
+  const rowIdsAll = (await (async () => { await openOver(ROWHEAD); const i = (await info(page)).ids; await closeW(); return i; })());
+  check("numer wiersza: żaden wycinek nie usuwa wierszy", !rowIdsAll.some((x) => /del/i.test(x)), rowIdsAll);
+  await page.keyboard.press("ControlOrMeta+z"); // cofa wstawiony wiersz
+  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n, rowsBefore, { timeout: 15000 }).catch(() => {});
   await sleep(800);
-  const rowsDel = await page.evaluate(() => currentDisplayModel.rows.length);
-  check("numer wiersza → Usuń wiersz: wiersz znika", rowsDel === rowsBefore, { rowsBefore, rowsDel });
+  await page.click(ROWHEAD);
+  await page.evaluate(() => { internalClipboard = null; });
+  await openOver(ROWHEAD); await clickSlot("NW");
+  const rc = await page.evaluate(() => internalClipboard && { rows: internalClipboard.rows, cols: internalClipboard.cols, all: internalClipboard.cols === currentDisplayModel.headers.length });
+  check("numer wiersza → Kopiuj wiersz: kopiuje cały wiersz", rc && rc.rows === 1 && rc.all, rc);
+
+  // pusta komórka: napisy jak w menu komórki (Pokaż tylko puste / Ukryj puste), niepusta: Pokaż tylko takie / Ukryj takie
+  const emptySel = await page.evaluate(() => { for (const td of document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="3"]')) if (!String(td.dataset.fullText ?? td.textContent).trim()) return `#dataTable tbody tr[data-row-key][data-row-key="${td.parentElement.dataset.rowKey}"] td[data-col-index="3"]`; return null; });
+  check("jest pusta komórka do sprawdzenia", !!emptySel, emptySel);
+  if (emptySel) {
+    await page.click('#dataTable tbody tr[data-row-key]:nth-child(12) td[data-col-index="1"]');
+    await openOver(emptySel);
+    const lbl = () => page.evaluate(() => ({ show: document.querySelector('.qw-item[data-id="show"] .qw-lbl').textContent, hide: document.querySelector('.qw-item[data-id="hide"] .qw-lbl').textContent, t: [t("cellMenuShowEmpty"), t("cellMenuHideEmpty"), t("cellMenuShowOnly"), t("cellMenuHide")] }));
+    let lb = await lbl();
+    check("pusta komórka: na kole „Pokaż tylko puste” / „Ukryj puste” (jak w menu komórki)", lb.show === lb.t[0] && lb.hide === lb.t[1], lb);
+    await closeW();
+    await openOver(CELL2); lb = await lbl(); await closeW();
+    check("niepusta komórka: „Pokaż tylko takie” / „Ukryj takie”", lb.show === lb.t[2] && lb.hide === lb.t[3], lb);
+  }
 
   await page.click(CELL2);
   await page.click('#dataTable tbody tr[data-row-key]:nth-child(3) td[data-col-index="3"]', { modifiers: ["Shift"] });

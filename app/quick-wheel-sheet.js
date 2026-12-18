@@ -10,7 +10,7 @@
 //   komórka          Kopiuj · Pokaż tylko takie · Ukryj takie · Edytuj komórkę
 //   zaznaczony zakres  Kopiuj · Pokaż tylko takie · Ukryj takie · Wyczyść zawartość   (komórka W OBRĘBIE zaznaczenia wielu komórek)
 //   nagłówek kolumny   Sortuj rosnąco · Sortuj malejąco · Szukaj w kolumnie · Zmień nazwę   (nagłówek albo litera kolumny)
-//   numer wiersza      Zaznacz wiersz · Wstaw wyżej · Wstaw niżej · Usuń wiersz
+//   numer wiersza      Zaznacz wiersz · Wstaw wyżej · Wstaw niżej · Kopiuj wiersz (Usuń celowo bez koła: wybór po puszczeniu gestu)
 //   gdzie indziej      Filtry · Wpisywanie · Raport · Spisywanie  (jak dotąd)
 // Pierwsze trzy miejsca komórki i zakresu są te same, żeby ręka się nie myliła. Polecenia kontekstowe to te same działania,
 // co w menu prawego przycisku komórki / nagłówka / numeru wiersza — koło woła tamte funkcje, niczego nie powiela.
@@ -64,7 +64,6 @@ const swbQuickWheel = (() => {
     selectRow: '<rect x="3" y="9" width="18" height="6" rx="1"/><path d="M3 4h18M3 20h18"/>',
     insAbove: '<rect x="3" y="12" width="18" height="8" rx="1"/><path d="M12 3v6M9 6h6"/>',
     insBelow: '<rect x="3" y="4" width="18" height="8" rx="1"/><path d="M12 15v6M9 18h6"/>',
-    delRow: '<rect x="3" y="8" width="18" height="8" rx="1"/><path d="m9 11 6 2M15 11l-6 2"/>',
     resetFilters: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   };
   const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), desc: () => tr(`${key}Desc`), icon: ICON[icon], run, ...extra });
@@ -131,10 +130,13 @@ const swbQuickWheel = (() => {
 
   function cellItems(c, range) {
     const view = (id, key, icon, extra) => cmd(id, key, icon, () => viaCellMenu(c, id), extra);
+    // pusta komórka: napisy jak w menu komórki (filter-bar.js: empty ? cellMenuShowEmpty : cellMenuShowOnly)
+    const row = range ? null : getRowByKey(c.rowKey);
+    const empty = !!row && !String(getDisplayValue(row, c.col) ?? "").trim();
     return [
       view("copy", "cellMenuCopy", "copy", { desc: () => tr(range ? "qwRangeCopyDesc" : "qwCellCopyDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
-      view("show", "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
-      view("hide", "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
+      view("show", empty ? "cellMenuShowEmpty" : "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : empty ? "qwShowEmptyDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
+      view("hide", empty ? "cellMenuHideEmpty" : "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : empty ? "qwHideEmptyDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
       range
         ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del" })
         : cmd("edit", "cellMenuEdit", "editCell", () => {
@@ -168,11 +170,13 @@ const swbQuickWheel = (() => {
       if (!(rect && rect.rowKeys.has(c.rowKey) && rect.colMin === 0) && typeof swbSelectWholeRows === "function") swbSelectWholeRows(c.rowKey, c.rowKey);
     };
     const rowOp = (id) => () => { selectRow(); swbRowOpsUi.items("rows").find((x) => x.id === id)?.run(); };
+    // Bez „Usuń wiersz”: koło wybiera po puszczeniu gestu (przeciągnięcie, Q), więc destrukcyjne polecenie stałoby „po drodze”.
+    // Usuwanie zostaje w menu numeru wiersza (prawy klik) i pod Ctrl/⌘+−; tu jest bezpieczne Kopiuj wiersz.
     return [
       cmd("rowSelect", "qwSelectRow", "selectRow", selectRow, { desc: () => tr("qwSelectRowDesc"), disabled: needsFile }),
       cmd("rowInsAbove", "qwInsAbove", "insAbove", rowOp("ins-row-above"), { desc: () => tr("qwInsAboveDesc"), disabled: () => !editable() }),
       cmd("rowInsBelow", "qwInsBelow", "insBelow", rowOp("ins-row-below"), { desc: () => tr("qwInsBelowDesc"), disabled: () => !editable() }),
-      cmd("rowDel", "roDelRow", "delRow", rowOp("del-row"), { desc: () => tr("qwDelRowDesc"), disabled: () => !editable() }),
+      cmd("rowCopy", "qwCopyRow", "copy", () => { selectRow(); copySelectionToClipboard(); }, { desc: () => tr("qwCopyRowDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
     ];
   }
 
