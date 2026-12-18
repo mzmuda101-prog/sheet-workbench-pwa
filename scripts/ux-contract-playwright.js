@@ -87,7 +87,11 @@ async function run() {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
     toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 2000 });
   });
-  await sleep(800); // przejścia + jednorazowa podpowiedź
+  // jednorazowa podpowiedź (rozsunięcie brzegów) startuje po 450 ms i trwa ~260 ms + przejście; stały sleep skracany
+  // przez SLEEP_SCALE mierzył stos w jej trakcie (na wolnym CI), więc czekamy na jej koniec, nie na czas
+  // (jeśli podpowiedź nie wystąpi, np. nie pierwszy stos w sesji, po 2 s idziemy dalej)
+  await page.waitForFunction(() => { if (toastNudge) window.__nudgeSeen = true; return window.__nudgeSeen && !toastNudge; }, null, { timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(500); // dokończenie przejścia transform
   const geo = () => page.evaluate(() => [...document.querySelectorAll(".toast:not(.out)")].reverse().map((el) => { const r = el.getBoundingClientRect(); return { t: el.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), behind: el.classList.contains("is-behind") }; }));
   let g = await geo();
   check("2b. stos złożony: przedni bez is-behind, starsze schowane i wystają najwyżej ~25 px", g.length === 3 && !g[0].behind && g[1].behind && g[2].behind && g[0].top - g[2].top <= 25 && g[0].top - g[2].top > 0, g);
