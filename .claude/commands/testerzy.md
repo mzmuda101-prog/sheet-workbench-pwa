@@ -6,12 +6,11 @@ argument-hint: "[liczba=6] [obszar, np. edycja | filtry | formuły | telefon | i
 Uruchom przebieg testerów AI dla Sheet Workbench. Argumenty: `$ARGUMENTS`. Pierwsza liczba to liczba
 testerów (domyślnie 6), słowo to obszar (`--area`, np. edycja, filtry, formuły, wpisywanie, raport,
 anonimizacja, telefon, ipad; puste = przekrój całej apki).
-Pracuj w `/Users/mateuszuser/Programistyka/sheet-workbench-pwa`.
+Pracuj w katalogu repozytorium (bieżącym).
 
 ## 1. Przygotowanie
 
-- Serwer dla testerów (port `7827`, osobny od testów repo): `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:7827/`;
-  gdy nie `200`, uruchom w tle `python3 scripts/test-server.py 7827`.
+- Serwer dla testerów (port `7827`) i sterownik: patrz `.claude/skills/verify/SKILL.md` (sekcje 1 i 2).
 - Pamięć: `memory_pressure | tail -1`. Przy wolnej pamięci < 25% zmniejsz liczbę testerów (min. 2)
   i powiedz o tym. Sterownik i tak nie wpuści więcej niż 6 przeglądarek naraz.
 - Sprzątanie po poprzednim razie: `node scripts/tester/drive.mjs stop-all`.
@@ -76,4 +75,4 @@ Każde znalezisko osobno: `systematic-debugging` → test, który bez poprawki p
 Chromium + WebKit, telefon 390 px gdy dotyczy UI) → poprawka → `npm test -- <obszar>`, `npm run check`,
 `npm run lint`. Skill dobierz do rodzaju, gdy coś wnosi: dotyk i telefon `mobile-native`, `gestures`;
 wykończenie `emil-design-eng`; skrajne dane `break-ui`; dostępność `accessibility-engineering`.
-W tabeli Stan → `naprawione vX.YY.ZZ`. Wydanie jak w `AGENTS.md` (wpis w `SWB_WHATS_NEW`).
+W tabeli Stan → `naprawione vX.YY.ZZ`. Wydanie wg skilla `.claude/skills/release/SKILL.md` (przez PR; wpis w `SWB_WHATS_NEW`).
