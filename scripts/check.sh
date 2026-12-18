@@ -158,6 +158,10 @@ echo
 echo "Czas: $((SECONDS - START)) s, kroków: ${#NAMES[@]}"
 if [ "${#FLAKY[@]}" -gt 0 ]; then
   echo "UWAGA niestabilne (padły w tłoku, przeszły za drugim razem): ${FLAKY[*]}"
+  for n in "${FLAKY[@]}"; do
+    echo "  - $n, pierwsza porażka:"
+    { grep -E '❌|✗|FAIL|Error|Timeout' "$LOG/$n.first.log" | head -n 6; } | sed 's/^/      | /'
+  done
 fi
 if [ "${#FAILED[@]}" -gt 0 ]; then
   echo "NIE PRZESZŁO (${#FAILED[@]}):"
