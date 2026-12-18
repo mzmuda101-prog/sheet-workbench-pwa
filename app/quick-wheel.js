@@ -84,6 +84,54 @@
 //   open/close NIE ma, bo koło nie było widać. Gest trwający, ale jeszcze niewidoczny, przerywa Esc, blur, zmiana rozmiaru okna i drugi klik (dowolnym przyciskiem).
 //   Uwaga dla użytkownika (opisz w ustawieniu): przy Q szybki ruch myszy ≥ 36 px w czasie holdDelay jest gestem, a nie wpisaniem litery „q”.
 //
+// ── EDYTOR UKŁADU (etap 3): zębatka pod kołem otwiera okno, w którym użytkownik sam wybiera, co stoi w wycinkach ───────────
+// Włącza się opcją `places` (zamiast `items` + `pool` + `anchors` jako obiektów). Moduł sam rysuje zębatkę, okno, podgląd
+// TEGO SAMEGO koła i listę poleceń z wyszukiwarką; aplikacja podaje tylko dane:
+//   const wheel = SwbQuickWheel.createQuickWheel({
+//     anchors:  ["search", "save"],                         // id 2 kotwic [góra, dół] — domyślne, użytkownik może je zmienić
+//     commands: (ctx) => [ { id, label, desc?, icon?, hint?, disabled?, danger?, run, places? }, … ],   // WSZYSTKIE polecenia aplikacji
+//     places:   [ { id: "cell", label: () => "Komórka", items: ["copy", "show", "hide", "edit"] }, … ], // miejsca i ich domyślne 4 boki
+//     placeOf:  (ctx) => "cell",                            // które miejsce ma to otwarcie (musi zwrócić id z `places`; inne → ostatnie)
+//     layoutKey: "app-quick-wheel-layout-v1",               // klucz localStorage zapisu układu (domyślnie `${storageKey}-layout`)
+//     t: (key) => string | undefined,                       // teksty edytora (patrz niżej); undefined → angielski zapasowy
+//     customizeLabel: () => "Dostosuj koło",                // opis zębatki (czytniki ekranu, środek koła przy najechaniu)
+//     onPick: (item, info) => item.run(info.context),
+//   });
+//   • `commands(ctx)` wołane przy KAŻDYM otwarciu koła z prawdziwym ctx (jak `items`) oraz przez edytor z ctx podglądu
+//     { preview: true, place: "<id>", target: null, x: 0, y: 0, mode: "preview" } — wtedy zwróć tylko etykiety/ikony/opisy (run nie jest
+//     wołany); id poleceń muszą być takie same w obu przypadkach, a zestaw ten sam w każdym miejscu.
+//   • `places` na poleceniu = lista id miejsc, w których polecenie ma sens (np. „Kopiuj” tylko w komórce i zakresie). Brak `places`
+//     = polecenie działa wszędzie: tylko takie może stać w kotwicy i trafia do „ostatnio użytych” (pula). Edytor nie pozwala
+//     postawić polecenia w miejscu spoza jego listy (nie ma go w liście, upuszczenie jest odrzucane).
+//   • `ctx.place` jest ustawiany przy otwarciu (id miejsca), więc onPick / zdarzenia wiedzą, jaki zestaw wybrano.
+//   • B (Documents) podaje swoje 11 miejsc w `places` i `placeOf`; kod edytora, zapis i testy logiki są wspólne.
+// Co może użytkownik: zmienić obie kotwice (wspólne dla wszystkich miejsc); dla każdego miejsca zmienić 4 boczne polecenia;
+//   przestawiać polecenia między wycinkami przeciąganiem (zamiana miejscami) albo bez myszy: kliknąć/zaznaczyć wycinek
+//   (strzałki) → Enter → wybrać polecenie z listy z wyszukiwarką (strzałki, Enter); przywrócić domyślne dla jednego miejsca
+//   i dla całości (drugie kliknięcie „Przywróć wszystko” potwierdza). Dolne skosy („ostatnio użyte”) nie są do edycji.
+// Reguły: to samo polecenie nie stoi dwa razy w jednym kole (kotwice i boki liczą się razem) — wybór polecenia, które już stoi
+//   gdzie indziej w kole, ZAMIENIA je miejscami z tym, co było w wycinku; kotwica zmieniona na polecenie stojące z boku
+//   w innym miejscu zamienia się tam ze starą kotwicą. Polecenia `danger` są oznaczone w liście („Usuwa dane”) i w podglądzie,
+//   a szybki ruch (tryb ekspercki) nadal ich nie uruchamia.
+// Zapis (localStorage[layoutKey]): { v: 1, anchors?: [id, id], places?: { [placeId]: [id × 4] } } — rzadki, tylko to, co różni się od
+//   domyślnych; brak różnic = klucz usunięty. Zapis w obcej wersji schematu albo uszkodzony jest ignorowany (układ domyślny).
+//   Polecenie, którego aplikacja już nie zna (po aktualizacji), stoi tam, gdzie nie wolno, albo dubluje inne, wraca do domyślnego
+//   wycinka — bez błędu i bez ruszania reszty. Układ jest czytany przy każdym otwarciu koła, więc zmiana działa od razu, także
+//   w szybkim ruchu, a przetrwa przeładowanie. Zdarzenia: "quickwheel:layout" {place} po każdej zmianie, "quickwheel:editor" {open}.
+// Zębatka: małe kółko pod tarczą (cel dotyku 44 px na dotyku, 32 px na myszy), dostępne myszą, dotykiem i klawiaturą (strzałki /
+//   Tab / End dochodzą do niej jako do ostatniego punktu pierścienia, Enter otwiera). Puszczenie gestu (środkowy przycisk, Q) na
+//   zębatce zostawia koło otwarte zamiast wybrać dolną kotwicę. Telefon: koła nie ma (decyzja aplikacji w canOpen), więc zębatki
+//   też; tryb ekspercki: szybki ruch nie rysuje koła, więc i zębatki — edytor jest tylko tam, gdzie koło jest widoczne.
+//   Aplikacja z własnym edytorem zamiast wbudowanego podaje `onCustomize` (zębatka woła je zamiast otwierać okno).
+// Teksty edytora (`t(key)`; klucze z angielskimi zapasowymi w kodzie): title, close, place, preview, slot0…slot7, anchorNote, recentNote,
+//   dragHint, pickerFor{slot}, search, none, recentLocked, anchorOnly, danger, current, elsewhere{slot}, blocked, recentTag, empty,
+//   resetPlace, resetAll, resetAllSure, done, placed{cmd,slot}, refused{cmd}, resetDone, unchanged. Podstawienia w klamrach {…}.
+// Wygląd: kolory i szkło z zmiennych aplikacji (--surface, --accent, --glass, --glass-border, --shadow-xl, --field, --danger…) z wartościami
+//   zapasowymi; ruch tylko transform/opacity (wejście okna, duch przeciąganego wycinka — translate3d); „ogranicz ruch” = bez przejść;
+//   cele dotyku ≥ 44 px na urządzeniach dotykowych (≥ 36 px na myszy); wycinki mają touch-action: none (palec przeciąga, nie przewija).
+// Zmienne CSS: --qw-z (koło, 9996), --qw-z-editor (okno edytora, 9997).
+// API: wheel.openEditor(placeId?) / wheel.closeEditor() / wheel.isEditorOpen() (dla testów i własnych wyzwalaczy; UI ma jedno miejsce — zębatkę).
+//
 // Opcje createQuickWheel(o):
 //   anchors      [góra, dół] albo (ctx) => [góra, dół]
 //   items        tablica ALBO (ctx) => tablica, do 4 poleceń kontekstowych (NE, E, W, NW); wołana przy każdym otwarciu
@@ -94,7 +142,7 @@
 //   getRecent    () => [id…]  — własne źródło historii zamiast storageKey (najnowsze pierwsze)
 //   onPick       (item, { via: "pointer"|"key"|"keyboard"|"api", index, recent, context }) => void
 //   onOpen / onClose  ({ mode, x, y, context }) / ({ picked })
-//   onCustomize  jeśli podane — pod kołem pojawia się mała zębatka wołająca tę funkcję (miejsce na własny wybór poleceń)
+//   onCustomize  jeśli podane — pod kołem pojawia się mała zębatka wołająca tę funkcję (zamiast wbudowanego edytora, patrz wyżej)
 //   label        nazwa menu dla czytników ekranu ("Szybkie polecenia"; tekst albo funkcja); customizeLabel — opis zębatki
 //   middleButton true | false; holdKey "q" | null; holdDelay 230 (ms); size 300 (px, zmniejsza się do okna)
 //   canOpen      (event) => boolean — aplikacja może zablokować otwarcie (środkowy przycisk i klawisz), np. nad kartami
@@ -102,11 +150,14 @@
 //                input/textarea/select/contenteditable/role=textbox); klawisz nie otwiera też przy otwartym dialogu
 //   expert       true | () => boolean — tryb ekspercki (patrz wyżej), domyślnie false; expertDelay 220 (ms), expertDistance 36 (px)
 //   host         gdzie wstawić element koła (domyślnie document.body)
-// Zwraca: { open, release, close, isOpen, noteUsed, destroy } oraz stałe SwbQuickWheel.pickSector / resolveLayout / recordUse / SLOTS.
+// Zwraca: { open, release, close, isOpen, noteUsed, openEditor, closeEditor, isEditorOpen, destroy } oraz czyste funkcje (testowane w Node)
+//   SwbQuickWheel.pickSector / resolveLayout / recordUse / SLOTS / makeCatalog / defaultLayout / normalizeLayout / serializeLayout /
+//   assignSlot / resetPlace.
 // Zdarzenia (CustomEvent, bąbelkują z elementu .qw do document): "quickwheel:open" {mode,x,y,context}, "quickwheel:pick"
 //   {item,index,via,context}, "quickwheel:close" {picked}. Klasa body.qw-open jest ustawiona, dopóki koło jest widoczne.
 // Ruch: tylko transform/opacity (translate/scale); obsługa ruchu myszy w rAF; „ogranicz ruch” = samo pojawienie (CSS + JS).
-// Testy: scripts/quick-wheel-test.js (logika układu), scripts/quick-wheel-playwright.js (mysz, klawisz, konteksty, wysuwanie, podpowiedź).
+// Testy: scripts/quick-wheel-test.js (logika układu i edytora), scripts/quick-wheel-playwright.js (mysz, klawisz, konteksty, wysuwanie,
+//   podpowiedź), scripts/quick-wheel-editor-playwright.js (edytor: zębatka, kotwice, boki, przeciąganie, klawiatura, przywracanie, zapis).
 (function (root) {
   "use strict";
 
@@ -163,7 +214,129 @@
     return out;
   }
 
-  const api = { pickSector, recordUse, resolveLayout, SLOTS };
+  // ── układ edytowalny (opcja `places`): katalog poleceń, model zapisu, przypisanie z zamianą, przywracanie ──
+  // Model: { anchors: [id, id], places: { [placeId]: [id, id, id, id] } } — kotwice wspólne dla wszystkich miejsc, 4 boczne wycinki
+  // osobno dla każdego miejsca. Niezmiennik: w jednym kole (2 kotwice + 4 boki miejsca) żadne polecenie nie stoi dwa razy,
+  // a każde stoi tam, gdzie wolno (kotwica = polecenie bez `places`, bok = polecenie bez `places` albo z danym miejscem na liście).
+  const LAYOUT_VERSION = 1;
+
+  /** Katalog z listy poleceń: known / global / fits(placeId, id). Powtórzone id liczy się raz (pierwsze). */
+  function makeCatalog(cmds) {
+    const by = new Map();
+    for (const c of cmds || []) if (c && typeof c.id === "string" && !by.has(c.id)) by.set(c.id, c);
+    const isGlobal = (id) => by.has(id) && !Array.isArray(by.get(id).places);
+    return {
+      ids: [...by.keys()],
+      get: (id) => by.get(id) || null,
+      known: (id) => by.has(id),
+      global: isGlobal,
+      fits: (pid, id) => by.has(id) && (isGlobal(id) || by.get(id).places.includes(pid)),
+    };
+  }
+
+  /** Domyślny model z konfiguracji { anchors: [id, id], places: [{ id, items: [id × 4] }] }. */
+  function defaultLayout(cfg) {
+    const places = {};
+    for (const p of cfg.places) places[p.id] = (p.items || []).slice(0, 4);
+    return { anchors: (cfg.anchors || []).slice(0, 2), places };
+  }
+
+  /**
+   * Zapis (cokolwiek, także śmieci albo zapis ze starszej wersji aplikacji) → poprawny model. Polecenie, którego aplikacja
+   * już nie zna, stoi nie tam, gdzie wolno albo dubluje inne, wraca do domyślnego dla tego wycinka (potem do dowolnego
+   * wolnego z domyślnych miejsca, a na końcu do dowolnego pasującego); bez błędu.
+   */
+  function normalizeLayout(stored, cfg, cat) {
+    const st = stored && typeof stored === "object" ? stored : {};
+    const def = defaultLayout(cfg);
+    const firstOk = (cands, ok) => { for (const c of cands) if (typeof c === "string" && ok(c)) return c; return null; };
+    const used = new Set();
+    const anchors = def.anchors.map((d, k) => {
+      const s = Array.isArray(st.anchors) ? st.anchors[k] : undefined;
+      const id = firstOk([s, d, ...cat.ids], (c) => cat.global(c) && !used.has(c));
+      if (id) used.add(id);
+      return id;
+    });
+    const places = {};
+    for (const p of cfg.places) {
+      const stored4 = st.places && Array.isArray(st.places[p.id]) ? st.places[p.id] : [];
+      const taken = new Set(anchors);
+      places[p.id] = def.places[p.id].map((d, j) => {
+        const ok = (c) => cat.fits(p.id, c) && !taken.has(c);
+        const id = firstOk([stored4[j], d, ...def.places[p.id], ...cat.ids], ok);
+        if (id) taken.add(id);
+        return id;
+      });
+    }
+    return { anchors, places };
+  }
+
+  /** Model → zapis rzadki (tylko to, co różni się od domyślnych) albo null, gdy nic się nie różni. */
+  function serializeLayout(model, cfg) {
+    const def = defaultLayout(cfg);
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const out = { v: LAYOUT_VERSION };
+    let any = false;
+    if (!same(model.anchors, def.anchors)) { out.anchors = model.anchors.slice(); any = true; }
+    const places = {};
+    for (const p of cfg.places) if (!same(model.places[p.id] || [], def.places[p.id])) { places[p.id] = model.places[p.id].slice(); any = true; }
+    if (Object.keys(places).length) out.places = places;
+    return any ? out : null;
+  }
+
+  const cloneLayout = (m) => ({ anchors: m.anchors.slice(), places: Object.fromEntries(Object.entries(m.places).map(([k, v]) => [k, v.slice()])) });
+
+  /**
+   * Postaw polecenie `id` w miejscu `tgt` = { anchor: 0|1 } albo { place, slot: 0..3 } z ZAMIANĄ: to, co tam stało, idzie tam, skąd
+   * przyszło `id` (inny wycinek tego koła), więc nic się nie dubluje ani nie znika. Kotwica zmieniona na polecenie, które w
+   * innym miejscu stoi z boku, zamienia się tam ze starą kotwicą. Zwraca nowy model albo null, gdy nie wolno (nieznane polecenie,
+   * nie działa w tym miejscu, kotwica musi działać wszędzie, a wypierane polecenie nie mogłoby zostać kotwicą).
+   */
+  function assignSlot(model, tgt, id, cat) {
+    if (typeof id !== "string" || !cat.known(id)) return null;
+    const n = cloneLayout(model);
+    if (tgt.anchor != null) {
+      const k = tgt.anchor, old = n.anchors[k];
+      if (!cat.global(id)) return null;
+      if (old === id) return n;
+      const k2 = n.anchors.indexOf(id);
+      if (k2 >= 0) { n.anchors[k2] = old; n.anchors[k] = id; return n; }
+      n.anchors[k] = id;
+      for (const pid of Object.keys(n.places)) { const j = n.places[pid].indexOf(id); if (j >= 0) n.places[pid][j] = old; }
+      return n;
+    }
+    const slots = n.places[tgt.place];
+    if (!slots || !(tgt.slot >= 0 && tgt.slot < slots.length) || !cat.fits(tgt.place, id)) return null;
+    const j = tgt.slot, old = slots[j];
+    if (old === id) return n;
+    const k = n.anchors.indexOf(id);
+    if (k >= 0) {
+      if (old == null || !cat.global(old)) return null;
+      n.anchors[k] = old; slots[j] = id;
+      for (const pid of Object.keys(n.places)) { if (pid === tgt.place) continue; const q = n.places[pid].indexOf(old); if (q >= 0) n.places[pid][q] = id; }
+      return n;
+    }
+    const j2 = slots.indexOf(id);
+    if (j2 >= 0) slots[j2] = old;
+    slots[j] = id;
+    return n;
+  }
+
+  /** Domyślne boki jednego miejsca (kotwice zostają; domyślne polecenie, które teraz stoi w kotwicy, pomijamy). */
+  function resetPlace(model, placeId, cfg, cat) {
+    const n = cloneLayout(model);
+    const slots = n.places[placeId], p = cfg.places.find((x) => x.id === placeId);
+    if (!slots || !p) return n;
+    (p.items || []).slice(0, 4).forEach((d, j) => {
+      if (n.anchors.includes(d) || !cat.fits(placeId, d)) return;
+      const j2 = slots.indexOf(d);
+      if (j2 >= 0) slots[j2] = slots[j];
+      slots[j] = d;
+    });
+    return n;
+  }
+
+  const api = { pickSector, recordUse, resolveLayout, SLOTS, makeCatalog, defaultLayout, normalizeLayout, serializeLayout, assignSlot, resetPlace, LAYOUT_VERSION };
   root.SwbQuickWheel = api;
   if (typeof document === "undefined") return;
 
@@ -176,6 +349,7 @@ const POP_PX = 4;      // o tyle wysuwa się wycinek pod kursorem
 const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
   const FLASH_MS = 600;  // tyle świeci znak z nazwą polecenia po szybkim ruchu (potem zanika)
   const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  const coarseMq = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : { matches: false };
 
   const txt = (v) => (typeof v === "function" ? String(v() ?? "") : String(v ?? ""));
   const isOff = (it) => { try { return !!(it.disabled && it.disabled()); } catch { return false; } };
@@ -191,6 +365,19 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     return `M ${p(rOut, -h)} A ${rOut} ${rOut} 0 0 1 ${p(rOut, h)} L ${p(rIn, h)} A ${rIn} ${rIn} 0 0 0 ${p(rIn, -h)} Z`;
   }
 
+  /** Linie między wycinkami (SVG viewBox -100…100). */
+  function drawSeps(svg, n) {
+    svg.innerHTML = "";
+    const step = 360 / Math.max(n, 1);
+    for (let k = 0; k < n && n > 1; k++) {
+      const a = ((k + 0.5) * step * Math.PI) / 180;
+      const ln = document.createElementNS(SVG_NS, "line");
+      ln.setAttribute("x1", (DEAD * 100 * Math.sin(a)).toFixed(2)); ln.setAttribute("y1", (-DEAD * 100 * Math.cos(a)).toFixed(2));
+      ln.setAttribute("x2", (97 * Math.sin(a)).toFixed(2)); ln.setAttribute("y2", (-97 * Math.cos(a)).toFixed(2));
+      svg.appendChild(ln);
+    }
+  }
+
   function createQuickWheel(opts) {
     const o = Object.assign({
       anchors: [], items: [], pool: null, isEditable: null, twoFingerTap: false, storageKey: "quick-wheel-recent-v1", storage: null,
@@ -198,7 +385,15 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       label: "Quick commands", customizeLabel: "Customize", middleButton: true, holdKey: "q", holdDelay: 230,
       size: 300, canOpen: null, host: null, maxHistory: 12,
       expert: false, expertDelay: 220, expertDistance: 36,
+      places: null, commands: null, placeOf: null, layoutKey: "", t: null,
     }, opts || {});
+    if (!o.layoutKey) o.layoutKey = `${o.storageKey}-layout`;
+    // układ edytowalny przez użytkownika (zębatka → edytor): polecenia, miejsca i kotwice jako id; patrz README
+    const placesMode = Array.isArray(o.places) && o.places.length > 0 && typeof o.commands === "function";
+    const idOf = (x) => (typeof x === "string" ? x : x && x.id);
+    const cfg = placesMode ? { anchors: (Array.isArray(o.anchors) ? o.anchors : []).map(idOf), places: o.places.map((p) => ({ id: p.id, items: (p.items || []).map(idOf) })) } : null;
+    const previewCtx = (place) => ({ target: null, event: null, x: 0, y: 0, mode: "preview", preview: true, place });
+    const placeIdOf = (ctx) => { const id = typeof o.placeOf === "function" ? o.placeOf(ctx) : ""; return cfg.places.some((p) => p.id === id) ? id : cfg.places[cfg.places.length - 1].id; };
     const expertOn = () => (typeof o.expert === "function" ? !!o.expert() : !!o.expert);
     const holdKey = o.holdKey ? String(o.holdKey).toLowerCase() : "";
     const list = (v, ctx) => (typeof v === "function" ? v(ctx) : v) || []; // anchors / items / pool: tablica albo funkcja(ctx) wołana przy każdym otwarciu
@@ -214,6 +409,13 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function noteUsed(id) {
       if (typeof o.getRecent === "function" || typeof id !== "string") return;
       try { store()?.setItem(o.storageKey, JSON.stringify(recordUse(readHistory(), id, o.maxHistory))); } catch { /* pełny zapis / tryb prywatny */ }
+    }
+
+    function readLayout() {
+      try { const v = JSON.parse(store()?.getItem(o.layoutKey) || "null"); return v && v.v === LAYOUT_VERSION ? v : null; } catch { return null; }
+    }
+    function writeLayout(model) {
+      try { const v = serializeLayout(model, cfg); if (v) store()?.setItem(o.layoutKey, JSON.stringify(v)); else store()?.removeItem(o.layoutKey); } catch { /* pełny zapis / tryb prywatny */ }
     }
 
     // stan
@@ -244,10 +446,58 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       return el;
     }
 
+    const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+    // zębatka: własna funkcja aplikacji (onCustomize) albo wbudowany edytor układu (opcja places)
+    const customize = typeof o.onCustomize === "function" ? () => o.onCustomize() : placesMode ? (place) => openEditor(place) : null;
+
+    /** Przycisk jednego wycinka (wspólny dla koła i podglądu w edytorze): ikona, podpis, kierunek wysuwania, opis dla czytników. */
+    function makeItem(slot, i, step, small) {
+      const it = slot.item;
+      const a = (i * step * Math.PI) / 180;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "qw-item";
+      b.tabIndex = -1;
+      b.dataset.i = String(i);
+      b.dataset.id = it.id;
+      if (slot.recent) b.dataset.recent = slot.suggested ? "suggested" : "used";
+      if (it.danger) b.dataset.danger = "";
+      b.style.setProperty("--i", String(i));
+      b.style.setProperty("--ox", Math.sin(a).toFixed(3)); // kierunek „na zewnątrz” dla wysuwania wycinka
+      b.style.setProperty("--oy", (-Math.cos(a)).toFixed(3));
+      b.style.left = `${(50 + ITEM_R * 50 * Math.sin(a)).toFixed(2)}%`;
+      b.style.top = `${(50 - ITEM_R * 50 * Math.cos(a)).toFixed(2)}%`;
+      const ico = document.createElement("span");
+      ico.className = "qw-ico";
+      ico.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${it.icon || '<circle cx="12" cy="12" r="3"/>'}</svg>`;
+      const lbl = document.createElement("span");
+      lbl.className = "qw-lbl";
+      lbl.textContent = txt(it.label);
+      const inner = document.createElement("span"); // to się wysuwa; sam przycisk zostaje na miejscu (cel dotyku, wejście z opóźnieniem)
+      inner.className = "qw-in";
+      inner.append(ico, lbl);
+      b.append(inner);
+      b.setAttribute("aria-label", it.hint && !small ? `${txt(it.label)} (${it.hint})` : txt(it.label));
+      const desc = txt(it.desc);
+      if (desc && !small) b.setAttribute("aria-description", desc);
+      if (!small && isOff(it)) b.setAttribute("aria-disabled", "true");
+      return b;
+    }
+
     function buildItems(ctx) {
       const d = ensureDom();
       d.disc.setAttribute("aria-label", txt(o.label));
-      const anchors = list(o.anchors, ctx), context = list(o.items, ctx), pool = list(o.pool, ctx).filter(Boolean);
+      let anchors, context, pool;
+      if (placesMode) {
+        // układ użytkownika (albo domyślny) liczony przy każdym otwarciu: zmiana w edytorze działa od razu, także w szybkim ruchu
+        const cmds = (list(o.commands, ctx)).filter(Boolean);
+        const byId = new Map(cmds.map((c) => [c.id, c]));
+        const model = normalizeLayout(readLayout(), cfg, makeCatalog(cmds));
+        ctx.place = placeIdOf(ctx);
+        anchors = model.anchors.map((id) => byId.get(id) || null);
+        context = (model.places[ctx.place] || []).map((id) => byId.get(id) || null);
+        pool = cmds.filter((c) => !Array.isArray(c.places));
+      } else { anchors = list(o.anchors, ctx); context = list(o.items, ctx); pool = list(o.pool, ctx).filter(Boolean); }
       s.layout = resolveLayout({ anchors, context, pool: pool.length ? pool : [...anchors, ...context].filter(Boolean), recentIds: readHistory() });
       s.poolIds = new Set(pool.map((x) => x.id));
       const n = s.layout.length;
@@ -255,45 +505,11 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       d.items.forEach((b) => b?.remove());
       d.items = [];
       d.hl.setAttribute("d", sectorPath(step, DEAD * 100, 98));
-      d.seps.innerHTML = "";
-      for (let k = 0; k < n && n > 1; k++) {
-        const a = ((k + 0.5) * step * Math.PI) / 180;
-        const ln = document.createElementNS(SVG_NS, "line");
-        ln.setAttribute("x1", (DEAD * 100 * Math.sin(a)).toFixed(2)); ln.setAttribute("y1", (-DEAD * 100 * Math.cos(a)).toFixed(2));
-        ln.setAttribute("x2", (97 * Math.sin(a)).toFixed(2)); ln.setAttribute("y2", (-97 * Math.cos(a)).toFixed(2));
-        d.seps.appendChild(ln);
-      }
+      drawSeps(d.seps, n);
       s.layout.forEach((slot, i) => {
         if (!slot) { d.items.push(null); return; } // puste miejsce: pozycje pozostałych wycinków się nie przesuwają
-        const it = slot.item;
-        const a = (i * step * Math.PI) / 180;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "qw-item";
+        const b = makeItem(slot, i, step);
         b.setAttribute("role", "menuitem");
-        b.tabIndex = -1;
-        b.dataset.i = String(i);
-        b.dataset.id = it.id;
-        if (slot.recent) b.dataset.recent = slot.suggested ? "suggested" : "used";
-        b.style.setProperty("--i", String(i));
-        b.style.setProperty("--ox", Math.sin(a).toFixed(3)); // kierunek „na zewnątrz” dla wysuwania wycinka
-        b.style.setProperty("--oy", (-Math.cos(a)).toFixed(3));
-        b.style.left = `${(50 + ITEM_R * 50 * Math.sin(a)).toFixed(2)}%`;
-        b.style.top = `${(50 - ITEM_R * 50 * Math.cos(a)).toFixed(2)}%`;
-        const ico = document.createElement("span");
-        ico.className = "qw-ico";
-        ico.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${it.icon || '<circle cx="12" cy="12" r="3"/>'}</svg>`;
-        const lbl = document.createElement("span");
-        lbl.className = "qw-lbl";
-        lbl.textContent = txt(it.label);
-        const inner = document.createElement("span"); // to się wysuwa; sam przycisk zostaje na miejscu (cel dotyku, wejście z opóźnieniem)
-        inner.className = "qw-in";
-        inner.append(ico, lbl);
-        b.append(inner);
-        b.setAttribute("aria-label", it.hint ? `${txt(it.label)} (${it.hint})` : txt(it.label));
-        const desc = txt(it.desc);
-        if (desc) b.setAttribute("aria-description", desc);
-        if (isOff(it)) b.setAttribute("aria-disabled", "true");
         // klawiatura (Enter/Spacja na fokusie) → click z detail 0; kliknięcia myszą obsługuje pointerup po kącie
         b.addEventListener("click", (e) => { if (e.detail === 0 && s.open) pick(i, "keyboard"); });
         d.disc.appendChild(b);
@@ -301,13 +517,21 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       });
       if (d.foot) d.foot.remove();
       d.foot = null;
-      if (typeof o.onCustomize === "function") {
+      if (typeof customize === "function") {
         const g = document.createElement("button");
         g.type = "button";
         g.className = "qw-foot";
-        g.setAttribute("aria-label", o.customizeLabel);
-        g.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
-        g.addEventListener("click", () => { close(); o.onCustomize(); });
+        g.setAttribute("aria-label", txt(o.customizeLabel));
+        g.tabIndex = -1;
+        g.setAttribute("role", "menuitem");
+        g.innerHTML = GEAR;
+        g.addEventListener("click", () => { const place = s.ctx && s.ctx.place; close(); customize(place); });
+        // na zębatce środek koła podpowiada, co ona robi (po najechaniu i po fokusie z klawiatury)
+        const say = (on) => { if (!s.open) return; if (on) { setActive(-1); d.center.textContent = txt(o.customizeLabel); d.center.classList.remove("qw-off"); } else if (s.active < 0) d.center.textContent = ""; };
+        g.addEventListener("pointerenter", () => say(true));
+        g.addEventListener("pointerleave", () => say(false));
+        g.addEventListener("focus", () => say(true));
+        g.addEventListener("blur", () => say(false));
         d.disc.appendChild(g);
         d.foot = g;
       }
@@ -369,7 +593,14 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       if (show !== s.hlOn) { s.hlOn = show; d.root.classList.toggle("qw-hl-on", show); }
     }
 
+    /** Czy punkt leży na zębatce (puszczenie tam nie może wybrać dolnej kotwicy, choć kąt wskazuje dół). */
+    function onFoot(x, y) {
+      if (!el?.foot) return false;
+      const r = el.foot.getBoundingClientRect();
+      return x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6;
+    }
     function sectorAt(x, y) {
+      if (onFoot(x, y)) return -1;
       const dx = x - s.cx, dy = y - s.cy;
       if (s.mode === "sticky" && Math.hypot(dx, dy) > s.R) return -1; // w trybie sticky klik działa tylko nad kołem
       const i = pickSector(dx, dy, s.layout.length, DEAD * s.R);
@@ -391,7 +622,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     // ── otwieranie / zamykanie ──
     function open(p, y2, opts2) {
       p = typeof p === "number" ? Object.assign({}, opts2, { x: p, y: y2 }) : p || {}; // open(x, y[, {mode}]) albo open({x, y, mode})
-      if (s.open) return false;
+      if (s.open || ed) return false; // przy otwartym edytorze koła nie ma
       const mode = p.mode || "sticky";
       const stealth = !!p.stealth && (mode === "drag" || mode === "key"); // tryb ekspercki: koło policzone, ale jeszcze nie narysowane
       const x = Number.isFinite(p.x) ? p.x : last.x, y = Number.isFinite(p.y) ? p.y : last.y;
@@ -403,7 +634,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       buildItems(s.ctx);
       const d = el;
       clearTimeout(s.hideTimer);
-      const foot = d.foot ? 40 : 0, pad = 8;
+      const foot = d.foot ? (coarseMq.matches ? 56 : 40) : 0, pad = 8; // zębatka pod kołem; na dotyku większa (cel ≥ 44 px)
       const size = Math.max(180, Math.min(o.size, innerWidth - 2 * pad, innerHeight - 2 * pad - foot));
       s.R = size / 2;
       s.cx = Math.min(Math.max(x, s.R + pad), Math.max(s.R + pad, innerWidth - s.R - pad));
@@ -531,7 +762,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       if (o.onPick) o.onPick(slot.item, info);
     }
 
-    function emit(name, detail) { el?.root.dispatchEvent(new CustomEvent(name, { bubbles: true, detail })); }
+    function emit(name, detail) { (el?.root || document).dispatchEvent(new CustomEvent(name, { bubbles: true, detail })); }
 
     /** Puszczenie gestu (środkowy przycisk / klawisz / gest aplikacji) w punkcie (x, y). */
     function release(x, y, via) {
@@ -539,6 +770,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       s.px = x; s.py = y; noteMove();
       if (s.stealth && releaseStealth(x, y, via)) return;
       tick();
+      if (onFoot(x, y)) { s.mode = "sticky"; return; } // puszczenie na zębatce: koło zostaje, zębatkę można kliknąć
       const r = Math.hypot(x - s.cx, y - s.cy);
       const key = s.mode === "key";
       if (!key && s.travel < MOVE_PX) { s.mode = "sticky"; return; }                  // zwykły klik: koło zostaje
@@ -662,19 +894,21 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function onAux(e) { if (e.button === 1 && (s.open || (o.middleButton && !(o.canOpen && !o.canOpen(e))))) e.preventDefault(); }
 
     // ── klawiatura ──
+    // pierścień klawiatury: 8 wycinków, a gdy jest zębatka — jeszcze ona jako ostatnia (indeks n)
     function step(dir) {
-      const n = s.layout.length;
-      if (!n) return;
-      let i = s.active;
-      for (let k = 0; k < n; k++) {
-        i = i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n;
-        if (s.layout[i] && !isOff(s.layout[i].item)) break;
+      const n = s.layout.length, m = n + (el.foot ? 1 : 0);
+      if (!m) return;
+      let i = s.active >= 0 ? s.active : el.foot && el.foot === document.activeElement ? n : -1;
+      for (let k = 0; k < m; k++) {
+        i = i < 0 ? (dir > 0 ? 0 : m - 1) : (i + dir + m) % m;
+        if (i === n || (s.layout[i] && !isOff(s.layout[i].item))) break;
       }
       focusItem(i);
     }
     function focusItem(i) {
       s.kbd = true;
       s.movedFocus = true;
+      if (i === s.layout.length && el.foot) { setActive(-1); el.foot.focus({ preventScroll: true }); return; }
       setActive(i);
       el.items[i]?.focus({ preventScroll: true });
     }
@@ -688,8 +922,8 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       if (k === "Escape") { stop(); close(); }
       else if (k === "ArrowRight" || k === "ArrowDown" || (k === "Tab" && !e.shiftKey)) { stop(); step(1); }
       else if (k === "ArrowLeft" || k === "ArrowUp" || (k === "Tab" && e.shiftKey)) { stop(); step(-1); }
-      else if (k === "Home") { stop(); s.active = -1; step(1); }
-      else if (k === "End") { stop(); s.active = -1; step(-1); }
+      else if (k === "Home") { stop(); s.active = -1; if (el.foot) el.foot.blur(); step(1); }
+      else if (k === "End") { stop(); s.active = -1; if (el.foot) el.foot.blur(); step(-1); }
       else if (k === "Enter" || k === " ") {
         if (s.active >= 0) { stop(); pick(s.active, s.kbd ? "keyboard" : "pointer"); }
       } else if (k.length === 1 && !e.ctrlKey && !e.metaKey) stop(); // litery nie lecą „pod spód” (np. do edytora komórki)
@@ -746,6 +980,398 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     }
     const cancelKey = () => endKey(false, false);
 
+
+    // ── edytor układu: zębatka pod kołem (opcja `places`) ──────────────────────────────────────────────
+    // Okno z podglądem TEGO SAMEGO koła dla wybranego miejsca (te same style i ten sam układ co koło), po prawej lista poleceń z
+    // wyszukiwarką. Zmiana działa od razu (zapis po każdej zmianie, koło czyta układ przy każdym otwarciu — także szybki ruch).
+    // Ręka: przeciągnij wycinek na inny (zamiana). Bez myszy: strzałki wybierają wycinek, Enter przechodzi do listy,
+    // strzałki + Enter wybierają polecenie. Dolne skosy („ostatnio użyte”) nie są do edycji.
+    const EN = {
+      title: "Customize the command wheel", close: "Close", place: "Where the wheel opens", preview: "Wheel preview for this place",
+      slot0: "top", slot1: "upper right", slot2: "right", slot3: "lower right", slot4: "bottom", slot5: "lower left", slot6: "left", slot7: "upper left",
+      anchorNote: "Top and bottom are the same in every place.", recentNote: "The two lower diagonals show your recent commands and change on their own.",
+      dragHint: "Drag a slice onto another to swap them, or select a slice and choose a command from the list.",
+      pickerFor: "Command for: {slot}", search: "Search commands", none: "No matching commands",
+      recentLocked: "This slice shows recently used commands, so it cannot be changed.", anchorOnly: "Top and bottom can only hold commands that work in every place.",
+      danger: "Deletes data", current: "Here now", elsewhere: "In the wheel: {slot}", blocked: "Taken: an anchor must work everywhere",
+      recentTag: "recent", empty: "Empty", resetPlace: "Restore defaults for this place", resetAll: "Restore everything", resetAllSure: "Sure? Restore everything", done: "Done",
+      placed: "{cmd} is now in: {slot}", refused: "{cmd} cannot go there", resetDone: "Defaults restored", unchanged: "Already default",
+    };
+    const S = (key, vars) => {
+      let v;
+      try { v = typeof o.t === "function" ? o.t(key) : undefined; } catch { v = undefined; }
+      v = typeof v === "string" && v ? v : EN[key] ?? key;
+      if (vars) for (const k of Object.keys(vars)) v = v.split(`{${k}}`).join(String(vars[k]));
+      return v;
+    };
+    const fold = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/gi, "l").toLowerCase();
+    const X_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    const PLUS = '<path d="M12 5v14M5 12h14"/>';
+    const DRAG_PX = 6;
+    let ed = null; // stan otwartego edytora
+    let edSeq = 0;
+    const edWantsFocus = () => !coarseMq.matches || document.documentElement.classList.contains("kbd-focus"); // na dotyku nie wysuwamy klawiatury ekranowej
+
+    function openEditor(placeId) {
+      if (!placesMode || ed) return false;
+      if (s.open) close();
+      const uid = `qwe${++edSeq}`;
+      const rootEl = document.createElement("div");
+      rootEl.className = "qwe";
+      rootEl.dataset.state = "enter";
+      rootEl.innerHTML =
+        `<div class="qwe-box" role="dialog" aria-modal="true" aria-labelledby="${uid}-t">` +
+        `<div class="qwe-head"><h2 class="qwe-title" id="${uid}-t"></h2><button type="button" class="qwe-x" aria-label="">${X_SVG}</button></div>` +
+        '<div class="qwe-body"><div class="qwe-left">' +
+        `<label class="qwe-field"><span class="qwe-cap"></span><select class="qwe-place"></select></label>` +
+        '<div class="qwe-stage"><div class="qw-disc qwe-disc" role="group"><div class="qw-glass"></div><svg class="qw-seps" viewBox="-100 -100 200 200" aria-hidden="true"></svg>' +
+        '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div><div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span></div></div></div>' +
+        '<p class="qwe-note"></p></div>' +
+        `<div class="qwe-right"><h3 class="qwe-sub" id="${uid}-h"></h3>` +
+        `<input type="text" class="qwe-search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${uid}-l" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">` +
+        `<ul class="qwe-list" id="${uid}-l" role="listbox" aria-labelledby="${uid}-h"></ul><p class="qwe-lock" hidden></p></div></div>` +
+        '<div class="qwe-foot"><button type="button" class="qwe-btn qwe-reset-place"></button><button type="button" class="qwe-btn qwe-reset-all"></button><span class="qwe-spacer"></span><button type="button" class="qwe-btn qwe-primary qwe-done"></button></div>' +
+        '<div class="qwe-live" role="status" aria-live="polite"></div></div>';
+      const q = (sel) => rootEl.querySelector(sel);
+      const disc = q(".qwe-disc");
+      ed = {
+        root: rootEl, uid, disc, sel: 1, qtext: "", act: 0, cmds: [], cat: null, byId: new Map(), layout: [], rows: [], items: [], drag: false,
+        returnTo: document.activeElement && document.activeElement !== document.body ? document.activeElement : null,
+        place: cfg.places.some((p) => p.id === placeId) ? placeId : cfg.places[0].id,
+        list: q(".qwe-list"), search: q(".qwe-search"), live: q(".qwe-live"), center: q(".qw-center-txt"), hlwrap: q(".qw-hlwrap"), confirmAll: false, confirmTimer: 0,
+        resetPlaceBtn: q(".qwe-reset-place"), resetAllBtn: q(".qwe-reset-all"), selectEl: q(".qwe-place"), sub: q(".qwe-sub"), lock: q(".qwe-lock"),
+      };
+      const e0 = ed;
+      const cmds0 = list(o.commands, previewCtx(e0.place)).filter(Boolean);
+      e0.model = normalizeLayout(readLayout(), cfg, makeCatalog(cmds0));
+      q(".qw-hl").setAttribute("d", sectorPath(45, DEAD * 100, 98));
+      drawSeps(q(".qw-seps"), 8);
+      q(".qwe-title").textContent = S("title");
+      q(".qwe-x").setAttribute("aria-label", S("close"));
+      q(".qwe-cap").textContent = S("place");
+      disc.setAttribute("aria-label", S("preview"));
+      e0.search.setAttribute("aria-label", S("search"));
+      e0.search.placeholder = S("search");
+      q(".qwe-note").textContent = `${S("dragHint")} ${S("anchorNote")} ${S("recentNote")}`;
+      e0.resetPlaceBtn.textContent = S("resetPlace");
+      e0.resetAllBtn.textContent = S("resetAll");
+      q(".qwe-done").textContent = S("done");
+      for (const p of cfg.places) {
+        const op = document.createElement("option");
+        op.value = p.id;
+        const def = o.places.find((x) => x.id === p.id);
+        op.textContent = txt(def && def.label) || p.id;
+        e0.selectEl.appendChild(op);
+      }
+      e0.selectEl.value = e0.place;
+      (o.host || document.body).appendChild(rootEl);
+
+      const slotName = (i) => S(`slot${i}`);
+      const targetOf = (i) => {
+        const a = SLOTS.anchors.indexOf(i);
+        if (a >= 0) return { anchor: a };
+        const c = SLOTS.context.indexOf(i);
+        return c >= 0 ? { place: e0.place, slot: c } : null;
+      };
+      const say = (msg) => { e0.live.textContent = ""; setTimeout(() => { if (ed === e0) e0.live.textContent = msg; }, 30); };
+      const commit = (next, msg) => {
+        e0.model = next;
+        writeLayout(next);
+        emit("quickwheel:layout", { place: e0.place });
+        render();
+        if (msg) say(msg);
+      };
+      const changedPlace = () => { const d = normalizeLayout(null, cfg, e0.cat); return e0.model.places[e0.place].some((id, j) => id !== d.places[e0.place][j]); };
+
+      function render() {
+        e0.cmds = list(o.commands, previewCtx(e0.place)).filter(Boolean);
+        e0.cat = makeCatalog(e0.cmds);
+        e0.byId = new Map(e0.cmds.map((c) => [c.id, c]));
+        e0.model = normalizeLayout(e0.model, cfg, e0.cat);
+        const m = e0.model;
+        e0.layout = resolveLayout({
+          anchors: m.anchors.map((id) => e0.byId.get(id) || null), context: (m.places[e0.place] || []).map((id) => e0.byId.get(id) || null),
+          pool: e0.cmds.filter((c) => !Array.isArray(c.places)), recentIds: readHistory(),
+        });
+        const hadFocus = disc.contains(document.activeElement);
+        e0.items.forEach((b) => b.remove());
+        e0.items = [];
+        e0.layout.forEach((slot, i) => {
+          const b = makeItem(slot || { item: { id: "", label: S("empty"), icon: PLUS }, recent: false, suggested: false, anchor: false }, i, 45, true);
+          if (!slot) b.dataset.empty = "";
+          const editable = !!targetOf(i);
+          if (editable) b.dataset.editable = "";
+          if (slot?.anchor) b.dataset.anchor = "";
+          b.tabIndex = i === e0.sel ? 0 : -1;
+          b.setAttribute("aria-label", `${slotName(i)}: ${slot ? txt(slot.item.label) : S("empty")}${slot?.recent ? ` (${S("recentTag")})` : ""}`);
+          b.setAttribute("aria-current", i === e0.sel ? "true" : "false");
+          if (i === e0.sel) b.setAttribute("data-active", "");
+          b.addEventListener("click", (ev) => { if (e0.drag) { ev.preventDefault(); return; } selectSlot(i); if (ev.detail === 0 || edWantsFocus()) e0.search.focus({ preventScroll: true }); });
+          b.addEventListener("keydown", (ev) => slotKey(ev, i));
+          if (editable) b.addEventListener("pointerdown", (ev) => beginDrag(ev, b, i));
+          disc.appendChild(b);
+          e0.items.push(b);
+        });
+        if (hadFocus) e0.items[e0.sel]?.focus({ preventScroll: true });
+        e0.hlwrap.style.transform = `rotate(${e0.sel * 45}deg)`;
+        rootEl.classList.add("qw-hl-on");
+        e0.center.textContent = e0.layout[e0.sel] ? txt(e0.layout[e0.sel].item.label) : "";
+        e0.resetPlaceBtn.setAttribute("aria-disabled", changedPlace() ? "false" : "true");
+        e0.resetAllBtn.setAttribute("aria-disabled", serializeLayout(e0.model, cfg) ? "false" : "true");
+        renderPicker();
+      }
+
+      function selectSlot(i, focus) {
+        e0.sel = i;
+        e0.items.forEach((b, k) => {
+          b.tabIndex = k === i ? 0 : -1;
+          b.setAttribute("aria-current", k === i ? "true" : "false");
+          if (k === i) b.setAttribute("data-active", ""); else b.removeAttribute("data-active");
+        });
+        e0.hlwrap.style.transform = `rotate(${i * 45}deg)`;
+        e0.center.textContent = e0.layout[i] ? txt(e0.layout[i].item.label) : "";
+        if (focus) e0.items[i]?.focus({ preventScroll: true });
+        renderPicker();
+      }
+
+      function slotKey(ev, i) {
+        const k = ev.key;
+        const go = (n) => { ev.preventDefault(); ev.stopPropagation(); selectSlot((n + 8) % 8, true); };
+        if (k === "ArrowRight" || k === "ArrowDown") go(i + 1);
+        else if (k === "ArrowLeft" || k === "ArrowUp") go(i - 1);
+        else if (k === "Home") go(0);
+        else if (k === "End") go(7);
+        else if (k === "Enter" || k === " ") { ev.preventDefault(); ev.stopPropagation(); e0.search.focus({ preventScroll: true }); }
+      }
+
+      function renderPicker() {
+        const i = e0.sel, tgt = targetOf(i), slot = e0.layout[i];
+        e0.sub.textContent = S("pickerFor", { slot: slotName(i) });
+        e0.list.textContent = "";
+        e0.rows = [];
+        e0.lock.hidden = !!tgt && tgt.anchor == null;
+        e0.lock.textContent = !tgt ? S("recentLocked") : tgt.anchor != null ? S("anchorOnly") : "";
+        e0.search.disabled = !tgt;
+        if (!tgt) { e0.search.removeAttribute("aria-activedescendant"); return; }
+        const needle = fold(e0.qtext);
+        let rows = e0.cmds.filter((c) => (tgt.anchor != null ? e0.cat.global(c.id) : e0.cat.fits(e0.place, c.id)));
+        if (needle) rows = rows.filter((c) => fold(`${txt(c.label)} ${txt(c.desc)}`).includes(needle));
+        e0.rows = rows;
+        const curId = slot ? slot.item.id : "";
+        e0.act = needle ? 0 : Math.max(0, rows.findIndex((c) => c.id === curId)); // przy szukaniu pierwszy trafiony, inaczej bieżące polecenie
+        if (!rows.length) { const li = document.createElement("li"); li.className = "qwe-none"; li.textContent = S("none"); e0.list.appendChild(li); }
+        rows.forEach((c, n) => {
+          const li = document.createElement("li");
+          li.className = "qwe-opt";
+          li.id = `${e0.uid}-o${n}`;
+          li.setAttribute("role", "option");
+          li.dataset.id = c.id;
+          const there = e0.layout.findIndex((x) => x && x.item.id === c.id);
+          const isCur = c.id === curId;
+          const blocked = !isCur && !assignSlot(e0.model, tgt, c.id, e0.cat);
+          li.setAttribute("aria-selected", n === e0.act ? "true" : "false");
+          if (blocked) li.setAttribute("aria-disabled", "true");
+          if (isCur) li.dataset.current = "";
+          const ico = document.createElement("span");
+          ico.className = "qwe-ico";
+          ico.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${c.icon || '<circle cx="12" cy="12" r="3"/>'}</svg>`;
+          const body = document.createElement("span");
+          body.className = "qwe-opt-body";
+          const nm = document.createElement("span");
+          nm.className = "qwe-opt-name";
+          nm.textContent = txt(c.label);
+          const ds = document.createElement("span");
+          ds.className = "qwe-opt-desc";
+          ds.textContent = txt(c.desc);
+          body.append(nm);
+          if (ds.textContent) body.append(ds);
+          const tags = document.createElement("span");
+          tags.className = "qwe-tags";
+          const tag = (cls, text) => { const t2 = document.createElement("span"); t2.className = `qwe-tag ${cls}`; t2.textContent = text; tags.appendChild(t2); };
+          if (c.danger) tag("is-danger", S("danger"));
+          if (isCur) tag("is-cur", S("current"));
+          else if (blocked) tag("is-blocked", S("blocked"));
+          else if (there >= 0) tag("is-else", S("elsewhere", { slot: slotName(there) }));
+          li.append(ico, body, tags);
+          li.addEventListener("click", () => { e0.act = n; chooseRow(n); if (edWantsFocus()) e0.search.focus({ preventScroll: true }); });
+          e0.list.appendChild(li);
+        });
+        const a = rows.length ? e0.list.children[e0.act] : null;
+        if (a) { e0.search.setAttribute("aria-activedescendant", a.id); reveal(a); } else e0.search.removeAttribute("aria-activedescendant");
+      }
+
+      function moveAct(delta) {
+        if (!e0.rows.length) return;
+        e0.act = (e0.act + delta + e0.rows.length) % e0.rows.length;
+        e0.list.querySelectorAll(".qwe-opt").forEach((li, n) => li.setAttribute("aria-selected", n === e0.act ? "true" : "false"));
+        const a = e0.list.children[e0.act];
+        e0.search.setAttribute("aria-activedescendant", a.id);
+        reveal(a);
+      }
+      // przewija TYLKO listę (scrollIntoView przewijałby też okno, gdy kolumny leżą jedna pod drugą)
+      function reveal(li) {
+        const l = e0.list, top = li.offsetTop, bot = top + li.offsetHeight;
+        if (top < l.scrollTop) l.scrollTop = top; else if (bot > l.scrollTop + l.clientHeight) l.scrollTop = bot - l.clientHeight;
+      }
+      function chooseRow(n) {
+        const c = e0.rows[n], tgt = targetOf(e0.sel);
+        if (!c || !tgt) return;
+        if (e0.layout[e0.sel]?.item.id === c.id) return;
+        const next = assignSlot(e0.model, tgt, c.id, e0.cat);
+        if (!next) { say(S("refused", { cmd: txt(c.label) })); return; }
+        commit(next, S("placed", { cmd: txt(c.label), slot: slotName(e0.sel) }));
+      }
+
+      // ── przeciąganie wycinka na wycinek (zamiana); ruch tylko transform, na dotyku touch-action: none na wycinkach ──
+      function beginDrag(ev, b, i) {
+        if (ev.button !== 0 || e0.drag) return;
+        const id = e0.layout[i]?.item.id;
+        if (!id) return;
+        const x0 = ev.clientX, y0 = ev.clientY, pid = ev.pointerId;
+        const r0 = b.getBoundingClientRect(), dr = disc.getBoundingClientRect();
+        const cx = dr.left + dr.width / 2, cy = dr.top + dr.height / 2, R = dr.width / 2;
+        let ghost = null, over = -1, nextModel = null;
+        const mark = () => {
+          e0.items.forEach((x) => x.removeAttribute("data-drop"));
+          nextModel = null;
+          if (over < 0 || over === i) return;
+          const tgt = targetOf(over);
+          nextModel = tgt ? assignSlot(e0.model, tgt, id, e0.cat) : null;
+          e0.items[over]?.setAttribute("data-drop", nextModel ? "ok" : "no");
+        };
+        const onMove = (m) => {
+          if (m.pointerId !== pid) return;
+          const dx = m.clientX - x0, dy = m.clientY - y0;
+          if (!ghost) {
+            if (Math.hypot(dx, dy) < DRAG_PX) return;
+            e0.drag = true;
+            ghost = document.createElement("div");
+            ghost.className = "qwe-ghost";
+            ghost.setAttribute("aria-hidden", "true");
+            ghost.append(b.querySelector(".qw-in").cloneNode(true));
+            Object.assign(ghost.style, { left: `${r0.left}px`, top: `${r0.top}px`, width: `${r0.width}px`, height: `${r0.height}px` });
+            e0.root.appendChild(ghost);
+            b.dataset.drag = "";
+          }
+          ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.06)`;
+          const ddx = m.clientX - cx, ddy = m.clientY - cy;
+          const k = Math.hypot(ddx, ddy) <= R * 1.12 ? pickSector(ddx, ddy, 8, DEAD * R) : -1;
+          if (k !== over) { over = k; mark(); }
+        };
+        const end = (m, cancelled) => {
+          if (m.pointerId !== pid) return;
+          window.removeEventListener("pointermove", onMove, true);
+          window.removeEventListener("pointerup", onUp, true);
+          window.removeEventListener("pointercancel", onCancel, true);
+          b.removeAttribute("data-drag");
+          e0.items.forEach((x) => x.removeAttribute("data-drop"));
+          if (!ghost) return;
+          setTimeout(() => { e0.drag = false; }, 0); // klik kończący przeciągnięcie nie wybiera wycinka
+          const g = ghost;
+          if (!cancelled && nextModel) {
+            g.remove();
+            e0.sel = over;
+            commit(nextModel, S("placed", { cmd: txt(e0.byId.get(id)?.label), slot: slotName(over) }));
+            if (disc.contains(document.activeElement) || edWantsFocus()) e0.items[e0.sel]?.focus({ preventScroll: true });
+          } else {
+            if (!cancelled && over >= 0 && over !== i) say(S("refused", { cmd: txt(e0.byId.get(id)?.label) }));
+            if (reduceMq.matches) g.remove();
+            else { g.style.transition = "transform 180ms cubic-bezier(0.23, 1, 0.32, 1), opacity 180ms"; g.style.transform = "translate3d(0,0,0) scale(1)"; g.style.opacity = "0"; setTimeout(() => g.remove(), 200); }
+          }
+        };
+        const onUp = (m) => end(m, false);
+        const onCancel = (m) => end(m, true);
+        window.addEventListener("pointermove", onMove, true);
+        window.addEventListener("pointerup", onUp, true);
+        window.addEventListener("pointercancel", onCancel, true);
+      }
+
+      // ── reszta zdarzeń ──
+      e0.selectEl.addEventListener("change", () => { e0.place = e0.selectEl.value; e0.qtext = ""; e0.search.value = ""; render(); });
+      e0.search.addEventListener("input", () => { e0.qtext = e0.search.value; e0.act = 0; renderPicker(); });
+      e0.search.addEventListener("keydown", (ev) => {
+        const k = ev.key;
+        if (ev.isComposing) return;
+        if (k === "ArrowDown") { ev.preventDefault(); moveAct(1); }
+        else if (k === "ArrowUp") { ev.preventDefault(); moveAct(-1); }
+        else if (k === "Enter") { ev.preventDefault(); chooseRow(e0.act); }
+        else if (k === "Escape" && e0.qtext) { ev.preventDefault(); ev.stopPropagation(); e0.qtext = ""; e0.search.value = ""; renderPicker(); }
+        else if (k === "ArrowLeft" && !e0.search.value) { ev.preventDefault(); e0.items[e0.sel]?.focus({ preventScroll: true }); }
+      });
+      e0.resetPlaceBtn.addEventListener("click", () => {
+        if (e0.resetPlaceBtn.getAttribute("aria-disabled") === "true") { say(S("unchanged")); return; }
+        commit(resetPlace(e0.model, e0.place, cfg, e0.cat), S("resetDone"));
+      });
+      const disarm = () => { clearTimeout(e0.confirmTimer); e0.confirmAll = false; e0.resetAllBtn.textContent = S("resetAll"); e0.resetAllBtn.removeAttribute("data-sure"); };
+      e0.resetAllBtn.addEventListener("click", () => {
+        if (e0.resetAllBtn.getAttribute("aria-disabled") === "true") { say(S("unchanged")); return; }
+        if (!e0.confirmAll) { // niszczy cały własny układ: drugie kliknięcie potwierdza
+          e0.confirmAll = true;
+          e0.resetAllBtn.textContent = S("resetAllSure");
+          e0.resetAllBtn.dataset.sure = "";
+          clearTimeout(e0.confirmTimer);
+          e0.confirmTimer = setTimeout(disarm, 5000);
+          return;
+        }
+        disarm();
+        commit(normalizeLayout(null, cfg, e0.cat), S("resetDone"));
+      });
+      e0.resetAllBtn.addEventListener("blur", disarm);
+      q(".qwe-done").addEventListener("click", closeEditor);
+      q(".qwe-x").addEventListener("click", closeEditor);
+      rootEl.addEventListener("pointerdown", (ev) => { if (ev.target === rootEl) { ev.preventDefault(); closeEditor(); } });
+      disc.addEventListener("click", (ev) => { if (e0.drag) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+
+      // Faza capture na window (jak okna aplikacji): Esc zamyka, Tab krąży w oknie, skróty aplikacji pod spodem nie dostają klawiszy.
+      e0.onKey = (ev) => {
+        if (ed !== e0) return;
+        const box = q(".qwe-box");
+        if (ev.key === "Escape") {
+          if (ev.target === e0.search && e0.qtext) return; // Esc w wyszukiwarce najpierw czyści zapytanie (obsługa na polu)
+          ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); closeEditor(); return;
+        }
+        if (ev.key === "Tab") {
+          const f = Array.from(box.querySelectorAll("button, select, input, [tabindex]:not([tabindex='-1'])")).filter((n) => !n.disabled && n.getClientRects().length > 0);
+          if (!f.length) { ev.preventDefault(); ev.stopPropagation(); return; }
+          const i = f.indexOf(document.activeElement);
+          let next = null;
+          if (i < 0) next = ev.shiftKey ? f[f.length - 1] : f[0];
+          else if (ev.shiftKey && i === 0) next = f[f.length - 1];
+          else if (!ev.shiftKey && i === f.length - 1) next = f[0];
+          if (next) { ev.preventDefault(); next.focus(); }
+          ev.stopPropagation();
+          return;
+        }
+        if (!box.contains(/** @type {Node} */ (ev.target))) { ev.preventDefault(); ev.stopPropagation(); } // fokus poza oknem: klawisze nie idą do aplikacji pod spodem
+      };
+      window.addEventListener("keydown", e0.onKey, true);
+      q(".qwe-box").addEventListener("keydown", (ev) => ev.stopPropagation()); // po obsłudze w oknie skróty aplikacji ich nie widzą
+
+      render();
+      void rootEl.offsetWidth; // jedno wymuszenie układu: stan początkowy animacji
+      rootEl.dataset.state = "open";
+      document.body.classList.add("qwe-open");
+      if (edWantsFocus()) requestAnimationFrame(() => { if (ed === e0) e0.items[e0.sel]?.focus({ preventScroll: true }); });
+      else { const a = document.activeElement; if (a && a !== document.body && !rootEl.contains(a)) { try { /** @type {HTMLElement} */ (a).blur(); } catch { /* nic */ } } }
+      emit("quickwheel:editor", { open: true, place: e0.place });
+      return true;
+    }
+
+    function closeEditor() {
+      const e0 = ed;
+      if (!e0) return;
+      ed = null;
+      clearTimeout(e0.confirmTimer);
+      window.removeEventListener("keydown", e0.onKey, true);
+      document.body.classList.remove("qwe-open");
+      e0.root.querySelectorAll(".qwe-ghost").forEach((g) => g.remove());
+      const done = () => e0.root.remove();
+      if (reduceMq.matches) done(); else { e0.root.dataset.state = "closing"; setTimeout(done, 130); }
+      const r = e0.returnTo;
+      if (r && r.isConnected && typeof r.focus === "function") { try { r.focus({ preventScroll: true }); } catch { /* element zniknął */ } }
+      emit("quickwheel:editor", { open: false });
+    }
+
     // ── podpięcie ──
     const closeIfOpen = () => { if (s.open) close(); };
     const noScroll = (e) => { if (s.open) e.preventDefault(); };
@@ -762,8 +1388,9 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
 
     return {
       open, release, close: () => close(), isOpen: () => s.open, noteUsed,
+      openEditor: (place) => openEditor(place), closeEditor: () => closeEditor(), isEditorOpen: () => !!ed,
       destroy() {
-        cancelKey(); closeIfOpen(); clearTimeout(flashTimer);
+        cancelKey(); closeIfOpen(); closeEditor(); clearTimeout(flashTimer);
         for (const [t, h, op] of L) window.removeEventListener(t, h, op);
         el?.root.remove(); el = null;
         flashEl?.remove(); flashEl = null;

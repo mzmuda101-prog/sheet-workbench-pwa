@@ -1,7 +1,7 @@
 /* quick-wheel.css — styl szybkiego koła poleceń (app/quick-wheel.js). Wspólny plik rodziny aplikacji:
    kopiowany 1:1, kolory bierze ze zmiennych aplikacji (--accent, --surface, --ink…), a gdy ich nie ma — z wartości
    zapasowych poniżej. Ruch wyłącznie transform/opacity (kompozytor; translate i scale to też transformacje). */
-.qw {
+.qw, .qwe {
   --qw-accent: var(--accent, #2f6f5c);
   --qw-on-accent: var(--on-accent, #fff);
   --qw-ink: var(--ink, #1a1d19);
@@ -10,6 +10,11 @@
   --qw-border: var(--border, rgba(120, 120, 120, 0.35));
   --qw-ease: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --qw-font: var(--font, ui-sans-serif, system-ui, sans-serif);
+  --qw-danger: var(--danger, #c0392b);
+  --qw-field: var(--field, #fff);
+  font-family: var(--qw-font);
+}
+.qw {
   position: fixed;
   inset: 0;
   z-index: var(--qw-z, 9996);
@@ -18,7 +23,6 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   cursor: default;
-  font-family: var(--qw-font);
 }
 .qw[hidden] { display: none; }
 .qw[data-state="closing"] { pointer-events: none; }
@@ -191,7 +195,8 @@
 .qw-picked .qw-ico { animation: qw-pulse 170ms var(--qw-ease); }
 @keyframes qw-pulse { 0% { transform: scale(1); } 45% { transform: scale(1.22); } 100% { transform: scale(1); } }
 
-/* zębatka pod tarczą — tylko gdy aplikacja poda onCustomize */
+/* zębatka pod tarczą — tylko gdy aplikacja ma edytor układu (opcja places) albo poda onCustomize.
+   Wygląd jak w FoREMKACAD: małe kółko pod kołem. Na dotyku 44 px (cel dotyku), na myszy 32 px. */
 .qw-foot {
   position: absolute;
   left: 50%;
@@ -199,6 +204,7 @@
   width: 32px;
   height: 32px;
   margin-left: -16px;
+  padding: 0;
   display: grid;
   place-items: center;
   border: 1px solid var(--qw-border);
@@ -208,9 +214,20 @@
   backdrop-filter: blur(12px);
   color: var(--qw-muted);
   cursor: default;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  transition: opacity 150ms ease-out, color 90ms ease-out, border-color 90ms ease-out;
 }
+.qw[data-state="open"] .qw-foot { opacity: 1; }
 .qw-foot svg { width: 16px; height: 16px; }
-.qw-foot:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .qw-foot { width: 44px; height: 44px; margin-left: -22px; }
+  .qw-foot svg { width: 20px; height: 20px; }
+}
+@media (hover: hover) {
+  .qw-foot:hover { color: var(--qw-accent); border-color: var(--qw-accent); }
+}
+.qw-foot:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 2px; color: var(--qw-accent); }
 
 /* znak po poleceniu z trybu eksperckiego: nazwa przy kursorze, ~600 ms, zanika; tylko opacity + transform */
 .qw-flash {
@@ -236,9 +253,234 @@
   transition: opacity 110ms ease-out, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
+/* ── edytor układu (zębatka pod kołem): okno z podglądem tego samego koła i listą poleceń ──────────────────────────
+   Kolory i szkło jak okna aplikacji (--surface, --glass…), z wartościami zapasowymi, gdy aplikacja ich nie ma.
+   Ruch: tylko opacity/transform (wejście okna, duch przeciąganego wycinka). Cele dotyku: min. 36 px, na dotyku 44 px. */
+.qwe {
+  position: fixed;
+  inset: 0;
+  z-index: var(--qw-z-editor, 9997);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 14, 10, 0.52);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  color: var(--qw-ink);
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.qwe[data-state="open"] { opacity: 1; }
+.qwe[data-state="closing"] { opacity: 0; transition: opacity 110ms ease-in; pointer-events: none; }
+.qwe-box {
+  position: relative;
+  width: min(780px, 100%);
+  max-height: min(92dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-lg, 16px);
+  border: 1px solid var(--glass-border, var(--qw-border));
+  background: var(--glass-sheen, none), color-mix(in srgb, var(--qw-surface) 94%, transparent);
+  -webkit-backdrop-filter: var(--glass, blur(18px) saturate(1.5));
+  backdrop-filter: var(--glass, blur(18px) saturate(1.5));
+  box-shadow: var(--shadow-xl, 0 24px 60px rgba(0, 0, 0, 0.3)), var(--glass-shadow, none);
+  transform: scale(0.96) translateY(6px);
+  transition: transform 200ms var(--qw-ease);
+}
+.qwe[data-state="open"] .qwe-box { transform: none; }
+.qwe[data-state="closing"] .qwe-box { transform: scale(0.98); transition: transform 110ms ease-in; }
+.qwe-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 0; }
+.qwe-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.qwe-x {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--qw-border);
+  background: var(--qw-surface);
+  color: var(--qw-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.qwe-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
+  gap: 18px;
+  padding: 12px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.qwe-left, .qwe-right { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.qwe-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--qw-muted); }
+.qwe-place, .qwe-search {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm, 8px);
+  border: 1px solid var(--qw-border);
+  background: var(--qw-field);
+  color: var(--qw-ink);
+  font: inherit;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+/* własna strzałka: Safari ignoruje min-height na natywnym wyglądzie listy (na tablecie miałaby 23 px zamiast 44) */
+.qwe-place {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2362685d' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  cursor: pointer;
+}
+.qwe-place:focus-visible, .qwe-search:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 1px; border-color: var(--qw-accent); }
+.qwe-search:disabled { opacity: 0.5; }
+.qwe-stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 4px 0; }
+/* podgląd to to samo koło: te same klasy (.qw-disc, .qw-glass, .qw-item…), tylko w pełni widoczne i bez animacji wejścia */
+.qwe-disc {
+  position: relative;
+  width: min(300px, 100%);
+  aspect-ratio: 1;
+  transform: none;
+  transition: none;
+  will-change: auto;
+  overflow: hidden; /* obrócony o 45° wskaźnik wystawałby rogami poza koło i robił przewijanie okna */
+}
+.qwe .qw-glass, .qwe .qw-seps, .qwe .qw-center { opacity: 1; }
+.qwe .qw-item {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+  transition: color 90ms ease-out;
+  transition-delay: 0s;
+  touch-action: none; /* przeciąganie wycinka palcem nie przewija okna */
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.qwe .qw-item[data-editable] { cursor: grab; }
+.qwe .qw-item[data-recent] { cursor: pointer; }
+.qwe .qw-item[data-recent] { opacity: 0.72; }
+.qwe .qw-item[data-drag] { opacity: 0.3; }
+.qwe .qw-item[data-empty] .qw-lbl { color: var(--qw-muted); }
+.qwe .qw-hlwrap { transition: none; }
+.qwe .qw-item:focus-visible { outline: 2px solid var(--qw-on-accent); outline-offset: -4px; box-shadow: 0 0 0 2px var(--qw-accent); }
+.qwe .qw-item[data-danger] .qw-ico { position: relative; }
+.qwe .qw-item[data-danger] .qw-ico::after { content: ""; position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--qw-danger); box-shadow: 0 0 0 1.5px var(--qw-surface); }
+.qwe .qw-item[data-drop="ok"] { background: color-mix(in srgb, var(--qw-accent) 24%, transparent); box-shadow: inset 0 0 0 2px var(--qw-accent); }
+.qwe .qw-item[data-drop="no"] { box-shadow: inset 0 0 0 2px var(--qw-danger); cursor: not-allowed; }
+@media (hover: hover) {
+  .qwe .qw-item:not([data-active]):hover { background: color-mix(in srgb, var(--qw-accent) 12%, transparent); }
+}
+.qwe-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--qw-muted); }
+.qwe-sub { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.qwe-lock { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--qw-muted); }
+.qwe-lock[hidden] { display: none; }
+.qwe-list {
+  position: relative; /* odniesienie dla przewijania do aktywnej pozycji (offsetTop) */
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 340px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--qw-border);
+  border-radius: var(--r-sm, 8px);
+  background: var(--qw-field);
+}
+.qwe-none { padding: 12px; font-size: 13px; color: var(--qw-muted); }
+.qwe-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--qw-border) 60%, transparent);
+  -webkit-tap-highlight-color: transparent;
+}
+.qwe-opt:last-child { border-bottom: 0; }
+.qwe-opt[aria-selected="true"] { background: color-mix(in srgb, var(--qw-accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--qw-accent); }
+.qwe-opt[aria-disabled="true"] { cursor: not-allowed; }
+.qwe-opt[aria-disabled="true"] .qwe-opt-name, .qwe-opt[aria-disabled="true"] .qwe-ico { opacity: 0.5; }
+@media (hover: hover) {
+  .qwe-opt:not([aria-selected="true"]):not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--qw-accent) 8%, transparent); }
+}
+.qwe-ico { flex: none; display: grid; place-items: center; width: 24px; height: 24px; color: var(--qw-accent); }
+.qwe-ico svg { width: 20px; height: 20px; }
+.qwe-opt-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.qwe-opt-name { font-size: 13.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.qwe-opt-desc { font-size: 12px; line-height: 1.3; color: var(--qw-muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.qwe-tags { flex: none; max-width: 42%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.qwe-tags:empty { display: none; }
+.qwe-tag { max-width: 100%; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--qw-border); font-size: 11px; line-height: 1.5; color: var(--qw-muted); text-align: center; overflow-wrap: anywhere; }
+.qwe-tag.is-cur { border-color: var(--qw-accent); color: var(--qw-accent); font-weight: 600; }
+.qwe-tag.is-danger { border-color: var(--qw-danger); color: var(--qw-danger); font-weight: 600; }
+.qwe-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--qw-border); }
+.qwe-spacer { flex: 1 1 0; }
+.qwe-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--r-sm, 8px);
+  border: 1px solid var(--qw-border);
+  background: transparent;
+  color: var(--qw-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.qwe-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.qwe-btn[data-sure] { border-color: var(--qw-danger); color: var(--qw-danger); font-weight: 600; }
+.qwe-primary { background: var(--qw-accent); border-color: var(--qw-accent); color: var(--qw-on-accent); font-weight: 600; }
+@media (hover: hover) {
+  .qwe-btn:not([aria-disabled="true"]):hover { border-color: var(--qw-accent); }
+  .qwe-x:hover { color: var(--qw-danger); border-color: var(--qw-danger); }
+}
+.qwe-btn:focus-visible, .qwe-x:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 2px; }
+.qwe-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* duch przeciąganego wycinka: sunie za palcem/kursorem samym transformem */
+.qwe-ghost {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--qw-accent);
+  color: var(--qw-on-accent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  will-change: transform;
+}
+.qwe-ghost .qw-in { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.qwe-ghost .qw-ico { color: var(--qw-on-accent); }
+.qwe-ghost .qw-lbl { font-size: 11px; font-weight: 500; line-height: 1.15; text-align: center; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .qwe-place, .qwe-search, .qwe-btn { min-height: 44px; }
+  .qwe-x { width: 44px; height: 44px; }
+  .qwe-opt { min-height: 48px; }
+}
+@media (max-width: 640px) {
+  .qwe { align-items: flex-end; padding: 8px; }
+  .qwe-body { grid-template-columns: minmax(0, 1fr); }
+  .qwe-list { max-height: 260px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qwe, .qwe-box, .qwe[data-state="closing"], .qwe[data-state="closing"] .qwe-box { transition: none !important; transform: none !important; }
+  .qwe .qw-item, .qwe-ghost { transition: none !important; }
+}
+
 /* „ogranicz ruch”: samo pojawienie i zniknięcie, bez skali, obrotu i pulsu */
 @media (prefers-reduced-motion: reduce) {
-  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-hlwrap, .qw-item, .qw-in, .qw-ico { transition: none !important; animation: none !important; }
+  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-hlwrap, .qw-item, .qw-in, .qw-ico, .qw-foot { transition: none !important; animation: none !important; }
   .qw-item[data-active] .qw-in { translate: none; }
   .qw-item[data-active] .qw-ico { scale: none; }
   .qw-disc { transform: none; }

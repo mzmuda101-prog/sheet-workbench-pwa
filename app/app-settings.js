@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.02", pl: [
+    "Koło poleceń możesz ułożyć po swojemu: pod kołem jest mała zębatka, a w jej oknie widzisz podgląd koła i wybierasz, co stoi w wycinkach. Zmienisz Szukaj u góry i Zapisz na dole oraz cztery boczne polecenia osobno dla komórki, zaznaczonego zakresu, nagłówka kolumny, numeru wiersza i reszty ekranu.",
+    "Polecenia przestawiasz przeciągnięciem wycinka na inny albo bez myszy: wybierz wycinek i polecenie z listy z wyszukiwarką. Jedno polecenie nie stoi w kole dwa razy, a „Przywróć domyślne” działa dla jednego miejsca i dla całości. Zmiana działa od razu, także w szybkim ruchu, i zostaje po zamknięciu aplikacji.",
+  ], en: [
+    "You can arrange the command wheel your own way: there is a small gear under the wheel, and its window shows a preview of the wheel where you choose what goes into each slice. You can change Search at the top and Save at the bottom, and the four side commands separately for a cell, a selected range, a column header, a row number and everywhere else.",
+    "Move commands by dragging a slice onto another, or without a mouse: pick a slice and a command from the searchable list. A command never appears twice in the wheel, and “Restore defaults” works for one place or for everything. Changes work at once, also for the quick flick, and stay after you close the app.",
+  ] },
   { v: "v1.16.01", pl: [
     "Nowa opcja w Widok → Tabela: „Szybki ruch w kole poleceń” (domyślnie wyłączona). Gdy ją włączysz, wciśnij środkowy przycisk myszy (albo przytrzymaj Q) i od razu przesuń kursor w jedną stronę: w górę uruchomi Szukaj, w dół Zapisz, na boki polecenia zależne od miejsca. Koło się wtedy nie rysuje, tylko przy kursorze na chwilę pojawia się nazwa uruchomionego polecenia. Gdy się zawahasz, koło pojawia się jak zwykle. Ostatnio używane polecenia zawsze wymagają koła.",
   ], en: [

@@ -12,6 +12,8 @@
 //   nagłówek kolumny   Sortuj rosnąco · Sortuj malejąco · Szukaj w kolumnie · Zmień nazwę   (nagłówek albo litera kolumny)
 //   numer wiersza      Zaznacz wiersz · Wstaw wyżej · Wstaw niżej · Kopiuj wiersz (Usuń celowo bez koła: wybór po puszczeniu gestu)
 //   gdzie indziej      Filtry · Wpisywanie · Raport · Spisywanie  (jak dotąd)
+// To ustawienia domyślne: zębatka pod kołem otwiera edytor, w którym każde miejsce (komórka, zakres, nagłówek kolumny, numer wiersza,
+// reszta ekranu) ma własne 4 polecenia z boków, a obie kotwice (góra, dół) da się zmienić; zapis w localStorage (swb-quick-wheel-layout-v1).
 // Pierwsze trzy miejsca komórki i zakresu są te same, żeby ręka się nie myliła. Polecenia kontekstowe to te same działania,
 // co w menu prawego przycisku komórki / nagłówka / numeru wiersza — koło woła tamte funkcje, niczego nie powiela.
 // „Ostatnie” to polecenia z puli poniżej, których ostatnio używasz — z koła, ze wstążki albo z szyny paneli; dopóki historia
@@ -67,6 +69,11 @@ const swbQuickWheel = (() => {
     resetFilters: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   };
   const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), desc: () => tr(`${key}Desc`), icon: ICON[icon], run, ...extra });
+  // places = gdzie polecenie działa (bez `places` = wszędzie, także jako kotwica). Polecenia komórki potrzebują komórki (td),
+  // kolumny i wiersza — komórki, nagłówka kolumny albo numeru wiersza, z których znamy kolumnę/wiersz.
+  const CELLISH = ["cell", "range"];
+  const COLISH = ["cell", "range", "col"];
+  const ROWISH = ["cell", "range", "row"];
 
   // Polecenia niszczące (kasują dane) mają `danger: true` — szybki ruch (tryb ekspercki) ich nie uruchamia, tylko pokazuje koło.
 // Dziś jest tylko „Wyczyść zawartość”; wstawianie wierszy dodaje puste miejsce, a Usuń wiersz celowo nie ma koła.
@@ -77,8 +84,7 @@ const swbQuickWheel = (() => {
   const ENTRY = cmd("entry", "qwEntry", "entry", clickBtn("entryBtn"), { disabled: btnOff("entryBtn") });
   const REPORT = cmd("report", "qwReport", "report", clickBtn("reportBtn"), { disabled: btnOff("reportBtn") });
   const TRANSCRIBE = cmd("transcribe", "qwTranscribe", "transcribe", clickBtn("transcribeBtn"), { disabled: btnOff("transcribeBtn") });
-  const ANCHORS = [SEARCH, SAVE];
-  const DEFAULT_ITEMS = [FILTERS, ENTRY, REPORT, TRANSCRIBE]; // NE, E, W, NW
+  const ANCHORS = ["search", "save"];
   // Pula „ostatnich”: kolejność = podpowiedź przy pustej historii. Reszta narzędzi aplikacji jest dalej we wstążce.
   const POOL = [
     SEARCH, FILTERS, ENTRY, SAVE, REPORT, TRANSCRIBE,
@@ -130,38 +136,40 @@ const swbQuickWheel = (() => {
   }
   const preRow = (c) => !!c.td?.classList.contains("pre-cell"); // filtry dotyczą rekordów tabeli, nie tytułu nad nią
 
-  function cellItems(c, range) {
-    const view = (id, key, icon, extra) => cmd(id, key, icon, () => viaCellMenu(c, id), extra);
+  // Wszystkie polecenia komórki: copy/show/hide/clear idą przez menu komórki, edit otwiera edytor. Które stoi w którym miejscu,
+  // rozstrzyga układ (domyślny albo użytkownika), tu tylko mówimy, gdzie każde ma sens.
+  function cellItems(c) {
+    const range = c.kind === "range";
+    const view = (id, key, icon, extra) => cmd(id, key, icon, () => viaCellMenu(c, id), { places: CELLISH, ...extra });
     // pusta komórka: napisy jak w menu komórki (filter-bar.js: empty ? cellMenuShowEmpty : cellMenuShowOnly)
-    const row = range ? null : getRowByKey(c.rowKey);
+    const row = range || !c.td ? null : getRowByKey(c.rowKey);
     const empty = !!row && !String(getDisplayValue(row, c.col) ?? "").trim();
     return [
       view("copy", "cellMenuCopy", "copy", { desc: () => tr(range ? "qwRangeCopyDesc" : "qwCellCopyDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
       view("show", empty ? "cellMenuShowEmpty" : "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : empty ? "qwShowEmptyDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
       view("hide", empty ? "cellMenuHideEmpty" : "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : empty ? "qwHideEmptyDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
-      range
-        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del", danger: true })
-        : cmd("edit", "cellMenuEdit", "editCell", () => {
-          const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
-          if (td && typeof openCellEditor === "function") openCellEditor(td);
-        }, { desc: () => tr("qwCellEditDesc"), disabled: () => !editable(), hint: "F2" }),
+      view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del", danger: true }),
+      cmd("edit", "cellMenuEdit", "editCell", () => {
+        const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
+        if (td && typeof openCellEditor === "function") openCellEditor(td);
+      }, { places: CELLISH, desc: () => tr("qwCellEditDesc"), disabled: () => !editable(), hint: "F2" }),
     ];
   }
 
   function colItems(c) {
     const name = () => currentHeaders[c.col];
     return [
-      cmd("hdrSortAsc", "hdrSortAsc", "sortAsc", () => { if (name()) swbHeaderSort(name(), "asc"); }, { desc: () => tr("qwSortAscDesc"), disabled: needsFile }),
-      cmd("hdrSortDesc", "hdrSortDesc", "sortDesc", () => { if (name()) swbHeaderSort(name(), "desc"); }, { desc: () => tr("qwSortDescDesc"), disabled: needsFile }),
+      cmd("hdrSortAsc", "hdrSortAsc", "sortAsc", () => { if (name()) swbHeaderSort(name(), "asc"); }, { places: COLISH, desc: () => tr("qwSortAscDesc"), disabled: needsFile }),
+      cmd("hdrSortDesc", "hdrSortDesc", "sortDesc", () => { if (name()) swbHeaderSort(name(), "desc"); }, { places: COLISH, desc: () => tr("qwSortDescDesc"), disabled: needsFile }),
       cmd("hdrSearch", "qwSearchCol", "searchCol", () => {
         if (!name() || typeof openQuickSearchPopup !== "function" || !openQuickSearchPopup()) return;
         // składnia „Kolumna:wartość” działa z włączonymi operatorami (tak samo robi „Pokaż tylko takie”)
         if (quickSearchPopupOperatorsEl) quickSearchPopupOperatorsEl.checked = true;
         quickSearchPopupInput.value = `${name()}:`;
         quickSearchPopupInput.setSelectionRange(quickSearchPopupInput.value.length, quickSearchPopupInput.value.length);
-      }, { desc: () => tr("qwSearchColDesc"), disabled: needsFile }),
+      }, { places: COLISH, desc: () => tr("qwSearchColDesc"), disabled: needsFile }),
       cmd("hdrRename", "hdrRenameItem", "rename", () => { if (typeof swbOpenHeaderEditor === "function") swbOpenHeaderEditor(c.col); },
-        { desc: () => tr("qwRenameDesc"), disabled: () => !swbIsEditMode() || !!swbHeaderRenameBlocker(c.col) }),
+        { places: COLISH, desc: () => tr("qwRenameDesc"), disabled: () => !swbIsEditMode() || !!swbHeaderRenameBlocker(c.col) }),
     ];
   }
 
@@ -175,21 +183,33 @@ const swbQuickWheel = (() => {
     // Bez „Usuń wiersz”: koło wybiera po puszczeniu gestu (przeciągnięcie, Q), więc destrukcyjne polecenie stałoby „po drodze”.
     // Usuwanie zostaje w menu numeru wiersza (prawy klik) i pod Ctrl/⌘+−; tu jest bezpieczne Kopiuj wiersz.
     return [
-      cmd("rowSelect", "qwSelectRow", "selectRow", selectRow, { desc: () => tr("qwSelectRowDesc"), disabled: needsFile }),
-      cmd("rowInsAbove", "qwInsAbove", "insAbove", rowOp("ins-row-above"), { desc: () => tr("qwInsAboveDesc"), disabled: () => !editable() }),
-      cmd("rowInsBelow", "qwInsBelow", "insBelow", rowOp("ins-row-below"), { desc: () => tr("qwInsBelowDesc"), disabled: () => !editable() }),
-      cmd("rowCopy", "qwCopyRow", "copy", () => { selectRow(); copySelectionToClipboard(); }, { desc: () => tr("qwCopyRowDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
+      cmd("rowSelect", "qwSelectRow", "selectRow", selectRow, { places: ROWISH, desc: () => tr("qwSelectRowDesc"), disabled: needsFile }),
+      cmd("rowInsAbove", "qwInsAbove", "insAbove", rowOp("ins-row-above"), { places: ROWISH, desc: () => tr("qwInsAboveDesc"), disabled: () => !editable() }),
+      cmd("rowInsBelow", "qwInsBelow", "insBelow", rowOp("ins-row-below"), { places: ROWISH, desc: () => tr("qwInsBelowDesc"), disabled: () => !editable() }),
+      cmd("rowCopy", "qwCopyRow", "copy", () => { selectRow(); copySelectionToClipboard(); }, { places: ROWISH, desc: () => tr("qwCopyRowDesc"), disabled: needsFile, hint: swbKeysText("Ctrl/⌘+C") }),
     ];
   }
 
-  function itemsFor(ctx) {
-    const c = contextAt(ctx);
-    ctx.sheet = c; // onPick dostaje ten sam kontekst (testy i diagnostyka widzą, jaki zestaw wybrano)
-    if (c.kind === "cell" || c.kind === "range") return cellItems(c, c.kind === "range");
-    if (c.kind === "col") return colItems(c);
-    if (c.kind === "row") return rowItems(c);
-    return DEFAULT_ITEMS;
+  /** Kontekst miejsca (raz na otwarcie, zapamiętany w ctx.sheet; onPick dostaje go w info.context). Podgląd w edytorze: samo `kind`. */
+  const contextOf = (ctx) => ctx.sheet || (ctx.sheet = ctx.preview ? { kind: ctx.place, x: 0, y: 0, preview: true } : contextAt(ctx));
+
+  /** Wszystkie polecenia, które aplikacja daje kołu, związane z tym miejscem: wspólne (kotwice, „ostatnie”) + komórki, kolumny, wiersza. */
+  function commandsFor(ctx) {
+    const c = contextOf(ctx);
+    return [...POOL, ...cellItems(c), ...colItems(c), ...rowItems(c)];
   }
+
+  // Miejsca otwarcia koła i ich domyślne 4 polecenia boczne (NE, E, W, NW); kolejność = kolejność w edytorze.
+  const PLACES = [
+    { id: "cell", label: () => tr("qwPlaceCell"), items: ["copy", "show", "hide", "edit"] },
+    { id: "range", label: () => tr("qwPlaceRange"), items: ["copy", "show", "hide", "clear"] },
+    { id: "col", label: () => tr("qwPlaceCol"), items: ["hdrSortAsc", "hdrSortDesc", "hdrSearch", "hdrRename"] },
+    { id: "row", label: () => tr("qwPlaceRow"), items: ["rowSelect", "rowInsAbove", "rowInsBelow", "rowCopy"] },
+    { id: "default", label: () => tr("qwPlaceDefault"), items: ["filters", "entry", "report", "transcribe"] },
+  ];
+
+  // Teksty edytora (moduł ma angielskie zapasowe): klucz „title” → qweTitle w language.js; brak = undefined = zapasowy
+  const editorText = (k) => { const key = `qwe${k.charAt(0).toUpperCase()}${k.slice(1)}`; const v = tr(key); return v === key ? undefined : v; };
 
   // Telefon (dotyk jako główne wejście i krótszy bok ekranu < 700 px) = koła nie ma. Tablet = krótszy bok ≥ 700 px —
   // niezależnie od myszy, gładzika czy klawiatury (iPad z Magic Keyboard zgłasza (any-pointer: fine) i (czasem) pointer: fine,
@@ -218,9 +238,13 @@ const swbQuickWheel = (() => {
 
   const wheel = SwbQuickWheel.createQuickWheel({
     anchors: ANCHORS,
-    items: itemsFor,
-    pool: POOL,
+    commands: commandsFor,
+    places: PLACES,
+    placeOf: (ctx) => contextOf(ctx).kind,
     storageKey: "swb-quick-wheel-v1",
+    layoutKey: "swb-quick-wheel-layout-v1",
+    t: editorText,
+    customizeLabel: () => tr("qwCustomize"),
     expert: () => expert && !isPhone(),
     label: () => tr("qwLabel"),
     // nie otwieramy nad oknami (modal) ani nad paskiem, gdzie środkowy przycisk ma własne znaczenie przeglądarki (karty, linki)
