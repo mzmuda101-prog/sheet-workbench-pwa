@@ -1712,8 +1712,17 @@ function swbRowsInHeldOrder(rows, headers, pos) {
   return out;
 }
 
+// Układ widoku z ostatniego renderu. Ta sama tablica viewRows i te same reguły sortowania bez
+// sortRows() pomiędzy = przebudowa tego samego układu (edycja, Wyczyść, Wklej, Wypełnij, przeliczenie,
+// swbRefreshRows): przewinięcie zostaje (renderTable). Sortowanie, zmiana reguł i filtr (nowa viewRows)
+// wracają na górę, jak przed pamięcią kolejności.
+let swbViewLayout = { src: null, sig: "", resorted: false };
+
 function renderActiveTable() {
   currentDisplayModel = getDisplayModel();
+  const layoutSig = JSON.stringify(multiSortState);
+  currentDisplayModel.keepScroll = swbViewLayout.src === viewRows && swbViewLayout.sig === layoutSig && !swbViewLayout.resorted;
+  swbViewLayout = { src: viewRows, sig: layoutSig, resorted: false };
   const hold = swbRowOrderHold;
   if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
   if (swbRowOrderHold) currentDisplayModel.rows = swbRowsInHeldOrder(currentDisplayModel.rows, currentDisplayModel.headers, swbRowOrderHold.pos);
@@ -3081,11 +3090,12 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Otwarta edycja komórki: zatwierdź PRZED przebudową (Safari/iPad nie wysyła blur przy
   // usunięciu pola — wpis przepadał, a edycja zostawała zablokowana). ui-controls.js.
   if (typeof flushCellEditor === "function") flushCellEditor();
-  // Przewinięcie zostaje w tym samym arkuszu (jak w starym renderze, gdzie przeglądarka je trzyma).
+  // Przewinięcie zostaje przy przebudowie tego samego układu w tym samym arkuszu (model.keepScroll,
+  // renderActiveTable) — jak w starym renderze, gdzie przeglądarka je trzyma.
   // Opróżnienie <tbody> na chwilę skraca tabelę i przeglądarka ucina scrollTop do 0; nowy silnik
   // (virt-rows.js) budował wtedy okno od góry, więc Wyczyść, Wklej czy przeliczenie formuł w połowie
-  // długiego arkusza przewijało widok na początek. Inny arkusz albo plik — od góry, jak dotąd.
-  const sameSheet = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName;
+  // długiego arkusza przewijało widok na początek. Sortowanie, filtr, inny arkusz albo plik — od góry, jak dotąd.
+  const sameSheet = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName && !!model.keepScroll;
   const keepScrollTop = sameSheet && tableWrapEl ? tableWrapEl.scrollTop : null;
   const keepView = sameSheet && typeof swbVirt !== "undefined" && swbVirt.isActive() ? swbVirt.viewAnchor() : null;
   _renderedSheet = { wb: workbook, name: currentSheetName };

@@ -2126,13 +2126,17 @@ function applyFilters() {
 // zapamiętana po edycji (table.js). Prawdziwe sortowanie i zmiana filtra wołają sortRows().
 function swbRefreshRows() {
   const hold = swbRowOrderHold;
+  const sameLayout = swbViewLayout.src === viewRows && !swbViewLayout.resorted;
   applyFilters();
   sortRows();
-  if (hold) swbRowOrderHold = { ...hold, src: viewRows, sig: JSON.stringify(multiSortState) };
+  const sig = JSON.stringify(multiSortState);
+  if (hold) swbRowOrderHold = { ...hold, src: viewRows, sig };
+  if (sameLayout) swbViewLayout = { src: viewRows, sig, resorted: false }; // ten sam układ — przewinięcie zostaje (table.js)
 }
 
 function sortRows() {
   swbRowOrderHold = null; // jawne sortowanie układa wiersze od nowa (table.js)
+  swbViewLayout.resorted = true; // i wraca na górę listy (table.js)
   normalizeSortState();
   if (!multiSortState.length) return;
   flipNextRender = true; // następny render tabeli animuje przestawienie wierszy (FLIP)

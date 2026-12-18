@@ -19,7 +19,9 @@
 //   7. zmianie nazwy kolumny sortowania (odświeżenie, nie nowe sortowanie),
 //   8. dopisaniu wiersza („Nowy wiersz” trafia na koniec) i jego cofnięciu,
 //   9. a zmiana arkusza i powrót zeruje pamięć (wiersze w kolejności sortowania),
-//  10. przewinięte okno nowego silnika (3000 wierszy): Delete w połowie listy czyści dokładnie zaznaczone.
+//  10. przewinięte okno nowego silnika (3000 wierszy): Delete w połowie listy czyści dokładnie zaznaczone,
+//      a widok zostaje przy tych wierszach,
+//  11. sortowanie i filtr w przewiniętym arkuszu to nowy układ: widok wraca na górę.
 // ENGINE=webkit — Safari.
 
 const pw = require("playwright");
@@ -242,6 +244,29 @@ async function scrolledWindow(browser, failures, allErrors) {
   await sleep(600);
   const snap2 = await sheetSnap(page);
   ok("Cofnij przywraca wszystko", Object.keys(snap0).every((k) => snap0[k] === snap2[k]), null);
+
+  // 11. sortowanie i filtr to nowy układ: widok wraca na górę listy (jak przed pamięcią kolejności)
+  const atTop = () => page.evaluate(() => {
+    const first = document.querySelector("#dataTable tbody tr[data-row-key]");
+    return { top: Math.round(tableWrapEl.scrollTop), first: first && first.dataset.rowKey, want: getRowSelectionKey(currentDisplayModel.rows[0]) };
+  });
+  const scrollMid = async () => { await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; }); await sleep(700); };
+  // bez aktywnej komórki: z nią widok po sortowaniu idzie za komórką (tak było i jest)
+  await page.evaluate(() => { setSelectedCell(null, NaN); setFocusedCell(null, NaN); });
+  await scrollMid();
+  await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
+  await sleep(900);
+  const sortTop = await atTop();
+  ok("11. sortowanie w przewiniętym arkuszu wraca na górę", sortTop.top < 50 && sortTop.first === sortTop.want, sortTop);
+  await scrollMid();
+  const midKey = await page.evaluate((col) => { const w = tableWrapEl.getBoundingClientRect(); const tr = [...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].find((t) => { const r = t.getBoundingClientRect(); return r.top > w.top + 150 && t.querySelector(`td[data-col-index="${col}"]`)?.textContent.trim(); }); return tr && tr.dataset.rowKey; }, STATUS);
+  await page.click(td(midKey), { button: "right" });
+  await page.waitForSelector("#cellMenu .cmi-hide", { timeout: 5000 });
+  await page.evaluate(() => { setSelectedCell(null, NaN); setFocusedCell(null, NaN); }); // jak wyżej: bez komórki, za którą widok by poszedł
+  await page.click("#cellMenu .cmi-hide");
+  await sleep(900);
+  const filterTop = await atTop();
+  ok("11. filtr (Ukryj takie) w przewiniętym arkuszu wraca na górę", filterTop.top < 50 && filterTop.first === filterTop.want, filterTop);
   allErrors.push(...errors);
   await context.close();
 }
