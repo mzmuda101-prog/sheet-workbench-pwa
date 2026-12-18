@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.01", pl: [
+    "Nowa opcja w Widok → Tabela: „Szybki ruch w kole poleceń” (domyślnie wyłączona). Gdy ją włączysz, wciśnij środkowy przycisk myszy (albo przytrzymaj Q) i od razu przesuń kursor w jedną stronę: w górę uruchomi Szukaj, w dół Zapisz, na boki polecenia zależne od miejsca. Koło się wtedy nie rysuje, tylko przy kursorze na chwilę pojawia się nazwa uruchomionego polecenia. Gdy się zawahasz, koło pojawia się jak zwykle. Ostatnio używane polecenia zawsze wymagają koła.",
+  ], en: [
+    "New option in View → Table: “Quick flick in the command wheel” (off by default). When on, press the middle mouse button (or hold Q) and immediately move the cursor in one direction: up runs Search, down runs Save, sideways the commands that depend on where you are. The wheel is not drawn then; the name of the command that ran briefly appears next to the cursor. If you hesitate, the wheel appears as usual. Recently used commands always need the wheel.",
+  ] },
   { v: "v1.16.00", pl: [
     "Koło poleceń podpowiada to, co pasuje do miejsca: nad komórką ma Kopiuj, Pokaż tylko takie, Ukryj takie i Edytuj, nad nagłówkiem kolumny — sortowanie, Szukaj w kolumnie i Zmień nazwę, nad numerem wiersza — Zaznacz, Wstaw i Kopiuj. Szukaj (góra) i Zapisz (dół) są zawsze w tym samym miejscu, a dwa dolne skosy to polecenia, których ostatnio używasz.",
     "Wycinek pod kursorem lekko się wysuwa, a gdy chwilę na nim zostaniesz, w środku koła pojawia się krótki opis i skrót klawiszowy.",

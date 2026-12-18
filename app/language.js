@@ -3944,6 +3944,7 @@ const STATIC_TRANSLATIONS = {
     smartColWidths: "Węższe kolumny przy długich tekstach",
     wrapCells: "Zawijaj tekst we wszystkich komórkach",
     showPanelHandle: "Uchwyt panelu przy krawędzi",
+    qwExpert: "Szybki ruch w kole poleceń",
     appMenuLang: "Język",
     appMenuTheme: "Motyw",
     aiMenu: "Asystent AI…",
@@ -4328,6 +4329,7 @@ const STATIC_TRANSLATIONS = {
     smartColWidths: "Narrower columns for long text",
     wrapCells: "Wrap text in all cells",
     showPanelHandle: "Panel handle at the edge",
+    qwExpert: "Quick flick in the command wheel",
     appMenuLang: "Language",
     appMenuTheme: "Theme",
     aiMenu: "AI assistant…",
@@ -5006,6 +5008,7 @@ function applyStaticTranslations() {
   setCheckboxText("wrapCells", copy.wrapCells);
   setCheckboxText("virtRows", copy.virtRows);
   setCheckboxText("showPanelHandle", copy.showPanelHandle);
+  setCheckboxText("qwExpert", copy.qwExpert);
   setText("#filter2BlockTitle", copy.filterBlock2);
   setButtonLabel("#addFilter2Btn", copy.addSecondFilter);
   setButtonLabel("#removeFilter2Btn", copy.removeFilter);

@@ -38,7 +38,8 @@
 //   { id, label: string | () => string, icon?: string (wnętrze <svg viewBox="0 0 24 24">),
 //     desc?: string | () => string,   // JEDNO zdanie; po ~400 ms nad wycinkiem pokazuje się w środku koła
 //     hint?: string,                  // skrót klawiszowy, pokazywany pod opisem (aplikacja sama składa napis, np. swbKeysText)
-//     disabled?: () => boolean }      // wyszarzone: widać je, ale nie da się wybrać; dowolne własne pola zostają (np. run)
+//     disabled?: () => boolean,       // wyszarzone: widać je, ale nie da się wybrać
+//     danger?: boolean }              // niszczące (usuwa dane): nigdy nie uruchamia się trybem eksperckim; dowolne własne pola zostają (np. run)
 //
 // Wysuwanie i podpowiedź: wycinek pod kursorem (jeszcze niekliknięty) wysuwa się o 4 px na zewnątrz, a jego ikona lekko
 //   rośnie; po 400 ms bez zmiany wycinka środek koła zamienia nazwę na `desc` + `hint`. Przy szybkim przesuwaniu nic nie
@@ -66,6 +67,23 @@
 //   przesuwają wybór (pierwsze naciśnięcie przenosi fokus na wycinek), Enter / Spacja wybiera, Esc zamyka;
 //   po zamknięciu fokus wraca tam, skąd go zabrano (jeśli w ogóle zabrano — przy myszy edytor komórki nie traci fokusu).
 //
+// Tryb ekspercki (opcja expert, domyślnie WYŁĄCZONY) — szybki ruch bez rysowania koła, żeby „środkowy + w górę = Szukaj” wszedł w pamięć ręki:
+//   • Środkowy przycisk: wciśnij i OD RAZU (w ≤ expertDelay, domyślnie 220 ms) odjedź na ≥ expertDistance (36 px) w jedną stronę,
+//     puść → uruchamia się polecenie z tego kierunku, a koła nie widać. Kierunek liczy się od punktu wciśnięcia, 8 wycinków jak w kole.
+//   • Klawisz Q: przytrzymaj Q, szybko ruszyć myszą o ≥ 36 px przed upływem holdDelay (230 ms), puść Q → to samo.
+//   • Zawahanie (brak takiego wypadu w 220 ms, albo pauza ≥ 220 ms po OSTATNIM ruchu, także po wypadzie) = koło pojawia się jak dotąd i dalej działa po staremu
+//     (przeciągnij i puść wybiera, szybki klik zostawia koło). Powrót do środka (< połowy progu) też pokazuje koło; wypad i powrót
+//     puszczone w środku = anulowanie, jak w zwykłym kole. Puszczenie bez przekroczenia progu (klik, ruch < 36 px) zostawia
+//     koło otwarte jak przy kliknięciu, a wybór bez widocznego koła nigdy nie omija reguł poniżej (także strzałki/Enter przy ukrytym kole nie wybierają).
+//   • Tylko polecenia z kotwic (góra, dół) i 4 polecenia zależne od miejsca. NIE „ostatnio użyte” (zmieniają się, ręka ich nie zapamięta),
+//     NIE polecenia z `danger: true` ani wyszarzone: ruch w ich stronę pokazuje koło (zostaje otwarte, wybór kliknięciem).
+//   • Znak zwrotny: przy kursorze na ok. 600 ms pojawia się nazwa uruchomionego polecenia (div.qw-flash, role=status; tylko opacity/transform).
+//   • Dotyk (dwa palce) bez zmian — trybu eksperckiego tam nie ma.
+//   Dla aplikacji: wystarczy `expert: true | () => boolean` (np. odczyt ustawienia); progi `expertDelay`, `expertDistance` są opcjami.
+//   onPick dostaje wtedy info.expert === true (via: "pointer" | "key"); zdarzenie "quickwheel:pick" ma detail.expert; zdarzeń
+//   open/close NIE ma, bo koło nie było widać. Gest trwający, ale jeszcze niewidoczny, przerywa Esc, blur, zmiana rozmiaru okna i drugi klik (dowolnym przyciskiem).
+//   Uwaga dla użytkownika (opisz w ustawieniu): przy Q szybki ruch myszy ≥ 36 px w czasie holdDelay jest gestem, a nie wpisaniem litery „q”.
+//
 // Opcje createQuickWheel(o):
 //   anchors      [góra, dół] albo (ctx) => [góra, dół]
 //   items        tablica ALBO (ctx) => tablica, do 4 poleceń kontekstowych (NE, E, W, NW); wołana przy każdym otwarciu
@@ -82,6 +100,7 @@
 //   canOpen      (event) => boolean — aplikacja może zablokować otwarcie (środkowy przycisk i klawisz), np. nad kartami
 //   isEditable   (element) => boolean — DODATKOWA reguła „to pole edycji” dla klawisza zastępczego (obok wbudowanej:
 //                input/textarea/select/contenteditable/role=textbox); klawisz nie otwiera też przy otwartym dialogu
+//   expert       true | () => boolean — tryb ekspercki (patrz wyżej), domyślnie false; expertDelay 220 (ms), expertDistance 36 (px)
 //   host         gdzie wstawić element koła (domyślnie document.body)
 // Zwraca: { open, release, close, isOpen, noteUsed, destroy } oraz stałe SwbQuickWheel.pickSector / resolveLayout / recordUse / SLOTS.
 // Zdarzenia (CustomEvent, bąbelkują z elementu .qw do document): "quickwheel:open" {mode,x,y,context}, "quickwheel:pick"
@@ -155,6 +174,7 @@
   const MOVE_PX = 6;     // poniżej tego ruchu przy środkowym przycisku to „klik”, nie przeciągnięcie
 const POP_PX = 4;      // o tyle wysuwa się wycinek pod kursorem
 const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
+  const FLASH_MS = 600;  // tyle świeci znak z nazwą polecenia po szybkim ruchu (potem zanika)
   const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
 
   const txt = (v) => (typeof v === "function" ? String(v() ?? "") : String(v ?? ""));
@@ -177,7 +197,9 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       getRecent: null, onPick: null, onOpen: null, onClose: null, onCustomize: null,
       label: "Quick commands", customizeLabel: "Customize", middleButton: true, holdKey: "q", holdDelay: 230,
       size: 300, canOpen: null, host: null, maxHistory: 12,
+      expert: false, expertDelay: 220, expertDistance: 36,
     }, opts || {});
+    const expertOn = () => (typeof o.expert === "function" ? !!o.expert() : !!o.expert);
     const holdKey = o.holdKey ? String(o.holdKey).toLowerCase() : "";
     const list = (v, ctx) => (typeof v === "function" ? v(ctx) : v) || []; // anchors / items / pool: tablica albo funkcja(ctx) wołana przy każdym otwarciu
     const editable = (t) => isEditable(t) || (typeof o.isEditable === "function" && !!o.isEditable(t));
@@ -200,6 +222,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, hlRot: 0, hlOn: false, hideTimer: 0,
       prevFocus: null, movedFocus: false, downs: new Set(),
       keyState: "", keyTimer: 0, keyEvt: null, keyTarget: null,
+      stealth: false, crossed: false, revealTimer: 0, ax: 0, ay: 0, keyOrigin: null,
     };
     let last = { x: innerWidth / 2, y: innerHeight / 2 };
     let replaying = false;
@@ -361,7 +384,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
 
     function tick() {
       s.raf = 0;
-      if (!s.open) return;
+      if (!s.open || s.stealth) return;
       setActive(sectorAt(s.px, s.py));
     }
 
@@ -370,6 +393,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       p = typeof p === "number" ? Object.assign({}, opts2, { x: p, y: y2 }) : p || {}; // open(x, y[, {mode}]) albo open({x, y, mode})
       if (s.open) return false;
       const mode = p.mode || "sticky";
+      const stealth = !!p.stealth && (mode === "drag" || mode === "key"); // tryb ekspercki: koło policzone, ale jeszcze nie narysowane
       const x = Number.isFinite(p.x) ? p.x : last.x, y = Number.isFinite(p.y) ? p.y : last.y;
       // kontekst otwarcia: co jest pod kursorem (aplikacja sama wybiera zestaw poleceń), liczony raz, zanim koło zasłoni stronę
       let target = null;
@@ -387,7 +411,18 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       Object.assign(d.disc.style, { width: `${size}px`, height: `${size}px`, left: `${s.cx - s.R}px`, top: `${s.cy - s.R}px`, transformOrigin: `${x - (s.cx - s.R)}px ${y - (s.cy - s.R)}px` });
       d.disc.style.setProperty("--qw-size", `${size}px`);
       s.downs.clear();
-      Object.assign(s, { open: true, mode, x0: x, y0: y, px: x, py: y, travel: 0, leftDead: false, kbd: false, movedFocus: false, prevFocus: document.activeElement });
+      Object.assign(s, { open: true, mode, x0: x, y0: y, px: x, py: y, travel: 0, leftDead: false, kbd: false, movedFocus: false, prevFocus: document.activeElement,
+        stealth, crossed: !!p.crossed });
+      if (stealth) { armReveal(); return true; }
+      showWheel();
+      return true;
+    }
+
+    /** Pokazanie koła (zwykłe otwarcie albo wyjście z trybu eksperckiego). */
+    function showWheel() {
+      const d = el;
+      s.stealth = false;
+      clearTimeout(s.revealTimer);
       d.root.hidden = false;
       d.root.dataset.state = "enter";
       document.body.classList.add("qw-open");
@@ -396,13 +431,75 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       s.hlRot = 0;
       d.hlWrap.style.transform = hlTransform(1);
       tick();
-      emit("quickwheel:open", { mode, x: s.cx, y: s.cy, context: s.ctx });
-      if (o.onOpen) o.onOpen({ mode, x: s.cx, y: s.cy, context: s.ctx });
+      emit("quickwheel:open", { mode: s.mode, x: s.cx, y: s.cy, context: s.ctx });
+      if (o.onOpen) o.onOpen({ mode: s.mode, x: s.cx, y: s.cy, context: s.ctx });
+    }
+
+    // ── tryb ekspercki (opcja expert): gest trwa, ale koła nie widać, dopóki użytkownik się nie zawaha ──
+    const armReveal = () => {
+      clearTimeout(s.revealTimer);
+      s.ax = s.px; s.ay = s.py; // gdzie ostatnio odnowiono zegar: drobne drżenie ręki go nie odnawia
+      s.revealTimer = setTimeout(() => { if (s.open && s.stealth) showWheel(); }, o.expertDelay);
+    };
+    /** Koniec gestu bez rysowania koła (nic nie było widać, więc nie ma zdarzeń otwarcia/zamknięcia). */
+    function quietEnd() {
+      clearTimeout(s.revealTimer);
+      Object.assign(s, { open: false, stealth: false, mode: "", crossed: false });
+      cancelAnimationFrame(s.raf); s.raf = 0;
+    }
+    function stealthMove(e) {
+      const r = Math.hypot(e.clientX - s.x0, e.clientY - s.y0);
+      if (!s.crossed) {
+        if (r >= o.expertDistance) { s.crossed = true; armReveal(); } // szybki wypad (czas pilnuje zegar z open): zawahanie liczy się od teraz
+      } else if (r < o.expertDistance / 2) showWheel(); // powrót do środka = zwykłe koło
+      else if (Math.hypot(e.clientX - s.ax, e.clientY - s.ay) >= 3) armReveal(); // dalszy ruch odnawia zegar: zawahanie liczy się od ostatniego ruchu
+    }
+    /** Puszczenie w trybie eksperckim: szybki ruch uruchamia polecenie z kierunku; reszta kończy się zwykłym kołem lub niczym. */
+    function releaseStealth(x, y, via) {
+      s.px = x; s.py = y;
+      const dx = x - s.x0, dy = y - s.y0, r = Math.hypot(dx, dy);
+      // zwykłe kliknięcie albo ruch poniżej progu: koło zostaje otwarte (jak przy kliknięciu). Żadnego wyboru bez widocznego koła
+      // (wybór po kącie od przesuniętego środka koła, np. przy krawędzi okna, ominąłby ograniczenia poniżej).
+      if (!s.crossed) { showWheel(); s.mode = "sticky"; return true; }
+      if (r < o.expertDistance) { quietEnd(); return true; }  // wypad i powrót: jak anulowanie w zwykłym kole
+      const i = pickSector(dx, dy, s.layout.length, 0);
+      const slot = s.layout[i];
+      // ostatnio użyte zmieniają się (ręka ich nie zapamięta), niszczące i wyszarzone wymagają widocznego koła
+      if (!slot || slot.recent || slot.item.danger || isOff(slot.item)) { showWheel(); s.mode = "sticky"; setActive(sectorAt(x, y)); return true; }
+      if (s.poolIds.has(slot.item.id)) noteUsed(slot.item.id);
+      const info = { via: via || (s.mode === "key" ? "key" : "pointer"), index: i, recent: false, context: s.ctx, expert: true };
+      const ctx = s.ctx;
+      quietEnd();
+      flash(txt(slot.item.label), x, y);
+      emit("quickwheel:pick", { item: slot.item, index: i, via: info.via, context: ctx, expert: true });
+      if (o.onPick) o.onPick(slot.item, info);
       return true;
+    }
+
+    // znak przy kursorze po poleceniu z trybu eksperckiego (nazwa, ok. 600 ms; tylko opacity/transform)
+    let flashEl = null, flashTimer = 0;
+    function flash(text, x, y) {
+      if (!flashEl) {
+        flashEl = document.createElement("div");
+        flashEl.className = "qw-flash";
+        flashEl.setAttribute("role", "status");
+        (o.host || document.body).appendChild(flashEl);
+      }
+      flashEl.textContent = text;
+      const w = Math.min(240, innerWidth - 16);
+      flashEl.style.maxWidth = `${w}px`;
+      flashEl.style.left = `${Math.max(8, Math.min(x + 14, innerWidth - w - 8))}px`;
+      flashEl.style.top = `${Math.max(8, Math.min(y + 18, innerHeight - 44))}px`;
+      flashEl.removeAttribute("data-show");
+      void flashEl.offsetWidth; // ponowne uruchomienie przejścia, gdy poprzedni znak jeszcze świeci
+      flashEl.setAttribute("data-show", "");
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => flashEl?.removeAttribute("data-show"), FLASH_MS);
     }
 
     function close(meta) {
       if (!s.open) return;
+      if (s.stealth) { quietEnd(); return; }
       const picked = meta && Number.isInteger(meta.pulse) ? meta.pulse : -1;
       s.open = false;
       s.mode = "";
@@ -424,6 +521,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     }
 
     function pick(i, via) {
+      if (s.stealth) return; // wybór tylko przy widocznym kole (tryb ekspercki ma własną ścieżkę z ograniczeniami)
       const slot = s.layout[i];
       if (!slot || isOff(slot.item)) { close(); return; }
       if (s.poolIds.has(slot.item.id)) noteUsed(slot.item.id); // polecenia kontekstowe spoza puli nie wypychają „ostatnich”
@@ -438,7 +536,9 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     /** Puszczenie gestu (środkowy przycisk / klawisz / gest aplikacji) w punkcie (x, y). */
     function release(x, y, via) {
       if (!s.open || (s.mode !== "drag" && s.mode !== "key")) return;
-      s.px = x; s.py = y; noteMove(); tick();
+      s.px = x; s.py = y; noteMove();
+      if (s.stealth && releaseStealth(x, y, via)) return;
+      tick();
       const r = Math.hypot(x - s.cx, y - s.cy);
       const key = s.mode === "key";
       if (!key && s.travel < MOVE_PX) { s.mode = "sticky"; return; }                  // zwykły klik: koło zostaje
@@ -521,21 +621,22 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function onMove(e) {
       last = { x: e.clientX, y: e.clientY };
       tapMove(e);
-      if (!s.open) return;
+      if (!s.open) { keyFlick(e); return; }
       s.px = e.clientX; s.py = e.clientY;
       noteMove();
+      if (s.stealth) { stealthMove(e); if (s.stealth) return; }
       s.kbd = false; // ruch myszy znów przejmuje wybór po strzałkach
       if (!s.raf) s.raf = requestAnimationFrame(tick);
     }
     function onMouseDown(e) {
       if (s.open) {
         e.preventDefault(); // nic pod kołem nie dostaje fokusu ani zaznaczenia
-        if (e.button === 1) { close(); }
+        if (e.button === 1 || s.stealth) close(); // drugi klik w trakcie niewidocznego gestu go przerywa
         return;
       }
       if (!o.middleButton || e.button !== 1 || (o.canOpen && !o.canOpen(e))) return;
       e.preventDefault(); // bez autoprzewijania przeglądarki i wklejania (Linux)
-      open({ x: e.clientX, y: e.clientY, mode: "drag", event: e });
+      open({ x: e.clientX, y: e.clientY, mode: "drag", event: e, stealth: expertOn() });
     }
     function onPointerDown(e) {
       tapDown(e);
@@ -580,6 +681,10 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function onOpenKey(e) {
       const k = e.key;
       const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+      if (s.stealth) { // koła nie widać: wybierać nie wolno, przerywa tylko Esc; litery nadal nie lecą pod spód (autopowtarzanie Q)
+        if (k === "Escape") { stop(); close(); } else if (k.length === 1 && !e.ctrlKey && !e.metaKey) stop();
+        return;
+      }
       if (k === "Escape") { stop(); close(); }
       else if (k === "ArrowRight" || k === "ArrowDown" || (k === "Tab" && !e.shiftKey)) { stop(); step(1); }
       else if (k === "ArrowLeft" || k === "ArrowUp" || (k === "Tab" && e.shiftKey)) { stop(); step(-1); }
@@ -601,6 +706,14 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       s.keyState = "";
       if (was === "pending" && replay) { dispatchKey("keydown"); if (withUp) dispatchKey("keyup"); }
     }
+    // Q + szybki ruch myszą, zanim minie holdDelay: koło otwiera się niewidocznie, a puszczenie Q wybiera polecenie z kierunku
+    function keyFlick(e) {
+      if (s.keyState !== "pending" || !s.keyOrigin || !expertOn()) return;
+      if (Math.hypot(e.clientX - s.keyOrigin.x, e.clientY - s.keyOrigin.y) < o.expertDistance) return;
+      clearTimeout(s.keyTimer);
+      s.keyState = "held";
+      if (!open({ x: s.keyOrigin.x, y: s.keyOrigin.y, mode: "key", stealth: true, crossed: true })) s.keyState = "";
+    }
     function onKeyDown(e) {
       if (replaying) return;
       if (s.open) { onOpenKey(e); return; }
@@ -617,6 +730,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       s.keyState = "pending";
       s.keyTarget = e.target;
       s.keyEvt = { key: e.key, code: e.code };
+      s.keyOrigin = { x: last.x, y: last.y };
       s.keyTimer = setTimeout(() => {
         if (s.keyState !== "pending") return;
         s.keyState = "held";
@@ -649,9 +763,10 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     return {
       open, release, close: () => close(), isOpen: () => s.open, noteUsed,
       destroy() {
-        cancelKey(); closeIfOpen();
+        cancelKey(); closeIfOpen(); clearTimeout(flashTimer);
         for (const [t, h, op] of L) window.removeEventListener(t, h, op);
         el?.root.remove(); el = null;
+        flashEl?.remove(); flashEl = null;
       },
     };
   }

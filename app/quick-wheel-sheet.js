@@ -68,7 +68,9 @@ const swbQuickWheel = (() => {
   };
   const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), desc: () => tr(`${key}Desc`), icon: ICON[icon], run, ...extra });
 
-  // ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
+  // Polecenia niszczące (kasują dane) mają `danger: true` — szybki ruch (tryb ekspercki) ich nie uruchamia, tylko pokazuje koło.
+// Dziś jest tylko „Wyczyść zawartość”; wstawianie wierszy dodaje puste miejsce, a Usuń wiersz celowo nie ma koła.
+// ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
   const SEARCH = cmd("search", "qwSearch", "search", () => { if (typeof openQuickSearchPopup === "function") openQuickSearchPopup(); }, { disabled: needsFile, hint: "/" });
   const SAVE = cmd("save", "qwSave", "save", () => { const b = byId("saveBtn"); if (b && !b.disabled) b.click(); else byId("saveAsBtn")?.click(); }, { disabled: btnOff("saveAsBtn"), hint: swbKeysText("Ctrl/⌘+S") });
   const FILTERS = cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, track: '[data-rb-rail="filters"], #panelToggle' });
@@ -138,7 +140,7 @@ const swbQuickWheel = (() => {
       view("show", empty ? "cellMenuShowEmpty" : "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : empty ? "qwShowEmptyDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
       view("hide", empty ? "cellMenuHideEmpty" : "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : empty ? "qwHideEmptyDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
       range
-        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del" })
+        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del", danger: true })
         : cmd("edit", "cellMenuEdit", "editCell", () => {
           const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
           if (td && typeof openCellEditor === "function") openCellEditor(td);
@@ -197,11 +199,29 @@ const swbQuickWheel = (() => {
   const isPhone = () => coarseMq.matches && shortSide() < 700;
   const isTablet = () => shortSide() >= 700;
 
+  // Tryb ekspercki (Widok → Tabela, domyślnie wyłączony): szybki ruch uruchamia polecenie bez rysowania koła. Na telefonie koła nie ma.
+  const EXPERT_KEY = "swb-quick-wheel-expert-v1";
+  const expertBox = /** @type {HTMLInputElement | null} */ (document.getElementById("qwExpert"));
+  let expert = false;
+  try { expert = localStorage.getItem(EXPERT_KEY) === "1"; } catch { /* tryb prywatny */ }
+  if (expertBox) {
+    expertBox.checked = expert;
+    expertBox.addEventListener("change", () => {
+      expert = expertBox.checked;
+      try { localStorage.setItem(EXPERT_KEY, expert ? "1" : "0"); } catch { /* pełny zapis */ }
+    });
+    const field = expertBox.closest("label");
+    const sync = () => { if (field) field.hidden = isPhone(); };
+    sync();
+    addEventListener("resize", sync);
+  }
+
   const wheel = SwbQuickWheel.createQuickWheel({
     anchors: ANCHORS,
     items: itemsFor,
     pool: POOL,
     storageKey: "swb-quick-wheel-v1",
+    expert: () => expert && !isPhone(),
     label: () => tr("qwLabel"),
     // nie otwieramy nad oknami (modal) ani nad paskiem, gdzie środkowy przycisk ma własne znaczenie przeglądarki (karty, linki)
     twoFingerTap: isTablet,

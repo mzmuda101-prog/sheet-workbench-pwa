@@ -212,11 +212,36 @@
 .qw-foot svg { width: 16px; height: 16px; }
 .qw-foot:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 2px; }
 
+/* znak po poleceniu z trybu eksperckiego: nazwa przy kursorze, ~600 ms, zanika; tylko opacity + transform */
+.qw-flash {
+  position: fixed;
+  z-index: var(--qw-z, 9996);
+  pointer-events: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: 600 13px/1.2 var(--qw-font, ui-sans-serif, system-ui, sans-serif);
+  color: var(--qw-on-accent, #fff);
+  background: var(--accent, #2f6f5c);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 220ms ease-in, transform 220ms ease-in;
+}
+.qw-flash[data-show] {
+  opacity: 1;
+  transform: none;
+  transition: opacity 110ms ease-out, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
 /* „ogranicz ruch”: samo pojawienie i zniknięcie, bez skali, obrotu i pulsu */
 @media (prefers-reduced-motion: reduce) {
   .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-hlwrap, .qw-item, .qw-in, .qw-ico { transition: none !important; animation: none !important; }
   .qw-item[data-active] .qw-in { translate: none; }
   .qw-item[data-active] .qw-ico { scale: none; }
   .qw-disc { transform: none; }
+  .qw-flash, .qw-flash[data-show] { transform: none; transition: opacity 120ms linear; }
   .qw-item { transform: translate(-50%, -50%); }
 }
