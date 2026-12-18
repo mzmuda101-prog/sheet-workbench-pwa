@@ -64,6 +64,19 @@ Wyjątki od zwykłych zasad, których nie widać w kodzie:
   i po uzgodnieniu, np. w menu kontekstowym.
 - Bez emoji w UI, kodzie i commitach.
 
+## Koło poleceń
+
+Koło (środkowy przycisk, Q, dwa palce na tablecie) i jego edytor (zębatka pod kołem) to wspólny moduł `app/quick-wheel.js`
+(+ `styles/quick-wheel.css`), który ma być IDENTYCZNY w sheet-workbench-pwa i documents-workbench-pwa: zmianę robi się w jednym
+repo i przenosi 1:1, a dane aplikacji podaje tylko cienki plik (`app/quick-wheel-sheet.js`). API opisuje README na górze modułu.
+
+Rejestr koła to `quick-wheel-sheet.js`. Polecenia wstążki wykrywa `discoverRibbon()` z przycisków `#rbCmds`, więc po dodaniu
+przycisku do wstążki zwykle nie trzeba nic robić: sam pojawia się w edytorze (nie w „ostatnich”, bo te odpalają się bez potwierdzenia). Wykryte polecenie jest domyślnie
+„auto”: da się je wybrać w kole, ale szybki ruch (tryb ekspercki) go nie uruchamia. Polecenia zmieniające dane
+(Wklej, Wypełnij…) mają w `RB_DANGER` flagę `danger`. Wpis w rejestrze (`POOL`, pole `rb` = klucz
+przycisku) dodajesz tylko po to, by nadać opis, skrót, miejsca albo uznać polecenie za bezpieczne (bez `auto`), oraz dla poleceń
+spoza wstążki; polecenie niszczące dostaje `danger: true`.
+
 ## Sprawdzanie kodu
 
 `npm run check` uruchamia TypeScript na całym `app/` i `sw.js` (`checkJs` w `jsconfig.json`, bez wpływu

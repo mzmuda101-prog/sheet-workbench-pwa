@@ -15,6 +15,17 @@ const SWB_WHATS_NEW = [
     "In a sorted sheet, rows now stay in place after you edit them, just like in Excel. Previously, after “Clear contents” the cleared rows jumped to the end and other rows slid into their place, so it looked as if some cells had not been cleared. To reorder the rows, click the column header and sort again.",
     "In a long sheet, Clear, Paste and Fill no longer scroll the view back to the top: you stay with the rows you are working on.",
   ] },
+  { v: "v1.16.02", pl: [
+    "Koło poleceń możesz ułożyć po swojemu: pod kołem jest mała zębatka, a w jej oknie widzisz podgląd koła i wybierasz, co stoi w wycinkach. Zmienisz Szukaj u góry i Zapisz na dole oraz cztery boczne polecenia osobno dla komórki, zaznaczonego zakresu, nagłówka kolumny, numeru wiersza i reszty ekranu.",
+    "Polecenia przestawiasz przeciągnięciem wycinka na inny albo bez myszy: wybierz wycinek i polecenie z listy z wyszukiwarką. Jedno polecenie nie stoi w kole dwa razy, a „Przywróć domyślne” działa dla jednego miejsca i dla całości. Zmiana działa od razu, także w szybkim ruchu, i zostaje po zamknięciu aplikacji.",
+    "Wycinek pod kursorem jest teraz wyraźnie widoczny: cały wysuwa się na zewnątrz koła w kolorze akcentu, a przy środku krótki łuk pokazuje kierunek. Przy przesuwaniu poprzedni wycinek chowa się płynnie, a nowy wysuwa się w tym samym czasie. Przy włączonym „Ogranicz ruch” zmienia się tylko kolor.",
+    "Lista poleceń w edytorze koła obejmuje teraz wszystkie polecenia wstążki (np. Wklej, Wypełnij w dół, Notatka); każdy nowy przycisk wstążki pojawi się tam sam. Takie polecenia działają z koła, ale szybki ruch ich nie uruchamia, a w liście mają znacznik „Bez szybkiego ruchu”.",
+  ], en: [
+    "You can arrange the command wheel your own way: there is a small gear under the wheel, and its window shows a preview of the wheel where you choose what goes into each slice. You can change Search at the top and Save at the bottom, and the four side commands separately for a cell, a selected range, a column header, a row number and everywhere else.",
+    "Move commands by dragging a slice onto another, or without a mouse: pick a slice and a command from the searchable list. A command never appears twice in the wheel, and “Restore defaults” works for one place or for everything. Changes work at once, also for the quick flick, and stay after you close the app.",
+    "The slice under the cursor is now much easier to see: the whole slice slides out past the wheel in the accent colour, and a short arc near the centre shows the direction. When you move on, the previous slice fades back while the new one slides out at the same time. With “Reduce motion” on, only the colour changes.",
+    "The command list in the wheel editor now covers every ribbon command (for example Paste, Fill down, Note); any new ribbon button appears there on its own. Such commands work from the wheel, but the quick flick does not run them, and the list marks them “No quick flick”.",
+  ] },
   { v: "v1.16.01", pl: [
     "Nowa opcja w Widok → Tabela: „Szybki ruch w kole poleceń” (domyślnie wyłączona). Gdy ją włączysz, wciśnij środkowy przycisk myszy (albo przytrzymaj Q) i od razu przesuń kursor w jedną stronę: w górę uruchomi Szukaj, w dół Zapisz, na boki polecenia zależne od miejsca. Koło się wtedy nie rysuje, tylko przy kursorze na chwilę pojawia się nazwa uruchomionego polecenia. Gdy się zawahasz, koło pojawia się jak zwykle. Ostatnio używane polecenia zawsze wymagają koła.",
   ], en: [
