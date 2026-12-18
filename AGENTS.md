@@ -71,8 +71,9 @@ Koło (środkowy przycisk, Q, dwa palce na tablecie) i jego edytor (zębatka pod
 repo i przenosi 1:1, a dane aplikacji podaje tylko cienki plik (`app/quick-wheel-sheet.js`). API opisuje README na górze modułu.
 
 Rejestr koła to `quick-wheel-sheet.js`. Polecenia wstążki wykrywa `discoverRibbon()` z przycisków `#rbCmds`, więc po dodaniu
-przycisku do wstążki zwykle nie trzeba nic robić: sam pojawia się w edytorze i w „ostatnich”. Wykryte polecenie jest domyślnie
-„auto”: da się je wybrać w kole, ale szybki ruch (tryb ekspercki) go nie uruchamia. Wpis w rejestrze (`POOL`, pole `rb` = klucz
+przycisku do wstążki zwykle nie trzeba nic robić: sam pojawia się w edytorze (nie w „ostatnich”, bo te odpalają się bez potwierdzenia). Wykryte polecenie jest domyślnie
+„auto”: da się je wybrać w kole, ale szybki ruch (tryb ekspercki) go nie uruchamia. Polecenia zmieniające dane
+(Wklej, Wypełnij…) mają w `RB_DANGER` flagę `danger`. Wpis w rejestrze (`POOL`, pole `rb` = klucz
 przycisku) dodajesz tylko po to, by nadać opis, skrót, miejsca albo uznać polecenie za bezpieczne (bez `auto`), oraz dla poleceń
 spoza wstążki; polecenie niszczące dostaje `danger: true`.
 

@@ -105,7 +105,7 @@ const swbQuickWheel = (() => {
 
   // ── polecenia wykryte automatycznie: przyciski wstążki są jedynym źródłem prawdy ──
   // Wstążka (#rbCmds) ma wszystkie polecenia aplikacji z podpisem, ikoną i akcją; koło czyta je stąd, więc nowy przycisk dodany do
-  // wstążki sam trafia do edytora i do „ostatnich”, bez zmian w kole. Wykryte polecenia są „auto”: da się je wybrać w edytorze i
+  // wstążki sam trafia do edytora, bez zmian w kole (do „ostatnich” nie: odpalają się bez potwierdzenia). Wykryte polecenia są „auto”: da się je wybrać w edytorze i
   // uruchomić z koła, ale szybki ruch (tryb ekspercki) ich nie uruchamia, dopóki nie opiszemy ich w POOL (bez `auto`, z `rb`) jako bezpieczne.
   // POOL i polecenia kontekstowe powyżej to tylko NADPISANIA (opis, skrót, flaga danger, miejsca) i polecenia spoza wstążki;
   // pole `rb` nadpisania mówi, który przycisk wstążki zastępuje (klucz z rbKey).
@@ -127,6 +127,8 @@ const swbQuickWheel = (() => {
     const h = (en ? b.dataset.hintEn : b.dataset.hintPl) || b.dataset.hint || "";
     return h.replace(/\s*\/\|\s*/g, " ").trim().slice(0, 140);
   };
+  // Polecenia wstążki, które zmieniają albo nadpisują dane (nigdy z szybkiego ruchu; w edytorze „Zmienia dane”).
+  const RB_DANGER = new Set(["rb-act-cut", "rb-act-paste", "rb-act-fillDown", "rb-act-fillRight", "rb-id-fmtClearBtn"]);
   const RB_NOICON = '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="1.6"/>';
   const rbIcon = (/** @type {HTMLElement} */ b) => { const v = b.querySelector("svg"); return v && /^0 0 24 24$/.test(v.getAttribute("viewBox") || "") ? v.innerHTML : RB_NOICON; };
   /** Polecenia wstążki, których nie opisuje POOL (kolejność jak na wstążce). Wyjątek albo brak wstążki = pusta lista. */
@@ -136,7 +138,7 @@ const swbQuickWheel = (() => {
       const key = rbKey(b), label = rbLabel(b);
       if (!key || !label || seen.has(key) || rbOverridden.has(key) || b.matches(RB_SKIP)) continue;
       seen.add(key);
-      out.push({ id: key, label, desc: rbDesc(b), icon: rbIcon(b), hint: b.dataset.rbHint ? swbKeysText(b.dataset.rbHint) : "", disabled: () => rbOff(b), run: () => b.click() });
+      out.push({ id: key, label, desc: rbDesc(b), icon: rbIcon(b), hint: b.dataset.rbHint ? swbKeysText(b.dataset.rbHint) : "", disabled: () => rbOff(b), run: () => b.click(), ...(RB_DANGER.has(key) ? { danger: true } : {}) });
     }
     return out;
   }
@@ -300,7 +302,8 @@ const swbQuickWheel = (() => {
     if (!target || target.closest(".qw")) return;
     const rb = /** @type {HTMLElement | null} */ (target.closest(RB_BUTTONS));
     const key = rb ? rbKey(rb) : "";
-    if (key) { wheel.noteUsed(POOL.find((c) => /** @type {any} */ (c).rb === key)?.id || key); return; }
+    // wykryte automatycznie (bez wpisu w rejestrze) nie wchodzą do „ostatnich”: mogą nadpisywać dane, a dolne skosy odpalają się bez potwierdzenia
+    if (key) { const known = POOL.find((c) => /** @type {any} */ (c).rb === key); if (known) wheel.noteUsed(known.id); return; }
     for (const c of POOL) {
       const sel = /** @type {any} */ (c).track;
       if (sel && target.closest(sel)) { wheel.noteUsed(c.id); break; }

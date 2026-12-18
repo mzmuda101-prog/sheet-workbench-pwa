@@ -492,7 +492,7 @@ async function run() {
     await context.close();
   }
   if (!MOBILE) {
-    // użycie przycisku wstążki trafia do „ostatnich” bez żadnej konfiguracji koła
+    // użycie przycisku wstążki NIE wprowadza go do „ostatnich” (dolne skosy odpalają się bez potwierdzenia); Wklej jest „Zmienia dane”
     const { context, page, errors } = await open(browser, {});
     await tbl(page, false);
     await page.evaluate(() => {
@@ -501,12 +501,56 @@ async function run() {
       b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg><span>Testowy przycisk</span>';
       document.getElementById("rbPanel-home").appendChild(b);
       b.click();
+      const p = document.querySelector('#rbCmds [data-rb-act="paste"]'); p.disabled = false; p.addEventListener("click", (e) => e.stopImmediatePropagation(), true); p.click();
     });
     await openWheel(page);
     const w = await wheelBy(page);
-    check("użyty przycisk wstążki pojawia się wśród „ostatnich” (dolne skosy) bez zmian w kole", w[3] === "rb-act-qwTest" || w[5] === "rb-act-qwTest", w);
+    check("użyty przycisk wstążki (Testowy, Wklej) NIE trafia do „ostatnich” (dolne skosy zostają z puli rejestru)", !Object.values(w).some((id) => id === "rb-act-qwTest" || id === "rb-act-paste") && w[3] && w[5], w);
     await page.keyboard.press("Escape"); await sleep(250);
+    await page.evaluate(() => swbQuickWheel.openEditor("default")); await sleep(300);
+    const tags = await page.evaluate(() => Object.fromEntries(["rb-act-paste", "rb-act-fillDown", "rb-id-fmtClearBtn", "rb-act-qwTest", "rb-act-note"].map((id) => [id, document.querySelector(`.qwe-opt[data-id="${id}"] .qwe-tag`)?.textContent || ""])));
+    check("Wklej, Wypełnij w dół i Wyczyść formatowanie mają w edytorze znacznik „Zmienia dane”, zwykłe wykryte „Bez szybkiego ruchu”", ["rb-act-paste", "rb-act-fillDown", "rb-id-fmtClearBtn"].every((k) => /Zmienia dane/.test(tags[k])) && /Bez szybkiego ruchu/.test(tags["rb-act-qwTest"]) && /Bez szybkiego ruchu/.test(tags["rb-act-note"]), tags);
     check("bez błędów (ostatnie z wstążki)", errors.length === 0, errors);
+    await context.close();
+  }
+  {
+    // zapis z poleceniem chwilowo nieznanym: zmiana INNEGO wycinka nie podmienia go na stałe; błąd zapisu daje uczciwy komunikat
+    const init = { [KEY]: JSON.stringify({ v: 1, places: { cell: ["copy", "nowe-polecenie", "hide", "edit"] } }) };
+    const { context, page, errors } = await open(browser, { init });
+    await page.evaluate(() => swbQuickWheel.openEditor("cell")); await sleep(300);
+    await page.click(slot(7));
+    await page.fill(".qwe-search", "rap");
+    await page.click('.qwe-opt[data-id="report"]'); // Raport do NW (zmiana innego wycinka)
+    await sleep(200);
+    const sv = await saved(page);
+    check("zmiana innego wycinka zachowuje w zapisie nieznane polecenie (nowe-polecenie)", !!sv && sv.places?.cell?.[1] === "nowe-polecenie" && sv.places.cell[3] === "report", sv);
+    // błąd zapisu: setItem rzuca → komunikat, wycinek bez zmian
+    await page.evaluate(() => { Storage.prototype.setItem = function () { throw new DOMException("full", "QuotaExceededError"); }; });
+    await page.click(slot(7));
+    await page.fill(".qwe-search", "wpis");
+    await page.click('.qwe-opt[data-id="entry"]');
+    await sleep(200);
+    const msg = await page.evaluate(() => document.querySelector(".qwe-live")?.textContent);
+    const by = await edBy(page);
+    check("pełny localStorage: komunikat o błędzie zapisu zamiast „umieszczono”, wycinek bez zmian", /Nie udało się zapisać/.test(msg || "") && by[7] === "report", { msg, by });
+    check("bez błędów (zapis)", errors.length === 0, errors);
+    await context.close();
+  }
+  {
+    // fokus po zamknięciu edytora wraca tam, skąd otwarto koło (nie na schowaną zębatkę)
+    const { context, page, errors } = await open(browser, {});
+    await tbl(page, false);
+    await page.evaluate(() => { const b = document.createElement("button"); b.id = "qwFocusBack"; b.textContent = "x"; b.style.cssText = "position:fixed;left:4px;bottom:4px;z-index:1"; document.body.appendChild(b); b.focus(); });
+    await openWheel(page);
+    const gear = await rectOf(page, ".qw-foot");
+    check("zębatka na wskaźniku dokładnym ma co najmniej 36 px (na dotyku 44)", !!gear && (TOUCH ? gear.w >= 44 : gear.w >= 36 && gear.h >= 36), gear);
+    if (TOUCH) await page.touchscreen.tap(gear.x, gear.y); else await page.mouse.click(gear.x, gear.y);
+    await sleep(450);
+    check("edytor otwarty zębatką", await edOpen(page), "");
+    await closeEditor(page);
+    const fb = await page.evaluate(() => document.activeElement?.id || document.activeElement?.className || document.activeElement?.tagName);
+    check("po zamknięciu edytora fokus wraca na element, który go miał przed otwarciem koła", fb === "qwFocusBack", fb);
+    check("bez błędów (fokus)", errors.length === 0, errors);
     await context.close();
   }
 

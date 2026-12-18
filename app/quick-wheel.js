@@ -114,9 +114,12 @@
 //   • B (Documents) podaje swoje 11 miejsc w `places` i `placeOf`; kod edytora, zapis i testy logiki są wspólne.
 // Polecenia wykryte automatycznie (`discover`): aplikacja ma polecenia w jednym miejscu (Sheet: przyciski wstążki, Documents: przyciski
 //   z data-rb-act), więc zamiast wpisywać je ręcznie do `commands`, podaje `discover(ctx)`, który je czyta z tego miejsca (etykieta,
-//   ikona, akcja). Nowy przycisk dodany kiedyś do wstążki sam pojawia się w edytorze i w liście „ostatnich” — bez zmian w kole.
+//   ikona, akcja). Nowy przycisk dodany kiedyś do wstążki sam pojawia się w edytorze — bez zmian w kole.
 //   • `commands` zostaje tylko na NADPISANIA (opis, skrót, miejsca, `danger`, wiarygodna ikona) i na polecenia spoza wstążki; polecenie
 //     z `commands` o tym samym id wygrywa z wykrytym (aplikacja sama pomija w `discover` to, co już ma w `commands`).
+//   • Wykryte polecenia NIE wchodzą do puli „ostatnich” (dolne skosy odpalają się po puszczeniu gestu bez potwierdzenia, a wykryte mogą
+//     nadpisywać dane): stoją w kole tylko, gdy użytkownik wstawi je zębatką. `discover` może dać `danger: true` (np. Wklej, Wypełnij):
+//     w edytorze mają wtedy znacznik „Zmienia dane”, a szybki ruch ich nie uruchamia.
 //   • Bezpieczny stan domyślny: wykryte polecenie dostaje `auto: true` (moduł ustawia to zawsze). Można je wybrać w edytorze i uruchomić
 //     z koła, ale szybki ruch (tryb ekspercki) go NIE uruchamia — traktowane jak `danger` — dopóki aplikacja nie opisze go w `commands`
 //     (bez `auto`/`danger`), czyli nie uzna za bezpieczne. W edytorze ma znacznik „Bez szybkiego ruchu”.
@@ -135,13 +138,13 @@
 //   Polecenie, którego aplikacja już nie zna (po aktualizacji), stoi tam, gdzie nie wolno, albo dubluje inne, wraca do domyślnego
 //   wycinka — bez błędu i bez ruszania reszty. Układ jest czytany przy każdym otwarciu koła, więc zmiana działa od razu, także
 //   w szybkim ruchu, a przetrwa przeładowanie. Zdarzenia: "quickwheel:layout" {place} po każdej zmianie, "quickwheel:editor" {open}.
-// Zębatka: małe kółko pod tarczą (cel dotyku 44 px na dotyku, 32 px na myszy), dostępne myszą, dotykiem i klawiaturą (strzałki /
+// Zębatka: małe kółko pod tarczą (cel dotyku 44 px na dotyku, 36 px na myszy), dostępne myszą, dotykiem i klawiaturą (strzałki /
 //   Tab / End dochodzą do niej jako do ostatniego punktu pierścienia, Enter otwiera). Puszczenie gestu (środkowy przycisk, Q) na
 //   zębatce zostawia koło otwarte zamiast wybrać dolną kotwicę. Telefon: koła nie ma (decyzja aplikacji w canOpen), więc zębatki
 //   też; tryb ekspercki: szybki ruch nie rysuje koła, więc i zębatki — edytor jest tylko tam, gdzie koło jest widoczne.
 //   Aplikacja z własnym edytorem zamiast wbudowanego podaje `onCustomize` (zębatka woła je zamiast otwierać okno).
 // Teksty edytora (`t(key)`; klucze z angielskimi zapasowymi w kodzie): title, close, place, preview, slot0…slot7, anchorNote, recentNote,
-//   dragHint, pickerFor{slot}, search, none, recentLocked, anchorOnly, danger, auto, current, elsewhere{slot}, blocked, recentTag, empty,
+//   dragHint, pickerFor{slot}, search, none, recentLocked, anchorOnly, danger, changes, auto, saveFailed, current, elsewhere{slot}, blocked, recentTag, empty,
 //   resetPlace, resetAll, resetAllSure, done, placed{cmd,slot}, refused{cmd}, resetDone, unchanged. Podstawienia w klamrach {…}.
 // Wygląd: kolory i szkło z zmiennych aplikacji (--surface, --accent, --glass, --glass-border, --shadow-xl, --field, --danger…) z wartościami
 //   zapasowymi; ruch tylko transform/opacity (wejście okna, duch przeciąganego wycinka — translate3d); „ogranicz ruch” = bez przejść;
@@ -406,17 +409,21 @@
     let cur = 0, idx = -1;
     const svgOf = (w) => w.firstElementChild;
     const clear = (svg) => { try { svg.getAnimations().forEach((a) => a.cancel()); } catch { /* brak WAAPI */ } };
+    // Bez getComputedStyle w pętli ruchu (wymusza przeliczenie stylów): pamiętamy, jak wycinek był pokazany (`shown`), a chowanie
+    // startuje z tego stanu; przerwane w pół drogi pokazywanie kończy się skokiem do pełnego wskaźnika i płynnym zgaszeniem.
+    const shown = new Map();
     function hide(w, still) {
-      const svg = svgOf(w);
-      const cs = getComputedStyle(svg), from = { transform: cs.transform, opacity: cs.opacity };
+      const svg = svgOf(w), from = shown.get(w);
+      shown.delete(w);
       clear(svg);
       svg.style.opacity = "0"; svg.style.transform = "none";
-      if (!still && typeof svg.animate === "function") svg.animate([from, { transform: "none", opacity: 0 }], { duration: HL_MS, easing: HL_EASE });
+      if (from && !still && typeof svg.animate === "function") svg.animate([{ transform: from, opacity: 1 }, { transform: "none", opacity: 0 }], { duration: HL_MS, easing: HL_EASE });
     }
     function reveal(w, pop, still) {
       const svg = svgOf(w), end = still ? "none" : `translateY(${-pop}px)`;
       clear(svg);
       svg.style.opacity = "1"; svg.style.transform = end;
+      shown.set(w, end);
       if (!still && typeof svg.animate === "function") svg.animate([{ transform: "none", opacity: 0 }, { transform: end, opacity: 1 }], { duration: HL_MS, easing: HL_EASE });
     }
     return {
@@ -428,7 +435,7 @@
         idx = i;
       },
       /** Natychmiast bez wskaźnika (nowe otwarcie koła). */
-      reset() { idx = -1; for (const w of wraps) { const svg = svgOf(w); clear(svg); svg.style.opacity = "0"; svg.style.transform = "none"; } },
+      reset() { idx = -1; shown.clear(); for (const w of wraps) { const svg = svgOf(w); clear(svg); svg.style.opacity = "0"; svg.style.transform = "none"; } },
     };
   }
 
@@ -468,6 +475,9 @@
       if (Array.isArray(found)) for (const c of found) if (c && c.id && !seen.has(c.id)) { seen.add(c.id); base.push({ ...c, auto: true }); }
       return base;
     }
+    // Pula „ostatnich”: tylko polecenia działające wszędzie i NIE wykryte automatycznie (te mogą nadpisywać dane, a dolne skosy
+    // uruchamiają się po puszczeniu gestu bez potwierdzenia); wykryte stoją w kole tylko, gdy użytkownik sam je wstawi zębatką.
+    const inPool = (c) => !Array.isArray(c.places) && !c.auto;
     const noFlick = (it) => !!(it.danger || it.auto); // szybki ruch nie uruchamia: niszczące albo wykryte automatycznie
     const idOf = (x) => (typeof x === "string" ? x : x && x.id);
     const cfg = placesMode ? { anchors: (Array.isArray(o.anchors) ? o.anchors : []).map(idOf), places: o.places.map((p) => ({ id: p.id, items: (p.items || []).map(idOf) })) } : null;
@@ -493,8 +503,29 @@
     function readLayout() {
       try { const v = JSON.parse(store()?.getItem(o.layoutKey) || "null"); return v && v.v === LAYOUT_VERSION ? v : null; } catch { return null; }
     }
-    function writeLayout(model) {
-      try { const v = serializeLayout(model, cfg); if (v) store()?.setItem(o.layoutKey, JSON.stringify(v)); else store()?.removeItem(o.layoutKey); } catch { /* pełny zapis / tryb prywatny */ }
+    /**
+     * Zapis układu; zwraca false, gdy się nie udał (pełny localStorage, tryb prywatny, brak magazynu).
+     * Polecenie chwilowo nieznane katalogowi (np. po cofnięciu aplikacji do starszej wersji) zostaje w zapisie na swoim wycinku,
+     * dopóki użytkownik tego wycinka nie ruszył (`prev` = model sprzed zmiany; `drop` = miejsce / "all" przywracane do domyślnych,
+     * gdzie nieznane znikają razem z resztą); wyświetlanie i tak pomija je przez normalizeLayout.
+     */
+    function writeLayout(model, cat, prev, drop) {
+      try {
+        const m = cloneLayout(model), raw = readLayout();
+        if (raw && cat && prev && drop !== "all") {
+          const keep = (r, cur, was) => (typeof r === "string" && !cat.known(r) && cur === was ? r : cur);
+          m.anchors = m.anchors.map((id, k) => keep(Array.isArray(raw.anchors) ? raw.anchors[k] : undefined, id, prev.anchors[k]));
+          for (const p of cfg.places) {
+            if (p.id === drop) continue;
+            const r4 = raw.places && Array.isArray(raw.places[p.id]) ? raw.places[p.id] : [];
+            m.places[p.id] = (m.places[p.id] || []).map((id, j) => keep(r4[j], id, (prev.places[p.id] || [])[j]));
+          }
+        }
+        const v = serializeLayout(m, cfg), st = store();
+        if (!st) return false;
+        if (v) st.setItem(o.layoutKey, JSON.stringify(v)); else st.removeItem(o.layoutKey);
+        return true;
+      } catch { return false; }
     }
 
     // stan
@@ -527,7 +558,7 @@
 
     const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
     // zębatka: własna funkcja aplikacji (onCustomize) albo wbudowany edytor układu (opcja places)
-    const customize = typeof o.onCustomize === "function" ? () => o.onCustomize() : placesMode ? (place) => openEditor(place) : null;
+    const customize = typeof o.onCustomize === "function" ? () => o.onCustomize() : placesMode ? (place, back) => openEditor(place, back) : null;
 
     /** Przycisk jednego wycinka (wspólny dla koła i podglądu w edytorze): ikona, podpis, kierunek wysuwania, opis dla czytników. */
     function makeItem(slot, i, step, small) {
@@ -575,7 +606,7 @@
         ctx.place = placeIdOf(ctx);
         anchors = model.anchors.map((id) => byId.get(id) || null);
         context = (model.places[ctx.place] || []).map((id) => byId.get(id) || null);
-        pool = cmds.filter((c) => !Array.isArray(c.places));
+        pool = cmds.filter(inPool);
       } else { anchors = list(o.anchors, ctx); context = list(o.items, ctx); pool = list(o.pool, ctx).filter(Boolean); }
       s.layout = resolveLayout({ anchors, context, pool: pool.length ? pool : [...anchors, ...context].filter(Boolean), recentIds: readHistory() });
       s.poolIds = new Set(pool.map((x) => x.id));
@@ -605,7 +636,7 @@
         g.tabIndex = -1;
         g.setAttribute("role", "menuitem");
         g.innerHTML = GEAR;
-        g.addEventListener("click", () => { const place = s.ctx && s.ctx.place; close(); customize(place); });
+        g.addEventListener("click", () => { const place = s.ctx && s.ctx.place, back = s.prevFocus; close(); customize(place, back); });
         // na zębatce środek koła podpowiada, co ona robi (po najechaniu i po fokusie z klawiatury)
         const say = (on) => { if (!s.open) return; if (on) { setActive(-1); d.center.textContent = txt(o.customizeLabel); d.center.classList.remove("qw-off"); } else if (s.active < 0) d.center.textContent = ""; };
         g.addEventListener("pointerenter", () => say(true));
@@ -716,7 +747,7 @@
       buildItems(s.ctx);
       const d = el;
       clearTimeout(s.hideTimer);
-      const foot = d.foot ? (coarseMq.matches ? 56 : 40) : 0;
+      const foot = d.foot ? (coarseMq.matches ? 56 : 48) : 0;
       const pad = 8 + popFor(o.size / 2, o.popPercent); // zębatka pod kołem; na dotyku większa (cel ≥ 44 px); margines także na wysunięty wycinek
       const size = Math.max(180, Math.min(o.size, innerWidth - 2 * pad, innerHeight - 2 * pad - foot));
       s.R = size / 2;
@@ -1077,7 +1108,7 @@
       dragHint: "Drag a slice onto another to swap them, or select a slice and choose a command from the list.",
       pickerFor: "Command for: {slot}", search: "Search commands", none: "No matching commands",
       recentLocked: "This slice shows recently used commands, so it cannot be changed.", anchorOnly: "Top and bottom can only hold commands that work in every place.",
-      danger: "Deletes data", auto: "No quick flick", current: "Here now", elsewhere: "In the wheel: {slot}", blocked: "Taken: an anchor must work everywhere",
+      danger: "Deletes data", changes: "Changes data", auto: "No quick flick", saveFailed: "Could not save the change (browser storage is full or blocked)", current: "Here now", elsewhere: "In the wheel: {slot}", blocked: "Taken: an anchor must work everywhere",
       recentTag: "recent", empty: "Empty", resetPlace: "Restore defaults for this place", resetAll: "Restore everything", resetAllSure: "Sure? Restore everything", done: "Done",
       placed: "{cmd} is now in: {slot}", refused: "{cmd} cannot go there", resetDone: "Defaults restored", unchanged: "Already default",
     };
@@ -1096,7 +1127,7 @@
     let edSeq = 0;
     const edWantsFocus = () => !coarseMq.matches || document.documentElement.classList.contains("kbd-focus"); // na dotyku nie wysuwamy klawiatury ekranowej
 
-    function openEditor(placeId) {
+    function openEditor(placeId, back) {
       if (!placesMode || ed) return false;
       if (s.open) close();
       const uid = `qwe${++edSeq}`;
@@ -1120,7 +1151,7 @@
       const disc = q(".qwe-disc");
       ed = {
         root: rootEl, uid, disc, sel: 1, qtext: "", act: 0, cmds: [], cat: null, byId: new Map(), layout: [], rows: [], items: [], drag: false,
-        returnTo: document.activeElement && document.activeElement !== document.body ? document.activeElement : null,
+        returnTo: (back !== undefined ? back : document.activeElement) && (back !== undefined ? back : document.activeElement) !== document.body ? (back !== undefined ? back : document.activeElement) : null, // skąd otwarto koło (nie schowana zębatka)
         place: cfg.places.some((p) => p.id === placeId) ? placeId : cfg.places[0].id,
         list: q(".qwe-list"), search: q(".qwe-search"), live: q(".qwe-live"), center: q(".qw-center-txt"), wedges: makeWedges(Array.from(rootEl.querySelectorAll(".qw-hlwrap"))), arc: q(".qw-arc"), confirmAll: false, confirmTimer: 0,
         resetPlaceBtn: q(".qwe-reset-place"), resetAllBtn: q(".qwe-reset-all"), selectEl: q(".qwe-place"), sub: q(".qwe-sub"), lock: q(".qwe-lock"),
@@ -1158,9 +1189,9 @@
         return c >= 0 ? { place: e0.place, slot: c } : null;
       };
       const say = (msg) => { e0.live.textContent = ""; setTimeout(() => { if (ed === e0) e0.live.textContent = msg; }, 30); };
-      const commit = (next, msg) => {
+      const commit = (next, msg, drop) => {
+        if (!writeLayout(next, e0.cat, e0.model, drop)) { say(S("saveFailed")); return; } // nic nie zmieniamy: koło czyta zapis, więc „umieszczono” byłoby nieprawdą
         e0.model = next;
-        writeLayout(next);
         emit("quickwheel:layout", { place: e0.place });
         render();
         if (msg) say(msg);
@@ -1175,7 +1206,7 @@
         const m = e0.model;
         e0.layout = resolveLayout({
           anchors: m.anchors.map((id) => e0.byId.get(id) || null), context: (m.places[e0.place] || []).map((id) => e0.byId.get(id) || null),
-          pool: e0.cmds.filter((c) => !Array.isArray(c.places)), recentIds: readHistory(),
+          pool: e0.cmds.filter(inPool), recentIds: readHistory(),
         });
         const hadFocus = disc.contains(document.activeElement);
         e0.items.forEach((b) => b.remove());
@@ -1280,7 +1311,7 @@
           const tags = document.createElement("span");
           tags.className = "qwe-tags";
           const tag = (cls, text) => { const t2 = document.createElement("span"); t2.className = `qwe-tag ${cls}`; t2.textContent = text; tags.appendChild(t2); };
-          if (c.danger) tag("is-danger", S("danger"));
+          if (c.danger) tag("is-danger", S(c.auto ? "changes" : "danger"));
           else if (c.auto) tag("is-auto", S("auto"));
           if (isCur) tag("is-cur", S("current"));
           else if (blocked) tag("is-blocked", S("blocked"));
@@ -1395,7 +1426,7 @@
       });
       e0.resetPlaceBtn.addEventListener("click", () => {
         if (e0.resetPlaceBtn.getAttribute("aria-disabled") === "true") { say(S("unchanged")); return; }
-        commit(resetPlace(e0.model, e0.place, cfg, e0.cat), S("resetDone"));
+        commit(resetPlace(e0.model, e0.place, cfg, e0.cat), S("resetDone"), e0.place);
       });
       const disarm = () => { clearTimeout(e0.confirmTimer); e0.confirmAll = false; e0.resetAllBtn.textContent = S("resetAll"); e0.resetAllBtn.removeAttribute("data-sure"); };
       e0.resetAllBtn.addEventListener("click", () => {
@@ -1409,7 +1440,7 @@
           return;
         }
         disarm();
-        commit(normalizeLayout(null, cfg, e0.cat), S("resetDone"));
+        commit(normalizeLayout(null, cfg, e0.cat), S("resetDone"), "all");
       });
       e0.resetAllBtn.addEventListener("blur", disarm);
       q(".qwe-done").addEventListener("click", closeEditor);
