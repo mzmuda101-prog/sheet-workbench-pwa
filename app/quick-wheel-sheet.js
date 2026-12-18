@@ -197,11 +197,29 @@ const swbQuickWheel = (() => {
   const isPhone = () => coarseMq.matches && shortSide() < 700;
   const isTablet = () => shortSide() >= 700;
 
+  // Tryb ekspercki (Widok → Tabela, domyślnie wyłączony): szybki ruch uruchamia polecenie bez rysowania koła. Na telefonie koła nie ma.
+  const EXPERT_KEY = "swb-quick-wheel-expert-v1";
+  const expertBox = /** @type {HTMLInputElement | null} */ (document.getElementById("qwExpert"));
+  let expert = false;
+  try { expert = localStorage.getItem(EXPERT_KEY) === "1"; } catch { /* tryb prywatny */ }
+  if (expertBox) {
+    expertBox.checked = expert;
+    expertBox.addEventListener("change", () => {
+      expert = expertBox.checked;
+      try { localStorage.setItem(EXPERT_KEY, expert ? "1" : "0"); } catch { /* pełny zapis */ }
+    });
+    const field = expertBox.closest("label");
+    const sync = () => { if (field) field.hidden = isPhone(); };
+    sync();
+    addEventListener("resize", sync);
+  }
+
   const wheel = SwbQuickWheel.createQuickWheel({
     anchors: ANCHORS,
     items: itemsFor,
     pool: POOL,
     storageKey: "swb-quick-wheel-v1",
+    expert: () => expert && !isPhone(),
     label: () => tr("qwLabel"),
     // nie otwieramy nad oknami (modal) ani nad paskiem, gdzie środkowy przycisk ma własne znaczenie przeglądarki (karty, linki)
     twoFingerTap: isTablet,

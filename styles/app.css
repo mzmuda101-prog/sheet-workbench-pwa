@@ -2798,6 +2798,7 @@ details.panel[open] > summary {
 [data-theme="dark"] .field input[type="date"] { color-scheme: dark; }
 
 .field.checkbox { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+#qwExpertField[hidden] { display: none; } /* ustawienie koła poleceń: na telefonie koła nie ma */
 
 .field.checkbox input[type="checkbox"] {
   width: 15px;
