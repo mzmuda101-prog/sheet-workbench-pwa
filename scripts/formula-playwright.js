@@ -83,10 +83,15 @@ async function run() {
       setFocusedCell(`wide:${r}`, c, { scroll: true });
       openCellEditor(findCellElement(focusedCellState));
     }, { r, c });
-    await page.waitForSelector("input.cell-editor");
+    await page.waitForSelector("input.cell-editor", { timeout: 8000 }).catch(async (e) => {
+      const st = await page.evaluate(({ r, c }) => ({ td: !!document.querySelector(`tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`), rows: document.querySelectorAll("#dataTable tbody tr[data-row-key]").length, editor: !!activeCellEditor, focused: typeof focusedCellState === "object" ? JSON.stringify(focusedCellState) : null, mode: currentDisplayModel?.mode, toasts: [...document.querySelectorAll(".toast")].map((x) => x.textContent), dialog: !!document.querySelector(".app-dialog, dialog[open]") }), { r, c });
+      throw new Error(`edytor komórki nie otworzył się: ${JSON.stringify(st)} (${e.message.split("\n")[0]})`);
+    });
     await page.fill("input.cell-editor", text);
     if (key) await page.keyboard.press(key);
     await sleep(200);
+    // wynik formuły dochodzi chwilę po zatwierdzeniu (silnik liczy asynchronicznie); na wolnym CI sam sleep nie wystarcza
+    if (key && text.startsWith("=")) await page.waitForFunction((sel) => { const el = document.querySelector(sel); return el && el.textContent !== "" && !el.querySelector("input"); }, td(r, c), { timeout: 5000 }).catch(() => {});
   };
   const fx = () => page.evaluate(() => formulaInput.value);
 
@@ -217,7 +222,7 @@ print(json.dumps({r: [f[r].value, v[r].value] for r in refs}))
   fs.rmSync(tmp, { recursive: true, force: true });
   if (errors.length) failures.push("błędy strony: " + errors.join(" | "));
   if (failures.length) {
-    console.error(`❌ formula (${process.env.ENGINE || "chromium"}):\n  - ` + failures.join("\n  - "));
+    console.error(`❌ formula (${process.env.ENGINE || "chromium"}):\n` + failures.map((f) => "❌ " + f).join("\n"));
     process.exit(1);
   }
   console.log(`✅ formula (${process.env.ENGINE || "chromium"}): wpisywanie PL/EN, zależne, wypełnianie, Σ, wskazywanie, podpowiedzi, zapis`);
