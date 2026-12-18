@@ -60,7 +60,8 @@ async function run() {
   check("1. Jasny zapisuje „light”", th1.theme === "light" && th1.key === "light", th1);
   await page.evaluate(() => document.querySelector("#themeSeg [data-theme-pref='system']").click());
   await page.emulateMedia({ colorScheme: "light" });
-  await sleep(150);
+  // zmiana systemu dociera zdarzeniem matchMedia asynchronicznie (na wolnym CI trwa dłużej niż skrócony sleep)
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light", null, { timeout: 5000 }).catch(() => {});
   const th2 = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, key: localStorage.getItem("excel-workbench-theme") }));
   check("1. Systemowy usuwa klucz i śledzi zmianę systemu na żywo", th2.theme === "light" && th2.key === null, th2);
   await page.reload({ waitUntil: "load" });
