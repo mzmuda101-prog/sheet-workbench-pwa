@@ -426,6 +426,90 @@ async function run() {
     await context.close();
   }
 
+  // ── polecenia wykryte automatycznie z wstążki: nowy przycisk sam trafia do edytora, działa z koła, ale nie z szybkiego ruchu ──
+  {
+    const addBtn = (page) => page.evaluate(() => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "rb-btn"; b.dataset.rbAct = "qwTest"; b.setAttribute("aria-label", "Testowy przycisk");
+      b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg><span>Testowy przycisk</span>';
+      document.getElementById("rbPanel-home").appendChild(b);
+      window.__qwt = 0; b.addEventListener("click", () => { window.__qwt++; });
+      return true;
+    });
+    const tapEl = async (page, sel) => { const r = await rectOf(page, sel); if (TOUCH) await page.touchscreen.tap(r.x, r.y); else await page.mouse.click(r.x, r.y); };
+    const { context, page, errors } = await open(browser, { init: { [EXPERT_KEY]: "1" } });
+    await tbl(page, false);
+    await addBtn(page);
+    await page.evaluate(() => swbQuickWheel.openEditor("default")); await sleep(350);
+    const found = await page.evaluate(() => {
+      const li = document.querySelector('.qwe-opt[data-id="rb-act-qwTest"]');
+      return { name: li?.querySelector(".qwe-opt-name")?.textContent, tag: li?.querySelector(".is-auto")?.textContent, ids: [...document.querySelectorAll(".qwe-opt")].map((x) => x.dataset.id) };
+    });
+    check("sztuczny przycisk wstążki sam pojawia się w liście edytora (z podpisem), bez zmian w kole", found.name === "Testowy przycisk", found);
+    check("wykryte polecenie ma znacznik „Bez szybkiego ruchu”", /Bez szybkiego ruchu/.test(found.tag || ""), found.tag);
+    check("lista zawiera też zwykłe polecenia wstążki (Wypełnij w dół, Notatka) i nadpisania z rejestru (Raport) bez dubli", ["rb-act-fillDown", "rb-act-note", "report"].every((id) => found.ids.includes(id)) && !found.ids.includes("rb-id-reportBtn") && !found.ids.includes("rb-panel-panel-view") && new Set(found.ids).size === found.ids.length, found.ids);
+    await page.click(slot(1));
+    await page.fill(".qwe-search", "testowy");
+    await page.click('.qwe-opt[data-id="rb-act-qwTest"]');
+    await sleep(150);
+    const by = await edBy(page);
+    check("polecenie wykryte da się postawić w wycinku (Domyślne, NE)", by[1] === "rb-act-qwTest", by);
+    await page.click(".qwe-done"); await sleep(300);
+    const sv = await saved(page);
+    check("zapis układu zawiera wykryte polecenie", !!sv && sv.places?.default?.includes("rb-act-qwTest"), sv);
+    // z koła działa (kliknięcie wycinka)
+    await openWheel(page);
+    const wb = await wheelBy(page);
+    check("wykryte polecenie stoi w kole po wybraniu w edytorze", wb[1] === "rb-act-qwTest", wb);
+    await tapEl(page, '.qw .qw-item[data-id="rb-act-qwTest"]'); await sleep(450);
+    check("wybrane z koła uruchamia przycisk wstążki (jedno kliknięcie)", (await page.evaluate(() => window.__qwt)) === 1, await page.evaluate(() => window.__qwt));
+    if (!TOUCH) {
+      // szybki ruch (tryb ekspercki) go NIE uruchamia: pokazuje koło
+      await page.evaluate(() => { window.__picks = []; document.addEventListener("quickwheel:pick", (e) => window.__picks.push({ id: e.detail.item.id, expert: !!e.detail.expert })); });
+      await page.mouse.move(700, 450); await page.mouse.down({ button: "middle" });
+      await page.mouse.move(790, 360, { steps: 3 }); await page.mouse.up({ button: "middle" }); // NE
+      await sleep(450);
+      const picks = await page.evaluate(() => window.__picks);
+      check("szybki ruch w stronę wykrytego polecenia go NIE uruchamia — pokazuje koło", picks.length === 0 && (await wheelState(page)) === "open" && (await page.evaluate(() => window.__qwt)) === 1, { picks, st: await wheelState(page), n: await page.evaluate(() => window.__qwt) });
+      await page.keyboard.press("Escape"); await sleep(250);
+    }
+    // ukryte / wyłączone w danym stanie = wyszarzone
+    await page.evaluate(() => { document.querySelector('[data-rb-act="qwTest"]').disabled = true; });
+    await openWheel(page);
+    check("wyłączony przycisk wstążki = wyszarzone polecenie w kole", await page.evaluate(() => document.querySelector('.qw .qw-item[data-id="rb-act-qwTest"]')?.getAttribute("aria-disabled") === "true"), "");
+    await page.keyboard.press("Escape"); await sleep(250);
+    await page.evaluate(() => { const b = document.querySelector('[data-rb-act="qwTest"]'); b.disabled = false; b.classList.add("hidden"); });
+    await openWheel(page);
+    check("ukryty przycisk wstążki = wyszarzone polecenie w kole", await page.evaluate(() => document.querySelector('.qw .qw-item[data-id="rb-act-qwTest"]')?.getAttribute("aria-disabled") === "true"), "");
+    await page.keyboard.press("Escape"); await sleep(250);
+    // polecenie zniknęło z wstążki (np. po aktualizacji): zapis wraca do domyślnego wycinka bez błędu
+    await page.evaluate(() => document.querySelector('[data-rb-act="qwTest"]').remove());
+    await openWheel(page);
+    const wb2 = await wheelBy(page);
+    check("po zniknięciu przycisku z wstążki wycinek wraca do domyślnego (Filtry), bez błędu", wb2[1] === "filters", wb2);
+    await page.keyboard.press("Escape"); await sleep(250);
+    check("bez błędów (polecenia wykryte)", errors.length === 0, errors);
+    await context.close();
+  }
+  if (!MOBILE) {
+    // użycie przycisku wstążki trafia do „ostatnich” bez żadnej konfiguracji koła
+    const { context, page, errors } = await open(browser, {});
+    await tbl(page, false);
+    await page.evaluate(() => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "rb-btn"; b.dataset.rbAct = "qwTest"; b.setAttribute("aria-label", "Testowy przycisk");
+      b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg><span>Testowy przycisk</span>';
+      document.getElementById("rbPanel-home").appendChild(b);
+      b.click();
+    });
+    await openWheel(page);
+    const w = await wheelBy(page);
+    check("użyty przycisk wstążki pojawia się wśród „ostatnich” (dolne skosy) bez zmian w kole", w[3] === "rb-act-qwTest" || w[5] === "rb-act-qwTest", w);
+    await page.keyboard.press("Escape"); await sleep(250);
+    check("bez błędów (ostatnie z wstążki)", errors.length === 0, errors);
+    await context.close();
+  }
+
   // ── dotyk na tablecie: stuknięcie wycinka i polecenia (bez klawiatury ekranowej), cele ≥ 44 px ──
   if (TOUCH) {
     const { context, page, errors } = await open(browser);

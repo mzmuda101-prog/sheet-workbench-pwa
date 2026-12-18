@@ -1,6 +1,8 @@
 // @ts-check
 // quick-wheel-sheet.js — wpięcie wspólnego koła poleceń (quick-wheel.js) w Sheet Workbench.
 // Koło to SKRÓT do istniejących poleceń (te same przyciski i panele co wstążka) — niczego nowego tu nie ma.
+// Rejestr poniżej to tylko NADPISANIA (opis, skrót, miejsca, danger) i polecenia spoza wstążki; resztę wykrywa discoverRibbon() z przycisków
+// wstążki (wykryte = „auto”: bez szybkiego ruchu). Przy dodaniu przycisku do wstążki zwykle nic tu nie zmieniasz. Patrz AGENTS.md.
 //
 // Otwarcie: środkowy przycisk myszy albo przytrzymane Q (touchpad Maca / iPad; krótkie stuknięcie Q pisze jak zawsze);
 // na tablecie dotykowym (iPad bez myszy) także stuknięcie dwoma palcami naraz. Na TELEFONIE koła nie ma (decyzja Mateusza:
@@ -80,26 +82,64 @@ const swbQuickWheel = (() => {
 // ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
   const SEARCH = cmd("search", "qwSearch", "search", () => { if (typeof openQuickSearchPopup === "function") openQuickSearchPopup(); }, { disabled: needsFile, hint: "/" });
   const SAVE = cmd("save", "qwSave", "save", () => { const b = byId("saveBtn"); if (b && !b.disabled) b.click(); else byId("saveAsBtn")?.click(); }, { disabled: btnOff("saveAsBtn"), hint: swbKeysText("Ctrl/⌘+S") });
-  const FILTERS = cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, track: '[data-rb-rail="filters"], #panelToggle' });
-  const ENTRY = cmd("entry", "qwEntry", "entry", clickBtn("entryBtn"), { disabled: btnOff("entryBtn") });
-  const REPORT = cmd("report", "qwReport", "report", clickBtn("reportBtn"), { disabled: btnOff("reportBtn") });
-  const TRANSCRIBE = cmd("transcribe", "qwTranscribe", "transcribe", clickBtn("transcribeBtn"), { disabled: btnOff("transcribeBtn") });
+  const FILTERS = cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, rb: "rb-rail-filters", track: "#panelToggle" });
+  const ENTRY = cmd("entry", "qwEntry", "entry", clickBtn("entryBtn"), { disabled: btnOff("entryBtn"), rb: "rb-id-entryBtn" });
+  const REPORT = cmd("report", "qwReport", "report", clickBtn("reportBtn"), { disabled: btnOff("reportBtn"), rb: "rb-id-reportBtn" });
+  const TRANSCRIBE = cmd("transcribe", "qwTranscribe", "transcribe", clickBtn("transcribeBtn"), { disabled: btnOff("transcribeBtn"), rb: "rb-id-transcribeBtn" });
   const ANCHORS = ["search", "save"];
   // Pula „ostatnich”: kolejność = podpowiedź przy pustej historii. Reszta narzędzi aplikacji jest dalej we wstążce.
   const POOL = [
     SEARCH, FILTERS, ENTRY, SAVE, REPORT, TRANSCRIBE,
-    cmd("sort", "qwSort", "sort", rail("sort"), { disabled: needsFile, track: '[data-rb-rail="sort"]' }),
-    cmd("editTools", "qwEditTools", "edit", panel("panel-edit-tools"), { disabled: needsFile, track: '[data-rb-panel="panel-edit-tools"]' }),
-    cmd("agg", "qwAgg", "agg", panel("panel-aggregation-workbench"), { disabled: needsFile, track: '[data-rb-panel="panel-aggregation-workbench"]' }),
-    cmd("overview", "qwOverview", "overview", panel("panel-workbench-analysis"), { disabled: needsFile, track: '[data-rb-panel="panel-workbench-analysis"]' }),
-    cmd("check", "qwCheck", "check", rail("check"), { disabled: needsFile, track: '[data-rb-rail="check"]' }),
-    cmd("formulas", "qwFormulas", "formulas", rail("formulas"), { disabled: needsFile, track: '[data-rb-rail="formulas"]' }),
-    cmd("view", "qwView", "view", panel("panel-view"), { track: '[data-rb-panel="panel-view"]' }),
-    cmd("anon", "qwAnon", "anon", panel("panel-anonymize"), { track: '[data-rb-panel="panel-anonymize"]' }),
-    cmd("exportCsv", "qwExport", "exportCsv", clickBtn("exportCsvBtn"), { disabled: btnOff("exportCsvBtn"), track: "#exportCsvBtn", hint: swbKeysText("Ctrl/⌘+Shift+E") }),
-    cmd("resetFilters", "qwResetFilters", "resetFilters", clickBtn("resetFiltersBtn"), { disabled: needsFile, track: "#resetFiltersBtn", hint: swbKeysText("Ctrl/⌘+Shift+X") }),
+    cmd("sort", "qwSort", "sort", rail("sort"), { disabled: needsFile, rb: "rb-rail-sort" }),
+    cmd("editTools", "qwEditTools", "edit", panel("panel-edit-tools"), { disabled: needsFile, rb: "rb-panel-panel-edit-tools" }),
+    cmd("agg", "qwAgg", "agg", panel("panel-aggregation-workbench"), { disabled: needsFile, rb: "rb-panel-panel-aggregation-workbench" }),
+    cmd("overview", "qwOverview", "overview", panel("panel-workbench-analysis"), { disabled: needsFile, rb: "rb-panel-panel-workbench-analysis" }),
+    cmd("check", "qwCheck", "check", rail("check"), { disabled: needsFile, rb: "rb-rail-check" }),
+    cmd("formulas", "qwFormulas", "formulas", rail("formulas"), { disabled: needsFile, rb: "rb-rail-formulas" }),
+    cmd("view", "qwView", "view", panel("panel-view"), { rb: "rb-panel-panel-view" }),
+    cmd("anon", "qwAnon", "anon", panel("panel-anonymize"), { rb: "rb-panel-panel-anonymize" }),
+    cmd("exportCsv", "qwExport", "exportCsv", clickBtn("exportCsvBtn"), { disabled: btnOff("exportCsvBtn"), rb: "rb-id-exportCsvBtn", track: "#exportCsvBtn", hint: swbKeysText("Ctrl/⌘+Shift+E") }),
+    cmd("resetFilters", "qwResetFilters", "resetFilters", clickBtn("resetFiltersBtn"), { disabled: needsFile, rb: "rb-id-resetFiltersBtn", track: "#resetFiltersBtn", hint: swbKeysText("Ctrl/⌘+Shift+X") }),
     cmd("shortcuts", "qwShortcuts", "keys", () => { if (typeof swbOpenShortcuts === "function") swbOpenShortcuts(); }, { track: "#shortcutsMenuItem", hint: swbKeysText("Ctrl/⌘+/") }),
   ];
+
+  // ── polecenia wykryte automatycznie: przyciski wstążki są jedynym źródłem prawdy ──
+  // Wstążka (#rbCmds) ma wszystkie polecenia aplikacji z podpisem, ikoną i akcją; koło czyta je stąd, więc nowy przycisk dodany do
+  // wstążki sam trafia do edytora i do „ostatnich”, bez zmian w kole. Wykryte polecenia są „auto”: da się je wybrać w edytorze i
+  // uruchomić z koła, ale szybki ruch (tryb ekspercki) ich nie uruchamia, dopóki nie opiszemy ich w POOL (bez `auto`, z `rb`) jako bezpieczne.
+  // POOL i polecenia kontekstowe powyżej to tylko NADPISANIA (opis, skrót, flaga danger, miejsca) i polecenia spoza wstążki;
+  // pole `rb` nadpisania mówi, który przycisk wstążki zastępuje (klucz z rbKey).
+  /** Klucz przycisku wstążki = id polecenia w kole („rb-act-paste”, „rb-panel-panel-view”, „rb-rail-sort”, „rb-id-entryBtn”). */
+  const rbKey = (/** @type {HTMLElement} */ b) => b.dataset.rbAct ? `rb-act-${b.dataset.rbAct}` : b.dataset.rbPanel ? `rb-panel-${b.dataset.rbPanel}` : b.dataset.rbRail ? `rb-rail-${b.dataset.rbRail}` : b.id ? `rb-id-${b.id}` : "";
+  const RB_BUTTONS = "#rbCmds .rb-panel:not(.rb-cl) button, .rb-rail-btn[data-rb-rail]"; // karty „Uproszczonej” (klasyczne to klony tych samych przycisków)
+  const RB_SKIP = ".fmt-split-caret, .tb-menu-btn, .rb-nudge, .rb-tab, [aria-haspopup]"; // rozwijane menu i strzałki przewijania to nie polecenia
+  // Przyciski, które opisuje rejestr (POOL: pole `rb`) albo komórka poniżej (Kopiuj ma w kole jedno miejsce: komórka i zakres), nie są wykrywane drugi raz.
+  const rbOverridden = new Set(/** @type {string[]} */ ([...POOL].map((c) => /** @type {any} */ (c).rb).filter(Boolean)).concat("rb-act-copy"));
+  /** Ukryty (przycisk albo jego rodzic aż do karty), wyłączony albo odpięty od strony: wyszarzone w kole. */
+  const rbOff = (/** @type {HTMLButtonElement} */ b) => {
+    if (!b.isConnected || b.disabled || b.getAttribute("aria-disabled") === "true") return true;
+    for (let e = /** @type {HTMLElement | null} */ (b); e && !e.classList.contains("rb-panel") && e.id !== "ribbon"; e = e.parentElement) if (e.hidden || e.classList.contains("hidden")) return true;
+    return false;
+  };
+  const rbLabel = (/** @type {HTMLElement} */ b) => (b.getAttribute("aria-label") || b.querySelector("span:not([aria-hidden])")?.textContent || b.textContent || "").replace(/\s+/g, " ").replace(/[▾▸]/g, "").trim();
+  const rbDesc = (/** @type {HTMLElement} */ b) => {
+    const en = (document.documentElement.lang || "pl").toLowerCase().startsWith("en");
+    const h = (en ? b.dataset.hintEn : b.dataset.hintPl) || b.dataset.hint || "";
+    return h.replace(/\s*\/\|\s*/g, " ").trim().slice(0, 140);
+  };
+  const RB_NOICON = '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="1.6"/>';
+  const rbIcon = (/** @type {HTMLElement} */ b) => { const v = b.querySelector("svg"); return v && /^0 0 24 24$/.test(v.getAttribute("viewBox") || "") ? v.innerHTML : RB_NOICON; };
+  /** Polecenia wstążki, których nie opisuje POOL (kolejność jak na wstążce). Wyjątek albo brak wstążki = pusta lista. */
+  function discoverRibbon() {
+    const seen = new Set(), out = [];
+    for (const b of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll(RB_BUTTONS))) {
+      const key = rbKey(b), label = rbLabel(b);
+      if (!key || !label || seen.has(key) || rbOverridden.has(key) || b.matches(RB_SKIP)) continue;
+      seen.add(key);
+      out.push({ id: key, label, desc: rbDesc(b), icon: rbIcon(b), hint: b.dataset.rbHint ? swbKeysText(b.dataset.rbHint) : "", disabled: () => rbOff(b), run: () => b.click() });
+    }
+    return out;
+  }
 
   // ── konteksty: co leży pod kursorem w chwili otwarcia → 4 polecenia z boków (NE, E, W, NW) ──
   // Polecenia kontekstowe to te same działania, co w menu prawego przycisku (filter-bar.js, header-edit.js, row-ops-ui.js);
@@ -239,6 +279,7 @@ const swbQuickWheel = (() => {
   const wheel = SwbQuickWheel.createQuickWheel({
     anchors: ANCHORS,
     commands: commandsFor,
+    discover: discoverRibbon,
     places: PLACES,
     placeOf: (ctx) => contextOf(ctx).kind,
     storageKey: "swb-quick-wheel-v1",
@@ -257,6 +298,9 @@ const swbQuickWheel = (() => {
   document.addEventListener("click", (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target || target.closest(".qw")) return;
+    const rb = /** @type {HTMLElement | null} */ (target.closest(RB_BUTTONS));
+    const key = rb ? rbKey(rb) : "";
+    if (key) { wheel.noteUsed(POOL.find((c) => /** @type {any} */ (c).rb === key)?.id || key); return; }
     for (const c of POOL) {
       const sel = /** @type {any} */ (c).track;
       if (sel && target.closest(sel)) { wheel.noteUsed(c.id); break; }

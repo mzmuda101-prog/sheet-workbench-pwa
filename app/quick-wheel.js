@@ -39,6 +39,7 @@
 //     desc?: string | () => string,   // JEDNO zdanie; po ~400 ms nad wycinkiem pokazuje się w środku koła
 //     hint?: string,                  // skrót klawiszowy, pokazywany pod opisem (aplikacja sama składa napis, np. swbKeysText)
 //     disabled?: () => boolean,       // wyszarzone: widać je, ale nie da się wybrać
+//     auto?: boolean,                 // ustawia moduł dla poleceń z `discover`: szybki ruch ich nie uruchamia (patrz „wykryte automatycznie”)
 //     danger?: boolean }              // niszczące (usuwa dane): nigdy nie uruchamia się trybem eksperckim; dowolne własne pola zostają (np. run)
 //
 // Wysuwanie i podpowiedź: CAŁY wycinek pod kursorem (jeszcze niekliknięty) jest wypełnionym kształtem w kolorze akcentu
@@ -81,7 +82,7 @@
 //     puszczone w środku = anulowanie, jak w zwykłym kole. Puszczenie bez przekroczenia progu (klik, ruch < 36 px) zostawia
 //     koło otwarte jak przy kliknięciu, a wybór bez widocznego koła nigdy nie omija reguł poniżej (także strzałki/Enter przy ukrytym kole nie wybierają).
 //   • Tylko polecenia z kotwic (góra, dół) i 4 polecenia zależne od miejsca. NIE „ostatnio użyte” (zmieniają się, ręka ich nie zapamięta),
-//     NIE polecenia z `danger: true` ani wyszarzone: ruch w ich stronę pokazuje koło (zostaje otwarte, wybór kliknięciem).
+//     NIE polecenia z `danger: true` ani `auto: true` (wykryte automatycznie) ani wyszarzone: ruch w ich stronę pokazuje koło (zostaje otwarte, wybór kliknięciem).
 //   • Znak zwrotny: przy kursorze na ok. 600 ms pojawia się nazwa uruchomionego polecenia (div.qw-flash, role=status; tylko opacity/transform).
 //   • Dotyk (dwa palce) bez zmian — trybu eksperckiego tam nie ma.
 //   Dla aplikacji: wystarczy `expert: true | () => boolean` (np. odczyt ustawienia); progi `expertDelay`, `expertDistance` są opcjami.
@@ -102,6 +103,7 @@
 //     customizeLabel: () => "Dostosuj koło",                // opis zębatki (czytniki ekranu, środek koła przy najechaniu)
 //     onPick: (item, info) => item.run(info.context),
 //   });
+//     discover: (ctx) => [ { id, label, desc?, icon?, hint?, disabled?, run }, … ],   // OPCJA: polecenia wykryte automatycznie (patrz niżej)
 //   • `commands(ctx)` wołane przy KAŻDYM otwarciu koła z prawdziwym ctx (jak `items`) oraz przez edytor z ctx podglądu
 //     { preview: true, place: "<id>", target: null, x: 0, y: 0, mode: "preview" } — wtedy zwróć tylko etykiety/ikony/opisy (run nie jest
 //     wołany); id poleceń muszą być takie same w obu przypadkach, a zestaw ten sam w każdym miejscu.
@@ -110,6 +112,16 @@
 //     postawić polecenia w miejscu spoza jego listy (nie ma go w liście, upuszczenie jest odrzucane).
 //   • `ctx.place` jest ustawiany przy otwarciu (id miejsca), więc onPick / zdarzenia wiedzą, jaki zestaw wybrano.
 //   • B (Documents) podaje swoje 11 miejsc w `places` i `placeOf`; kod edytora, zapis i testy logiki są wspólne.
+// Polecenia wykryte automatycznie (`discover`): aplikacja ma polecenia w jednym miejscu (Sheet: przyciski wstążki, Documents: przyciski
+//   z data-rb-act), więc zamiast wpisywać je ręcznie do `commands`, podaje `discover(ctx)`, który je czyta z tego miejsca (etykieta,
+//   ikona, akcja). Nowy przycisk dodany kiedyś do wstążki sam pojawia się w edytorze i w liście „ostatnich” — bez zmian w kole.
+//   • `commands` zostaje tylko na NADPISANIA (opis, skrót, miejsca, `danger`, wiarygodna ikona) i na polecenia spoza wstążki; polecenie
+//     z `commands` o tym samym id wygrywa z wykrytym (aplikacja sama pomija w `discover` to, co już ma w `commands`).
+//   • Bezpieczny stan domyślny: wykryte polecenie dostaje `auto: true` (moduł ustawia to zawsze). Można je wybrać w edytorze i uruchomić
+//     z koła, ale szybki ruch (tryb ekspercki) go NIE uruchamia — traktowane jak `danger` — dopóki aplikacja nie opisze go w `commands`
+//     (bez `auto`/`danger`), czyli nie uzna za bezpieczne. W edytorze ma znacznik „Bez szybkiego ruchu”.
+//   • Polecenie ukryte albo niedostępne w danym stanie aplikacji zwraca `disabled() === true`: jest wyszarzone, jak każde inne.
+//   • `discover` może rzucić wyjątek albo zwrócić śmieci — moduł je pomija (koło działa dalej z samymi `commands`).
 // Co może użytkownik: zmienić obie kotwice (wspólne dla wszystkich miejsc); dla każdego miejsca zmienić 4 boczne polecenia;
 //   przestawiać polecenia między wycinkami przeciąganiem (zamiana miejscami) albo bez myszy: kliknąć/zaznaczyć wycinek
 //   (strzałki) → Enter → wybrać polecenie z listy z wyszukiwarką (strzałki, Enter); przywrócić domyślne dla jednego miejsca
@@ -129,7 +141,7 @@
 //   też; tryb ekspercki: szybki ruch nie rysuje koła, więc i zębatki — edytor jest tylko tam, gdzie koło jest widoczne.
 //   Aplikacja z własnym edytorem zamiast wbudowanego podaje `onCustomize` (zębatka woła je zamiast otwierać okno).
 // Teksty edytora (`t(key)`; klucze z angielskimi zapasowymi w kodzie): title, close, place, preview, slot0…slot7, anchorNote, recentNote,
-//   dragHint, pickerFor{slot}, search, none, recentLocked, anchorOnly, danger, current, elsewhere{slot}, blocked, recentTag, empty,
+//   dragHint, pickerFor{slot}, search, none, recentLocked, anchorOnly, danger, auto, current, elsewhere{slot}, blocked, recentTag, empty,
 //   resetPlace, resetAll, resetAllSure, done, placed{cmd,slot}, refused{cmd}, resetDone, unchanged. Podstawienia w klamrach {…}.
 // Wygląd: kolory i szkło z zmiennych aplikacji (--surface, --accent, --glass, --glass-border, --shadow-xl, --field, --danger…) z wartościami
 //   zapasowymi; ruch tylko transform/opacity (wejście okna, duch przeciąganego wycinka — translate3d); „ogranicz ruch” = bez przejść;
@@ -440,11 +452,23 @@
       label: "Quick commands", customizeLabel: "Customize", middleButton: true, holdKey: "q", holdDelay: 230,
       size: 300, popPercent: POP_PCT, canOpen: null, host: null, maxHistory: 12,
       expert: false, expertDelay: 220, expertDistance: 36,
-      places: null, commands: null, placeOf: null, layoutKey: "", t: null,
+      places: null, commands: null, discover: null, placeOf: null, layoutKey: "", t: null,
     }, opts || {});
     if (!o.layoutKey) o.layoutKey = `${o.storageKey}-layout`;
     // układ edytowalny przez użytkownika (zębatka → edytor): polecenia, miejsca i kotwice jako id; patrz README
     const placesMode = Array.isArray(o.places) && o.places.length > 0 && typeof o.commands === "function";
+    // Wszystkie polecenia aplikacji: ręczne `commands` (nadpisania i polecenia spoza wstążki) + wykryte `discover` (auto: bez szybkiego ruchu).
+    // Id z `commands` wygrywa; błąd w `discover` nie psuje koła.
+    function cmdsOf(ctx) {
+      const base = list(o.commands, ctx).filter(Boolean);
+      if (typeof o.discover !== "function") return base;
+      let found = [];
+      try { found = o.discover(ctx); } catch { found = []; }
+      const seen = new Set(base.map((c) => c.id));
+      if (Array.isArray(found)) for (const c of found) if (c && c.id && !seen.has(c.id)) { seen.add(c.id); base.push({ ...c, auto: true }); }
+      return base;
+    }
+    const noFlick = (it) => !!(it.danger || it.auto); // szybki ruch nie uruchamia: niszczące albo wykryte automatycznie
     const idOf = (x) => (typeof x === "string" ? x : x && x.id);
     const cfg = placesMode ? { anchors: (Array.isArray(o.anchors) ? o.anchors : []).map(idOf), places: o.places.map((p) => ({ id: p.id, items: (p.items || []).map(idOf) })) } : null;
     const previewCtx = (place) => ({ target: null, event: null, x: 0, y: 0, mode: "preview", preview: true, place });
@@ -545,7 +569,7 @@
       let anchors, context, pool;
       if (placesMode) {
         // układ użytkownika (albo domyślny) liczony przy każdym otwarciu: zmiana w edytorze działa od razu, także w szybkim ruchu
-        const cmds = (list(o.commands, ctx)).filter(Boolean);
+        const cmds = cmdsOf(ctx);
         const byId = new Map(cmds.map((c) => [c.id, c]));
         const model = normalizeLayout(readLayout(), cfg, makeCatalog(cmds));
         ctx.place = placeIdOf(ctx);
@@ -756,7 +780,7 @@
       const i = pickSector(dx, dy, s.layout.length, 0);
       const slot = s.layout[i];
       // ostatnio użyte zmieniają się (ręka ich nie zapamięta), niszczące i wyszarzone wymagają widocznego koła
-      if (!slot || slot.recent || slot.item.danger || isOff(slot.item)) { showWheel(); s.mode = "sticky"; setActive(sectorAt(x, y)); return true; }
+      if (!slot || slot.recent || noFlick(slot.item) || isOff(slot.item)) { showWheel(); s.mode = "sticky"; setActive(sectorAt(x, y)); return true; }
       if (s.poolIds.has(slot.item.id)) noteUsed(slot.item.id);
       const info = { via: via || (s.mode === "key" ? "key" : "pointer"), index: i, recent: false, context: s.ctx, expert: true };
       const ctx = s.ctx;
@@ -1053,7 +1077,7 @@
       dragHint: "Drag a slice onto another to swap them, or select a slice and choose a command from the list.",
       pickerFor: "Command for: {slot}", search: "Search commands", none: "No matching commands",
       recentLocked: "This slice shows recently used commands, so it cannot be changed.", anchorOnly: "Top and bottom can only hold commands that work in every place.",
-      danger: "Deletes data", current: "Here now", elsewhere: "In the wheel: {slot}", blocked: "Taken: an anchor must work everywhere",
+      danger: "Deletes data", auto: "No quick flick", current: "Here now", elsewhere: "In the wheel: {slot}", blocked: "Taken: an anchor must work everywhere",
       recentTag: "recent", empty: "Empty", resetPlace: "Restore defaults for this place", resetAll: "Restore everything", resetAllSure: "Sure? Restore everything", done: "Done",
       placed: "{cmd} is now in: {slot}", refused: "{cmd} cannot go there", resetDone: "Defaults restored", unchanged: "Already default",
     };
@@ -1102,7 +1126,7 @@
         resetPlaceBtn: q(".qwe-reset-place"), resetAllBtn: q(".qwe-reset-all"), selectEl: q(".qwe-place"), sub: q(".qwe-sub"), lock: q(".qwe-lock"),
       };
       const e0 = ed;
-      const cmds0 = list(o.commands, previewCtx(e0.place)).filter(Boolean);
+      const cmds0 = cmdsOf(previewCtx(e0.place));
       e0.model = normalizeLayout(readLayout(), cfg, makeCatalog(cmds0));
       rootEl.querySelectorAll(".qw-hl").forEach((h) => h.setAttribute("d", sectorPath(45, DEAD * 100, 98)));
       drawSeps(q(".qw-seps"), 8);
@@ -1144,7 +1168,7 @@
       const changedPlace = () => { const d = normalizeLayout(null, cfg, e0.cat); return e0.model.places[e0.place].some((id, j) => id !== d.places[e0.place][j]); };
 
       function render() {
-        e0.cmds = list(o.commands, previewCtx(e0.place)).filter(Boolean);
+        e0.cmds = cmdsOf(previewCtx(e0.place));
         e0.cat = makeCatalog(e0.cmds);
         e0.byId = new Map(e0.cmds.map((c) => [c.id, c]));
         e0.model = normalizeLayout(e0.model, cfg, e0.cat);
@@ -1257,6 +1281,7 @@
           tags.className = "qwe-tags";
           const tag = (cls, text) => { const t2 = document.createElement("span"); t2.className = `qwe-tag ${cls}`; t2.textContent = text; tags.appendChild(t2); };
           if (c.danger) tag("is-danger", S("danger"));
+          else if (c.auto) tag("is-auto", S("auto"));
           if (isCur) tag("is-cur", S("current"));
           else if (blocked) tag("is-blocked", S("blocked"));
           else if (there >= 0) tag("is-else", S("elsewhere", { slot: slotName(there) }));

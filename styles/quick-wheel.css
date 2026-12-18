@@ -425,6 +425,7 @@
 .qwe-tags:empty { display: none; }
 .qwe-tag { max-width: 100%; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--qw-border); font-size: 11px; line-height: 1.5; color: var(--qw-muted); text-align: center; overflow-wrap: anywhere; }
 .qwe-tag.is-cur { border-color: var(--qw-accent); color: var(--qw-accent); font-weight: 600; }
+.qwe-tag.is-auto { font-style: italic; }
 .qwe-tag.is-danger { border-color: var(--qw-danger); color: var(--qw-danger); font-weight: 600; }
 .qwe-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--qw-border); }
 .qwe-spacer { flex: 1 1 0; }
