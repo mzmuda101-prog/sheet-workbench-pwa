@@ -103,6 +103,10 @@ async function run() {
     const a = await info(page);
     check("bez pliku: koło się otwiera (klik zostawia je otwarte)", a.state === "open", a);
     check("bez pliku: polecenia zależne od pliku są wyszarzone", ["search", "filters", "report"].every((x) => a.off.includes(x)), a.off);
+    await page.mouse.move(a.rect.cx, a.rect.cy - 100, { steps: 4 }); // góra = Szukaj, wyszarzone
+    await sleep(300);
+    const dis = await page.evaluate(() => ({ shown: [...document.querySelectorAll(".qw-hlwrap svg")].map((v) => v.style.opacity), active: !!document.querySelector(".qw-item[data-active]"), arc: getComputedStyle(document.querySelector(".qw-arc")).opacity }));
+    check("wyszarzony wycinek się nie wysuwa: brak wskaźnika, brak łuku, brak podświetlenia", dis.shown.every((o) => o === "0") && !dis.active && dis.arc === "0", dis);
     await context.close();
   }
 
@@ -204,6 +208,13 @@ async function run() {
   await settle(page);
   a = await info(page);
   check("róg okna: koło przesunięte do środka, w całości widoczne", a.rect.l >= 0 && a.rect.t >= 0 && a.rect.r <= 1440 && a.rect.b <= 900, a.rect);
+  // wysunięty wycinek też mieści się w oknie: najeżdżamy po kolei na skosy skierowane na zewnątrz (NW, NE, SW) przy rogu
+  const edge = [];
+  for (const dir of [[-70, -70], [70, -70], [-70, 70], [0, -100], [-100, 0]]) {
+    await page.mouse.move(a.rect.cx + dir[0], a.rect.cy + dir[1], { steps: 3 }); await sleep(260);
+    edge.push(await page.evaluate(() => { const v = [...document.querySelectorAll(".qw-hlwrap")].find((w) => w.firstElementChild.style.opacity === "1"); const r = v?.querySelector(".qw-hl").getBoundingClientRect(); return r ? { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) } : null; }));
+  }
+  check("róg okna: wysunięty wycinek też w całości w oknie (nie ucięty przez krawędź)", edge.every((r) => r && r.l >= 0 && r.t >= 0 && r.r <= 1440 && r.b <= 900), edge);
   await page.keyboard.press("Escape"); await settle(page);
 
   // klawiatura: strzałki, Enter, fokus wraca
@@ -470,22 +481,49 @@ async function run() {
     const act = document.querySelector(".qw-item[data-active]");
     const other = [...document.querySelectorAll(".qw-item:not([data-active])")][0];
     const tr = (e) => { const v = getComputedStyle(e.querySelector(".qw-in")).translate; const m = v.match(/-?[\d.]+/g); return v === "none" ? [0, 0] : [parseFloat(m[0]), parseFloat(m[1] ?? "0")]; };
+    const disc = document.querySelector(".qw-disc").getBoundingClientRect();
+    const live = [...document.querySelectorAll(".qw-hlwrap")].map((w) => ({ rot: w.style.transform, shift: w.firstElementChild.style.transform, op: w.firstElementChild.style.opacity, box: w.querySelector(".qw-hl").getBoundingClientRect() }));
+    const on = live.find((w) => w.op === "1");
     return {
       id: act?.dataset.id || "", move: act ? tr(act) : null, otherMove: other ? tr(other) : null,
       ico: act ? getComputedStyle(act.querySelector(".qw-ico")).scale : "", icoOther: other ? getComputedStyle(other.querySelector(".qw-ico")).scale : "",
-      wedge: document.querySelector(".qw-hlwrap").style.transform,
+      rot: on?.rot || "", shift: on?.shift || "", R: disc.width / 2, cx: disc.left + disc.width / 2, cy: disc.top + disc.height / 2,
+      reach: on ? Math.max(Math.hypot(on.box.right - (disc.left + disc.width / 2), 0), 0) : 0, boxRight: on?.box.right, boxTop: on?.box.top, discRight: disc.right, discTop: disc.top,
+      arc: getComputedStyle(document.querySelector(".qw-arc")).opacity, arcRot: document.querySelector(".qw-arc").style.transform,
     };
   });
   await hoverSlot("E"); await sleep(400);
   let pp = await pop();
-  check("wysuwanie: wycinek pod kursorem (E) wysunięty ok. 4 px w prawo, ikona urosła", pp.id === "entry" && Math.abs(pp.move[0] - 4) < 0.3 && Math.abs(pp.move[1]) < 0.3 && parseFloat(pp.ico) > 1.1, pp);
+  const POPPX = pp.R * 0.1;
+  check("wysuwanie: wycinek pod kursorem (E) wysunięty o ok. 10% promienia (15 px) w prawo, ikona lekko urosła", pp.id === "entry" && Math.abs(pp.move[0] - POPPX) < 0.6 && Math.abs(pp.move[1]) < 0.3 && parseFloat(pp.ico) > 1.05, pp);
   check("wysuwanie: pozostałe wycinki stoją w miejscu, ikony bez powiększenia", pp.otherMove[0] === 0 && pp.otherMove[1] === 0 && (pp.icoOther === "none" || pp.icoOther === "1"), pp);
-  check("wysuwanie: wskaźnik (tło wycinka) też rośnie o ok. 4 px", /scale\(1\.0[2-5]/.test(pp.wedge), pp.wedge);
+  check("wysuwanie: cały KSZTAŁT wycinka (wskaźnik) wysunięty poza obrys koła o ok. 12 px (15 px − 3% promienia na brzegu)", /rotate\(90deg\)/.test(pp.rot) && /translateY\(-1[45]px\)/.test(pp.shift) && pp.boxRight - pp.discRight > 9 && pp.boxRight - pp.discRight < 16, { rot: pp.rot, shift: pp.shift, out: pp.boxRight - pp.discRight });
+  check("łuk przy środku: widoczny i skierowany w stronę kursora (E = ok. 90°)", pp.arc === "1" && Math.abs(parseFloat((pp.arcRot.match(/-?[\d.]+/) || [0])[0]) - 90) < 12, pp.arcRot);
   await hoverSlot("NE"); await sleep(300);
   pp = await pop();
-  check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 4 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - 4) < 0.4 && pp.move[0] > 2 && pp.move[1] < -2, pp);
+  check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 15 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - POPPX) < 0.8 && pp.move[0] > 7 && pp.move[1] < -7, pp);
+  // przejście: poprzedni wycinek chowa się, a nowy wysuwa jednocześnie (przez chwilę widać oba w ruchu)
+  await hoverSlot("E"); await sleep(350);
+  const sample = page.evaluate(() => new Promise((res) => {
+    const seen = []; const svgs = () => [...document.querySelectorAll(".qw-hlwrap svg")];
+    const f = () => { seen.push(svgs().map((v) => +parseFloat(getComputedStyle(v).opacity).toFixed(2))); if (seen.length < 14) requestAnimationFrame(f); else res(seen); };
+    requestAnimationFrame(f);
+  }));
+  await page.mouse.move((await info(page)).rect.cx + DIR.S[0] + 0, (await info(page)).rect.cy + DIR.S[1]);
+  const frames = await sample;
+  const overlap = frames.some((f) => f.every((o) => o > 0.02 && o < 0.98));
+  check("przejście między wycinkami: przez chwilę widać oba w ruchu (poprzedni gaśnie, nowy się wysuwa)", overlap, frames.slice(0, 10));
+  await sleep(300);
+  const settled = await page.evaluate(() => [...document.querySelectorAll(".qw-hlwrap svg")].map((v) => ({ o: getComputedStyle(v).opacity, anims: v.getAnimations().length })));
+  check("po przejściu zostaje jeden wskaźnik, bez wiszących animacji", settled.filter((x) => x.o === "1").length === 1 && settled.every((x) => x.anims === 0), settled);
+  const timing = await page.evaluate(() => { const v = document.querySelector(".qw-item[data-active] .qw-in"); return getComputedStyle(v).transitionDuration; });
+  check("przejście wycinka ok. 150 ms", timing === "0.15s", timing);
+  await page.mouse.move((await info(page)).rect.cx + 6, (await info(page)).rect.cy + 4, { steps: 3 }); await sleep(250);
+  const dead = await pop();
+  check("w martwej strefie (środek) nie ma wskaźnika ani łuku", dead.id === "" && dead.arc === "0", dead);
   const props = await page.evaluate(() => { const bad = []; const okP = new Set(["transform", "opacity", "translate", "scale", "color"]); document.querySelectorAll(".qw, .qw *").forEach((e) => { const cs = getComputedStyle(e); const dur = cs.transitionDuration.split(",").map((x) => x.trim()); cs.transitionProperty.split(",").map((x) => x.trim()).forEach((p, i) => { if ((dur[i] ?? dur[0]) !== "0s" && !okP.has(p)) bad.push((e.className?.baseVal ?? e.className) + ":" + p); }); }); return bad; });
   check("ruch: koło animuje tylko transform / opacity / translate / scale (nic, co układa stronę od nowa)", props.length === 0, props);
+  await hoverSlot("E"); await sleep(300);
   const dur = await page.evaluate(() => { const a = document.querySelector(".qw-item[data-active] .qw-in"); return getComputedStyle(a).transitionDuration + "|" + getComputedStyle(a).transitionProperty; });
   check("wysuwanie: płynne przejście (translate, 150 ms), nie skok", dur === "0.15s|translate", dur);
 
@@ -570,7 +608,7 @@ async function run() {
     await mid(p2, "down"); await mid(p2, "up");
     await sleep(60);
     const css = await p2.evaluate(() => {
-      const d = getComputedStyle(document.querySelector(".qw-disc")), i = getComputedStyle(document.querySelector(".qw-item")), h = getComputedStyle(document.querySelector(".qw-hlwrap"));
+      const d = getComputedStyle(document.querySelector(".qw-disc")), i = getComputedStyle(document.querySelector(".qw-item")), h = getComputedStyle(document.querySelector(".qw-arc"));
       return { disc: d.transitionDuration, item: i.transitionDuration, hl: h.transitionDuration, tr: d.transform, op: i.opacity };
     });
     check("ogranicz ruch: bez przejść, samo pojawienie", /^0s(, 0s)*$/.test(css.disc) && /^0s(, 0s)*$/.test(css.item) && /^0s(, 0s)*$/.test(css.hl) && css.tr === "matrix(1, 0, 0, 1, 0, 0)" && css.op === "1", css);
@@ -580,9 +618,9 @@ async function run() {
     await sleep(500);
     const rm = await p2.evaluate(() => {
       const it = document.querySelector(".qw-item[data-active]");
-      return { active: !!it, move: it && getComputedStyle(it.querySelector(".qw-in")).translate, ico: it && getComputedStyle(it.querySelector(".qw-ico")).scale, wedge: document.querySelector(".qw-hlwrap").style.transform, tip: document.querySelector(".qw-center").hasAttribute("data-tip"), tipDur: getComputedStyle(document.querySelector(".qw-tip")).transitionDuration };
+      return { active: !!it, move: it && getComputedStyle(it.querySelector(".qw-in")).translate, ico: it && getComputedStyle(it.querySelector(".qw-ico")).scale, wedge: [...document.querySelectorAll(".qw-hlwrap")].map((w) => w.firstElementChild.style.transform + "|" + w.firstElementChild.style.opacity).join(), anims: document.querySelectorAll(".qw-hlwrap svg").length && [...document.querySelectorAll(".qw-hlwrap svg")].reduce((n, v) => n + v.getAnimations().length, 0), tip: document.querySelector(".qw-center").hasAttribute("data-tip"), tipDur: getComputedStyle(document.querySelector(".qw-tip")).transitionDuration };
     });
-    check("ogranicz ruch: wycinek pod kursorem tylko podświetlony (bez wysunięcia, bez powiększenia ikony, bez skali wskaźnika)", rm.active && rm.move === "none" && rm.ico === "none" && /scale\(1\)/.test(rm.wedge), rm);
+    check("ogranicz ruch: wycinek pod kursorem tylko podświetlony (kolor tak, ale bez wysunięcia, bez powiększenia ikony, bez przesunięcia i animacji wskaźnika)", rm.active && rm.move === "none" && rm.ico === "none" && /none\|1/.test(rm.wedge) && rm.anims === 0, rm);
     check("ogranicz ruch: podpowiedź nadal się pokazuje po 400 ms, ale bez przejścia", rm.tip && /^0s(, 0s)*$/.test(rm.tipDur), rm);
     await p2.keyboard.press("Escape");
     await sleep(30);

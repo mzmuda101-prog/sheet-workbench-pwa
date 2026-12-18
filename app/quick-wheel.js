@@ -41,9 +41,14 @@
 //     disabled?: () => boolean,       // wyszarzone: widać je, ale nie da się wybrać
 //     danger?: boolean }              // niszczące (usuwa dane): nigdy nie uruchamia się trybem eksperckim; dowolne własne pola zostają (np. run)
 //
-// Wysuwanie i podpowiedź: wycinek pod kursorem (jeszcze niekliknięty) wysuwa się o 4 px na zewnątrz, a jego ikona lekko
-//   rośnie; po 400 ms bez zmiany wycinka środek koła zamienia nazwę na `desc` + `hint`. Przy szybkim przesuwaniu nic nie
-//   miga (każda zmiana wycinka zeruje odliczanie). „Ogranicz ruch”: bez wysuwania, tylko podświetlenie.
+// Wysuwanie i podpowiedź: CAŁY wycinek pod kursorem (jeszcze niekliknięty) jest wypełnionym kształtem w kolorze akcentu
+//   i wysuwa się promieniście na zewnątrz poza obrys koła o POP_FRAC (10 %) promienia, razem z ikoną i podpisem; sąsiednie wycinki
+//   stoją w miejscu, a między wycinkami jest widoczna przerwa. Przy zmianie wycinka dwie warstwy (poprzedni chowa się, nowy
+//   wysuwa) animują się jednocześnie przez WAAPI, HL_MS = 150 ms, ease-out, tylko transform i opacity (bez układu w pętli ruchu).
+//   Przy środku krótki łuk w kolorze akcentu obraca się za kursorem (przy klawiaturze stoi na środku wycinka), a środek pokazuje
+//   nazwę polecenia; po 400 ms bez zmiany wycinka nazwa zamienia się na `desc` + `hint`. Wycinek wyłączony się nie wysuwa.
+//   Margines przy krawędzi okna uwzględnia wysunięcie (`--qw-pop` na tarczy). „Ogranicz ruch”: bez wysuwania i animacji,
+//   tylko kolor. Edytor (zębatka) używa tych samych klas i wspólnego `makeWedges`.
 //
 // Jak się otwiera (wszystkie tryby kończą się tym samym wyborem po KĄCIE od środka koła, jak w Blenderze):
 //   • środkowy przycisk myszy (opcja middleButton, domyślnie włączona):
@@ -345,7 +350,8 @@
   const DEAD = 0.34;     // martwa strefa w środku (ułamek promienia)
   const ITEM_R = 0.68;   // promień, na którym stoją ikony (ułamek promienia)
   const MOVE_PX = 6;     // poniżej tego ruchu przy środkowym przycisku to „klik”, nie przeciągnięcie
-const POP_PX = 4;      // o tyle wysuwa się wycinek pod kursorem
+const POP_FRAC = 0.1;  // o tyle promienia koła wysuwa się wycinek pod kursorem (300 px koło: 15 px)
+const HL_MS = 150;     // czas wysuwania / chowania wycinka
 const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
   const FLASH_MS = 600;  // tyle świeci znak z nazwą polecenia po szybkim ruchu (potem zanika)
   const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
@@ -363,6 +369,45 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     const h = (Math.min(step, 359) / 2 - 0.6) * Math.PI / 180; // 0,6° przerwy między wycinkami
     const p = (r, a) => `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
     return `M ${p(rOut, -h)} A ${rOut} ${rOut} 0 0 1 ${p(rOut, h)} L ${p(rIn, h)} A ${rIn} ${rIn} 0 0 0 ${p(rIn, -h)} Z`;
+  }
+
+  const HL_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
+  const HL_HTML = '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div>';
+  const ARC_HTML = '<svg class="qw-arc" viewBox="-100 -100 200 200" aria-hidden="true"><path d="M -11.3 -30.3 A 32.3 32.3 0 0 1 11.3 -30.3"/></svg>';
+
+  /**
+   * Wskaźnik wycinka: dwie warstwy (kształt wycinka w kolorze akcentu). Nowy wycinek wysuwa się promieniście na zewnątrz o `pop` px,
+   * a poprzedni jednocześnie się chowa (przez chwilę widać oba w ruchu). Ruch: WAAPI na transform/opacity (kompozytor, bez układu
+   * w pętli ruchu). `still` („ogranicz ruch”): bez wysuwania i bez animacji, tylko zmiana koloru wycinka.
+   */
+  function makeWedges(wraps) {
+    let cur = 0, idx = -1;
+    const svgOf = (w) => w.firstElementChild;
+    const clear = (svg) => { try { svg.getAnimations().forEach((a) => a.cancel()); } catch { /* brak WAAPI */ } };
+    function hide(w, still) {
+      const svg = svgOf(w);
+      const cs = getComputedStyle(svg), from = { transform: cs.transform, opacity: cs.opacity };
+      clear(svg);
+      svg.style.opacity = "0"; svg.style.transform = "none";
+      if (!still && typeof svg.animate === "function") svg.animate([from, { transform: "none", opacity: 0 }], { duration: HL_MS, easing: HL_EASE });
+    }
+    function reveal(w, pop, still) {
+      const svg = svgOf(w), end = still ? "none" : `translateY(${-pop}px)`;
+      clear(svg);
+      svg.style.opacity = "1"; svg.style.transform = end;
+      if (!still && typeof svg.animate === "function") svg.animate([{ transform: "none", opacity: 0 }, { transform: end, opacity: 1 }], { duration: HL_MS, easing: HL_EASE });
+    }
+    return {
+      /** Pokaż wycinek `i` (kąt i·step stopni od góry) albo ukryj (i < 0). */
+      to(i, step, pop, still) {
+        if (i === idx) return;
+        if (idx >= 0) hide(wraps[cur], still);
+        if (i >= 0) { cur = 1 - cur; wraps[cur].style.transform = `rotate(${i * step}deg)`; reveal(wraps[cur], pop, still); }
+        idx = i;
+      },
+      /** Natychmiast bez wskaźnika (nowe otwarcie koła). */
+      reset() { idx = -1; for (const w of wraps) { const svg = svgOf(w); clear(svg); svg.style.opacity = "0"; svg.style.transform = "none"; } },
+    };
   }
 
   /** Linie między wycinkami (SVG viewBox -100…100). */
@@ -421,7 +466,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     // stan
     const s = {
       open: false, mode: "", cx: 0, cy: 0, R: 150, x0: 0, y0: 0, px: 0, py: 0, travel: 0, leftDead: false,
-      layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, hlRot: 0, hlOn: false, hideTimer: 0,
+      layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, arcRot: 0, hlOn: false, hideTimer: 0,
       prevFocus: null, movedFocus: false, downs: new Set(),
       keyState: "", keyTimer: 0, keyEvt: null, keyTarget: null,
       stealth: false, crossed: false, revealTimer: 0, ax: 0, ay: 0, keyOrigin: null,
@@ -439,10 +484,10 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       rootEl.hidden = true;
       rootEl.dataset.state = "closed";
       rootEl.innerHTML = '<div class="qw-disc" role="menu" tabindex="-1"><div class="qw-glass"></div><svg class="qw-seps" viewBox="-100 -100 200 200" aria-hidden="true"></svg>' +
-        '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div><div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span><span class="qw-tip"><span class="qw-tip-desc"></span><kbd class="qw-tip-kbd"></kbd></span></div></div>';
+        '' + HL_HTML + HL_HTML + '<div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span><span class="qw-tip"><span class="qw-tip-desc"></span><kbd class="qw-tip-kbd"></kbd></span></div>' + ARC_HTML + '</div>';
       host.appendChild(rootEl);
       const disc = /** @type {HTMLElement} */ (rootEl.querySelector(".qw-disc"));
-      el = { root: rootEl, disc, hlWrap: rootEl.querySelector(".qw-hlwrap"), hl: rootEl.querySelector(".qw-hl"), seps: rootEl.querySelector(".qw-seps"), center: rootEl.querySelector(".qw-center-txt"), centerBox: rootEl.querySelector(".qw-center"), tipDesc: rootEl.querySelector(".qw-tip-desc"), tipKbd: rootEl.querySelector(".qw-tip-kbd"), items: [], foot: null };
+      el = { root: rootEl, disc, wedges: makeWedges(Array.from(rootEl.querySelectorAll(".qw-hlwrap"))), arc: rootEl.querySelector(".qw-arc"), hl: Array.from(rootEl.querySelectorAll(".qw-hl")), seps: rootEl.querySelector(".qw-seps"), center: rootEl.querySelector(".qw-center-txt"), centerBox: rootEl.querySelector(".qw-center"), tipDesc: rootEl.querySelector(".qw-tip-desc"), tipKbd: rootEl.querySelector(".qw-tip-kbd"), items: [], foot: null };
       return el;
     }
 
@@ -504,7 +549,8 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       const step = 360 / Math.max(n, 1);
       d.items.forEach((b) => b?.remove());
       d.items = [];
-      d.hl.setAttribute("d", sectorPath(step, DEAD * 100, 98));
+      d.hl.forEach((h) => h.setAttribute("d", sectorPath(step, DEAD * 100, 98)));
+      d.wedges.reset();
       drawSeps(d.seps, n);
       s.layout.forEach((slot, i) => {
         if (!slot) { d.items.push(null); return; } // puste miejsce: pozycje pozostałych wycinków się nie przesuwają
@@ -561,10 +607,8 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
         el.centerBox.setAttribute("data-tip", "");
       }, TIP_MS);
     }
-    // wskaźnik rośnie od środka tak, żeby jego zewnętrzny brzeg wysunął się o POP_PX (przy „ogranicz ruch” bez wysuwania)
-    const popScale = () => (reduceMq.matches ? 1 : 1 + POP_PX / (0.98 * s.R));
-    const hlTransform = (sc) => `rotate(${s.hlRot}deg) scale(${sc})`;
-
+    // wysunięcie wycinka pod kursorem: ok. 10% promienia (przy „ogranicz ruch” 0: tylko zmiana koloru)
+    const popPx = () => (reduceMq.matches ? 0 : Math.round(s.R * POP_FRAC));
     function setActive(idx) {
       if (idx === s.active) return;
       const d = el;
@@ -579,18 +623,21 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       } else d.center.textContent = "";
       if (it && !off) armTip(it); else hideTip();
       const show = !!it && !off;
-      if (show) {
-        const step = 360 / s.layout.length;
-        const dlt = ((((idx * step - s.hlRot) % 360) + 540) % 360) - 180; // najkrótszą drogą
-        s.hlRot += dlt;
-        if (!s.hlOn) {
-          // pojawiający się wskaźnik nie „dojeżdża” ze starego kąta (tylko opacity), a wysuwa się z rozmiaru 1 w następnej klatce
-          d.hlWrap.style.transitionProperty = "opacity";
-          d.hlWrap.style.transform = hlTransform(1);
-          requestAnimationFrame(() => { d.hlWrap.style.transitionProperty = ""; d.hlWrap.style.transform = hlTransform(popScale()); });
-        } else d.hlWrap.style.transform = hlTransform(popScale());
-      }
+      el.wedges.to(show ? idx : -1, 360 / s.layout.length, popPx(), reduceMq.matches);
       if (show !== s.hlOn) { s.hlOn = show; d.root.classList.toggle("qw-hl-on", show); }
+      updateArc();
+    }
+
+    // łuk przy środku wskazuje kierunek: obraca się za kursorem (sam transform, bez układu), a przy klawiaturze stoi na środku wycinka
+    function updateArc() {
+      const d = el;
+      if (!d?.arc) return;
+      if (!s.hlOn || s.active < 0) return; // widoczność łuku robi klasa qw-hl-on
+      let a = s.kbd ? s.active * (360 / s.layout.length) : (Math.atan2(s.px - s.cx, -(s.py - s.cy)) * 180) / Math.PI;
+      a = ((a % 360) + 360) % 360;
+      const dlt = ((((a - s.arcRot) % 360) + 540) % 360) - 180; // najkrótszą drogą, bez obrotu wokół osi
+      s.arcRot += dlt;
+      d.arc.style.transform = `rotate(${s.arcRot.toFixed(1)}deg)`;
     }
 
     /** Czy punkt leży na zębatce (puszczenie tam nie może wybrać dolnej kotwicy, choć kąt wskazuje dół). */
@@ -617,6 +664,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       s.raf = 0;
       if (!s.open || s.stealth) return;
       setActive(sectorAt(s.px, s.py));
+      updateArc();
     }
 
     // ── otwieranie / zamykanie ──
@@ -634,13 +682,15 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       buildItems(s.ctx);
       const d = el;
       clearTimeout(s.hideTimer);
-      const foot = d.foot ? (coarseMq.matches ? 56 : 40) : 0, pad = 8; // zębatka pod kołem; na dotyku większa (cel ≥ 44 px)
+      const foot = d.foot ? (coarseMq.matches ? 56 : 40) : 0;
+      const pad = 8 + Math.ceil((o.size / 2) * POP_FRAC); // zębatka pod kołem; na dotyku większa (cel ≥ 44 px); margines także na wysunięty wycinek
       const size = Math.max(180, Math.min(o.size, innerWidth - 2 * pad, innerHeight - 2 * pad - foot));
       s.R = size / 2;
       s.cx = Math.min(Math.max(x, s.R + pad), Math.max(s.R + pad, innerWidth - s.R - pad));
       s.cy = Math.min(Math.max(y, s.R + pad), Math.max(s.R + pad, innerHeight - s.R - pad - foot));
       Object.assign(d.disc.style, { width: `${size}px`, height: `${size}px`, left: `${s.cx - s.R}px`, top: `${s.cy - s.R}px`, transformOrigin: `${x - (s.cx - s.R)}px ${y - (s.cy - s.R)}px` });
       d.disc.style.setProperty("--qw-size", `${size}px`);
+      d.disc.style.setProperty("--qw-pop", `${popPx()}px`);
       s.downs.clear();
       Object.assign(s, { open: true, mode, x0: x, y0: y, px: x, py: y, travel: 0, leftDead: false, kbd: false, movedFocus: false, prevFocus: document.activeElement,
         stealth, crossed: !!p.crossed });
@@ -659,8 +709,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       document.body.classList.add("qw-open");
       void d.root.offsetWidth; // jedno wymuszenie układu przy otwarciu (nie w pętli ruchu): stan początkowy animacji
       d.root.dataset.state = "open";
-      s.hlRot = 0;
-      d.hlWrap.style.transform = hlTransform(1);
+      s.arcRot = 0;
       tick();
       emit("quickwheel:open", { mode: s.mode, x: s.cx, y: s.cy, context: s.ctx });
       if (o.onOpen) o.onOpen({ mode: s.mode, x: s.cx, y: s.cy, context: s.ctx });
@@ -1025,7 +1074,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
         '<div class="qwe-body"><div class="qwe-left">' +
         `<label class="qwe-field"><span class="qwe-cap"></span><select class="qwe-place"></select></label>` +
         '<div class="qwe-stage"><div class="qw-disc qwe-disc" role="group"><div class="qw-glass"></div><svg class="qw-seps" viewBox="-100 -100 200 200" aria-hidden="true"></svg>' +
-        '<div class="qw-hlwrap" aria-hidden="true"><svg viewBox="-100 -100 200 200"><path class="qw-hl"/></svg></div><div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span></div></div></div>' +
+        HL_HTML + HL_HTML + '<div class="qw-center" aria-hidden="true"><span class="qw-center-txt"></span></div>' + ARC_HTML + '</div></div>' +
         '<p class="qwe-note"></p></div>' +
         `<div class="qwe-right"><h3 class="qwe-sub" id="${uid}-h"></h3>` +
         `<input type="text" class="qwe-search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${uid}-l" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">` +
@@ -1038,13 +1087,13 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
         root: rootEl, uid, disc, sel: 1, qtext: "", act: 0, cmds: [], cat: null, byId: new Map(), layout: [], rows: [], items: [], drag: false,
         returnTo: document.activeElement && document.activeElement !== document.body ? document.activeElement : null,
         place: cfg.places.some((p) => p.id === placeId) ? placeId : cfg.places[0].id,
-        list: q(".qwe-list"), search: q(".qwe-search"), live: q(".qwe-live"), center: q(".qw-center-txt"), hlwrap: q(".qw-hlwrap"), confirmAll: false, confirmTimer: 0,
+        list: q(".qwe-list"), search: q(".qwe-search"), live: q(".qwe-live"), center: q(".qw-center-txt"), wedges: makeWedges(Array.from(rootEl.querySelectorAll(".qw-hlwrap"))), arc: q(".qw-arc"), confirmAll: false, confirmTimer: 0,
         resetPlaceBtn: q(".qwe-reset-place"), resetAllBtn: q(".qwe-reset-all"), selectEl: q(".qwe-place"), sub: q(".qwe-sub"), lock: q(".qwe-lock"),
       };
       const e0 = ed;
       const cmds0 = list(o.commands, previewCtx(e0.place)).filter(Boolean);
       e0.model = normalizeLayout(readLayout(), cfg, makeCatalog(cmds0));
-      q(".qw-hl").setAttribute("d", sectorPath(45, DEAD * 100, 98));
+      rootEl.querySelectorAll(".qw-hl").forEach((h) => h.setAttribute("d", sectorPath(45, DEAD * 100, 98)));
       drawSeps(q(".qw-seps"), 8);
       q(".qwe-title").textContent = S("title");
       q(".qwe-x").setAttribute("aria-label", S("close"));
@@ -1113,12 +1162,20 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
           e0.items.push(b);
         });
         if (hadFocus) e0.items[e0.sel]?.focus({ preventScroll: true });
-        e0.hlwrap.style.transform = `rotate(${e0.sel * 45}deg)`;
+        showWedge();
         rootEl.classList.add("qw-hl-on");
         e0.center.textContent = e0.layout[e0.sel] ? txt(e0.layout[e0.sel].item.label) : "";
         e0.resetPlaceBtn.setAttribute("aria-disabled", changedPlace() ? "false" : "true");
         e0.resetAllBtn.setAttribute("aria-disabled", serializeLayout(e0.model, cfg) ? "false" : "true");
         renderPicker();
+      }
+
+      // ten sam wycinek wysunięty o ok. 10% promienia i łuk przy środku, jak w kole (przy „ogranicz ruch” tylko kolor)
+      function showWedge() {
+        const pop = reduceMq.matches ? 0 : Math.round((disc.offsetWidth / 2) * POP_FRAC);
+        disc.style.setProperty("--qw-pop", `${pop}px`);
+        e0.wedges.to(e0.sel, 45, pop, reduceMq.matches);
+        e0.arc.style.transform = `rotate(${e0.sel * 45}deg)`;
       }
 
       function selectSlot(i, focus) {
@@ -1128,7 +1185,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
           b.setAttribute("aria-current", k === i ? "true" : "false");
           if (k === i) b.setAttribute("data-active", ""); else b.removeAttribute("data-active");
         });
-        e0.hlwrap.style.transform = `rotate(${i * 45}deg)`;
+        showWedge();
         e0.center.textContent = e0.layout[i] ? txt(e0.layout[i].item.label) : "";
         if (focus) e0.items[i]?.focus({ preventScroll: true });
         renderPicker();
@@ -1224,10 +1281,11 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
 
       // ── przeciąganie wycinka na wycinek (zamiana); ruch tylko transform, na dotyku touch-action: none na wycinkach ──
       function beginDrag(ev, b, i) {
-        if (ev.button !== 0 || e0.drag) return;
+        if (ev.button !== 0 || e0.drag || e0.pointer != null) return; // drugi palec w trakcie gestu jest ignorowany
         const id = e0.layout[i]?.item.id;
         if (!id) return;
         const x0 = ev.clientX, y0 = ev.clientY, pid = ev.pointerId;
+        e0.pointer = pid;
         const r0 = b.getBoundingClientRect(), dr = disc.getBoundingClientRect();
         const cx = dr.left + dr.width / 2, cy = dr.top + dr.height / 2, R = dr.width / 2;
         let ghost = null, over = -1, nextModel = null;
@@ -1263,6 +1321,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
           window.removeEventListener("pointermove", onMove, true);
           window.removeEventListener("pointerup", onUp, true);
           window.removeEventListener("pointercancel", onCancel, true);
+          e0.pointer = null;
           b.removeAttribute("data-drag");
           e0.items.forEach((x) => x.removeAttribute("data-drop"));
           if (!ghost) return;

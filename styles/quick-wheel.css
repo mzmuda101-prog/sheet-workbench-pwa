@@ -57,12 +57,16 @@
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22), 0 2px 10px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 .qw-seps, .qw-hlwrap, .qw-hlwrap svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.qw-seps line { stroke: var(--qw-border); stroke-width: 0.6; }
+.qw-seps line { stroke: color-mix(in srgb, var(--qw-ink) 24%, transparent); stroke-width: 1.4; } /* wyraźne szczeliny między wycinkami */
 
-/* wskaźnik: jedna warstwa obracana transformem (kąt liczy skrypt najkrótszą drogą) */
-.qw-hlwrap { opacity: 0; transition: transform 150ms var(--qw-ease), opacity 100ms ease-out; will-change: transform; }
-.qw-hl-on .qw-hlwrap { opacity: 1; }
-.qw-hl { fill: var(--qw-accent); }
+/* wskaźnik wycinka: dwie warstwy (nowy wysuwa się, poprzedni jednocześnie się chowa). Warstwa .qw-hlwrap tylko stoi pod kątem
+   wycinka (ustawia go skrypt), a animuje się wewnętrzny svg: translateY (promieniście na zewnątrz) i opacity przez WAAPI,
+   czyli sam kompozytor — bez układu w pętli ruchu. svg ma overflow: visible, bo wysunięty wycinek wychodzi poza obrys koła. */
+.qw-hlwrap svg { opacity: 0; overflow: visible; will-change: transform, opacity; }
+.qw-hl { fill: var(--qw-accent); filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.28)); }
+/* łuk przy środku: krótki odcinek na brzegu środkowego kółka, obraca się za kursorem (transform ustawia skrypt) */
+.qw-arc { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; fill: none; stroke: var(--qw-accent); stroke-width: 3.4; stroke-linecap: round; transition: opacity 100ms ease-out; will-change: transform; }
+.qw-hl-on .qw-arc { opacity: 1; }
 
 .qw-center {
   position: absolute;
@@ -181,9 +185,9 @@
   gap: 3px;
   transition: translate 150ms var(--qw-ease);
 }
-.qw-item[data-active] .qw-in { translate: calc(var(--ox, 0) * 4px) calc(var(--oy, 0) * 4px); }
+.qw-item[data-active] .qw-in { translate: calc(var(--ox, 0) * var(--qw-pop, 0px)) calc(var(--oy, 0) * var(--qw-pop, 0px)); } /* tyle samo, co wskaźnik (--qw-pop ustawia skrypt: ok. 10% promienia) */
 .qw-ico { transition: color 90ms ease-out, scale 150ms var(--qw-ease); }
-.qw-item[data-active] .qw-ico { scale: 1.14; }
+.qw-item[data-active] .qw-ico { scale: 1.08; }
 .qw-item[data-active] { color: var(--qw-on-accent); }
 .qw-item[data-active] .qw-ico { color: var(--qw-on-accent); }
 .qw-item[aria-disabled="true"] { color: var(--qw-muted); }
@@ -216,7 +220,7 @@
   cursor: default;
   -webkit-tap-highlight-color: transparent;
   opacity: 0;
-  transition: opacity 150ms ease-out, color 90ms ease-out, border-color 90ms ease-out;
+  transition: opacity 150ms ease-out, color 90ms ease-out;
 }
 .qw[data-state="open"] .qw-foot { opacity: 1; }
 .qw-foot svg { width: 16px; height: 16px; }
@@ -342,7 +346,8 @@
 }
 .qwe-place:focus-visible, .qwe-search:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 1px; border-color: var(--qw-accent); }
 .qwe-search:disabled { opacity: 0.5; }
-.qwe-stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 4px 0; }
+/* padding na wysunięty wycinek; overflow: clip, bo obrócona warstwa wskaźnika wystawałaby rogami i robiła przewijanie okna */
+.qwe-stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 20px; overflow: clip; }
 /* podgląd to to samo koło: te same klasy (.qw-disc, .qw-glass, .qw-item…), tylko w pełni widoczne i bez animacji wejścia */
 .qwe-disc {
   position: relative;
@@ -351,7 +356,6 @@
   transform: none;
   transition: none;
   will-change: auto;
-  overflow: hidden; /* obrócony o 45° wskaźnik wystawałby rogami poza koło i robił przewijanie okna */
 }
 .qwe .qw-glass, .qwe .qw-seps, .qwe .qw-center { opacity: 1; }
 .qwe .qw-item {
@@ -368,7 +372,6 @@
 .qwe .qw-item[data-recent] { opacity: 0.72; }
 .qwe .qw-item[data-drag] { opacity: 0.3; }
 .qwe .qw-item[data-empty] .qw-lbl { color: var(--qw-muted); }
-.qwe .qw-hlwrap { transition: none; }
 .qwe .qw-item:focus-visible { outline: 2px solid var(--qw-on-accent); outline-offset: -4px; box-shadow: 0 0 0 2px var(--qw-accent); }
 .qwe .qw-item[data-danger] .qw-ico { position: relative; }
 .qwe .qw-item[data-danger] .qw-ico::after { content: ""; position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--qw-danger); box-shadow: 0 0 0 1.5px var(--qw-surface); }
@@ -445,6 +448,10 @@
   .qwe-btn:not([aria-disabled="true"]):hover { border-color: var(--qw-accent); }
   .qwe-x:hover { color: var(--qw-danger); border-color: var(--qw-danger); }
 }
+/* wciśnięcie: przycisk lekko się zapada (odpowiedź na dotyk i klik) */
+.qwe-btn, .qwe-x { transition: transform 140ms var(--qw-ease), color 90ms ease-out, border-color 90ms ease-out; }
+.qw-foot { transition: transform 140ms var(--qw-ease), opacity 150ms ease-out, color 90ms ease-out; }
+.qwe-btn:active:not([aria-disabled="true"]), .qwe-x:active, .qw-foot:active { transform: scale(0.96); }
 .qwe-btn:focus-visible, .qwe-x:focus-visible { outline: 2px solid var(--qw-accent); outline-offset: 2px; }
 .qwe-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* duch przeciąganego wycinka: sunie za palcem/kursorem samym transformem */
@@ -475,12 +482,13 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .qwe, .qwe-box, .qwe[data-state="closing"], .qwe[data-state="closing"] .qwe-box { transition: none !important; transform: none !important; }
-  .qwe .qw-item, .qwe-ghost { transition: none !important; }
+  .qwe .qw-item, .qwe-ghost, .qwe-btn, .qwe-x, .qw-foot { transition: none !important; }
+  .qwe-btn:active, .qwe-x:active, .qw-foot:active { transform: none !important; }
 }
 
 /* „ogranicz ruch”: samo pojawienie i zniknięcie, bez skali, obrotu i pulsu */
 @media (prefers-reduced-motion: reduce) {
-  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-hlwrap, .qw-item, .qw-in, .qw-ico, .qw-foot { transition: none !important; animation: none !important; }
+  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-arc, .qw-item, .qw-in, .qw-ico, .qw-foot { transition: none !important; animation: none !important; }
   .qw-item[data-active] .qw-in { translate: none; }
   .qw-item[data-active] .qw-ico { scale: none; }
   .qw-disc { transform: none; }
