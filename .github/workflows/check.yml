@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # ubuntu-latest to już 26.04, a Playwright 1.60 go nie wspiera (nie zainstaluje przeglądarek)
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
