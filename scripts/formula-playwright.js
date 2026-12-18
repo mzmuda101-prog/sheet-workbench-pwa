@@ -90,6 +90,8 @@ async function run() {
     await page.fill("input.cell-editor", text);
     if (key) await page.keyboard.press(key);
     await sleep(200);
+    // wynik formuły dochodzi chwilę po zatwierdzeniu (silnik liczy asynchronicznie); na wolnym CI sam sleep nie wystarcza
+    if (key && text.startsWith("=")) await page.waitForFunction((sel) => { const el = document.querySelector(sel); return el && el.textContent !== "" && !el.querySelector("input"); }, td(r, c), { timeout: 5000 }).catch(() => {});
   };
   const fx = () => page.evaluate(() => formulaInput.value);
 

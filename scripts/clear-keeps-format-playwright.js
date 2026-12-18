@@ -169,6 +169,8 @@ print(json.dumps({k: c(k) for k in ["B3", "E4", "A5", "B21", "E21", "A21", "B4",
   await page.evaluate(() => { theadEl.replaceChildren(); tbodyEl.replaceChildren(); });
   await page.setInputFiles("#fileInput", out);
   await page.waitForFunction(() => currentFileName === "zapis.xlsx" && !!document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 20000 });
+  // format z pliku (zł) dochodzi do widoku chwilę po pojawieniu się wierszy; czekamy na niego, asercja niżej zostaje
+  await page.waitForFunction(() => /zł/.test(document.querySelector('#dataTable tbody tr[data-row-key="wide:3"] td[data-col-index="4"]')?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
   await sleep(300);
   const back = await page.evaluate(() => {
     const txt = (r, c) => document.querySelector(`#dataTable tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`)?.textContent ?? null;
