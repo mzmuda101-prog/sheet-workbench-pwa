@@ -64,7 +64,7 @@ const hist = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("swb-
 async function run() {
   const browser = await playwright[ENGINE].launch({ headless: true });
   const results = [];
-  const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
+  const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: (typeof detail === "string" ? detail : JSON.stringify(detail)) + (ok || !globalThis.__under ? "" : ` [pod kursorem: ${globalThis.__under}]`) });
   const mid = (page, type) => page.mouse[type]({ button: "middle" });
 
   // ── telefon: klamra do okna, API open(x, y), długie podpisy ──
@@ -316,7 +316,7 @@ async function run() {
   await tbl(page, true);
   await page.evaluate(() => { localStorage.removeItem("swb-quick-wheel-v1"); });
   const pt = (sel) => page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; }, sel);
-  const openOver = async (sel) => { const p = await pt(sel); await page.mouse.move(p.x, p.y); await mid(page, "down"); await mid(page, "up"); await settle(page); return p; };
+  const openOver = async (sel) => { const p = await pt(sel); await page.mouse.move(p.x, p.y); globalThis.__under = await page.evaluate(({ x, y }) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${e.className}` : "null"; }, p); await mid(page, "down"); await mid(page, "up"); await settle(page); return p; };
   const closeW = async () => { await page.keyboard.press("Escape"); await settle(page); };
   // wycinki: N NE E SE S SW W NW → przesunięcie od środka koła (R = 150)
   const DIR = { N: [0, -100], NE: [70, -70], E: [100, 0], SE: [70, 70], S: [0, 100], SW: [-70, 70], W: [-100, 0], NW: [-70, -70] };
