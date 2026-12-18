@@ -74,6 +74,7 @@ function undoCaptureCell(rowIndex0, colIndex0) {
   if (undoApplying || !workbook || !currentSheetName) return;
   const cellRef = XLSX.utils.encode_cell({ r: rowIndex0, c: currentStartCol + colIndex0 });
   if (!undoOpenStep) {
+    if (typeof swbHoldRowOrder === "function") swbHoldRowOrder(); // edycja nie przestawia wierszy (table.js)
     undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null };
     queueMicrotask(undoCloseStep);
   }

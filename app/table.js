@@ -1673,9 +1673,32 @@ function getDisplayModel() {
   return buildWideDisplayModel();
 }
 
+// Edycja nie przestawia wierszy, jak w Excelu (sortowanie jest jednorazowe). Dawniej każdy render
+// sortował od nowa: po „Wyczyść” w arkuszu posortowanym po Statusie puste wiersze uciekały na koniec,
+// a na ich miejsce wjeżdżały kolejne „Nie zaczęte” (wyglądało, jakby część się nie wyczyściła).
+// Pierwsza zmiana komórki (undoCaptureCell) zapamiętuje kolejność widoku; render trzyma ją, dopóki
+// user nie posortuje ponownie (sortRows), nie zmieni reguł sortowania albo zestawu wierszy (filtr,
+// arkusz, wczytanie — nowa tablica viewRows).
+let swbRowOrderHold = null; // { src: viewRows, sig, pos: Map(klucz wiersza → pozycja) }
+function swbHoldRowOrder() {
+  const m = currentDisplayModel;
+  if (!multiSortState.length || !m || m.mode !== "wide" || !Array.isArray(m.rows)) return;
+  const sig = JSON.stringify(multiSortState);
+  if (swbRowOrderHold && swbRowOrderHold.src === viewRows && swbRowOrderHold.sig === sig) return;
+  swbRowOrderHold = { src: viewRows, sig, pos: new Map(m.rows.map((r, i) => [getRowSelectionKey(r), i])) };
+}
+
 function renderActiveTable() {
   currentDisplayModel = getDisplayModel();
+  const hold = swbRowOrderHold;
+  if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
   sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
+  if (swbRowOrderHold) {
+    // wiersze spoza zapamiętanej kolejności (np. dopisane) na koniec, w kolejności sortowania
+    const pos = swbRowOrderHold.pos;
+    const end = pos.size;
+    currentDisplayModel.rows.sort((a, b) => (pos.get(getRowSelectionKey(a)) ?? end) - (pos.get(getRowSelectionKey(b)) ?? end));
+  }
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {
     flipNextRender = false;

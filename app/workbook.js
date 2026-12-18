@@ -2123,6 +2123,7 @@ function applyFilters() {
 }
 
 function sortRows() {
+  swbRowOrderHold = null; // jawne sortowanie układa wiersze od nowa (table.js)
   normalizeSortState();
   if (!multiSortState.length) return;
   flipNextRender = true; // następny render tabeli animuje przestawienie wierszy (FLIP)
