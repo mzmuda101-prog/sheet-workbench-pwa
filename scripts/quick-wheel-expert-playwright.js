@@ -181,8 +181,54 @@ async function run() {
     await flick(page, head.x, head.y, 90, -90);
     l = await log(page);
     check("szybki ruch NE nad nagłówkiem kolumny uruchamia Sortuj rosnąco", l.picks.length === 1 && l.picks[0].id === "hdrSortAsc" && l.opens === 0, l);
-    await tbl(page, false);
     await sleep(900);
+
+    // krótki ruch (6–36 px) tuż przy lewej krawędzi (numer wiersza): koło zostaje otwarte, nic nie jest uruchamiane
+    await reset(page);
+    const rows0 = await page.evaluate(() => document.querySelectorAll("#dataTable tbody tr[data-row-key]").length);
+    const rh = await page.evaluate(() => { const b = document.querySelector("#dataTable tbody tr[data-row-key] td.row-head").getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; });
+    for (const dx of [-30, -20, 25]) {
+      await reset(page);
+      await flick(page, rh.x, rh.y, dx, 0);
+      await sleep(200);
+      l = await log(page);
+      const rows1 = await page.evaluate(() => document.querySelectorAll("#dataTable tbody tr[data-row-key]").length);
+      check(`krótki ruch ${dx} px przy lewej krawędzi (numer wiersza): koło otwarte, nic nie uruchomione`, l.picks.length === 0 && rows1 === rows0 && (await state(page)) === "open", { l, rows0, rows1, st: await state(page) });
+      await closeAll(page);
+    }
+
+    // niewidoczne koło: strzałki i Enter niczego nie wybierają; drugi (lewy) klik przerywa gest
+    await reset(page);
+    await page.mouse.move(rh.x + 300, rh.y);
+    await mid(page, "down");
+    await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
+    await sleep(100);
+    l = await log(page);
+    check("niewidoczne koło: strzałki i Enter niczego nie wybierają i nie pokazują koła", l.picks.length === 0 && l.opens === 0, l);
+    await mid(page, "up"); await sleep(250); await closeAll(page);
+    await reset(page);
+    await page.mouse.move(700, 450);
+    await mid(page, "down");
+    await page.mouse.click(700, 450);
+    await page.mouse.move(700, 340, { steps: 3 });
+    await mid(page, "up"); await sleep(250);
+    l = await log(page);
+    check("lewy klik w trakcie niewidocznego gestu przerywa go (potem ruch i puszczenie nic nie uruchamiają)", l.picks.length === 0 && !(await popupOpen(page)), l);
+    await closeAll(page);
+
+    // zawahanie liczy się od OSTATNIEGO ruchu: wolny, ciągły ruch po szybkim wypadzie nie pokazuje koła
+    await tbl(page, false);
+    await reset(page);
+    await page.mouse.move(700, 500);
+    await mid(page, "down");
+    await page.mouse.move(700, 400, { steps: 3 });
+    for (let i = 1; i <= 8; i++) { await page.mouse.move(700, 400 - i * 8, { steps: 1 }); await sleep(100); }
+    const slow = await state(page);
+    await mid(page, "up"); await sleep(300);
+    l = await log(page);
+    check("ciągły wolny ruch po szybkim wypadzie (ponad 800 ms): koło się nie pokazuje, puszczenie uruchamia polecenie", slow !== "open" && l.opens === 0 && l.picks[0]?.id === "search" && l.picks[0].expert, { slow, l });
+    await closeAll(page);
+    await tbl(page, false);
 
     // Q: przytrzymaj Q, szybko ruszyć myszą, puść
     await reset(page);
@@ -219,6 +265,35 @@ async function run() {
     check("po wyłączeniu w ustawieniach koło znów rysuje się od razu", off === "open", off);
     await closeAll(page);
     check("włączone: bez błędów", errors.length === 0, errors);
+    await context.close();
+  }
+
+  // ── prawdziwe „Wyczyść” (zakres, NW) jest niszczące: szybki ruch NIE czyści, tylko otwiera koło ──
+  {
+    const { context, page, errors } = await open(browser, { expert: true });
+    let l;
+    await tbl(page, true);
+    const RNG = 'td[data-col-index="2"], td[data-col-index="3"]';
+    const rangeTexts = () => page.evaluate((q) => [...document.querySelectorAll(`#dataTable tbody tr[data-row-key]:nth-child(-n+3) :is(${q})`)].map((td) => String(td.dataset.fullText ?? td.textContent).trim()), RNG);
+    await page.click('#dataTable tbody tr[data-row-key]:nth-child(1) td[data-col-index="2"]');
+    await page.click('#dataTable tbody tr[data-row-key]:nth-child(3) td[data-col-index="3"]', { modifiers: ["Shift"] });
+    const c2 = await page.evaluate(() => { const b = document.querySelector('#dataTable tbody tr[data-row-key]:nth-child(2) td[data-col-index="2"]').getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; });
+    const before = await rangeTexts();
+    await reset(page);
+    await flick(page, c2.x, c2.y, -90, -90);
+    await sleep(250);
+    l = await log(page);
+    const afterFlick = await rangeTexts();
+    check("szybki ruch NW nad zakresem NIE uruchamia „Wyczyść” (danger): dane bez zmian, koło otwarte", before.some(Boolean) && JSON.stringify(before) === JSON.stringify(afterFlick) && l.picks.length === 0 && (await state(page)) === "open", { before, afterFlick, l });
+    const wr = await page.evaluate(() => { const r = document.querySelector(".qw-disc").getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
+    await page.mouse.click(wr.cx - 70, wr.cy - 70);
+    await sleep(350);
+    const afterClick = await rangeTexts();
+    check("to samo „Wyczyść” z widocznego koła (kliknięcie) działa", afterClick.every((x) => !x) && (await log(page)).picks[0]?.id === "clear" && !(await log(page)).picks[0].expert, { afterClick, l: await log(page) });
+    await page.keyboard.press("ControlOrMeta+z"); await sleep(300);
+    await closeAll(page);
+
+    check("Wyczyść: bez błędów", errors.length === 0, errors);
     await context.close();
   }
 

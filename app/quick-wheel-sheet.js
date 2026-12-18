@@ -68,7 +68,9 @@ const swbQuickWheel = (() => {
   };
   const cmd = (id, key, icon, run, extra = {}) => ({ id, label: () => tr(key), desc: () => tr(`${key}Desc`), icon: ICON[icon], run, ...extra });
 
-  // ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
+  // Polecenia niszczące (kasują dane) mają `danger: true` — szybki ruch (tryb ekspercki) ich nie uruchamia, tylko pokazuje koło.
+// Dziś jest tylko „Wyczyść zawartość”; wstawianie wierszy dodaje puste miejsce, a Usuń wiersz celowo nie ma koła.
+// ── kotwice (góra, dół) i polecenia domyślne (boki, gdy pod kursorem nie ma niczego szczególnego) ──
   const SEARCH = cmd("search", "qwSearch", "search", () => { if (typeof openQuickSearchPopup === "function") openQuickSearchPopup(); }, { disabled: needsFile, hint: "/" });
   const SAVE = cmd("save", "qwSave", "save", () => { const b = byId("saveBtn"); if (b && !b.disabled) b.click(); else byId("saveAsBtn")?.click(); }, { disabled: btnOff("saveAsBtn"), hint: swbKeysText("Ctrl/⌘+S") });
   const FILTERS = cmd("filters", "qwFilters", "filters", rail("filters"), { disabled: needsFile, track: '[data-rb-rail="filters"], #panelToggle' });
@@ -138,7 +140,7 @@ const swbQuickWheel = (() => {
       view("show", empty ? "cellMenuShowEmpty" : "cellMenuShowOnly", "showOnly", { desc: () => tr(range ? "qwShowOnlyRangeDesc" : empty ? "qwShowEmptyDesc" : "qwShowOnlyDesc"), disabled: () => needsFile() || preRow(c) }),
       view("hide", empty ? "cellMenuHideEmpty" : "cellMenuHide", "hide", { desc: () => tr(range ? "qwHideRangeDesc" : empty ? "qwHideEmptyDesc" : "qwHideDesc"), disabled: () => needsFile() || preRow(c) }),
       range
-        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del" })
+        ? view("clear", "cellMenuClear", "clear", { desc: () => tr("qwClearDesc"), disabled: () => !editable(), hint: "Del", danger: true })
         : cmd("edit", "cellMenuEdit", "editCell", () => {
           const td = c.td && c.td.isConnected ? c.td : findCellElement({ rowKey: c.rowKey, colIndex0: c.col });
           if (td && typeof openCellEditor === "function") openCellEditor(td);

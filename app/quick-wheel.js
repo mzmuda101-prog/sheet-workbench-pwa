@@ -71,16 +71,18 @@
 //   • Środkowy przycisk: wciśnij i OD RAZU (w ≤ expertDelay, domyślnie 220 ms) odjedź na ≥ expertDistance (36 px) w jedną stronę,
 //     puść → uruchamia się polecenie z tego kierunku, a koła nie widać. Kierunek liczy się od punktu wciśnięcia, 8 wycinków jak w kole.
 //   • Klawisz Q: przytrzymaj Q, szybko ruszyć myszą o ≥ 36 px przed upływem holdDelay (230 ms), puść Q → to samo.
-//   • Zawahanie (brak takiego wypadu w 220 ms, albo pauza ≥ 220 ms po nim) = koło pojawia się jak dotąd i dalej działa po staremu
+//   • Zawahanie (brak takiego wypadu w 220 ms, albo pauza ≥ 220 ms po OSTATNIM ruchu, także po wypadzie) = koło pojawia się jak dotąd i dalej działa po staremu
 //     (przeciągnij i puść wybiera, szybki klik zostawia koło). Powrót do środka (< połowy progu) też pokazuje koło; wypad i powrót
-//     puszczone w środku = anulowanie, jak w zwykłym kole.
+//     puszczone w środku = anulowanie, jak w zwykłym kole. Puszczenie bez przekroczenia progu (klik, ruch < 36 px) zostawia
+//     koło otwarte jak przy kliknięciu, a wybór bez widocznego koła nigdy nie omija reguł poniżej (także strzałki/Enter przy ukrytym kole nie wybierają).
 //   • Tylko polecenia z kotwic (góra, dół) i 4 polecenia zależne od miejsca. NIE „ostatnio użyte” (zmieniają się, ręka ich nie zapamięta),
 //     NIE polecenia z `danger: true` ani wyszarzone: ruch w ich stronę pokazuje koło (zostaje otwarte, wybór kliknięciem).
 //   • Znak zwrotny: przy kursorze na ok. 600 ms pojawia się nazwa uruchomionego polecenia (div.qw-flash, role=status; tylko opacity/transform).
 //   • Dotyk (dwa palce) bez zmian — trybu eksperckiego tam nie ma.
 //   Dla aplikacji: wystarczy `expert: true | () => boolean` (np. odczyt ustawienia); progi `expertDelay`, `expertDistance` są opcjami.
 //   onPick dostaje wtedy info.expert === true (via: "pointer" | "key"); zdarzenie "quickwheel:pick" ma detail.expert; zdarzeń
-//   open/close NIE ma, bo koło nie było widać. Gest trwający, ale jeszcze niewidoczny, przerywa Esc, blur, zmiana rozmiaru okna i drugi klik.
+//   open/close NIE ma, bo koło nie było widać. Gest trwający, ale jeszcze niewidoczny, przerywa Esc, blur, zmiana rozmiaru okna i drugi klik (dowolnym przyciskiem).
+//   Uwaga dla użytkownika (opisz w ustawieniu): przy Q szybki ruch myszy ≥ 36 px w czasie holdDelay jest gestem, a nie wpisaniem litery „q”.
 //
 // Opcje createQuickWheel(o):
 //   anchors      [góra, dół] albo (ctx) => [góra, dół]
@@ -220,7 +222,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, hlRot: 0, hlOn: false, hideTimer: 0,
       prevFocus: null, movedFocus: false, downs: new Set(),
       keyState: "", keyTimer: 0, keyEvt: null, keyTarget: null,
-      stealth: false, crossed: false, revealTimer: 0, keyOrigin: null,
+      stealth: false, crossed: false, revealTimer: 0, ax: 0, ay: 0, keyOrigin: null,
     };
     let last = { x: innerWidth / 2, y: innerHeight / 2 };
     let replaying = false;
@@ -434,7 +436,11 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     }
 
     // ── tryb ekspercki (opcja expert): gest trwa, ale koła nie widać, dopóki użytkownik się nie zawaha ──
-    const armReveal = () => { clearTimeout(s.revealTimer); s.revealTimer = setTimeout(() => { if (s.open && s.stealth) showWheel(); }, o.expertDelay); };
+    const armReveal = () => {
+      clearTimeout(s.revealTimer);
+      s.ax = s.px; s.ay = s.py; // gdzie ostatnio odnowiono zegar: drobne drżenie ręki go nie odnawia
+      s.revealTimer = setTimeout(() => { if (s.open && s.stealth) showWheel(); }, o.expertDelay);
+    };
     /** Koniec gestu bez rysowania koła (nic nie było widać, więc nie ma zdarzeń otwarcia/zamknięcia). */
     function quietEnd() {
       clearTimeout(s.revealTimer);
@@ -446,12 +452,15 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       if (!s.crossed) {
         if (r >= o.expertDistance) { s.crossed = true; armReveal(); } // szybki wypad (czas pilnuje zegar z open): zawahanie liczy się od teraz
       } else if (r < o.expertDistance / 2) showWheel(); // powrót do środka = zwykłe koło
+      else if (Math.hypot(e.clientX - s.ax, e.clientY - s.ay) >= 3) armReveal(); // dalszy ruch odnawia zegar: zawahanie liczy się od ostatniego ruchu
     }
     /** Puszczenie w trybie eksperckim: szybki ruch uruchamia polecenie z kierunku; reszta kończy się zwykłym kołem lub niczym. */
     function releaseStealth(x, y, via) {
       s.px = x; s.py = y;
       const dx = x - s.x0, dy = y - s.y0, r = Math.hypot(dx, dy);
-      if (!s.crossed) { showWheel(); return false; } // zwykłe kliknięcie albo drobny ruch: koło jak dawniej (dalej liczy release)
+      // zwykłe kliknięcie albo ruch poniżej progu: koło zostaje otwarte (jak przy kliknięciu). Żadnego wyboru bez widocznego koła
+      // (wybór po kącie od przesuniętego środka koła, np. przy krawędzi okna, ominąłby ograniczenia poniżej).
+      if (!s.crossed) { showWheel(); s.mode = "sticky"; return true; }
       if (r < o.expertDistance) { quietEnd(); return true; }  // wypad i powrót: jak anulowanie w zwykłym kole
       const i = pickSector(dx, dy, s.layout.length, 0);
       const slot = s.layout[i];
@@ -512,6 +521,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     }
 
     function pick(i, via) {
+      if (s.stealth) return; // wybór tylko przy widocznym kole (tryb ekspercki ma własną ścieżkę z ograniczeniami)
       const slot = s.layout[i];
       if (!slot || isOff(slot.item)) { close(); return; }
       if (s.poolIds.has(slot.item.id)) noteUsed(slot.item.id); // polecenia kontekstowe spoza puli nie wypychają „ostatnich”
@@ -621,7 +631,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function onMouseDown(e) {
       if (s.open) {
         e.preventDefault(); // nic pod kołem nie dostaje fokusu ani zaznaczenia
-        if (e.button === 1) { close(); }
+        if (e.button === 1 || s.stealth) close(); // drugi klik w trakcie niewidocznego gestu go przerywa
         return;
       }
       if (!o.middleButton || e.button !== 1 || (o.canOpen && !o.canOpen(e))) return;
@@ -671,6 +681,10 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
     function onOpenKey(e) {
       const k = e.key;
       const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+      if (s.stealth) { // koła nie widać: wybierać nie wolno, przerywa tylko Esc; litery nadal nie lecą pod spód (autopowtarzanie Q)
+        if (k === "Escape") { stop(); close(); } else if (k.length === 1 && !e.ctrlKey && !e.metaKey) stop();
+        return;
+      }
       if (k === "Escape") { stop(); close(); }
       else if (k === "ArrowRight" || k === "ArrowDown" || (k === "Tab" && !e.shiftKey)) { stop(); step(1); }
       else if (k === "ArrowLeft" || k === "ArrowUp" || (k === "Tab" && e.shiftKey)) { stop(); step(-1); }
