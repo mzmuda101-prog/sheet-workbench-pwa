@@ -494,14 +494,16 @@ async function run() {
   });
   await hoverSlot("E"); await sleep(400);
   let pp = await pop();
-  const POPPX = pp.R * 0.1;
-  check("wysuwanie: wycinek pod kursorem (E) wysunięty o ok. 10% promienia (15 px) w prawo, ikona lekko urosła", pp.id === "entry" && Math.abs(pp.move[0] - POPPX) < 0.6 && Math.abs(pp.move[1]) < 0.3 && parseFloat(pp.ico) > 1.05, pp);
+  const POPPX = Math.min(24, Math.max(10, Math.round(pp.R * 0.09))); // 9% promienia z granicami 10..24 px (R 150 → 14 px)
+  const popVar = await page.evaluate(() => document.querySelector(".qw-disc").style.getPropertyValue("--qw-pop"));
+  check("wysuwanie: zmienna --qw-pop ustawiona raz przy otwarciu z promienia (9%, granice 10..24 px)", popVar === `${POPPX}px` && POPPX === 14, { popVar, POPPX });
+  check("wysuwanie: wycinek pod kursorem (E) wysunięty o 9% promienia (14 px) w prawo, ikona lekko urosła", pp.id === "entry" && Math.abs(pp.move[0] - POPPX) < 0.6 && Math.abs(pp.move[1]) < 0.3 && parseFloat(pp.ico) > 1.05, pp);
   check("wysuwanie: pozostałe wycinki stoją w miejscu, ikony bez powiększenia", pp.otherMove[0] === 0 && pp.otherMove[1] === 0 && (pp.icoOther === "none" || pp.icoOther === "1"), pp);
-  check("wysuwanie: cały KSZTAŁT wycinka (wskaźnik) wysunięty poza obrys koła o ok. 12 px (15 px − 3% promienia na brzegu)", /rotate\(90deg\)/.test(pp.rot) && /translateY\(-1[45]px\)/.test(pp.shift) && pp.boxRight - pp.discRight > 9 && pp.boxRight - pp.discRight < 16, { rot: pp.rot, shift: pp.shift, out: pp.boxRight - pp.discRight });
+  check("wysuwanie: cały KSZTAŁT wycinka (wskaźnik) wysunięty poza obrys koła o ok. 11 px (14 px − 3% promienia na brzegu)", /rotate\(90deg\)/.test(pp.rot) && /translateY\(-14px\)/.test(pp.shift) && pp.boxRight - pp.discRight > 8 && pp.boxRight - pp.discRight < 15, { rot: pp.rot, shift: pp.shift, out: pp.boxRight - pp.discRight });
   check("łuk przy środku: widoczny i skierowany w stronę kursora (E = ok. 90°)", pp.arc === "1" && Math.abs(parseFloat((pp.arcRot.match(/-?[\d.]+/) || [0])[0]) - 90) < 12, pp.arcRot);
   await hoverSlot("NE"); await sleep(300);
   pp = await pop();
-  check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 15 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - POPPX) < 0.8 && pp.move[0] > 7 && pp.move[1] < -7, pp);
+  check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 14 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - POPPX) < 0.8 && pp.move[0] > 7 && pp.move[1] < -7, pp);
   // przejście: poprzedni wycinek chowa się, a nowy wysuwa jednocześnie (przez chwilę widać oba w ruchu)
   await hoverSlot("E"); await sleep(350);
   const sample = page.evaluate(() => new Promise((res) => {

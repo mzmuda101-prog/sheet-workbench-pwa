@@ -185,7 +185,7 @@
   gap: 3px;
   transition: translate 150ms var(--qw-ease);
 }
-.qw-item[data-active] .qw-in { translate: calc(var(--ox, 0) * var(--qw-pop, 0px)) calc(var(--oy, 0) * var(--qw-pop, 0px)); } /* tyle samo, co wskaźnik (--qw-pop ustawia skrypt: ok. 10% promienia) */
+.qw-item[data-active] .qw-in { translate: calc(var(--ox, 0) * var(--qw-pop, 0px)) calc(var(--oy, 0) * var(--qw-pop, 0px)); } /* tyle samo, co wskaźnik (--qw-pop ustawia skrypt: 9% promienia, 10..24 px) */
 .qw-ico { transition: color 90ms ease-out, scale 150ms var(--qw-ease); }
 .qw-item[data-active] .qw-ico { scale: 1.08; }
 .qw-item[data-active] { color: var(--qw-on-accent); }

@@ -7,7 +7,16 @@ const assert = require("assert");
 
 const ctx = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "app", "quick-wheel.js"), "utf8"), Object.assign(ctx, { globalThis: ctx }));
-const { pickSector, resolveLayout, recordUse } = ctx.SwbQuickWheel;
+const { pickSector, resolveLayout, recordUse, popFor } = ctx.SwbQuickWheel;
+
+// ── popFor: wysunięcie wycinka = % promienia z granicami 10..24 px ──
+assert.strictEqual(popFor(150), 14, "domyślnie 9% promienia 150 = 14 px");
+assert.strictEqual(popFor(60), 10, "małe koło: dolna granica 10 px");
+assert.strictEqual(popFor(400), 24, "duże koło: górna granica 24 px");
+assert.strictEqual(popFor(150, 5), 10, "mały procent: dolna granica");
+assert.strictEqual(popFor(150, 12), 18, "własny procent: 12% z 150");
+assert.strictEqual(popFor(150, 0), 0, "0% = bez wysuwania");
+assert.strictEqual(popFor(150, NaN), 14, "zły procent: domyślny");
 
 // ── pickSector: 0 = góra, zgodnie z zegarem, 8 wycinków po 45° ──
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW (ekran: y w dół)

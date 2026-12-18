@@ -42,12 +42,12 @@
 //     danger?: boolean }              // niszczące (usuwa dane): nigdy nie uruchamia się trybem eksperckim; dowolne własne pola zostają (np. run)
 //
 // Wysuwanie i podpowiedź: CAŁY wycinek pod kursorem (jeszcze niekliknięty) jest wypełnionym kształtem w kolorze akcentu
-//   i wysuwa się promieniście na zewnątrz poza obrys koła o POP_FRAC (10 %) promienia, razem z ikoną i podpisem; sąsiednie wycinki
+//   i wysuwa się promieniście na zewnątrz poza obrys koła o `popPercent` (domyślnie 9 %) promienia, w granicach 10..24 px, razem z ikoną i podpisem; sąsiednie wycinki
 //   stoją w miejscu, a między wycinkami jest widoczna przerwa. Przy zmianie wycinka dwie warstwy (poprzedni chowa się, nowy
 //   wysuwa) animują się jednocześnie przez WAAPI, HL_MS = 150 ms, ease-out, tylko transform i opacity (bez układu w pętli ruchu).
 //   Przy środku krótki łuk w kolorze akcentu obraca się za kursorem (przy klawiaturze stoi na środku wycinka), a środek pokazuje
 //   nazwę polecenia; po 400 ms bez zmiany wycinka nazwa zamienia się na `desc` + `hint`. Wycinek wyłączony się nie wysuwa.
-//   Margines przy krawędzi okna uwzględnia wysunięcie (`--qw-pop` na tarczy). „Ogranicz ruch”: bez wysuwania i animacji,
+//   Margines przy krawędzi okna uwzględnia wysunięcie (zmienna `--qw-pop` na tarczy, liczona raz przy otwarciu). „Ogranicz ruch”: bez wysuwania i animacji,
 //   tylko kolor. Edytor (zębatka) używa tych samych klas i wspólnego `makeWedges`.
 //
 // Jak się otwiera (wszystkie tryby kończą się tym samym wyborem po KĄCIE od środka koła, jak w Blenderze):
@@ -150,6 +150,9 @@
 //   onCustomize  jeśli podane — pod kołem pojawia się mała zębatka wołająca tę funkcję (zamiast wbudowanego edytora, patrz wyżej)
 //   label        nazwa menu dla czytników ekranu ("Szybkie polecenia"; tekst albo funkcja); customizeLabel — opis zębatki
 //   middleButton true | false; holdKey "q" | null; holdDelay 230 (ms); size 300 (px, zmniejsza się do okna)
+//   popPercent   o ile wycinek pod kursorem wysuwa się poza obrys koła, w % PROMIENIA (domyślnie 9; 0 = bez wysuwania); wynik w px
+//                = promień × % z granicami 10..24 px (SwbQuickWheel.popFor(promień, %)), liczony raz przy otwarciu i wystawiany jako
+//                zmienna CSS --qw-pop na tarczy (ikona i podpis przesuwają się o tyle samo, co kształt wycinka)
 //   canOpen      (event) => boolean — aplikacja może zablokować otwarcie (środkowy przycisk i klawisz), np. nad kartami
 //   isEditable   (element) => boolean — DODATKOWA reguła „to pole edycji” dla klawisza zastępczego (obok wbudowanej:
 //                input/textarea/select/contenteditable/role=textbox); klawisz nie otwiera też przy otwartym dialogu
@@ -341,7 +344,15 @@
     return n;
   }
 
-  const api = { pickSector, recordUse, resolveLayout, SLOTS, makeCatalog, defaultLayout, normalizeLayout, serializeLayout, assignSlot, resetPlace, LAYOUT_VERSION };
+  // Wysunięcie wycinka w px: procent promienia (domyślnie 9), z granicami POP_MIN..POP_MAX, żeby bardzo małe i bardzo duże koło
+  // (opcja size, tablet, powiększenie strony) nie dawało wysunięcia niewidocznego ani kosmicznego. Liczone raz przy otwarciu.
+  const POP_PCT = 9, POP_MIN = 10, POP_MAX = 24;
+  function popFor(radius, pct) {
+    const p = Number.isFinite(pct) && pct >= 0 ? pct : POP_PCT;
+    return p === 0 ? 0 : Math.round(Math.min(POP_MAX, Math.max(POP_MIN, (radius * p) / 100)));
+  }
+
+  const api = { popFor, pickSector, recordUse, resolveLayout, SLOTS, makeCatalog, defaultLayout, normalizeLayout, serializeLayout, assignSlot, resetPlace, LAYOUT_VERSION };
   root.SwbQuickWheel = api;
   if (typeof document === "undefined") return;
 
@@ -350,9 +361,8 @@
   const DEAD = 0.34;     // martwa strefa w środku (ułamek promienia)
   const ITEM_R = 0.68;   // promień, na którym stoją ikony (ułamek promienia)
   const MOVE_PX = 6;     // poniżej tego ruchu przy środkowym przycisku to „klik”, nie przeciągnięcie
-const POP_FRAC = 0.1;  // o tyle promienia koła wysuwa się wycinek pod kursorem (300 px koło: 15 px)
-const HL_MS = 150;     // czas wysuwania / chowania wycinka
-const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
+  const HL_MS = 150;     // czas wysuwania / chowania wycinka
+  const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i skrót
   const FLASH_MS = 600;  // tyle świeci znak z nazwą polecenia po szybkim ruchu (potem zanika)
   const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
   const coarseMq = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : { matches: false };
@@ -428,7 +438,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       anchors: [], items: [], pool: null, isEditable: null, twoFingerTap: false, storageKey: "quick-wheel-recent-v1", storage: null,
       getRecent: null, onPick: null, onOpen: null, onClose: null, onCustomize: null,
       label: "Quick commands", customizeLabel: "Customize", middleButton: true, holdKey: "q", holdDelay: 230,
-      size: 300, canOpen: null, host: null, maxHistory: 12,
+      size: 300, popPercent: POP_PCT, canOpen: null, host: null, maxHistory: 12,
       expert: false, expertDelay: 220, expertDistance: 36,
       places: null, commands: null, placeOf: null, layoutKey: "", t: null,
     }, opts || {});
@@ -607,8 +617,8 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
         el.centerBox.setAttribute("data-tip", "");
       }, TIP_MS);
     }
-    // wysunięcie wycinka pod kursorem: ok. 10% promienia (przy „ogranicz ruch” 0: tylko zmiana koloru)
-    const popPx = () => (reduceMq.matches ? 0 : Math.round(s.R * POP_FRAC));
+    // wysunięcie wycinka pod kursorem: s.pop liczone raz przy otwarciu z rzeczywistego promienia (przy „ogranicz ruch” 0: tylko kolor)
+    const popPx = () => (reduceMq.matches ? 0 : s.pop || 0);
     function setActive(idx) {
       if (idx === s.active) return;
       const d = el;
@@ -683,9 +693,10 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
       const d = el;
       clearTimeout(s.hideTimer);
       const foot = d.foot ? (coarseMq.matches ? 56 : 40) : 0;
-      const pad = 8 + Math.ceil((o.size / 2) * POP_FRAC); // zębatka pod kołem; na dotyku większa (cel ≥ 44 px); margines także na wysunięty wycinek
+      const pad = 8 + popFor(o.size / 2, o.popPercent); // zębatka pod kołem; na dotyku większa (cel ≥ 44 px); margines także na wysunięty wycinek
       const size = Math.max(180, Math.min(o.size, innerWidth - 2 * pad, innerHeight - 2 * pad - foot));
       s.R = size / 2;
+      s.pop = popFor(s.R, o.popPercent);
       s.cx = Math.min(Math.max(x, s.R + pad), Math.max(s.R + pad, innerWidth - s.R - pad));
       s.cy = Math.min(Math.max(y, s.R + pad), Math.max(s.R + pad, innerHeight - s.R - pad - foot));
       Object.assign(d.disc.style, { width: `${size}px`, height: `${size}px`, left: `${s.cx - s.R}px`, top: `${s.cy - s.R}px`, transformOrigin: `${x - (s.cx - s.R)}px ${y - (s.cy - s.R)}px` });
@@ -1172,7 +1183,7 @@ const TIP_MS = 400;    // po tylu ms na jednym wycinku środek pokazuje opis i s
 
       // ten sam wycinek wysunięty o ok. 10% promienia i łuk przy środku, jak w kole (przy „ogranicz ruch” tylko kolor)
       function showWedge() {
-        const pop = reduceMq.matches ? 0 : Math.round((disc.offsetWidth / 2) * POP_FRAC);
+        const pop = reduceMq.matches ? 0 : popFor(disc.offsetWidth / 2, o.popPercent);
         disc.style.setProperty("--qw-pop", `${pop}px`);
         e0.wedges.to(e0.sel, 45, pop, reduceMq.matches);
         e0.arc.style.transform = `rotate(${e0.sel * 45}deg)`;
