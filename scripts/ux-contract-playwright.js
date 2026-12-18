@@ -60,7 +60,8 @@ async function run() {
   check("1. Jasny zapisuje „light”", th1.theme === "light" && th1.key === "light", th1);
   await page.evaluate(() => document.querySelector("#themeSeg [data-theme-pref='system']").click());
   await page.emulateMedia({ colorScheme: "light" });
-  await sleep(150);
+  // zmiana systemu dociera zdarzeniem matchMedia asynchronicznie (na wolnym CI trwa dłużej niż skrócony sleep)
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light", null, { timeout: 5000 }).catch(() => {});
   const th2 = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, key: localStorage.getItem("excel-workbench-theme") }));
   check("1. Systemowy usuwa klucz i śledzi zmianę systemu na żywo", th2.theme === "light" && th2.key === null, th2);
   await page.reload({ waitUntil: "load" });
@@ -84,16 +85,20 @@ async function run() {
   // starsze wystają; najechanie rozkłada bez nakładania i wstrzymuje znikanie; zjechanie składa
   await page.evaluate(() => {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
-    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 2000 });
+    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 3500 });
   });
-  await sleep(800); // przejścia + jednorazowa podpowiedź
+  // jednorazowa podpowiedź (rozsunięcie brzegów) startuje po 450 ms i trwa ~260 ms + przejście; stały sleep skracany
+  // przez SLEEP_SCALE mierzył stos w jej trakcie (na wolnym CI), więc czekamy na jej koniec, nie na czas
+  // (jeśli podpowiedź nie wystąpi, np. nie pierwszy stos w sesji, po 2 s idziemy dalej)
+  await page.waitForFunction(() => { if (toastNudge) window.__nudgeSeen = true; return window.__nudgeSeen && !toastNudge; }, null, { timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(500); // dokończenie przejścia transform
   const geo = () => page.evaluate(() => [...document.querySelectorAll(".toast:not(.out)")].reverse().map((el) => { const r = el.getBoundingClientRect(); return { t: el.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), behind: el.classList.contains("is-behind") }; }));
   let g = await geo();
   check("2b. stos złożony: przedni bez is-behind, starsze schowane i wystają najwyżej ~25 px", g.length === 3 && !g[0].behind && g[1].behind && g[2].behind && g[0].top - g[2].top <= 25 && g[0].top - g[2].top > 0, g);
   await page.mouse.move(0, 0);
   const box = await page.locator(".toast:not(.out)").last().boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await sleep(2200); // dłużej niż 2 s „stosu C” — rozłożony stos nie znika
+  await sleep(3700); // dłużej niż 3,5 s „stosu C” (zapas na wolne CI) — rozłożony stos nie znika
   g = await geo();
   check("2b. najechanie: stos rozłożony, dymki się nie nakładają, krótki dymek nie zniknął", g.length === 3 && g.every((x, i) => i === 0 || x.bottom <= g[i - 1].top) && g.every((x) => !x.behind), g);
   await page.mouse.move(5, 5);

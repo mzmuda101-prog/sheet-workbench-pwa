@@ -128,23 +128,29 @@ async function run() {
 
   // ── 4. format liczb ────────────────────────────────────────────────────────
   const numCol = await page.evaluate(() => currentHeaders.indexOf("Kw1_Kwota"));
-  await select(1, numCol);
-  const numBefore = await cellView(1, numCol);
+  // fixture jest losowy (gen-stress-test.js: ~17% komórek Kw1_Kwota puste), więc nie zakładamy, że wiersz 1 ma liczbę
+  const numRow = await page.evaluate((c) => {
+    for (let r = 18; r < 60; r++) if (workbook.Sheets[currentSheetName][XLSX.utils.encode_cell({ r, c: currentStartCol + c })]?.t === "n") return r;
+    return -1;
+  }, numCol);
+  ok("4. fixture ma liczbę w Kw1_Kwota", numRow > 0, numRow);
+  await select(numRow, numCol);
+  const numBefore = await cellView(numRow, numCol);
   await page.selectOption("#fmtNumFormat", "pln");
   await sleep(200);
-  const pln = await cellView(1, numCol);
+  const pln = await cellView(numRow, numCol);
   // jak w polskim Excelu: „9 885,66 zł” (SSF daje „9,885.66 zł” — widok zamienia separatory)
   const expected = await page.evaluate((v) => swbLocalizeCellText(XLSX.SSF.format('#,##0.00 "zł"', v), { t: "n", z: '#,##0.00 "zł"' }, "pl"), numBefore.value);
   ok("4. Waluta zł zmienia wygląd", pln.text === expected && / zł$/.test(pln.text), { pln: pln.text, expected });
   ok("4. wartość bez zmian", pln.value === numBefore.value, { before: numBefore.value, after: pln.value });
   await page.click("#fmtDecMore");
   await sleep(150);
-  const dec3 = await cellView(1, numCol);
+  const dec3 = await cellView(numRow, numCol);
   ok("4. →,00 = 3 miejsca", dec3.pending.fmt.numFmt === '#,##0.000 "zł"', dec3.pending.fmt);
   await page.click("#fmtDecLess");
   await page.click("#fmtDecLess");
   await sleep(150);
-  ok("4. ,0← dwa razy = 1 miejsce", (await cellView(1, numCol)).pending.fmt.numFmt === '#,##0.0 "zł"', null);
+  ok("4. ,0← dwa razy = 1 miejsce", (await cellView(numRow, numCol)).pending.fmt.numFmt === '#,##0.0 "zł"', null);
 
   // ── 5. cofanie formatu ─────────────────────────────────────────────────────
   await select(6, 1);
@@ -175,7 +181,7 @@ async function run() {
   await sleep(300);
   const rebuilt = await cellView(6, 1);
   ok("7. po przebudowie kursywa dalej jest", rebuilt.italic === "italic", rebuilt);
-  ok("7. po przebudowie format liczby dalej jest", (await cellView(1, numCol)).text.endsWith("zł"), null);
+  ok("7. po przebudowie format liczby dalej jest", (await cellView(numRow, numCol)).text.endsWith("zł"), null);
 
   // ── 8. pasek formuły ───────────────────────────────────────────────────────
   await select(10, 1);
@@ -250,7 +256,7 @@ async function run() {
   await page.click('#formatRibbon [data-fmt="b"]');
   await page.click("#fmtFillMore");
   await page.click('#fmtPop .fmt-pop-swatch[aria-label="#FFFF00"]');
-  await select(1, numCol);
+  await select(numRow, numCol);
   await page.selectOption("#fmtNumFormat", "pln");
   await select(4, 1, 5, 2);
   await page.click("#fmtBorderBtn");
@@ -265,7 +271,7 @@ async function run() {
   });
   fs.writeFileSync(out, Buffer.from(b64, "base64"));
   const sheetName = await page.evaluate(() => currentSheetName);
-  const numRef = await page.evaluate((c) => XLSX.utils.encode_cell({ r: 1, c: currentStartCol + c }), numCol);
+  const numRef = await page.evaluate(({ c, r }) => XLSX.utils.encode_cell({ r, c: currentStartCol + c }), { c: numCol, r: numRow });
   const py = spawnSync(PY, ["-c", `
 import json, sys
 from openpyxl import load_workbook
@@ -290,7 +296,7 @@ print(json.dumps(out))
   // ponowne wczytanie zapisanego pliku — formatowanie rysowane z pliku
   await openFile(out);
   const reread = await cellView(2, 1);
-  const rereadNum = await cellView(1, numCol);
+  const rereadNum = await cellView(numRow, numCol);
   ok("12. po ponownym wczytaniu B3 pogrubione z pliku", Number(reread.weight) >= 700 && reread.pending === undefined, reread);
   ok("12. po ponownym wczytaniu liczba w zł", rereadNum.text.endsWith("zł"), rereadNum.text);
   fs.rmSync(tmp, { recursive: true, force: true });
