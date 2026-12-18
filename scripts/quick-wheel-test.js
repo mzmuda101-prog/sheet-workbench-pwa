@@ -7,7 +7,7 @@ const assert = require("assert");
 
 const ctx = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "app", "quick-wheel.js"), "utf8"), Object.assign(ctx, { globalThis: ctx }));
-const { pickSector, resolveLayout, recordUse, defaultRecentAt } = ctx.SwbQuickWheel;
+const { pickSector, resolveLayout, recordUse } = ctx.SwbQuickWheel;
 
 // ── pickSector: 0 = góra, zgodnie z zegarem, 8 wycinków po 45° ──
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW (ekran: y w dół)
@@ -30,35 +30,54 @@ assert.deepEqual(recordUse(["a", "b", "c"], "d", 3), ["d", "a", "b"]);
 assert.deepEqual(recordUse(null, "x", 3), ["x"]);
 assert.deepEqual(recordUse([1, "a", null], "b", 5), ["b", "a"], "śmieci w zapisie są odrzucane");
 
-// ── układ ──
+// ── układ: 2 kotwice (góra, dół) + 4 miejsca kontekstowe (NE, E, W, NW) + 2 „ostatnie” (dolne skosy) ──
+const { SLOTS } = ctx.SwbQuickWheel;
+assert.deepEqual(SLOTS, { count: 8, anchors: [0, 4], context: [1, 2, 6, 7], recent: [3, 5] }, "wspólny układ rodziny aplikacji");
 const mk = (...ids) => ids.map((id) => ({ id, label: id }));
-const fixed = mk("f0", "f1", "f2", "f3", "f4", "f5");
-const pool = [...fixed, ...mk("p1", "p2", "p3", "p4")];
-const ids = (l) => l.map((x) => x.item.id).join(",");
+const anchors = mk("top", "bottom");
+const context = mk("c0", "c1", "c2", "c3");
+const pool = [...anchors, ...context, ...mk("p1", "p2", "p3", "p4")];
+const ids = (l) => l.map((x) => (x ? x.item.id : "-")).join(",");
 
-let L = resolveLayout({ fixed, pool, recentIds: [], recentCount: 2 });
+let L = resolveLayout({ anchors, context, pool, recentIds: [] });
 assert.strictEqual(L.length, 8);
-assert.strictEqual(ids(L), "f0,f1,f2,p1,f3,p2,f4,f5", "pusta historia: podpowiedzi z puli, w dolnych skosach (3 i 5)");
-assert.ok(L[3].recent && L[3].suggested && L[5].recent && L[5].suggested && !L[0].recent);
+assert.strictEqual(ids(L), "top,c0,c1,p1,bottom,p2,c2,c3", "kolejność zgodna z ruchem wskazówek; pusta historia: podpowiedzi z puli w dolnych skosach");
+assert.ok(L[0].anchor && L[4].anchor && !L[1].anchor, "kotwice oznaczone");
+assert.ok(L[3].recent && L[3].suggested && L[5].recent && L[5].suggested && !L[1].recent);
 
-L = resolveLayout({ fixed, pool, recentIds: ["p3", "p1"], recentCount: 2 });
-assert.strictEqual(ids(L), "f0,f1,f2,p3,f3,p1,f4,f5", "najnowsze pierwsze");
+L = resolveLayout({ anchors, context, pool, recentIds: ["p3", "p1"] });
+assert.strictEqual(ids(L), "top,c0,c1,p3,bottom,p1,c2,c3", "najnowsze pierwsze");
 assert.ok(!L[3].suggested);
 
-L = resolveLayout({ fixed, pool, recentIds: ["f2", "p3", "f0", "p3", "zzz", "p4"], recentCount: 2 });
-assert.strictEqual(ids(L), "f0,f1,f2,p3,f3,p4,f4,f5", "ostatnie nie dublują stałych (f2, f0 pominięte), duplikaty i nieznane id odpadają");
+L = resolveLayout({ anchors, context, pool, recentIds: ["top", "c1", "p3", "c0", "p3", "zzz", "p4"] });
+assert.strictEqual(ids(L), "top,c0,c1,p3,bottom,p4,c2,c3", "ostatnie nie dublują kotwic ani poleceń kontekstowych, duplikaty i nieznane id odpadają");
 
-L = resolveLayout({ fixed, pool, recentIds: ["p3"], recentCount: 2 });
-assert.strictEqual(ids(L), "f0,f1,f2,p3,f3,p1,f4,f5", "brak historii dopełnia pula");
+L = resolveLayout({ anchors, context, pool, recentIds: ["p3"] });
+assert.strictEqual(ids(L), "top,c0,c1,p3,bottom,p1,c2,c3", "brak historii dopełnia pula");
 
-L = resolveLayout({ fixed: mk("f0", "f1", "f2", "f3", "f4", "f5", "f6"), pool, recentIds: ["p2"], recentCount: 1 });
-assert.strictEqual(L.length, 8); assert.strictEqual(L[4].item.id, "p2", "jedno ostatnie stoi naprzeciw góry");
+// inny kontekst = inne boki, kotwice i reszta układu stoją w miejscu; to, co zniknęło z boków, może wejść do „ostatnich”
+const ctx2 = mk("x0", "x1", "x2", "x3");
+L = resolveLayout({ anchors, context: ctx2, pool: [...pool, ...ctx2], recentIds: ["c1", "c0"] });
+assert.strictEqual(ids(L), "top,x0,x1,c1,bottom,c0,x2,x3", "kontekst zmienia tylko boki; polecenie spoza kontekstu może być ostatnim");
+assert.strictEqual(L[0].item.id, "top"); assert.strictEqual(L[4].item.id, "bottom");
 
-L = resolveLayout({ fixed, pool: fixed, recentIds: ["f0"], recentCount: 2 });
-assert.strictEqual(L.length, 6, "gdy nie ma z czego uzupełnić, koło jest mniejsze, bez dziur");
+// mniej niż 4 poleceń kontekstowych / null: puste miejsce zostaje, nic się nie przesuwa
+L = resolveLayout({ anchors, context: [context[0], null, context[2]], pool, recentIds: [] });
+assert.strictEqual(L.length, 8);
+assert.strictEqual(ids(L), "top,c0,-,c1,bottom,c3,c2,-", "puste miejsca w NE/E/W/NW zachowują pozycje; polecenia, których nie ma na bokach, mogą być podpowiedzią");
+L = resolveLayout({ anchors, context: mk("a", "b", "c", "d", "e", "f"), pool, recentIds: [] });
+assert.strictEqual(ids(L), "top,a,b,c0,bottom,c1,c,d", "nadmiarowe polecenia kontekstowe są ucinane do 4");
 
-L = resolveLayout({ fixed, pool, recentIds: [], recentCount: 2, recentAt: [0, 7] });
-assert.strictEqual(ids(L), "p1,f0,f1,f2,f3,f4,f5,p2", "własne miejsca ostatnich");
-assert.deepEqual(defaultRecentAt(8, 2), [3, 5]); assert.deepEqual(defaultRecentAt(8, 1), [4]); assert.deepEqual(defaultRecentAt(8, 0), []);
+// to samo id na boku i w kotwicy: kotwica wygrywa, bok zostaje pusty
+L = resolveLayout({ anchors, context: [anchors[0], context[1]], pool, recentIds: [] });
+assert.strictEqual(L[0].item.id, "top"); assert.strictEqual(L[1], null); assert.strictEqual(L[2].item.id, "c1");
+
+// gdy nie ma z czego uzupełnić „ostatnich”, miejsca zostają puste (8 miejsc zawsze)
+L = resolveLayout({ anchors, context, pool: [...anchors, ...context], recentIds: [] });
+assert.strictEqual(ids(L), "top,c0,c1,-,bottom,-,c2,c3");
+
+// brak kotwic i kontekstu: samo „ostatnie”
+L = resolveLayout({ pool: mk("p1", "p2"), recentIds: ["p2"] });
+assert.strictEqual(ids(L), "-,-,-,p2,-,p1,-,-");
 
 console.log("quick-wheel-test: OK");

@@ -1,6 +1,6 @@
 /* quick-wheel.css — styl szybkiego koła poleceń (app/quick-wheel.js). Wspólny plik rodziny aplikacji:
    kopiowany 1:1, kolory bierze ze zmiennych aplikacji (--accent, --surface, --ink…), a gdy ich nie ma — z wartości
-   zapasowych poniżej. Ruch wyłącznie transform/opacity (kompozytor). */
+   zapasowych poniżej. Ruch wyłącznie transform/opacity (kompozytor; translate i scale to też transformacje). */
 .qw {
   --qw-accent: var(--accent, #2f6f5c);
   --qw-on-accent: var(--on-accent, #fff);
@@ -64,8 +64,8 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 30%;
-  height: 30%;
+  width: 36%;
+  height: 36%;
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
@@ -89,6 +89,43 @@
   color: var(--qw-ink);
 }
 .qw-center-txt.qw-off { color: var(--qw-muted); font-weight: 500; }
+/* podpowiedź: po chwili na jednym wycinku nazwa ustępuje opisowi i skrótowi (obie warstwy w tej samej komórce siatki) */
+.qw-center-txt, .qw-tip { grid-area: 1 / 1; transition: opacity 120ms ease-out; }
+.qw-tip {
+  max-width: 84%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  opacity: 0;
+}
+.qw-center[data-tip] .qw-center-txt { opacity: 0; }
+.qw-center[data-tip] .qw-tip { opacity: 1; }
+.qw-tip-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--qw-ink);
+}
+.qw-tip-kbd {
+  max-width: 100%;
+  padding: 0 5px;
+  border: 1px solid var(--qw-border);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--qw-muted);
+  white-space: nowrap;
+}
+.qw-tip-kbd[hidden] { display: none; }
 
 .qw-item {
   position: absolute;
@@ -100,7 +137,6 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
   border: 0;
   border-radius: 12px;
   background: none;
@@ -115,7 +151,7 @@
 }
 .qw[data-state="open"] .qw-item { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .qw[data-state="closing"] .qw-item { transition-delay: 0s; transition-duration: 90ms; }
-.qw-ico { display: grid; place-items: center; width: 24px; height: 24px; color: var(--qw-accent); transition: color 90ms ease-out; }
+.qw-ico { display: grid; place-items: center; width: 24px; height: 24px; color: var(--qw-accent); }
 .qw-ico svg { width: 22px; height: 22px; }
 .qw-lbl {
   max-width: 100%;
@@ -130,6 +166,20 @@
   font-weight: 500;
   line-height: 1.15;
 }
+/* wycinek pod kursorem: treść wysuwa się o 4 px na zewnątrz (kierunek --ox/--oy ustawia skrypt), ikona lekko rośnie;
+   sam przycisk (cel dotyku i wejście z opóźnieniem) stoi w miejscu */
+.qw-in {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: translate 150ms var(--qw-ease);
+}
+.qw-item[data-active] .qw-in { translate: calc(var(--ox, 0) * 4px) calc(var(--oy, 0) * 4px); }
+.qw-ico { transition: color 90ms ease-out, scale 150ms var(--qw-ease); }
+.qw-item[data-active] .qw-ico { scale: 1.14; }
 .qw-item[data-active] { color: var(--qw-on-accent); }
 .qw-item[data-active] .qw-ico { color: var(--qw-on-accent); }
 .qw-item[aria-disabled="true"] { color: var(--qw-muted); }
@@ -164,7 +214,9 @@
 
 /* „ogranicz ruch”: samo pojawienie i zniknięcie, bez skali, obrotu i pulsu */
 @media (prefers-reduced-motion: reduce) {
-  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-hlwrap, .qw-item, .qw-ico { transition: none !important; animation: none !important; }
+  .qw-disc, .qw-glass, .qw-seps, .qw-center, .qw-center-txt, .qw-tip, .qw-hlwrap, .qw-item, .qw-in, .qw-ico { transition: none !important; animation: none !important; }
+  .qw-item[data-active] .qw-in { translate: none; }
+  .qw-item[data-active] .qw-ico { scale: none; }
   .qw-disc { transform: none; }
   .qw-item { transform: translate(-50%, -50%); }
 }

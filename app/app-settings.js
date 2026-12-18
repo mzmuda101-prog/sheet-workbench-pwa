@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.00", pl: [
+    "Koło poleceń podpowiada to, co pasuje do miejsca: nad komórką ma Kopiuj, Pokaż tylko takie, Ukryj takie i Edytuj, nad nagłówkiem kolumny — sortowanie, Szukaj w kolumnie i Zmień nazwę, nad numerem wiersza — Zaznacz, Wstaw i Usuń. Szukaj (góra) i Zapisz (dół) są zawsze w tym samym miejscu, a dwa dolne skosy to polecenia, których ostatnio używasz.",
+    "Wycinek pod kursorem lekko się wysuwa, a gdy chwilę na nim zostaniesz, w środku koła pojawia się krótki opis i skrót klawiszowy.",
+  ], en: [
+    "The command wheel now suggests what fits the spot: over a cell it offers Copy, Show only these, Hide these and Edit; over a column header — sorting, Search in column and Rename; over a row number — Select, Insert and Delete. Search (top) and Save (bottom) always stay in the same place, and the two lower diagonals are the commands you used most recently.",
+    "The slice under the cursor slides out a little, and when you rest on it a short description and the keyboard shortcut appear in the middle of the wheel.",
+  ] },
   { v: "v1.15.01", pl: [
     "Stuknięcie dwoma palcami na iPadzie otwiera koło poleceń pewniej: nie trzeba trafić w ułamek sekundy, a gest działa też, gdy do iPada podłączona jest klawiatura lub gładzik.",
   ], en: [
