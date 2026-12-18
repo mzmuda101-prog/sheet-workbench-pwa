@@ -220,7 +220,7 @@ print(json.dumps({r: [f[r].value, v[r].value] for r in refs}))
   fs.rmSync(tmp, { recursive: true, force: true });
   if (errors.length) failures.push("błędy strony: " + errors.join(" | "));
   if (failures.length) {
-    console.error(`❌ formula (${process.env.ENGINE || "chromium"}):\n  - ` + failures.join("\n  - "));
+    console.error(`❌ formula (${process.env.ENGINE || "chromium"}):\n` + failures.map((f) => "❌ " + f).join("\n"));
     process.exit(1);
   }
   console.log(`✅ formula (${process.env.ENGINE || "chromium"}): wpisywanie PL/EN, zależne, wypełnianie, Σ, wskazywanie, podpowiedzi, zapis`);
