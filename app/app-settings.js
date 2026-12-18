@@ -10,8 +10,10 @@
 const SWB_WHATS_NEW = [
   { v: "v1.16.03", pl: [
     "W posortowanym arkuszu wiersze zostają na miejscu po edycji, jak w Excelu. Dawniej po „Wyczyść zawartość” wyczyszczone wiersze od razu uciekały na koniec, a na ich miejsce wjeżdżały inne, więc wyglądało, jakby część komórek się nie wyczyściła. Żeby ułożyć wiersze od nowa, kliknij nagłówek kolumny i posortuj ponownie.",
+    "W długim arkuszu Wyczyść, Wklej czy Wypełnij nie przewijają już widoku na początek: zostajesz przy wierszach, nad którymi pracujesz.",
   ], en: [
     "In a sorted sheet, rows now stay in place after you edit them, just like in Excel. Previously, after “Clear contents” the cleared rows jumped to the end and other rows slid into their place, so it looked as if some cells had not been cleared. To reorder the rows, click the column header and sort again.",
+    "In a long sheet, Clear, Paste and Fill no longer scroll the view back to the top: you stay with the rows you are working on.",
   ] },
   { v: "v1.16.01", pl: [
     "Nowa opcja w Widok → Tabela: „Szybki ruch w kole poleceń” (domyślnie wyłączona). Gdy ją włączysz, wciśnij środkowy przycisk myszy (albo przytrzymaj Q) i od razu przesuń kursor w jedną stronę: w górę uruchomi Szukaj, w dół Zapisz, na boki polecenia zależne od miejsca. Koło się wtedy nie rysuje, tylko przy kursorze na chwilę pojawia się nazwa uruchomionego polecenia. Gdy się zawahasz, koło pojawia się jak zwykle. Ostatnio używane polecenia zawsze wymagają koła.",

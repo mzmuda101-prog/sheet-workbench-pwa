@@ -364,6 +364,10 @@ const swbVirt = (() => {
     const needBottom = st.e < st.n - 1 && domTop + clientH + clientH * Math.max(VIRT_MARGIN, o.down * 0.8) > covBottom;
     if (!force && !needTop && !needBottom) return;
 
+    // Widok na samym dole (End, skok programu na koniec) zostaje na dole, gdy dorysowane wiersze okażą
+    // się wyższe niż szacunek — inaczej ostatnie wiersze lądowały pod ekranem (zawijanie, virt-guard 8).
+    // Dotyk ma na to settle() (zapis scrollTop w ruchu zatrzymuje rozpęd na iOS).
+    const atBottom = !touchActive && tableWrapEl.scrollTop + clientH >= tableWrapEl.scrollHeight - 2;
     let modelTop = domTop - st.drift;
     const a = indexAt(Math.max(0, modelTop));
     const anchor = (a >= st.s && a <= st.e) ? { i: a, domTop: st.topPx + (st.prefix[a] - st.prefix[st.s]) } : null;
@@ -380,6 +384,10 @@ const swbVirt = (() => {
     }
     const shift = place(ns, ne, anchor);
     fillViewport(domTop + shift, clientH);
+    if (atBottom && st.e === st.n - 1) {
+      const max = tableWrapEl.scrollHeight - clientH;
+      if (tableWrapEl.scrollTop < max - 1) tableWrapEl.scrollTop = max;
+    }
     afterWindowChange();
   }
 
