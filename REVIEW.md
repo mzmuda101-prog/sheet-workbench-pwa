@@ -49,3 +49,7 @@ najbardziej wartościowych, i oznacz je jako drobne. Nie blokują scalenia.
   `e.ctrlKey || e.metaKey`. Litery nie są skrótami (klawiatury tabletowe).
 - Podpowiedzi przez `data-hint`, nie `title`. Bez emoji w UI i kodzie. Jedna funkcja = jedno miejsce w UI.
 - Widoczna zmiana wymaga wpisu w `SWB_WHATS_NEW` (`app/app-settings.js`, PL i EN).
+
+## Bramka
+
+- Usunięcie pliku ze `scripts/ci/` albo wyłączenie w nim testu osłabia bramkę: zgłoś to jako poważne, chyba że PR wprost mówi, że Mateusz się zgodził.

@@ -14,6 +14,7 @@ Zadanie jest gotowe, gdy `scripts/check.sh` przechodzi i skill `verify` pokazuje
 z telefonu i komputera). Ten sam skrypt odpala CI i hak Stop, więc nie ma sensu go omijać:
 jeśli test pada, naprawia się przyczynę, a nie test ani skrypt (`scripts/check.sh`,
 `.claude/hooks/` i `.github/workflows/` są zablokowane do edycji z tego powodu).
+Nowy test do bramki dodaje się jako plik w `scripts/ci/` (opis w `scripts/ci/README.md`); `scripts/check.sh` sam go uruchomi.
 
 W tym folderze może równolegle pracować inna sesja, więc na początku sprawdź `git status` i `git log -3`
 i nie nadpisuj cudzych niezacommitowanych zmian.
