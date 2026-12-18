@@ -163,7 +163,10 @@ if [ "${#FAILED[@]}" -gt 0 ]; then
   echo "NIE PRZESZŁO (${#FAILED[@]}):"
   for n in "${FAILED[@]}"; do
     echo "  - $n"
-    [ -f "$LOG/$n.log" ] && tail -n 15 "$LOG/$n.log" | sed 's/^/      | /'
+    if [ -f "$LOG/$n.log" ]; then
+      # najpierw linie z porażką (które sprawdzenie padło), potem końcówka wyjścia
+      { grep -E '❌|✗|FAIL|Error|Timeout' "$LOG/$n.log" | head -n 8; tail -n 6 "$LOG/$n.log"; } | sed 's/^/      | /'
+    fi
   done
   exit 1
 fi

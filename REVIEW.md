@@ -33,8 +33,8 @@ prześledzić w kodzie, to szum.
 ## Czego nie recenzować
 
 - Plików `package-lock.json`, `lib/` (biblioteki obce) i `dist/` (wynik buildu).
-- Tego, co sprawdza CI (`scripts/check.sh`): lint, typy (`npm run check`), format wywołań w testach,
-  przechodzenie testów. Nie powtarzaj wyniku maszyny.
+- Tego, co sprawdza CI (`scripts/check.sh`): lint, typy (`npm run check`), wybrane testy,
+  czyli to, czy przechodzą. Nie powtarzaj wyniku maszyny.
 - Wersji i wpisów „Co nowego” poza tym, czy numer nie zdublował się z innym wydaniem.
 
 ## Drobiazgi (najwyżej 5 uwag łącznie)
