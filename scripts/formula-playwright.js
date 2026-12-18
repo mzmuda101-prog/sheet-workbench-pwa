@@ -83,7 +83,10 @@ async function run() {
       setFocusedCell(`wide:${r}`, c, { scroll: true });
       openCellEditor(findCellElement(focusedCellState));
     }, { r, c });
-    await page.waitForSelector("input.cell-editor");
+    await page.waitForSelector("input.cell-editor", { timeout: 8000 }).catch(async (e) => {
+      const st = await page.evaluate(({ r, c }) => ({ td: !!document.querySelector(`tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`), rows: document.querySelectorAll("#dataTable tbody tr[data-row-key]").length, editor: !!activeCellEditor, focused: typeof focusedCellState === "object" ? JSON.stringify(focusedCellState) : null, mode: currentDisplayModel?.mode, toasts: [...document.querySelectorAll(".toast")].map((x) => x.textContent), dialog: !!document.querySelector(".app-dialog, dialog[open]") }), { r, c });
+      throw new Error(`edytor komórki nie otworzył się: ${JSON.stringify(st)} (${e.message.split("\n")[0]})`);
+    });
     await page.fill("input.cell-editor", text);
     if (key) await page.keyboard.press(key);
     await sleep(200);

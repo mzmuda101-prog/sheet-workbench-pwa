@@ -181,10 +181,10 @@ print(json.dumps({k: c(k) for k in ["B3", "E4", "A5", "B21", "E21", "A21", "B4",
   await browser.close();
   if (errors.length) failures.push("błędy strony: " + errors.join(" | "));
   if (failures.length) {
-    console.error(`❌ clear-keeps-format (${ENGINE}):\n  - ` + failures.join("\n  - "));
+    console.error(`❌ clear-keeps-format (${ENGINE}):\n` + failures.map((f) => "❌ " + f).join("\n"));
     process.exit(1);
   }
   console.log(`✅ clear-keeps-format (${ENGINE}): wyczyszczenie zostawia format, nowa wartość go dostaje, format pustych komórek z pliku`);
 }
 
-run().catch((e) => { console.error(e); process.exit(1); });
+run().catch((e) => { console.error("❌ " + (e && e.message || e)); process.exit(1); });
