@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Hak Stop: zanim agent skończy turę, uruchamia scripts/check.sh, ale tylko gdy w repo są zmiany
+# względem origin/main (zacommitowane, niezacommitowane albo nowe pliki).
+#   exit 0  wszystko przechodzi, albo brak zmian, albo limit prób (wtedy z komunikatem systemMessage)
+#   exit 2  check.sh padł: skrót porażek na stderr wraca do agenta, który wraca do poprawek
+# Nigdy exit 1: Claude Code uzna wtedy hak za zepsuty i zignoruje.
+# Limit: 3 nieudane próby na sesję (licznik w $TMPDIR po session_id, zerowany po sukcesie).
+
+MAX_FAILS=3
+ROOT=${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}
+cd "$ROOT" 2>/dev/null || exit 0
+
+# session_id ze stdin (JSON); node jest w repo i tak wymagany
+INPUT=$(cat)
+SESSION_ID=$(printf '%s' "$INPUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).session_id||""))}catch{}})' 2>/dev/null)
+SESSION_ID=$(printf '%s' "${SESSION_ID:-nieznana}" | tr -c 'A-Za-z0-9_-' '_')
+COUNTER="${TMPDIR:-/tmp}/swb-stop-fails-$SESSION_ID"
+
+# zmiany względem origin/main? (bez origin/main: względem HEAD)
+BASE=origin/main
+git rev-parse --verify -q "$BASE" >/dev/null 2>&1 || BASE=HEAD
+if git diff --quiet "$BASE" -- 2>/dev/null && [ -z "$(git ls-files --others --exclude-standard 2>/dev/null)" ]; then
+  exit 0
+fi
+
+FAILS=$(cat "$COUNTER" 2>/dev/null || echo 0)
+case "$FAILS" in '' | *[!0-9]*) FAILS=0 ;; esac
+if [ "$FAILS" -ge "$MAX_FAILS" ]; then
+  printf '{"systemMessage": "scripts/check.sh nadal nie przechodzi po %s próbach w tej sesji; hak Stop odpuszcza. Uruchom scripts/check.sh sam i napraw porażki przed PR."}\n' "$MAX_FAILS"
+  exit 0
+fi
+
+OUT=$(mktemp "${TMPDIR:-/tmp}/swb-stop-out.XXXXXX")
+trap 'rm -f "$OUT"' EXIT
+if scripts/check.sh >"$OUT" 2>&1; then
+  rm -f "$COUNTER"
+  exit 0
+fi
+
+echo $((FAILS + 1)) >"$COUNTER"
+{
+  echo "scripts/check.sh nie przechodzi (próba $((FAILS + 1)) z $MAX_FAILS). Napraw przyczynę w kodzie, nie osłabiaj testów ani skryptu."
+  # skrót: od linii "Czas:" (lista porażek), a gdy jej nie ma, ostatnie 40 linii
+  if grep -q '^Czas:' "$OUT"; then sed -n '/^Czas:/,$p' "$OUT" | head -n 80; else tail -n 40 "$OUT"; fi
+} >&2
+exit 2

@@ -23,7 +23,7 @@ SERVER_PID=""
 PREP_FAIL=0
 
 cleanup() {
-  [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
+  [ -n "$SERVER_PID" ] && { kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; }
   rm -rf "$LOG"
 }
 trap cleanup EXIT
