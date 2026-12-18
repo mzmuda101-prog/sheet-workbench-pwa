@@ -85,7 +85,7 @@ async function run() {
   // starsze wystają; najechanie rozkłada bez nakładania i wstrzymuje znikanie; zjechanie składa
   await page.evaluate(() => {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
-    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 2000 });
+    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 3500 });
   });
   // jednorazowa podpowiedź (rozsunięcie brzegów) startuje po 450 ms i trwa ~260 ms + przejście; stały sleep skracany
   // przez SLEEP_SCALE mierzył stos w jej trakcie (na wolnym CI), więc czekamy na jej koniec, nie na czas
@@ -98,7 +98,7 @@ async function run() {
   await page.mouse.move(0, 0);
   const box = await page.locator(".toast:not(.out)").last().boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await sleep(2200); // dłużej niż 2 s „stosu C” — rozłożony stos nie znika
+  await sleep(3700); // dłużej niż 3,5 s „stosu C” (zapas na wolne CI) — rozłożony stos nie znika
   g = await geo();
   check("2b. najechanie: stos rozłożony, dymki się nie nakładają, krótki dymek nie zniknął", g.length === 3 && g.every((x, i) => i === 0 || x.bottom <= g[i - 1].top) && g.every((x) => !x.behind), g);
   await page.mouse.move(5, 5);
