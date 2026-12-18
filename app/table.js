@@ -1676,29 +1676,48 @@ function getDisplayModel() {
 // Edycja nie przestawia wierszy, jak w Excelu (sortowanie jest jednorazowe). Dawniej każdy render
 // sortował od nowa: po „Wyczyść” w arkuszu posortowanym po Statusie puste wiersze uciekały na koniec,
 // a na ich miejsce wjeżdżały kolejne „Nie zaczęte” (wyglądało, jakby część się nie wyczyściła).
-// Pierwsza zmiana komórki (undoCaptureCell) zapamiętuje kolejność widoku; render trzyma ją, dopóki
-// user nie posortuje ponownie (sortRows), nie zmieni reguł sortowania albo zestawu wierszy (filtr,
-// arkusz, wczytanie — nowa tablica viewRows).
-let swbRowOrderHold = null; // { src: viewRows, sig, pos: Map(klucz wiersza → pozycja) }
+// Pierwsza zmiana komórki w wierszach danych (undoCaptureCell) zapamiętuje kolejność widoku; render
+// trzyma ją, dopóki user nie posortuje ponownie (sortRows), nie zmieni reguł sortowania albo zestawu
+// wierszy (filtr, arkusz, wczytanie — nowa tablica viewRows). Odświeżenie danych bez nowego
+// sortowania (swbRefreshRows w workbook.js) przenosi pamięć na nową tablicę.
+// Pamięć trzyma rowIndex0 (tylko widok „wide”, gdzie jest unikalny i nie zmienia się po edycji).
+let swbRowOrderHold = null; // { src: viewRows, sig, pos: Map(rowIndex0 → pozycja) }
 function swbHoldRowOrder() {
   const m = currentDisplayModel;
   if (!multiSortState.length || !m || m.mode !== "wide" || !Array.isArray(m.rows)) return;
+  if (swbRowOrderHold && swbRowOrderHold.src === viewRows) return; // wołane na każdą komórkę — tanio (reguły sprawdza render)
   const sig = JSON.stringify(multiSortState);
-  if (swbRowOrderHold && swbRowOrderHold.src === viewRows && swbRowOrderHold.sig === sig) return;
-  swbRowOrderHold = { src: viewRows, sig, pos: new Map(m.rows.map((r, i) => [getRowSelectionKey(r), i])) };
+  const pos = new Map();
+  m.rows.forEach((r, i) => pos.set(r.rowIndex0, i));
+  swbRowOrderHold = { src: viewRows, sig, pos };
+}
+
+// Wiersze w zapamiętanej kolejności, bez sortowania: każdy wiersz trafia na swoją pozycję (O(n)).
+// Wiersze spoza pamięci idą na koniec, posortowane regułami: to szkice z „Nowy wiersz” (row-grow.js),
+// wiersze z rozlania formuł i nowe wiersze pod danymi — wszystkie leżą pod danymi, więc koniec jest
+// ich miejscem i w kolejności z pliku. Szkic usunięty i dodany ponownie ma ten sam rowIndex0, a jego
+// zapamiętana pozycja i tak była ostatnia.
+function swbRowsInHeldOrder(rows, headers, pos) {
+  const slots = new Array(pos.size);
+  const extra = [];
+  for (const row of rows) {
+    const p = pos.get(row.rowIndex0);
+    if (p === undefined || slots[p]) extra.push(row);
+    else slots[p] = row;
+  }
+  sortRowsForHeaders(extra, headers);
+  const out = [];
+  for (const row of slots) if (row) out.push(row);
+  for (const row of extra) out.push(row);
+  return out;
 }
 
 function renderActiveTable() {
   currentDisplayModel = getDisplayModel();
   const hold = swbRowOrderHold;
   if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
-  sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
-  if (swbRowOrderHold) {
-    // wiersze spoza zapamiętanej kolejności (np. dopisane) na koniec, w kolejności sortowania
-    const pos = swbRowOrderHold.pos;
-    const end = pos.size;
-    currentDisplayModel.rows.sort((a, b) => (pos.get(getRowSelectionKey(a)) ?? end) - (pos.get(getRowSelectionKey(b)) ?? end));
-  }
+  if (swbRowOrderHold) currentDisplayModel.rows = swbRowsInHeldOrder(currentDisplayModel.rows, currentDisplayModel.headers, swbRowOrderHold.pos);
+  else sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {
     flipNextRender = false;

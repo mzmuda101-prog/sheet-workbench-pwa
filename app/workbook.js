@@ -156,8 +156,7 @@ function rebuildCurrentSheetData() {
   const data = buildRows(sheet, currentHeaderRow, workbook);
   if (typeof cfmtOverlayRows === "function") cfmtOverlayRows(data.rows);
   baseRows = markSubheaderRows(data.rows, data.merges);
-  applyFilters();
-  sortRows();
+  swbRefreshRows();
   renderActiveTable();
 }
 
@@ -2120,6 +2119,16 @@ function applyFilters() {
   };
   if (typeof renderActiveFilters === "function") renderActiveFilters();
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
+}
+
+// Odświeżenie po zmianie danych lub nazw kolumn (te same filtry i reguły), a nie nowe sortowanie:
+// filtry liczą się od nowa, ale wiersze zostają tam, gdzie user je widzi, jeśli kolejność była
+// zapamiętana po edycji (table.js). Prawdziwe sortowanie i zmiana filtra wołają sortRows().
+function swbRefreshRows() {
+  const hold = swbRowOrderHold;
+  applyFilters();
+  sortRows();
+  if (hold) swbRowOrderHold = { ...hold, src: viewRows, sig: JSON.stringify(multiSortState) };
 }
 
 function sortRows() {

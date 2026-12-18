@@ -142,8 +142,7 @@ function swbSyncHeadersFromSheet() {
   if (typeof populateValidationColumns === "function") populateValidationColumns();
   if (typeof updateColumnSummary === "function") updateColumnSummary();
   if (typeof updateSortControls === "function") updateSortControls();
-  applyFilters();
-  sortRows();
+  swbRefreshRows(); // nowa nazwa kolumny to nie nowe sortowanie — wiersze zostają na miejscach
   scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
   log(`Nazwy kolumn: ${renames.map(([from, to]) => `${from} → ${to}`).join(", ")}`, "info");
   return renames.length;
