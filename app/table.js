@@ -1673,9 +1673,60 @@ function getDisplayModel() {
   return buildWideDisplayModel();
 }
 
+// Edycja nie przestawia wierszy, jak w Excelu (sortowanie jest jednorazowe). Dawniej każdy render
+// sortował od nowa: po „Wyczyść” w arkuszu posortowanym po Statusie puste wiersze uciekały na koniec,
+// a na ich miejsce wjeżdżały kolejne „Nie zaczęte” (wyglądało, jakby część się nie wyczyściła).
+// Pierwsza zmiana komórki w wierszach danych (undoCaptureCell) zapamiętuje kolejność widoku; render
+// trzyma ją, dopóki user nie posortuje ponownie (sortRows), nie zmieni reguł sortowania albo zestawu
+// wierszy (filtr, arkusz, wczytanie — nowa tablica viewRows). Odświeżenie danych bez nowego
+// sortowania (swbRefreshRows w workbook.js) przenosi pamięć na nową tablicę.
+// Pamięć trzyma rowIndex0 (tylko widok „wide”, gdzie jest unikalny i nie zmienia się po edycji).
+let swbRowOrderHold = null; // { src: viewRows, sig, pos: Map(rowIndex0 → pozycja) }
+function swbHoldRowOrder() {
+  const m = currentDisplayModel;
+  if (!multiSortState.length || !m || m.mode !== "wide" || !Array.isArray(m.rows)) return;
+  if (swbRowOrderHold && swbRowOrderHold.src === viewRows) return; // wołane na każdą komórkę — tanio (reguły sprawdza render)
+  const sig = JSON.stringify(multiSortState);
+  const pos = new Map();
+  m.rows.forEach((r, i) => pos.set(r.rowIndex0, i));
+  swbRowOrderHold = { src: viewRows, sig, pos };
+}
+
+// Wiersze w zapamiętanej kolejności, bez sortowania: każdy wiersz trafia na swoją pozycję (O(n)).
+// Wiersze spoza pamięci idą na koniec, posortowane regułami: to szkice z „Nowy wiersz” (row-grow.js),
+// wiersze z rozlania formuł i nowe wiersze pod danymi — wszystkie leżą pod danymi, więc koniec jest
+// ich miejscem i w kolejności z pliku. Szkic usunięty i dodany ponownie ma ten sam rowIndex0, a jego
+// zapamiętana pozycja i tak była ostatnia.
+function swbRowsInHeldOrder(rows, headers, pos) {
+  const slots = new Array(pos.size);
+  const extra = [];
+  for (const row of rows) {
+    const p = pos.get(row.rowIndex0);
+    if (p === undefined || slots[p]) extra.push(row);
+    else slots[p] = row;
+  }
+  sortRowsForHeaders(extra, headers);
+  const out = [];
+  for (const row of slots) if (row) out.push(row);
+  for (const row of extra) out.push(row);
+  return out;
+}
+
+// Układ widoku z ostatniego renderu. Ta sama tablica viewRows i te same reguły sortowania bez
+// sortRows() pomiędzy = przebudowa tego samego układu (edycja, Wyczyść, Wklej, Wypełnij, przeliczenie,
+// swbRefreshRows): przewinięcie zostaje (renderTable). Sortowanie, zmiana reguł i filtr (nowa viewRows)
+// wracają na górę, jak przed pamięcią kolejności.
+let swbViewLayout = { src: null, sig: "", resorted: false };
+
 function renderActiveTable() {
   currentDisplayModel = getDisplayModel();
-  sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
+  const layoutSig = JSON.stringify(multiSortState);
+  currentDisplayModel.keepScroll = swbViewLayout.src === viewRows && swbViewLayout.sig === layoutSig && !swbViewLayout.resorted;
+  swbViewLayout = { src: viewRows, sig: layoutSig, resorted: false };
+  const hold = swbRowOrderHold;
+  if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
+  if (swbRowOrderHold) currentDisplayModel.rows = swbRowsInHeldOrder(currentDisplayModel.rows, currentDisplayModel.headers, swbRowOrderHold.pos);
+  else sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {
     flipNextRender = false;
@@ -2979,6 +3030,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
 // zwykłe kliknięcie/dwuklik (ui-controls.js) i zwykłe zaznaczenie — to wiersze „pre:N”
 // w widoku zaznaczenia (swbSelView). Dawny osobny edytor i pre-active usunięte.
 
+let _renderedSheet = { wb: null, name: "" }; // arkusz ostatniego renderu (przewinięcie zostaje w tym samym)
 function renderTable(modelOrHeaders, maybeRows) {
   const model = Array.isArray(modelOrHeaders)
     ? {
@@ -3038,6 +3090,15 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Otwarta edycja komórki: zatwierdź PRZED przebudową (Safari/iPad nie wysyła blur przy
   // usunięciu pola — wpis przepadał, a edycja zostawała zablokowana). ui-controls.js.
   if (typeof flushCellEditor === "function") flushCellEditor();
+  // Przewinięcie zostaje przy przebudowie tego samego układu w tym samym arkuszu (model.keepScroll,
+  // renderActiveTable) — jak w starym renderze, gdzie przeglądarka je trzyma.
+  // Opróżnienie <tbody> na chwilę skraca tabelę i przeglądarka ucina scrollTop do 0; nowy silnik
+  // (virt-rows.js) budował wtedy okno od góry, więc Wyczyść, Wklej czy przeliczenie formuł w połowie
+  // długiego arkusza przewijało widok na początek. Sortowanie, filtr, inny arkusz albo plik — od góry, jak dotąd.
+  const sameSheet = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName && !!model.keepScroll;
+  const keepScrollTop = sameSheet && tableWrapEl ? tableWrapEl.scrollTop : null;
+  const keepView = sameSheet && typeof swbVirt !== "undefined" && swbVirt.isActive() ? swbVirt.viewAnchor() : null;
+  _renderedSheet = { wb: workbook, name: currentSheetName };
   theadEl.replaceChildren();
   tbodyEl.replaceChildren();
 
@@ -3172,7 +3233,7 @@ function renderTable(modelOrHeaders, maybeRows) {
 
   const rowCtx = {
     model, headers, useExcelLayout, pulseMatches, mergeLayout, cfMapForRender, narrowCols,
-    canReuse, reuseMap: _rowNodeCache, nextRowNodes,
+    canReuse, reuseMap: _rowNodeCache, nextRowNodes, scrollTop: keepScrollTop, viewAnchor: keepView,
   };
   // Nowy silnik tabeli (virt-rows.js): w DOM tylko okno widocznych wierszy + zapas.
   // Sam decyduje, czy może przejąć ten render (włączony, dość wierszy, bez zawijania wszystkich

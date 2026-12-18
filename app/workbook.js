@@ -156,8 +156,7 @@ function rebuildCurrentSheetData() {
   const data = buildRows(sheet, currentHeaderRow, workbook);
   if (typeof cfmtOverlayRows === "function") cfmtOverlayRows(data.rows);
   baseRows = markSubheaderRows(data.rows, data.merges);
-  applyFilters();
-  sortRows();
+  swbRefreshRows();
   renderActiveTable();
 }
 
@@ -2122,7 +2121,22 @@ function applyFilters() {
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
 }
 
+// Odświeżenie po zmianie danych lub nazw kolumn (te same filtry i reguły), a nie nowe sortowanie:
+// filtry liczą się od nowa, ale wiersze zostają tam, gdzie user je widzi, jeśli kolejność była
+// zapamiętana po edycji (table.js). Prawdziwe sortowanie i zmiana filtra wołają sortRows().
+function swbRefreshRows() {
+  const hold = swbRowOrderHold;
+  const sameLayout = swbViewLayout.src === viewRows && !swbViewLayout.resorted;
+  applyFilters();
+  sortRows();
+  const sig = JSON.stringify(multiSortState);
+  if (hold) swbRowOrderHold = { ...hold, src: viewRows, sig };
+  if (sameLayout) swbViewLayout = { src: viewRows, sig, resorted: false }; // ten sam układ — przewinięcie zostaje (table.js)
+}
+
 function sortRows() {
+  swbRowOrderHold = null; // jawne sortowanie układa wiersze od nowa (table.js)
+  swbViewLayout.resorted = true; // i wraca na górę listy (table.js)
   normalizeSortState();
   if (!multiSortState.length) return;
   flipNextRender = true; // następny render tabeli animuje przestawienie wierszy (FLIP)

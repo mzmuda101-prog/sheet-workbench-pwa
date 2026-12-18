@@ -79,6 +79,8 @@ function undoCaptureCell(rowIndex0, colIndex0) {
   }
   const step = undoOpenStep;
   if (step.sheet !== currentSheetName || step.seen.has(cellRef)) return; // liczy się PIERWSZY stan „przed"
+  // edycja w wierszach danych nie przestawia wierszy (table.js); nagłówek i wiersze nad nim się nie liczą
+  if (rowIndex0 >= currentHeaderRow && typeof swbHoldRowOrder === "function") swbHoldRowOrder();
   step.seen.add(cellRef);
   if (!step.rowMap) step.rowMap = undoRowMap();
   const ch = { cellRef, rowIndex0, col: colIndex0, snap: undoSnapshot(step.sheet, cellRef, rowIndex0, colIndex0, step.rowMap) };

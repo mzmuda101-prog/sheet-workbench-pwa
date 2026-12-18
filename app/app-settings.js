@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.03", pl: [
+    "W posortowanym arkuszu wiersze zostają na miejscu po edycji, jak w Excelu. Dawniej po „Wyczyść zawartość” wyczyszczone wiersze od razu uciekały na koniec, a na ich miejsce wjeżdżały inne, więc wyglądało, jakby część komórek się nie wyczyściła. Żeby ułożyć wiersze od nowa, kliknij nagłówek kolumny i posortuj ponownie.",
+    "W długim arkuszu Wyczyść, Wklej czy Wypełnij nie przewijają już widoku na początek: zostajesz przy wierszach, nad którymi pracujesz.",
+  ], en: [
+    "In a sorted sheet, rows now stay in place after you edit them, just like in Excel. Previously, after “Clear contents” the cleared rows jumped to the end and other rows slid into their place, so it looked as if some cells had not been cleared. To reorder the rows, click the column header and sort again.",
+    "In a long sheet, Clear, Paste and Fill no longer scroll the view back to the top: you stay with the rows you are working on.",
+  ] },
   { v: "v1.16.02", pl: [
     "Koło poleceń możesz ułożyć po swojemu: pod kołem jest mała zębatka, a w jej oknie widzisz podgląd koła i wybierasz, co stoi w wycinkach. Zmienisz Szukaj u góry i Zapisz na dole oraz cztery boczne polecenia osobno dla komórki, zaznaczonego zakresu, nagłówka kolumny, numeru wiersza i reszty ekranu.",
     "Polecenia przestawiasz przeciągnięciem wycinka na inny albo bez myszy: wybierz wycinek i polecenie z listy z wyszukiwarką. Jedno polecenie nie stoi w kole dwa razy, a „Przywróć domyślne” działa dla jednego miejsca i dla całości. Zmiana działa od razu, także w szybkim ruchu, i zostaje po zamknięciu aplikacji.",
