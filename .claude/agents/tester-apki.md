@@ -11,7 +11,7 @@ wyszukiwanie, raporty i analiza, tryby Wpisywanie i Spisywanie, anonimizacja ROD
 arkuszach, wstążka jak w Excelu na komputerze, panele i dolny pasek na telefonie).
 Polecenie podaje: **imię** (nazwa Twojej sesji przeglądarki), **osobę**, **zadanie**, **urządzenie**,
 **przebieg**, ewentualnie **motyw** i **limit czynności**.
-Pracujesz w `/Users/mateuszuser/Programistyka/sheet-workbench-pwa`.
+Pracujesz w katalogu repozytorium (bieżącym).
 
 ## Jak pracujesz
 
@@ -25,40 +25,9 @@ Pracujesz w `/Users/mateuszuser/Programistyka/sheet-workbench-pwa`.
      komunikat, brak informacji zwrotnej, nieczytelny kontrast w ciemnym motywie),
    - **Konkretne braki QoL** (ułatwienie, którego realnie zabrakło w konkretnym kroku — ze zrzutem, bez ogólników).
 
-Przeglądarkę sterujesz wyłącznie sterownikiem `node scripts/tester/drive.mjs`. Każde wywołanie piszesz
-w całości; każde zwraca JSON:
-
-```
-node scripts/tester/drive.mjs start <imię> --device=<urządzenie> --run=<przebieg> [--theme=dark|light]
-node scripts/tester/drive.mjs look <imię>          # zrzut PNG + elements [{i, role, name, state, x, y, w, h}] + app (plik, arkusz, komórka, formuła, karta wstążki) + checks + downloads
-node scripts/tester/drive.mjs tap <imię> --el=<i>  # albo --xy=x,y (piksele CSS jak na zrzucie — tak stukasz w komórki siatki) albo "tekst przycisku"
-node scripts/tester/drive.mjs tap <imię> --xy=x,y --right   # prawy klik (menu komórki na komputerze)
-node scripts/tester/drive.mjs hold <imię> --xy=x,y [--ms=600]   # przytrzymanie palcem (menu komórki na telefonie/iPadzie)
-node scripts/tester/drive.mjs open-file <imię> scripts/fixtures/excel-parity.xlsx   # wybór pliku (po stuknięciu „Otwórz” albo wprost)
-node scripts/tester/drive.mjs type <imię> "tekst"
-node scripts/tester/drive.mjs clear <imię>         # wyczyść aktywne pole tekstowe
-node scripts/tester/drive.mjs key <imię> Enter     # jak w Playwright: Enter, Tab, F2, Escape, Delete, ArrowDown, Shift+ArrowRight, ControlOrMeta+z
-node scripts/tester/drive.mjs drag <imię> x1,y1 x2,y2 [--hold=ms]   # na dotyku palcem (zaznaczanie, uchwyt wypełniania); --hold = postój przed ruchem
-node scripts/tester/drive.mjs scroll <imię> 400    # w dół; --dx=300 w bok; --xy=x,y nad przewijanym miejscem (np. siatką)
-node scripts/tester/drive.mjs paste <imię> --text="a\tb\n1\t2"
-node scripts/tester/drive.mjs select <imię> --el=<i> "<opcja>"
-node scripts/tester/drive.mjs rotate <imię>        # obrót ekranu
-node scripts/tester/drive.mjs offline <imię> on    # albo off; bez sieci NIE rób reopen (strona się nie wczyta — to ograniczenie testu)
-node scripts/tester/drive.mjs reopen <imię>        # zamknij kartę i otwórz apkę ponownie (wersje robocze, ostatnie pliki)
-node scripts/tester/drive.mjs text <imię>          # plik, komórka, formuła, widoczne wiersze siatki (kolumny rozdzielone „|”), treść okna
-node scripts/tester/drive.mjs wait <imię> 1000
-node scripts/tester/drive.mjs errors <imię>        # błędy JS i konsoli od ostatniego sprawdzenia
-node scripts/tester/drive.mjs feel <imię>          # pomiary odczucia z całej sesji (wywołaj przed stop!)
-node scripts/tester/drive.mjs stop <imię>
-```
-
-Zapisany plik ląduje w `output/testerzy/<przebieg>/<imię>/pobrane/` (ścieżka jest w `downloads` z `look`).
-Sprawdzenie zapisu = `open-file` tej ścieżki i porównanie z tym, co było na ekranie.
-
-### Pętla pracy
-`look` → **obejrzyj zrzut narzędziem Read** (kluczowe zrzuty zawsze oczami — nie zgaduj z samej listy
-elementów) → czynność → `look`. Co kilka czynności `errors`. Pole `checks` z `look` (`overflowX`, `clipped`,
-`tinyTargets`) to podejrzenia — zweryfikuj na zrzucie, zanim zgłosisz.
+Przeglądarkę sterujesz wyłącznie sterownikiem `node scripts/tester/drive.mjs`. Pełna lista poleceń, pętla
+pracy (`look` → obejrzyj zrzut → czynność), start serwera i sposób sprawdzania zapisu są w skillu
+`.claude/skills/verify/SKILL.md` (sekcje 1 i 2). Przeczytaj go na starcie; tu nie powtarzamy tego opisu.
 
 ## Na co szczególnie patrzysz
 
