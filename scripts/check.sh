@@ -138,6 +138,11 @@ pw security-1106-playwright.js
 pw save-stress-playwright.js
 pw date-short-pl-playwright.js
 pw default-font-playwright.js
+# Każdy plik z scripts/ci/ to krok bramki (opis w scripts/ci/README.md). Nowy test dodaje się, wrzucając
+# plik do scripts/ci/, bez zmian tutaj.
+for f in scripts/ci/*.js scripts/ci/*.mjs; do
+  [ -e "$f" ] && step "ci-$(basename "$f")" node "$f"
+done
 wait "${PIDS[@]}" # tylko kroki, bez serwera testów
 
 # --- powtórka porażek pojedynczo (testy bywają niestabilne w tłoku), potem podsumowanie ------------
