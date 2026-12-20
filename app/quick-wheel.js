@@ -531,7 +531,7 @@
     // stan
     const s = {
       open: false, mode: "", cx: 0, cy: 0, R: 150, x0: 0, y0: 0, px: 0, py: 0, travel: 0, leftDead: false,
-      layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, raf: 0, arcRot: 0, hlOn: false, hideTimer: 0,
+      layout: [], ctx: null, poolIds: new Set(), active: -1, kbd: false, tipTimer: 0, scrollRaf: 0, scrollTo: 0, ty: null, raf: 0, arcRot: 0, hlOn: false, hideTimer: 0,
       prevFocus: null, movedFocus: false, downs: new Set(),
       keyState: "", keyTimer: 0, keyEvt: null, keyTarget: null,
       stealth: false, crossed: false, revealTimer: 0, ax: 0, ay: 0, keyOrigin: null,
@@ -657,7 +657,46 @@
     // Środek koła: nazwa wycinka od razu, a po TIP_MS bez zmiany wycinka — jedno zdanie opisu i skrót.
     function hideTip() {
       clearTimeout(s.tipTimer);
+      cancelAnimationFrame(s.scrollRaf); s.scrollRaf = 0;
       el?.centerBox.removeAttribute("data-tip");
+    }
+    // Długi opis przewija się w środku (kółko, touchpad, palec); przy krawędzi, za którą jest więcej tekstu, zanika (maska w CSS).
+    // tylko opis, który się przewija; krótki działa dokładnie jak dawniej
+    const tipOn = () => !!el?.centerBox.hasAttribute("data-tip") && tipMax() > 1;
+    function tipMax() { return el ? Math.max(0, el.tipDesc.scrollHeight - el.tipDesc.clientHeight) : 0; }
+    function tipFade() {
+      const d = el.tipDesc, max = tipMax();
+      const f = (d.scrollTop > 1 ? "t" : "") + (d.scrollTop < max - 1 ? "b" : "");
+      if (f) d.setAttribute("data-fade", f); else d.removeAttribute("data-fade");
+    }
+    /** Środek koła (martwa strefa): tu przewija się opis, a podpowiedź nie znika, choć kursor zjechał z wycinka. */
+    const inCenter = (x, y) => Math.hypot(x - s.cx, y - s.cy) <= DEAD * s.R;
+    /** Przewija opis o dy px; płynnie (rAF, wygładzanie) albo od razu (dotyk 1:1, „ogranicz ruch”). */
+    function tipScroll(dy, instant) {
+      const max = tipMax();
+      if (!max) return false;
+      s.scrollTo = Math.min(max, Math.max(0, (s.scrollRaf ? s.scrollTo : el.tipDesc.scrollTop) + dy));
+      if (instant || reduceMq.matches) { cancelAnimationFrame(s.scrollRaf); s.scrollRaf = 0; el.tipDesc.scrollTop = s.scrollTo; tipFade(); return true; }
+      if (!s.scrollRaf) {
+        const step = () => {
+          const d = el?.tipDesc;
+          if (!d || !s.open) { s.scrollRaf = 0; return; }
+          const diff = s.scrollTo - d.scrollTop;
+          if (Math.abs(diff) < 1) { d.scrollTop = s.scrollTo; s.scrollRaf = 0; tipFade(); return; }
+          d.scrollTop += Math.sign(diff) * Math.max(1, Math.abs(diff) * 0.25); // scrollTop bywa zaokrąglany, więc krok min. 1 px
+          tipFade();
+          s.scrollRaf = requestAnimationFrame(step);
+        };
+        s.scrollRaf = requestAnimationFrame(step);
+      }
+      return true;
+    }
+    function onWheel(e) {
+      if (!s.open) return;
+      e.preventDefault(); // strona pod kołem nigdy się nie przewija
+      if (!tipOn() || !inCenter(e.clientX, e.clientY)) return;
+      const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.tipDesc.clientHeight : 1;
+      tipScroll(e.deltaY * px, false);
     }
     function armTip(it) {
       hideTip();
@@ -670,6 +709,8 @@
         el.tipKbd.textContent = it.hint || "";
         el.tipKbd.hidden = !it.hint;
         el.centerBox.setAttribute("data-tip", "");
+        el.tipDesc.scrollTop = 0; // nowy opis zawsze od góry
+        tipFade();
       }, TIP_MS);
     }
     // wysunięcie wycinka pod kursorem: s.pop liczone raz przy otwarciu z rzeczywistego promienia (przy „ogranicz ruch” 0: tylko kolor)
@@ -728,6 +769,7 @@
     function tick() {
       s.raf = 0;
       if (!s.open || s.stealth) return;
+      if (!s.kbd && tipOn() && inCenter(s.px, s.py)) { updateArc(); return; } // w środku zostaje opis ostatniego wycinka (do przewijania)
       setActive(sectorAt(s.px, s.py));
       updateArc();
     }
@@ -970,6 +1012,10 @@
       tapMove(e);
       if (!s.open) { keyFlick(e); return; }
       s.px = e.clientX; s.py = e.clientY;
+      if (e.pointerType === "touch" && s.mode === "sticky" && tipOn() && inCenter(s.px, s.py)) {
+        if (s.ty != null) tipScroll(s.ty - e.clientY, true); // palec w środku przewija opis 1:1
+        s.ty = e.clientY;
+      } else s.ty = null;
       noteMove();
       if (s.stealth) { stealthMove(e); if (s.stealth) return; }
       s.kbd = false; // ruch myszy znów przejmuje wybór po strzałkach
@@ -1500,14 +1546,13 @@
 
     // ── podpięcie ──
     const closeIfOpen = () => { if (s.open) close(); };
-    const noScroll = (e) => { if (s.open) e.preventDefault(); };
-    /** @type {[string, any, any][]} */
+        /** @type {[string, any, any][]} */
     const L = [
       ["pointermove", onMove, { capture: true, passive: true }],
       ["mousedown", onMouseDown, true], ["auxclick", onAux, true], ["pointerdown", onPointerDown, true],
       ["pointerup", onPointerUp, true], ["pointercancel", (e) => { tapUp(e, true); closeIfOpen(); }, true],
       ["keydown", onKeyDown, true], ["keyup", onKeyUp, true],
-      ["wheel", noScroll, { capture: true, passive: false }], ["contextmenu", (e) => { if (s.open) { e.preventDefault(); } }, true],
+      ["wheel", onWheel, { capture: true, passive: false }], ["contextmenu", (e) => { if (s.open) { e.preventDefault(); } }, true],
       ["blur", () => { cancelKey(); closeIfOpen(); }, false], ["resize", closeIfOpen, false],
     ];
     for (const [t, h, op] of L) window.addEventListener(t, h, op);

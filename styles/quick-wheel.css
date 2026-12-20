@@ -111,16 +111,18 @@
 .qw-center[data-tip] .qw-center-txt { opacity: 0; }
 .qw-center[data-tip] .qw-tip { opacity: 1; }
 .qw-tip-desc {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
+  max-height: 4.8em; /* 4 linie; dłuższy opis przewija się (kółko, touchpad, palec), tekstu nie ucinamy ani nie zmniejszamy */
   overflow: hidden;
   overflow-wrap: anywhere;
   font-size: 10.5px;
   line-height: 1.2;
   color: var(--qw-ink);
 }
+/* zanikanie przy krawędzi, za którą jest jeszcze tekst (data-fade: t = góra, b = dół; ustawia skrypt) */
+.qw-tip-desc[data-fade] { -webkit-mask-image: var(--qw-fade); mask-image: var(--qw-fade); }
+.qw-tip-desc[data-fade="b"] { --qw-fade: linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent); }
+.qw-tip-desc[data-fade="t"] { --qw-fade: linear-gradient(to top, #000 calc(100% - 1.3em), transparent); }
+.qw-tip-desc[data-fade="tb"] { --qw-fade: linear-gradient(to bottom, transparent, #000 1.3em, #000 calc(100% - 1.3em), transparent); }
 .qw-tip-kbd {
   max-width: 100%;
   padding: 0 5px;
