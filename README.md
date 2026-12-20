@@ -1,36 +1,40 @@
-# Excel Workbench PWA
+# Sheet Workbench
 
-A browser-based workbench for understanding, filtering, and lightly transforming Excel files — locally, offline, and without touching a server.
+Przeglądarkowa aplikacja (PWA) do pracy z plikami Excela `.xlsx`: otwierasz, filtrujesz, liczysz, poprawiasz i zapisujesz plik z powrotem. Wszystko dzieje się lokalnie, także offline i na telefonie lub iPadzie.
 
-Built for the moments when Excel feels too heavy, too awkward, or simply unavailable — especially on tablets and PWA-style workflows where macros are not a realistic option.
+**Wersja na żywo:** https://sheet-workbench-pwa.vercel.app (aktualna wersja: `v1.16.03`; przycisk „Przykład” wczytuje arkusz demonstracyjny bez własnego pliku).
 
-## Screenshots
+![Sheet Workbench na komputerze: arkusz z formułami, formatowaniem warunkowym i paskiem formuły](./docs/images/screenshot-desktop.png)
 
-![Excel Workbench PWA screenshot 1](./docs/images/excel-workbench-pwa-screenshot-1.png)
-Main view with the sidebar collapsed.
+## Dlaczego powstała
 
-![Excel Workbench PWA screenshot 2](./docs/images/excel-workbench-pwa-screenshot-2.png)
-Main view with the sidebar expanded.
+To narzędzie wyrosło z prawdziwej pracy: długich, szerokich arkuszy operacyjnych, które trzeba szybko zrozumieć, przefiltrować i uzupełnić, często na tablecie, gdzie Excel i makra VBA nie wchodzą w grę. Nie jest to klon Excela. To warsztat zbudowany wokół plików Excela: lokalny, bezpieczny dla oryginałów i wygodny na dotyku.
 
-## Why This Exists
+## Co jest pod spodem
 
-This project came out of a real workflow need, not a generic idea for "Excel in the browser."
+- **Rust → WebAssembly** (`rust/sheet-core/`): 12 plików `.rs`, zero zewnętrznych zależności, około 398 KB (`app/wasm/sheet-core.wasm`). Czyta i zapisuje `.xlsx` (rozpakowanie ZIP, style, układ) bez ciężkiego `JSZip`, a przy zapisie zachowuje formatowanie pliku. Odczyt idzie w Web Workerze.
+- **Silnik formuł** (`app/formula-engine.js`): około 140 funkcji, nazwy polskie i angielskie (`SUMA` i `SUM`, `JEŻELI` i `IF`), separator `;` i przecinek dziesiętny na wejściu; do pliku zapisuje formuły w postaci Excela. Dla formuł z tablicami rozlewanymi (np. `UNIKATOWE`, `FILTRUJ`) działa rozlewanie. Wyniki są porównywane z wartościami zapisanymi przez prawdziwego Excela (testy `scripts/formula-*`).
+- **Wirtualizacja tabeli** (`app/virt-rows.js`): w DOM jest tylko okno widocznych wierszy, więc duże arkusze nie zwalniają sortowania i przewijania.
+- **Bez frameworka**: czysty JavaScript, HTML i CSS. `esbuild` tylko skleja i minifikuje pliki do `dist/` (produkcja na Vercel).
+- **Jakość**: wszystkie moduły w `app/` oprócz jednego współdzielonego (`quick-wheel.js`, ten sam plik trafia do bliźniaczej aplikacji) mają `// @ts-check` i przechodzą `tsc` bez błędów (85 z 86), do tego lint Biome. Jedna bramka `scripts/check.sh` uruchamia testy Playwright (Chromium i WebKit, także widok telefonu 390 px), budowanie produkcji, `tsc`, lint i kontrolę tłumaczeń. Ten sam skrypt odpala CI na każdym PR.
 
-In practice, a lot of Excel work is not really about spreadsheet authoring. It is about:
+## Zrzuty ekranu
 
-- making sense of messy, deeply nested workbooks quickly
-- filtering and comparing data faster than standard Excel flows allow
-- doing analytical work safely on a tablet or in a browser
-- replacing some macro-heavy steps with simpler, browser-native tools
+![Koło poleceń otwarte środkowym przyciskiem myszy](./docs/images/screenshot-wheel.png)
+Koło poleceń: wycinki zależą od miejsca kliknięcia (komórka, nagłówek, reszta ekranu).
 
-Classic Excel is powerful, but it is also awkward for inspection workflows, unreliable on tablet, and out of reach once you need anything beyond basic filtering without VBA.
+<img src="./docs/images/screenshot-mobile.png" alt="Sheet Workbench na telefonie, 390 px" width="320">
 
-Excel Workbench PWA fills that gap — without claiming to be something it is not.
+Ten sam arkusz na telefonie (390 × 844): osobny układ z paskiem narzędzi pod kciukiem.
 
-**The goal is not to clone Excel.**  
-The goal is to build a workbench *around* Excel files: local-first, safe for source files, genuinely useful on a tablet, and better at inspection and structure discovery than Excel's own tooling.
+## Wyróżniki
 
-## What It Does
+- **Koło poleceń** (`app/quick-wheel.js`): menu kołowe pod środkowym przyciskiem myszy, klawiszem `Q` (przytrzymanym) albo dwoma palcami na tablecie. Wycinki zależą od miejsca kliknięcia, jest tryb ekspercki (szybki ruch bez potwierdzenia) i edytor, w którym wybierasz własne polecenia. Na telefonie koła nie ma.
+- **Wpisywanie** (`app/entry-core.js`): przepisywanie kartek papieru do arkusza. Aplikacja szuka wiersza po kolumnie-kluczu (z tolerancją polskich znaków, innej kolejności słów i literówek) i pyta, zanim utworzy duplikat osoby.
+- **Raporty A4 / PDF**: raport z arkusza z wyborem zakresu, marginesami i drukiem.
+- **Tryb przepisywania wiersz po wierszu**, **anonimizacja danych**, **agregacje**, **Wide-to-Long** i **analiza czasu trwania**: opisane niżej.
+
+## Funkcje (szczegóły, po angielsku)
 
 ### File handling
 - Open `.xlsx` and `.xlsm` files in the browser — no upload, no backend
@@ -141,56 +145,46 @@ leaves the device. The model only *proposes*; the app's own engine computes and 
 - Smart cursor hints system
 - Glassmorphic visual design with depth and motion
 
-## Privacy and Data Safety
+## Ograniczenia
 
-Workbook files are processed entirely inside the browser.
+- To nie jest pełny Excel. Formuły spoza obsługiwanej listy (około 140 funkcji) zachowują ostatni wynik zapisany w pliku, a Excel przeliczy je po otwarciu.
+- Makra VBA nie działają. Zapis pliku `.xlsm` może je utracić, więc aplikacja pyta o potwierdzenie.
+- Wykresy, tabele przestawne i inne obiekty Excela nie są edytowane w aplikacji. Ważne pliki sprawdź po zapisie lub pracuj na kopii (anonimizacja zawsze tworzy kopię).
+- Najlepiej testowane są Chromium i WebKit (Safari, iPad, iPhone). Funkcje AI wymagają przeglądarki z modelem lokalnym lub WebGPU i są opcjonalne.
 
-No file data is sent to a server. No accounts. No cloud storage. The app is designed so your Excel files stay on your device at every step — the only dependencies are the browser and a trusted build of the app.
+## Prywatność
+
+Pliki są przetwarzane w całości w przeglądarce. Nic nie jest wysyłane na serwer, nie ma kont ani chmury. Jedyne zależności to przeglądarka i zaufana wersja aplikacji.
 
 ## Offline
 
-The app ships with a service worker and works fully offline after the first successful load. A background update mechanism checks for new versions and notifies you when one is available.
+Service worker zapisuje aplikację w pamięci podręcznej, więc po pierwszym wczytaniu działa bez sieci. Nowe wersje pobierają się w tle, a aplikacja informuje o aktualizacji.
 
-## How It Is Built
-
-Excel Workbench PWA is built with vanilla JavaScript — no framework, no build step, no bundler. The core XLSX parsing library (SheetJS CE 0.20.3, `lib/xlsx.full.min.js`) is bundled locally so the app can work fully offline without relying on a CDN.
-
-The codebase is split into focused modules (file IO, analysis engine, UI controls, language, table rendering, formula workbench) and shares a single global state with clearly defined boundaries. Playwright smoke tests cover core UI flows.
-
-## Start Locally
+## Uruchomienie lokalne
 
 ```bash
-python3 -m http.server 8001
+npm install            # tylko narzędzia deweloperskie (Playwright, esbuild, TypeScript, Biome)
+npm run serve          # lekki dev bez bundlera: http://127.0.0.1:7821/ (python3 -m http.server)
+npm run build          # produkcja: scripts/build-release.mjs → dist/ (to wdraża Vercel)
+npm run build:wasm     # przebudowa modułu Rust → app/wasm/sheet-core.wasm
+npm run check          # TypeScript na całym app/ i sw.js
+npm run lint           # Biome
+npm test               # testy powiązane ze zmianą; npm run test:all uruchamia wszystko
+scripts/check.sh       # pełna bramka jakości (jak w CI)
 ```
 
-Then open `http://127.0.0.1:8001/`.
+Wdrożenie: push na `main` buduje `npm run build` i publikuje katalog `dist/` na Vercel (`vercel.json`).
 
-## Deploy
+## Instalacja jako PWA
 
-Dev: serwuj repo root (`npm run serve` lub `python3 -m http.server`).
+iPad / iPhone: otwórz w Safari → Udostępnij → Dodaj do ekranu początkowego. Na komputerze: ikona instalacji w pasku adresu przeglądarki.
 
-Produkcja z minifikacją: `npm run build` → serwuj katalog `dist/` (Vercel: build command `npm run build`, output `dist`).
+## Plan rozwoju, współpraca, licencja
 
-Bez buildu nadal działa serwowanie źródeł z root (jak dotąd).
+Plany: [ROADMAP.md](./ROADMAP.md). Zgłoszenia błędów i przypadki brzegowe z prawdziwych plików są mile widziane; zasady w [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-## Install as PWA
+## Licencja
 
-On iPad / iPhone: open in Safari → Share → Add to Home Screen.
+Kod źródłowy na licencji `MIT`.
 
-On desktop: look for the install icon in the browser address bar.
-
-## Public Roadmap
-
-Planned work and longer-term ideas live in [ROADMAP.md](./ROADMAP.md).
-
-## Contributing
-
-Contributions, bug reports, UX suggestions, and workbook-based edge cases are welcome.
-
-Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before contributing.
-
-## License
-
-Source code is available under the `MIT` license.
-
-Exception: the project logo, branding elements, screenshots, visual identity, and other presentation assets remain the property of Mateusz Zmuda and are not intended for reuse as ready-made branding or product presentation materials without explicit permission.
+Wyjątek: logo, elementy marki, zrzuty ekranu, tożsamość wizualna i inne materiały prezentacyjne pozostają własnością Mateusza Zmudy i bez wyraźnej zgody nie służą do ponownego użycia jako gotowa marka czy materiały produktowe.
