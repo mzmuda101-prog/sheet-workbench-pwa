@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.04", pl: [
+    "Długi opis polecenia w środku koła poleceń można teraz przewinąć, żeby przeczytać go do końca. Kółkiem myszy lub dwoma palcami na touchpadzie przewijasz, gdy kursor jest w środku koła, a na iPadzie przeciągasz palcem po środku. Gdy jest więcej tekstu, opis delikatnie zanika przy brzegu. Krótkie opisy wyglądają jak dawniej.",
+  ], en: [
+    "A long command description in the middle of the command wheel can now be scrolled to read it to the end. Use the mouse wheel or a two-finger swipe on the touchpad while the pointer is in the middle of the wheel, or drag a finger across the middle on an iPad. When there is more text, the description fades softly at the edge. Short descriptions look as before.",
+  ] },
   { v: "v1.16.03", pl: [
     "W posortowanym arkuszu wiersze zostają na miejscu po edycji, jak w Excelu. Dawniej po „Wyczyść zawartość” wyczyszczone wiersze od razu uciekały na koniec, a na ich miejsce wjeżdżały inne, więc wyglądało, jakby część komórek się nie wyczyściła. Żeby ułożyć wiersze od nowa, kliknij nagłówek kolumny i posortuj ponownie.",
     "W długim arkuszu Wyczyść, Wklej czy Wypełnij nie przewijają już widoku na początek: zostajesz przy wierszach, nad którymi pracujesz.",

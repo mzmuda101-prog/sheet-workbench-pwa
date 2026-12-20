@@ -586,15 +586,16 @@ async function run() {
       const cx = box.left + box.width / 2, cy = box.top + box.height / 2, rad = box.width / 2;
       // każda linia opisu i skrót leżą w kole środka (rogi prostokąta każdej linii, nie tylko jego kwadrat)
       const rg = document.createRange(); rg.selectNodeContents(dsc);
-      const rects = [...rg.getClientRects(), kbd.getBoundingClientRect()];
+      const dr = dsc.getBoundingClientRect(); // linie poza oknem opisu (do przewinięcia) nie liczą się
+      const rects = [...[...rg.getClientRects()].filter((q) => q.bottom <= dr.bottom + 1), kbd.getBoundingClientRect()];
       const corners = rects.every((q) => [[q.left, q.top], [q.right, q.top], [q.left, q.bottom], [q.right, q.bottom]].every(([x, y]) => Math.hypot(x - cx, y - cy) <= rad - 1));
       const inside = true;
-      if (!mine.querySelector(".qw-center").hasAttribute("data-tip") || !inside || !corners || dsc.scrollHeight > dsc.clientHeight + 1) bad.push({ d, on: mine.querySelector(".qw-center").hasAttribute("data-tip"), inside, corners, cut: dsc.scrollHeight > dsc.clientHeight + 1 });
+      if (!mine.querySelector(".qw-center").hasAttribute("data-tip") || !inside || !corners || (dsc.scrollHeight > dsc.clientHeight + 1 && dsc.dataset.fade !== "b")) bad.push({ d, on: mine.querySelector(".qw-center").hasAttribute("data-tip"), inside, corners, cut: dsc.scrollHeight > dsc.clientHeight + 1 && dsc.dataset.fade !== "b" });
       w2.destroy();
     }
     return bad;
   }, longest);
-  check("podpowiedź: 12 najdłuższych opisów (PL/EN) + skrót mieści się w kole środka, bez ucinania", fitRes.length === 0, fitRes);
+  check("podpowiedź: 12 najdłuższych opisów (PL/EN) + skrót mieści się w kole środka (długi: zanika i przewija się)", fitRes.length === 0, fitRes);
 
   check("koło 2.0: bez błędów strony", e3.length === 0, e3);
   await c3.close();
