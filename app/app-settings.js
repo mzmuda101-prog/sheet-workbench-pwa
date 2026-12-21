@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.09", pl: [
+    "Nowa Paleta poleceń (⌘K / Ctrl+K lub przycisk w górnym pasku / menu ⋯): błyskawicznie znajdujesz narzędzia po zwykłych słowach i synonimach (np. „rodo”, „przypnij”, „powtórki”), przeskakujesz między zakładkami arkuszy i wstawiasz dowolną z ~494 funkcji Excela prosto do paska formuły.",
+    "Paleta zapamiętuje 5 ostatnio użytych narzędzi, podpowiada gdzie dane polecenie mieszka w menu oraz jaki ma skrót klawiszowy, i otwiera się natychmiast bez opóźniających animacji.",
+  ], en: [
+    "New Command Palette (⌘K / Ctrl+K or the button in the top bar / ⋯ menu): quickly find tools using plain words and synonyms (e.g. “gdpr”, “pin”, “duplicates”), jump between sheet tabs, and insert any of ~494 Excel functions straight into the formula bar.",
+    "The palette remembers your 5 most recently used tools, shows where each command lives in the menu along with its shortcut, and opens instantaneously with zero animation delay.",
+  ] },
   { v: "v1.16.08", pl: [
     "Płynniejsze przewijanie dużych i szerokich arkuszy (mniej przeliczeń układu i brak wielokrotnego odczytu stylów komórek w trakcie ruchu).",
     "Dokładniejsza pozycja wierszy przy powiększeniu tabeli (np. 110%).",
