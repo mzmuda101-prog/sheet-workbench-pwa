@@ -1,0 +1,18 @@
+[package]
+name = "sheet-formula"
+version = "0.1.0"
+edition = "2021"
+description = "Silnik formuł Excela (ironcalc_base v0.9.1) kompilowany do WASM dla Sheet Workbench"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ironcalc_base = "=0.9.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
