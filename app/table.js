@@ -1268,7 +1268,7 @@ function computeViewTotals() {
     )
     .sort((a, b) => a.colIdx - b.colIdx)
     .slice(0, 8) // chronimy pasek przed zalaniem przy arkuszach z wieloma kolumnami liczb
-    .map((p) => ({ header: p.header, sum: p.sum }));
+    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum }));
   return { rowCount: viewRows.length, columns };
 }
 
@@ -1526,7 +1526,7 @@ function updateCellStats() {
     return;
   }
   /** @type {Array<[string, string, string, boolean, boolean]>} */
-  const parts = totals.columns.map((col, idx) => [`tot:${col.header}`, `Σ ${col.header}`, formatStatNumber(col.sum), idx < 4, idx < 2]);
+  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, formatStatNumber(col.sum), idx < 4, idx < 2]);
   const modeChanged = !cellStatsBarEl.classList.contains("view-totals");
   cellStatsBarEl.classList.add("view-totals");
   renderCellStatsChips(parts, { animate: !modeChanged });

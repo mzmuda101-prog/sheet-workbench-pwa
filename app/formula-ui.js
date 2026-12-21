@@ -170,6 +170,7 @@ let swbFormulaPointingUntil = 0;
   let items = [];
   let sel = 0;
   let dismissedState = "";
+  let lastRenderKey = "";
 
   function resolveFnName(raw) {
     let en = String(raw || "").replace(/^_xlfn\./i, "").toUpperCase();
@@ -198,15 +199,21 @@ let swbFormulaPointingUntil = 0;
     /** @type {Array<{ fn: string | null, argIdx: number }>} */
     const stack = [];
     let inStr = false;
+    let inSheet = false;
     let braceDepth = 0;
     for (let i = 0; i < pos; i++) {
       const ch = s[i];
-      if (ch === '"') {
+      if (!inSheet && ch === '"') {
         if (inStr && s[i + 1] === '"') { i++; continue; }
         inStr = !inStr;
         continue;
       }
-      if (inStr) continue;
+      if (!inStr && ch === "'") {
+        if (inSheet && s[i + 1] === "'") { i++; continue; }
+        inSheet = !inSheet;
+        continue;
+      }
+      if (inStr || inSheet) continue;
       if (ch === "{") { braceDepth++; continue; }
       if (ch === "}") { if (braceDepth > 0) braceDepth--; continue; }
       if (braceDepth > 0) continue;
@@ -224,7 +231,7 @@ let swbFormulaPointingUntil = 0;
       if (stack[i].fn) return { fn: /** @type {string} */ (stack[i].fn), argIdx: stack[i].argIdx };
     }
     // Kursor stoi na nazwie funkcji tuż przed „(” (np. klik w „SUMA” w „=SUMA(A1:A5)”)
-    if (!inStr && braceDepth === 0) {
+    if (!inStr && !inSheet && braceDepth === 0) {
       let l = pos;
       let r = pos;
       while (l > 0 && /[A-Za-z0-9À-ɏ_.]/.test(s[l - 1])) l--;
@@ -284,7 +291,7 @@ let swbFormulaPointingUntil = 0;
     box.style.top = `${Math.round(top)}px`;
     box.style.maxHeight = `${Math.round(maxH)}px`;
   }
-  function hide() { box.hidden = true; box.classList.remove("is-hint-only"); boxInput = null; items = []; }
+  function hide() { box.hidden = true; box.classList.remove("is-hint-only"); boxInput = null; items = []; lastRenderKey = ""; }
   function render(input, { suggest = false } = {}) {
     if (!input || !String(input.value).trimStart().startsWith("=")) { hide(); return; }
     const stateKey = `${input.value}|${input.selectionStart ?? ""}`;
@@ -317,6 +324,9 @@ let swbFormulaPointingUntil = 0;
     }
     if (!items.length && !call) { hide(); return; }
     sel = Math.min(sel, Math.max(0, items.length - 1));
+    const renderKey = `${call ? `${call.fn}:${call.argIdx}` : ""}|${items.join(",")}|${sel}|${lang()}`;
+    if (!box.hidden && boxInput === input && renderKey === lastRenderKey) return;
+    lastRenderKey = renderKey;
     box.replaceChildren();
     if (call) box.appendChild(buildSyntaxHint(call));
     if (items.length) {
@@ -375,6 +385,7 @@ let swbFormulaPointingUntil = 0;
   const onPointerCaret = (e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);
     if (!(input && input.tagName === "INPUT" && (input.classList.contains("cell-editor") || input === fxInput))) return;
+    if (document.activeElement !== input) return;
     dismissedState = "";
     syncCaretHint(input);
   };
@@ -399,10 +410,10 @@ let swbFormulaPointingUntil = 0;
   document.addEventListener("keydown", (e) => {
     if (box.hidden || !boxInput || e.target !== boxInput || !items.length) {
       if (!box.hidden && e.key === "Escape" && e.target === boxInput) {
+        // Sam dymek składni (bez otwartej listy autouzupełniania): schowaj dymek
+        // i pozwól Esc normalnie anulować edycję formuły jednym naciśnięciem.
         dismissedState = `${boxInput.value}|${boxInput.selectionStart ?? ""}`;
         hide();
-        e.stopPropagation();
-        e.preventDefault();
       }
       return;
     }

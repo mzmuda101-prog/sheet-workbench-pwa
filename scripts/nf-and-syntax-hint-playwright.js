@@ -46,10 +46,10 @@ async function run() {
     await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); try { ensureXlsxLibs(false); } catch {} });
     await page.waitForFunction(() => typeof XLSX !== "undefined" && typeof FormulaEngine !== "undefined" && typeof SwbNumberFlow !== "undefined");
 
-    // Zbuduj lekki skoroszyt z liczbami i gotową zagnieżdżoną formułą
+    // Zbuduj lekki skoroszyt z liczbami (w tym dwie kolumny o tej samej nazwie „Kwota”) i gotową zagnieżdżoną formułą
     const fixtureB64 = await page.evaluate(() => {
       const ws = XLSX.utils.aoa_to_sheet([
-        ["Produkt", "Kwota", "Ilość", "Status", "Wynik"],
+        ["Produkt", "Kwota", "Kwota", "Status", "Wynik"],
         ["A", 1250.5, 2, null, null],
         ["B", 3400.25, 5, null, null],
         ["C", 850, 3, null, null],
@@ -92,6 +92,29 @@ async function run() {
     // ── 1. NumberFlow: brak w komórkach siatki, obecny w pasku statystyk ────
     const gridNfCount = await page.evaluate(() => document.querySelectorAll("#dataTable number-flow").length);
     ok("1. komórki tabeli NIE używają <number-flow>", gridNfCount === 0, gridNfCount);
+
+    // Regresja: dwie kolumny liczbowe o tej samej nazwie („Kwota”) dostają osobne klucze po colIdx i obie się aktualizują
+    const dupTotals = await page.evaluate(() => {
+      const profiles = currentColumnProfiles;
+      const p1 = profiles.find((p) => p.colIdx === 1);
+      const p2 = profiles.find((p) => p.colIdx === 2);
+      const origHeader = p2 ? p2.header : "";
+      if (p1 && p2) p2.header = p1.header; // wymuś identyczne nazwy nagłówków w profilach
+      updateCellStats();
+      const first = [...document.querySelectorAll("#cellStatsBar .cell-stat")]
+        .filter((c) => c.querySelector(".cell-stat-label")?.textContent === "Σ Kwota")
+        .map((c) => ({ key: c.dataset.statKey || "", val: (c.querySelector(".cell-stat-value")?.textContent || "").replace(/\s/g, "") }));
+      if (p2) p2.sum = 24;
+      updateCellStats();
+      const second = [...document.querySelectorAll("#cellStatsBar .cell-stat")]
+        .filter((c) => c.querySelector(".cell-stat-label")?.textContent === "Σ Kwota")
+        .map((c) => ({ key: c.dataset.statKey || "", val: (c.querySelector(".cell-stat-value")?.textContent || "").replace(/\s/g, "") }));
+      if (p2) { p2.header = origHeader; p2.sum = 14; }
+      updateCellStats();
+      return { first, second };
+    });
+    ok("1. dwie kolumny o tej samej nazwie „Kwota” dają 2 osobne chipy z unikalnym kluczem", dupTotals.first.length === 2 && dupTotals.first[0].key !== dupTotals.first[1].key && dupTotals.first[0].val === "7601,5" && dupTotals.first[1].val === "14", dupTotals);
+    ok("1. po aktualizacji 2. kolumny „Kwota” oba chipy zostają w DOM i 2. ma nową sumę (24)", dupTotals.second.length === 2 && dupTotals.second[0].val === "7601,5" && dupTotals.second[1].val === "24", dupTotals);
 
     // Zaznacz zakres B2:B4 (1250,5 + 3400,25 + 850 = 5500,75)
     await page.evaluate(() => {
@@ -244,13 +267,20 @@ async function run() {
     });
     ok("2. kursor wewnątrz \"Nie\" pokazuje IF + 3. argument ([jeśli_fałsz])", hintIf3.fn === "IF" && hintIf3.argIdx === "2" && hintIf3.activeText.includes("jeśli_fałsz"), hintIf3);
 
-    // Escape zamyka dymek składni
+    // Escape przy samym dymku składni chowa dymek I przepuszcza anulowanie edycji jednym naciśnięciem
     await page.keyboard.press("Escape");
     await sleep(100);
-    const hiddenAfterEsc = await page.evaluate(() => !!document.querySelector(".fx-suggest")?.hidden);
-    ok("2. Escape chowa dymek składni", hiddenAfterEsc, hiddenAfterEsc);
+    const afterEsc = await page.evaluate(() => ({
+      hidden: !!document.querySelector(".fx-suggest")?.hidden,
+      stillFocused: document.activeElement === document.getElementById("formulaInput"),
+    }));
+    ok("2. Escape chowa dymek składni i nie blokuje anulowania edycji", afterEsc.hidden && !afterEsc.stillFocused, afterEsc);
 
     // Ponowne kliknięcie w środek formuły otwiera dymek, a blur go zamyka
+    if (MOBILE) {
+      await page.evaluate(() => { openCellEditor(findCellElement(focusedCellState)); });
+      await sleep(120);
+    }
     await page.evaluate(() => {
       const inp = /** @type {HTMLInputElement} */ (document.getElementById("formulaInput"));
       const idx = inp.value.indexOf("B2:B4") + 1;
@@ -268,6 +298,10 @@ async function run() {
     ok("2. blur chowa dymek składni", hiddenAfterBlur, hiddenAfterBlur);
 
     // Angielska nazwa funkcji (z puli ~498 funkcji, np. XIRR) też działa w istniejącej formule
+    if (MOBILE) {
+      await page.evaluate(() => { openCellEditor(findCellElement(focusedCellState)); });
+      await sleep(120);
+    }
     await page.evaluate(() => {
       const inp = /** @type {HTMLInputElement} */ (document.getElementById("formulaInput"));
       inp.focus();
@@ -282,6 +316,22 @@ async function run() {
       return { fn: hint?.dataset?.fn || "", argIdx: hint?.dataset?.argIndex || "", activeText: hint?.querySelector(".fx-hint-arg.is-active")?.textContent || "" };
     });
     ok("2. angielska funkcja XIRR pokazuje składnię + 2. arg (daty)", hintXirr.fn === "XIRR" && hintXirr.argIdx === "1" && hintXirr.activeText === "daty", hintXirr);
+
+    // Nazwa arkusza w apostrofach ze znakami „(” i „;” (np. 'Dane (2);1'!A1) nie przesuwa indeksu argumentu
+    await page.evaluate(() => {
+      const inp = /** @type {HTMLInputElement} */ (document.getElementById("formulaInput"));
+      inp.focus();
+      inp.value = "=JEŻELI('Dane (2);1'!A1>0;\"Tak\";\"Nie\")";
+      const idx = inp.value.indexOf("Tak") + 1;
+      inp.setSelectionRange(idx, idx);
+      inp.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await sleep(100);
+    const hintQuotedSheet = await page.evaluate(() => {
+      const hint = document.querySelector(".fx-suggest:not([hidden]) .fx-suggest-hint");
+      return { fn: hint?.dataset?.fn || "", argIdx: hint?.dataset?.argIndex || "", activeText: hint?.querySelector(".fx-hint-arg.is-active")?.textContent || "" };
+    });
+    ok("2. nazwa arkusza w apostrofach ('Dane (2);1'!A1) nie przesuwa aktywnego argumentu", hintQuotedSheet.fn === "IF" && hintQuotedSheet.argIdx === "1" && hintQuotedSheet.activeText.includes("jeśli_prawda"), hintQuotedSheet);
 
     // Zwykły tekst bez „=” chowa dymek
     await page.evaluate(() => {
