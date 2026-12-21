@@ -1323,10 +1323,12 @@ async function buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, 
         vCount++;
         if (p && p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets && workbook.Sheets[sheetName]) {
           const wsCell = workbook.Sheets[sheetName][ref];
-          if (wsCell && wsCell.F && wsCell.F.split(":")[0] === ref && typeof FormulaEngine !== "undefined") {
+          if (typeof FormulaEngine !== "undefined") {
             let dyn = false;
             try { dyn = FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" })); } catch { dyn = false; }
-            if (dyn) spillRefs.push({ sheetName, ref, newRef: wsCell.F });
+            const hasSpillRange = !!(wsCell && wsCell.F && wsCell.F.split(":")[0] === ref);
+            if (!dyn && hasSpillRange && wsCell.F.includes(":") && wsCell.F !== `${ref}:${ref}`) dyn = true;
+            if (dyn) spillRefs.push({ sheetName, ref, newRef: hasSpillRange ? wsCell.F : `${ref}:${ref}` });
           }
         }
       }
@@ -1464,12 +1466,14 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
     for (const ref of Object.keys(valueCells)) {
       const p = valueCells[ref];
       const wsCell = p && p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets[sheetName] ? workbook.Sheets[sheetName][ref] : null;
-      if (!wsCell || !wsCell.F || wsCell.F.split(":")[0] !== ref || typeof FormulaEngine === "undefined") continue;
+      if (!p || !p.f || typeof FormulaEngine === "undefined") continue;
       let dyn = false;
       try { dyn = FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" })); } catch { dyn = false; }
+      const hasSpillRange = !!(wsCell && wsCell.F && wsCell.F.split(":")[0] === ref);
+      if (!dyn && hasSpillRange && wsCell.F.includes(":") && wsCell.F !== `${ref}:${ref}`) dyn = true;
       if (!dyn) continue;
       if (dynCm === undefined) dynCm = await ensureDynamicArrayMetadata(zip);
-      const newRef = wsCell.F;
+      const newRef = hasSpillRange ? wsCell.F : `${ref}:${ref}`;
       valueCells[ref] = { ...p, dyn: true, ref: newRef, cm: dynCm };
       const old = new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*>\\s*<f\\b[^>]*\\bref="([A-Z]+\\d+:[A-Z]+\\d+)"`).exec(xml);
       if (old && typeof XLSX !== "undefined") {

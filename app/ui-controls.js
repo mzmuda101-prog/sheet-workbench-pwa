@@ -1121,6 +1121,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
     setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+    // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
+    if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     const data = await file.arrayBuffer();
     originalFileBytes = new Uint8Array(data); // do zapisu metodą ZIP-patch (zachowanie pliku)
     pendingEdits = {}; // świeży plik → brak naniesionych edycji
@@ -2424,6 +2426,8 @@ function buildSheetFormulaMaps() {
 }
 
 async function buildOutputBytes(ext) {
+  // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
+  if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);

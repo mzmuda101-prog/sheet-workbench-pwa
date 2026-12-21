@@ -1111,7 +1111,7 @@ function updateSheetCell(rowIndex0, colIndex0, parsed) {
 // Zapis formuły wpisanej przez użytkownika (formula-calc.js: swbFormulaCommit).
 // fileF = formuła w zapisie pliku (angielskie nazwy, „,”), value = wynik policzony przez
 // silnik (null = funkcja, której silnik nie zna — wynik policzy Excel przy otwarciu).
-function updateSheetFormulaCell(rowIndex0, colIndex0, fileF, value) {
+function updateSheetFormulaCell(rowIndex0, colIndex0, fileF, value, opts = {}) {
   if (!workbook || !currentSheetName) return;
   const sheet = workbook.Sheets[currentSheetName];
   if (!sheet) return;
@@ -1132,7 +1132,7 @@ function updateSheetFormulaCell(rowIndex0, colIndex0, fileF, value) {
   if (value === null || value === undefined) {
     cell.t = "s";
     cell.v = "";
-    cell.w = typeof t === "function" ? t("formulaExcelWillCalc") : "";
+    cell.w = opts && opts.pendingAsync ? "" : (typeof t === "function" ? t("formulaExcelWillCalc") : "");
     payload = { f: fileF, t: "n", v: null };
   } else {
     fcStore(cell, value);
@@ -2120,6 +2120,7 @@ function applyFilters() {
   };
   if (typeof renderActiveFilters === "function") renderActiveFilters();
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
+  if (typeof swbFormulaSyncHiddenRows === "function" && currentSheetName) swbFormulaSyncHiddenRows(currentSheetName);
 }
 
 // Odświeżenie po zmianie danych lub nazw kolumn (te same filtry i reguły), a nie nowe sortowanie:

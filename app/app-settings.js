@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.06", pl: [
+    "Aplikacja liczy teraz prawie 500 funkcji Excela lokalnie w przeglądarce i offline — w tym finansowe (IRR, XIRR, NPV, XNPV, RATE, NPER), nowoczesne Excel 365 (LET, LAMBDA, WIERSZAMI/BYROW, MAP, REDUCE, SCAN, REGEXWYODRĘBNIJ), odwołania pośrednie (ADR.POŚR, PRZESUNIĘCIE) oraz rozbudowaną statystykę i funkcje inżynierskie.",
+    "Zwykłe arkusze nadal działają w dotychczasowym błyskawicznym silniku bez dodatkowego obciążenia pamięci, a silnik rozszerzony uruchamia się w tle dopiero wtedy, gdy arkusz faktycznie używa jednej z nowych funkcji.",
+    "Wszystkie ~500 funkcji są dostępne w autouzupełnianiu paska formuły oraz w oknie „Wstaw funkcję” (fx) po polsku i po angielsku.",
+  ], en: [
+    "The app now calculates nearly 500 Excel functions locally in your browser and offline — including financial (IRR, XIRR, NPV, XNPV, RATE, NPER), modern Excel 365 (LET, LAMBDA, BYROW, MAP, REDUCE, SCAN, REGEXEXTRACT), dynamic references (INDIRECT, OFFSET), and advanced statistical and engineering functions.",
+    "Regular workbooks continue using the fast built-in engine with zero extra memory, while the extended engine starts lazily in the background only when a workbook actually uses one of the new functions.",
+    "All ~500 functions are now available in formula bar autocomplete and the Insert Function (fx) dialog in both Polish and English.",
+  ] },
   { v: "v1.16.05", pl: [
     "Formuły obsługują 7 nowych funkcji Excela: AGREGUJ (z pomijaniem błędów, ukrytych wierszy i zagnieżdżonych sum), finansowe PMT, FV i PV oraz tekstowe TEKST.PRZED, TEKST.PO i PODZIEL.TEKST (z rozlewaniem wyniku na sąsiednie komórki).",
     "Działają odwołania do rozlanego zakresu (np. =SUMA(A1#)) oraz polskie stałe tablicowe w zapisie {1\\2;3\\4}, a słownik nazw PL↔EN rozpoznaje już wszystkie ~500 oficjalnych funkcji Microsoft Excela.",

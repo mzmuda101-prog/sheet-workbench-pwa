@@ -7,6 +7,7 @@ declare var JSZip: any;
 declare var LanguageModel: any;
 // Globalne funkcje/obiekty z innych plików app/*.js (osobne <script>), których TS nie widzi.
 declare var FormulaEngine: any;
+declare var SwbFormulaBackend: any;
 declare var swbLayout: any;
 declare var buildRowsCore: any;
 declare var isDateFormatCode: any;
