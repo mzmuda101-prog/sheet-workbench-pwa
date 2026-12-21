@@ -488,6 +488,7 @@ function swbIsDateFormat(code) {
 const SWB_ERR_PL = {
   "#NULL!": "#ZERO!", "#DIV/0!": "#DZIEL/0!", "#VALUE!": "#ARG!", "#REF!": "#ADR!",
   "#NAME?": "#NAZWA?", "#NUM!": "#LICZBA!", "#N/A": "#N/D", "#SPILL!": "#ROZLANIE!", "#CALC!": "#OBL!",
+  "#CIRC!": "#CYKL!", "#N/IMPL": "#N/IMPL",
 };
 // Nazwy miesięcy i dni z SSF są angielskie („29 Oct 26”, „Wednesday”), polski Excel pokazuje
 // „29 paź 26”, „środa”. Daty z PLIKU przechodziły przez localizeDisplayedDate, ale wartość

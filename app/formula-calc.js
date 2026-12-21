@@ -80,7 +80,7 @@ function fcContext(sheetName, r, c) {
         }
         return b;
       },
-      // SUMY.CZĘŚCIOWE: 0 widoczny, 1 ukryty ręcznie, 2 ukryty filtrem (wiersz w zakresie autofiltru)
+      // SUMY.CZĘŚCIOWE / AGREGUJ: 0 widoczny, 1 ukryty ręcznie, 2 ukryty filtrem (wiersz w zakresie autofiltru)
       rowHidden: (sh, rr) => {
         const ws = workbook.Sheets[sh];
         const row = ws && ws["!rows"] && ws["!rows"][rr];
@@ -88,6 +88,18 @@ function fcContext(sheetName, r, c) {
         const af = ws["!autofilter"] && ws["!autofilter"].ref;
         if (af) { try { const g = XLSX.utils.decode_range(af); if (rr > g.s.r && rr <= g.e.r) return 2; } catch { /* zły ref */ } }
         return 1;
+      },
+      // operator zakresu rozlanego A1# — zwraca pełny zakres { r1, c1, r2, c2 } kotwicy rozlania
+      spillRange: (sh, rr, cc) => {
+        const ws = workbook.Sheets[sh];
+        const ref = XLSX.utils.encode_cell({ r: rr, c: cc });
+        const cell = ws && ws[ref];
+        if (!cell || !cell.F) return null;
+        if (String(cell.F).split(":")[0] !== ref) return null;
+        try {
+          const g = XLSX.utils.decode_range(cell.F);
+          return { r1: g.s.r, c1: g.s.c, r2: g.e.r, c2: g.e.c };
+        } catch { return null; }
       },
       sheetFor: fcSheetFor,
       now: () => FC.jsDateToSerial(new Date()),
@@ -184,8 +196,9 @@ function fcShapeRefsMatch(ast, refs) {
       if (n.cols || n.rows) { bad = true; return; }
       fromAst.push(`${n.r1},${n.c1},${!!n.ar1},${!!n.ac1}`, `${n.r2},${n.c2},${!!n.ar2},${!!n.ac2}`);
     } else if (n.t === "call") n.args.forEach(walk);
+    else if (n.t === "invoke") { walk(n.callee); n.args.forEach(walk); }
     else if (n.t === "bin") { walk(n.a); walk(n.b); }
-    else if (n.t === "un" || n.t === "pct" || n.t === "paren") walk(n.a);
+    else if (n.t === "un" || n.t === "pct" || n.t === "paren" || n.t === "spill") walk(n.a);
     else if (n.t === "array") n.rows.forEach((row) => row.forEach(walk));
   };
   walk(ast);
@@ -637,6 +650,9 @@ function fcFlush() {
             changedThisPass = true;
             changedCount++;
             if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
+          } else if (res.changed.length) {
+            // formuły z operatorem A1# zależą od kotwicy — przelicz także gdy zmienił się tylko ogon rozlania
+            spillTouched.push([e.sheet, e.r, e.c]);
           }
           continue;
         }

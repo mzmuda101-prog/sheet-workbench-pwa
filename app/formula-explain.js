@@ -52,6 +52,8 @@ function swbDescribeNode(node, ctx) {
     case "err": return `błąd ${node.v}`;
     case "paren": return d(node.a);
     case "pct": return `${d(node.a)}%`;
+    case "spill": return `rozlany zakres od ${d(node.a)}`;
+    case "invoke": return `${d(node.callee)}(${node.args.map(d).join(", ")})`;
     case "un": return node.op === "-" ? `minus ${d(node.a)}` : d(node.a);
     case "name": return `nazwa „${node.v}”`;
     case "ref": {
@@ -168,6 +170,13 @@ function swbDescribeCall(node, ctx, d) {
     case "EOMONTH": return `ostatni dzień miesiąca dla ${d(a[0])} przesuniętego o ${d(a[1])} mies.`;
     case "CONCAT": case "CONCATENATE": return `tekst połączony z ${list(a)}`;
     case "TEXTJOIN": return `teksty z ${list(a.slice(2))} połączone separatorem ${d(a[0])}`;
+    case "TEXTBEFORE": return `fragment ${d(a[0])} przed ${d(a[1])}`;
+    case "TEXTAFTER": return `fragment ${d(a[0])} po ${d(a[1])}`;
+    case "TEXTSPLIT": return `podział ${d(a[0])} na komórki według ${a[1] && a[1].t !== "missing" ? d(a[1]) : d(a[2])}`;
+    case "AGGREGATE": return `agregacja (funkcja ${d(a[0])}, opcje ${d(a[1])}) z ${list(a.slice(2))}`;
+    case "PMT": return `stała rata przy stopie ${d(a[0])}, ${d(a[1])} ratach i kwocie ${d(a[2])}`;
+    case "FV": return `wartość przyszła przy stopie ${d(a[0])}, ${d(a[1])} okresach i racie ${d(a[2])}`;
+    case "PV": return `wartość bieżąca przy stopie ${d(a[0])}, ${d(a[1])} okresach i racie ${d(a[2])}`;
     case "LEFT": return `pierwsze ${a[1] ? d(a[1]) : "1"} znaki z ${d(a[0])}`;
     case "RIGHT": return `ostatnie ${a[1] ? d(a[1]) : "1"} znaki z ${d(a[0])}`;
     case "MID": return `${d(a[2])} znaków z ${d(a[0])}, od znaku nr ${d(a[1])}`;

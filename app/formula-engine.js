@@ -21,65 +21,156 @@
 
   // ── błędy ──────────────────────────────────────────────────────────────────
   const ERR = {};
-  ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CALC!"].forEach((code) => {
+  ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CALC!", "#CIRC!", "#N/IMPL"].forEach((code) => {
     ERR[code] = Object.freeze({ err: code });
   });
   const isErr = (v) => !!(v && typeof v === "object" && typeof v.err === "string");
   const errOf = (code) => ERR[code] || Object.freeze({ err: code });
   // Polskie nazwy błędów (wyświetlanie po polsku i wpisywanie)
-  const ERR_PL = { "#NULL!": "#ZERO!", "#DIV/0!": "#DZIEL/0!", "#VALUE!": "#ARG!", "#REF!": "#ADR!", "#NAME?": "#NAZWA?", "#NUM!": "#LICZBA!", "#N/A": "#N/D", "#SPILL!": "#ROZLANIE!", "#CALC!": "#OBL!" };
+  const ERR_PL = { "#NULL!": "#ZERO!", "#DIV/0!": "#DZIEL/0!", "#VALUE!": "#ARG!", "#REF!": "#ADR!", "#NAME?": "#NAZWA?", "#NUM!": "#LICZBA!", "#N/A": "#N/D", "#SPILL!": "#ROZLANIE!", "#CALC!": "#OBL!", "#CIRC!": "#CYKL!", "#N/IMPL": "#N/IMPL" };
   const ERR_FROM_PL = Object.fromEntries(Object.entries(ERR_PL).map(([en, pl]) => [pl, en]));
   // Wartość nieznana (funkcja spoza listy, której Excel jednak może znać) — komórka zachowuje
   // ostatni wynik z pliku, a Excel przeliczy ją przy otwarciu.
   const UNSUPPORTED = Object.freeze({ unsupported: true });
 
   // ── nazwy funkcji: angielskie (plik) ↔ polskie (Excel PL) ───────────────────
+  // Oficjalne polskie nazwy 498 funkcji Microsoft Excel PL (497 z ironcalc_base v0.9.1 + AGGREGATE),
+  // zweryfikowane w lokalnym Microsoft Excel PL (wyrocznia AppleScript formula local).
   const PL_NAMES = {
-    SUM: "SUMA", AVERAGE: "ŚREDNIA", COUNT: "ILE.LICZB", COUNTA: "ILE.NIEPUSTYCH", COUNTBLANK: "LICZ.PUSTE",
-    COUNTIF: "LICZ.JEŻELI", COUNTIFS: "LICZ.WARUNKI", SUMIF: "SUMA.JEŻELI", SUMIFS: "SUMA.WARUNKÓW",
-    AVERAGEIF: "ŚREDNIA.JEŻELI", AVERAGEIFS: "ŚREDNIA.WARUNKÓW", MIN: "MIN", MAX: "MAKS", MINIFS: "MIN.WARUNKÓW",
-    MAXIFS: "MAKS.WARUNKÓW", IF: "JEŻELI", IFS: "WARUNKI", IFERROR: "JEŻELI.BŁĄD", IFNA: "JEŻELI.ND", AND: "ORAZ",
-    OR: "LUB", NOT: "NIE", XOR: "XOR", TRUE: "PRAWDA", FALSE: "FAŁSZ", SWITCH: "PRZEŁĄCZ", CHOOSE: "WYBIERZ",
-    ROUND: "ZAOKR", ROUNDUP: "ZAOKR.GÓRA", ROUNDDOWN: "ZAOKR.DÓŁ", INT: "ZAOKR.DO.CAŁK", TRUNC: "LICZBA.CAŁK",
-    ABS: "MODUŁ.LICZBY", MOD: "MOD", POWER: "POTĘGA", SQRT: "PIERWIASTEK", PRODUCT: "ILOCZYN",
-    SUMPRODUCT: "SUMA.ILOCZYNÓW", MEDIAN: "MEDIANA", SIGN: "ZNAK.LICZBY", PI: "PI", EXP: "EXP", LN: "LN",
-    LOG: "LOG", LOG10: "LOG10", CEILING: "ZAOKR.W.GÓRĘ", FLOOR: "ZAOKR.W.DÓŁ", "CEILING.MATH": "ZAOKR.W.GÓRĘ.MATEMATYCZNE",
-    "FLOOR.MATH": "ZAOKR.W.DÓŁ.MATEMATYCZNE", MROUND: "ZAOKR.DO.WIELOKR", EVEN: "ZAOKR.DO.PARZ", ODD: "ZAOKR.DO.NPARZ",
-    RAND: "LOS", RANDBETWEEN: "LOS.ZAKR", LARGE: "MAX.K", SMALL: "MIN.K", RANK: "POZYCJA", "RANK.EQ": "POZYCJA.NAJW",
-    STDEV: "ODCH.STANDARDOWE", "STDEV.S": "ODCH.STANDARD.PRÓBKI", "STDEV.P": "ODCH.STANDARD.POPUL", VAR: "WARIANCJA",
-    "VAR.S": "WARIANCJA.PRÓBKI", "VAR.P": "WARIANCJA.POPUL", SUBTOTAL: "SUMY.CZĘŚCIOWE", AVERAGEA: "ŚREDNIA.A",
-    VLOOKUP: "WYSZUKAJ.PIONOWO", HLOOKUP: "WYSZUKAJ.POZIOMO", XLOOKUP: "X.WYSZUKAJ", LOOKUP: "WYSZUKAJ",
-    INDEX: "INDEKS", MATCH: "PODAJ.POZYCJĘ", XMATCH: "X.DOPASUJ", ROW: "WIERSZ", COLUMN: "NR.KOLUMNY",
-    ROWS: "ILE.WIERSZY", COLUMNS: "LICZBA.KOLUMN",
-    TODAY: "DZIŚ", NOW: "TERAZ", DATE: "DATA", YEAR: "ROK", MONTH: "MIESIĄC", DAY: "DZIEŃ", WEEKDAY: "DZIEŃ.TYG",
-    EDATE: "NR.SER.DATY", EOMONTH: "NR.SER.OST.DN.MIES", DATEDIF: "DATA.RÓŻNICA", DAYS: "DNI",
-    NETWORKDAYS: "DNI.ROBOCZE", WORKDAY: "DZIEŃ.ROBOCZY", HOUR: "GODZINA", MINUTE: "MINUTA", SECOND: "SEKUNDA",
-    TIME: "CZAS", WEEKNUM: "NUM.TYG", ISOWEEKNUM: "ISO.NUM.TYG", DATEVALUE: "DATA.WARTOŚĆ",
-    LEN: "DŁ", LEFT: "LEWY", RIGHT: "PRAWY", MID: "FRAGMENT.TEKSTU", UPPER: "LITERY.WIELKIE", LOWER: "LITERY.MAŁE",
-    PROPER: "Z.WIELKIEJ.LITERY", TRIM: "USUŃ.ZBĘDNE.ODSTĘPY", CLEAN: "OCZYŚĆ", CONCATENATE: "ZŁĄCZ.TEKSTY",
-    CONCAT: "ZŁĄCZ.TEKST", TEXTJOIN: "POŁĄCZ.TEKSTY", TEXT: "TEKST", VALUE: "WARTOŚĆ", FIND: "ZNAJDŹ",
-    SEARCH: "SZUKAJ.TEKST", SUBSTITUTE: "PODSTAW", REPLACE: "ZASTĄP", REPT: "POWT", EXACT: "PORÓWNAJ",
-    CHAR: "ZNAK", CODE: "KOD", T: "T", N: "N",
-    ISBLANK: "CZY.PUSTA", ISNUMBER: "CZY.LICZBA", ISTEXT: "CZY.TEKST", ISNONTEXT: "CZY.NIE.TEKST",
-    ISLOGICAL: "CZY.LOGICZNA", ISERROR: "CZY.BŁĄD", ISERR: "CZY.BŁ", ISNA: "CZY.BRAK", ISEVEN: "CZY.PARZYSTE",
-    ISODD: "CZY.NIEPARZYSTE", NA: "BRAK",
-    // tablice dynamiczne (wynik rozlewa się na sąsiednie komórki)
-    UNIQUE: "UNIKATOWE", VSTACK: "STOS.PION", HSTACK: "STOS.POZ", TOCOL: "DO.KOLUMNY", TOROW: "DO.WIERSZA",
-    FILTER: "FILTRUJ", SORT: "SORTUJ", SEQUENCE: "SEKWENCJA",
+    ABS: "MODUŁ.LICZBY", ACCRINT: "NAL.ODS", ACCRINTM: "NAL.ODS.WYKUP", ACOS: "ACOS", ACOSH: "ACOSH",
+    ACOT: "ACOT", ACOTH: "ACOTH", ADDRESS: "ADRES", AGGREGATE: "AGREGUJ", AMORDEGRC: "AMORT.NIELIN",
+    AMORLINC: "AMORT.LIN", AND: "ORAZ", ARABIC: "ARABSKIE", AREAS: "OBSZARY", ARRAYTOTEXT: "TABLICA.NA.TEKST",
+    ASC: "ASC", ASIN: "ASIN", ASINH: "ASINH", ATAN: "ATAN", ATAN2: "ATAN2",
+    ATANH: "ATANH", AVEDEV: "ODCH.ŚREDNIE", AVERAGE: "ŚREDNIA", AVERAGEA: "ŚREDNIA.A", AVERAGEIF: "ŚREDNIA.JEŻELI",
+    AVERAGEIFS: "ŚREDNIA.WARUNKÓW", BASE: "PODSTAWA", BESSELI: "BESSEL.I", BESSELJ: "BESSEL.J", BESSELK: "BESSEL.K",
+    BESSELY: "BESSEL.Y", "BETA.DIST": "ROZKŁ.BETA", "BETA.INV": "ROZKŁ.BETA.ODWR", BETADIST: "ROZKŁAD.BETA", BETAINV: "ROZKŁAD.BETA.ODW",
+    BIN2DEC: "DWÓJK.NA.DZIES", BIN2HEX: "DWÓJK.NA.SZESN", BIN2OCT: "DWÓJK.NA.ÓSM", "BINOM.DIST": "ROZKŁ.DWUM", "BINOM.DIST.RANGE": "ROZKŁ.DWUM.ZAKRES",
+    "BINOM.INV": "ROZKŁ.DWUM.ODWR", BINOMDIST: "ROZKŁAD.DWUM", BITAND: "BITAND", BITLSHIFT: "BIT.PRZESUNIĘCIE.W.LEWO", BITOR: "BITOR",
+    BITRSHIFT: "BIT.PRZESUNIĘCIE.W.PRAWO", BITXOR: "BITXOR", BYCOL: "BYCOL", BYROW: "WIERSZAMI", CEILING: "ZAOKR.W.GÓRĘ",
+    "CEILING.MATH": "ZAOKR.W.GÓRĘ.MATEMATYCZNE", "CEILING.PRECISE": "ZAOKR.W.GÓRĘ.DOKŁ", CELL: "KOMÓRKA", CHAR: "ZNAK", CHIDIST: "ROZKŁAD.CHI",
+    CHIINV: "ROZKŁAD.CHI.ODW", "CHISQ.DIST": "ROZKŁ.CHI", "CHISQ.DIST.RT": "ROZKŁ.CHI.PS", "CHISQ.INV": "ROZKŁ.CHI.ODWR", "CHISQ.INV.RT": "ROZKŁ.CHI.ODWR.PS",
+    "CHISQ.TEST": "CHI.TEST", CHITEST: "TEST.CHI", CHOOSE: "WYBIERZ", CHOOSECOLS: "WYBIERZ.KOLUMNY", CHOOSEROWS: "WYBIERZ.WIERSZE",
+    CLEAN: "OCZYŚĆ", CODE: "KOD", COLUMN: "NR.KOLUMNY", COLUMNS: "LICZBA.KOLUMN", COMBIN: "KOMBINACJE",
+    COMBINA: "KOMBINACJE.A", COMPLEX: "LICZBA.ZESP", CONCAT: "ZŁĄCZ.TEKST", CONCATENATE: "ZŁĄCZ.TEKSTY", CONFIDENCE: "UFNOŚĆ",
+    "CONFIDENCE.NORM": "UFNOŚĆ.NORM", "CONFIDENCE.T": "UFNOŚĆ.T", CONVERT: "KONWERTUJ", CORREL: "WSP.KORELACJI", COS: "COS",
+    COSH: "COSH", COT: "COT", COTH: "COTH", COUNT: "ILE.LICZB", COUNTA: "ILE.NIEPUSTYCH",
+    COUNTBLANK: "LICZ.PUSTE", COUNTIF: "LICZ.JEŻELI", COUNTIFS: "LICZ.WARUNKI", COUPDAYBS: "WYPŁ.DNI.OD.POCZ", COUPDAYS: "WYPŁ.DNI",
+    COUPDAYSNC: "WYPŁ.DNI.NAST", COUPNCD: "WYPŁ.DATA.NAST", COUPNUM: "WYPŁ.LICZBA", COUPPCD: "WYPŁ.DATA.POPRZ", COVAR: "KOWARIANCJA",
+    "COVARIANCE.P": "KOWARIANCJA.POPUL", "COVARIANCE.S": "KOWARIANCJA.PRÓBKI", CRITBINOM: "PRÓG.ROZKŁAD.DWUM", CSC: "CSC", CSCH: "CSCH",
+    CUMIPMT: "SPŁAC.ODS", CUMPRINC: "SPŁAC.KAPIT", DATE: "DATA", DATEDIF: "DATA.RÓŻNICA", DATEVALUE: "DATA.WARTOŚĆ",
+    DAVERAGE: "BD.ŚREDNIA", DAY: "DZIEŃ", DAYS: "DNI", DAYS360: "DNI.360", DB: "DB",
+    DCOUNT: "BD.ILE.REKORDÓW", DCOUNTA: "BD.ILE.REKORDÓW.A", DDB: "DDB", DEC2BIN: "DZIES.NA.DWÓJK", DEC2HEX: "DZIES.NA.SZESN",
+    DEC2OCT: "DZIES.NA.ÓSM", DECIMAL: "DZIESIĘTNA", DEGREES: "STOPNIE", DELTA: "CZY.RÓWNE", DEVSQ: "ODCH.KWADRATOWE",
+    DGET: "BD.POLE", DISC: "STOPA.DYSK", DMAX: "BD.MAX", DMIN: "BD.MIN", DOLLAR: "KWOTA",
+    DOLLARDE: "CENA.DZIES", DOLLARFR: "CENA.UŁAM", DPRODUCT: "BD.ILOCZYN", DROP: "POMIŃ", DSTDEV: "BD.ODCH.STANDARD",
+    DSTDEVP: "BD.ODCH.STANDARD.POPUL", DSUM: "BD.SUMA", DURATION: "ROCZ.PRZYCH", DVAR: "BD.WARIANCJA", DVARP: "BD.WARIANCJA.POPUL",
+    "ECMA.CEILING": "ECMA.ZAOKR.W.GÓRĘ", EDATE: "NR.SER.DATY", EFFECT: "EFEKTYWNA", ENCODEURL: "ENCODEURL", EOMONTH: "NR.SER.OST.DN.MIES",
+    ERF: "FUNKCJA.BŁ", "ERF.PRECISE": "FUNKCJA.BŁ.DOKŁ", ERFC: "KOMP.FUNKCJA.BŁ", "ERFC.PRECISE": "KOMP.FUNKCJA.BŁ.DOKŁ", "ERROR.TYPE": "NR.BŁĘDU",
+    EVEN: "ZAOKR.DO.PARZ", EXACT: "PORÓWNAJ", EXP: "EXP", EXPAND: "ROZSZERZ", "EXPON.DIST": "ROZKŁ.EXP",
+    EXPONDIST: "ROZKŁAD.EXP", "F.DIST": "ROZKŁ.F", "F.DIST.RT": "ROZKŁ.F.PS", "F.INV": "ROZKŁ.F.ODWR", "F.INV.RT": "ROZKŁ.F.ODWR.PS",
+    "F.TEST": "F.TEST", FACT: "SILNIA", FACTDOUBLE: "SILNIA.DWUKR", FALSE: "FAŁSZ", FDIST: "ROZKŁAD.F",
+    FILTER: "FILTRUJ", FIND: "ZNAJDŹ", FINDB: "ZNAJDŹB", FINV: "ROZKŁAD.F.ODW", FISHER: "ROZKŁAD.FISHER",
+    FISHERINV: "ROZKŁAD.FISHER.ODW", FIXED: "ZAOKR.DO.TEKST", FLOOR: "ZAOKR.W.DÓŁ", "FLOOR.MATH": "ZAOKR.W.DÓŁ.MATEMATYCZNE", "FLOOR.PRECISE": "ZAOKR.W.DÓŁ.DOKŁ",
+    FORECAST: "REGLINX", "FORECAST.ETS": "FORECAST.ETS", "FORECAST.ETS.CONFINT": "FORECAST.ETS.CONFINT", "FORECAST.ETS.SEASONALITY": "FORECAST.ETS.SEASONALITY", "FORECAST.ETS.STAT": "FORECAST.ETS.STAT",
+    "FORECAST.LINEAR": "FORECAST.LINEAR", FORMULATEXT: "FORMUŁA.TEKST", FREQUENCY: "CZĘSTOŚĆ", FTEST: "TEST.F", FV: "FV",
+    FVSCHEDULE: "WART.PRZYSZŁ.KAP", GAMMA: "GAMMA", "GAMMA.DIST": "ROZKŁ.GAMMA", "GAMMA.INV": "ROZKŁ.GAMMA.ODWR", GAMMADIST: "ROZKŁAD.GAMMA",
+    GAMMAINV: "ROZKŁAD.GAMMA.ODW", GAMMALN: "ROZKŁAD.LIN.GAMMA", "GAMMALN.PRECISE": "ROZKŁAD.LIN.GAMMA.DOKŁ", GAUSS: "GAUSS", GCD: "NAJW.WSP.DZIEL",
+    GEOMEAN: "ŚREDNIA.GEOMETRYCZNA", GESTEP: "SPRAWDŹ.PRÓG", GROWTH: "REGEXPW", HARMEAN: "ŚREDNIA.HARMONICZNA", HEX2BIN: "SZESN.NA.DWÓJK",
+    HEX2DEC: "SZESN.NA.DZIES", HEX2OCT: "SZESN.NA.ÓSM", HLOOKUP: "WYSZUKAJ.POZIOMO", HOUR: "GODZINA", HSTACK: "STOS.POZ",
+    HYPERLINK: "HIPERŁĄCZE", "HYPGEOM.DIST": "ROZKŁ.HIPERGEOM", HYPGEOMDIST: "ROZKŁAD.HIPERGEOM", IF: "JEŻELI", IFERROR: "JEŻELI.BŁĄD",
+    IFNA: "JEŻELI.ND", IFS: "WARUNKI", IMABS: "MODUŁ.LICZBY.ZESP", IMAGINARY: "CZ.UROJ.LICZBY.ZESP", IMARGUMENT: "ARG.LICZBY.ZESP",
+    IMCONJUGATE: "SPRZĘŻ.LICZBY.ZESP", IMCOS: "COS.LICZBY.ZESP", IMCOSH: "COSH.LICZBY.ZESP", IMCOT: "COT.LICZBY.ZESP", IMCSC: "CSC.LICZBY.ZESP",
+    IMCSCH: "CSCH.LICZBY.ZESP", IMDIV: "ILORAZ.LICZB.ZESP", IMEXP: "EXP.LICZBY.ZESP", IMLN: "LN.LICZBY.ZESP", IMLOG10: "LOG10.LICZBY.ZESP",
+    IMLOG2: "LOG2.LICZBY.ZESP", IMPOWER: "POTĘGA.LICZBY.ZESP", IMPRODUCT: "ILOCZYN.LICZB.ZESP", IMREAL: "CZ.RZECZ.LICZBY.ZESP", IMSEC: "SEC.LICZBY.ZESP",
+    IMSECH: "SECH.LICZBY.ZESP", IMSIN: "SIN.LICZBY.ZESP", IMSINH: "SINH.LICZBY.ZESP", IMSQRT: "PIERWIASTEK.LICZBY.ZESP", IMSUB: "RÓŻN.LICZB.ZESP",
+    IMSUM: "SUMA.LICZB.ZESP", IMTAN: "TAN.LICZBY.ZESP", INDEX: "INDEKS", INDIRECT: "ADR.POŚR", INFO: "INFO",
+    INT: "ZAOKR.DO.CAŁK", INTERCEPT: "ODCIĘTA", INTRATE: "STOPA.PROC", IPMT: "IPMT", IRR: "IRR",
+    ISBLANK: "CZY.PUSTA", ISERR: "CZY.BŁ", ISERROR: "CZY.BŁĄD", ISEVEN: "CZY.PARZYSTE", ISFORMULA: "CZY.FORMUŁA",
+    ISLOGICAL: "CZY.LOGICZNA", ISNA: "CZY.BRAK", ISNONTEXT: "CZY.NIE.TEKST", ISNUMBER: "CZY.LICZBA", "ISO.CEILING": "ISO.ZAOKR.W.GÓRĘ",
+    ISODD: "CZY.NIEPARZYSTE", ISOMITTED: "ISOMITTED", ISOWEEKNUM: "ISO.NUM.TYG", ISPMT: "ISPMT", ISREF: "CZY.ADR",
+    ISTEXT: "CZY.TEKST", KURT: "KURTOZA", LAMBDA: "LAMBDA", LARGE: "MAX.K", LCM: "NAJMN.WSP.WIEL",
+    LEFT: "LEWY", LEFTB: "LEWYB", LEN: "DŁ", LENB: "DŁ.B", LET: "LET",
+    LINEST: "REGLINP", LN: "LN", LOG: "LOG", LOG10: "LOG10", LOGEST: "REGEXPP",
+    LOGINV: "ROZKŁAD.LOG.ODW", "LOGNORM.DIST": "ROZKŁ.LOG", "LOGNORM.INV": "ROZKŁ.LOG.ODWR", LOGNORMDIST: "ROZKŁAD.LOG", LOOKUP: "WYSZUKAJ",
+    LOWER: "LITERY.MAŁE", MAKEARRAY: "MAKEARRAY", MAP: "MAP", MATCH: "PODAJ.POZYCJĘ", MAX: "MAX",
+    MAXA: "MAX.A", MAXIFS: "MAKS.WARUNKÓW", MDETERM: "WYZNACZNIK.MACIERZY", MDURATION: "ROCZ.PRZYCH.M", MEDIAN: "MEDIANA",
+    MID: "FRAGMENT.TEKSTU", MIDB: "FRAGMENT.TEKSTU.B", MIN: "MIN", MINA: "MIN.A", MINIFS: "MIN.WARUNKÓW",
+    MINUTE: "MINUTA", MINVERSE: "MACIERZ.ODW", MIRR: "MIRR", MMULT: "MACIERZ.ILOCZYN", MOD: "MOD",
+    MODE: "WYST.NAJCZĘŚCIEJ", "MODE.MULT": "WYST.NAJCZĘŚCIEJ.TABL", "MODE.SNGL": "WYST.NAJCZĘŚCIEJ.WART", MONTH: "MIESIĄC", MROUND: "ZAOKR.DO.WIELOKR",
+    MULTINOMIAL: "WIELOMIAN", MUNIT: "MACIERZ.JEDNOSTKOWA", N: "N", NA: "BRAK", "NEGBINOM.DIST": "ROZKŁ.DWUM.PRZEC",
+    NEGBINOMDIST: "ROZKŁAD.DWUM.PRZEC", NETWORKDAYS: "DNI.ROBOCZE", "NETWORKDAYS.INTL": "DNI.ROBOCZE.NIESTAND", NOMINAL: "NOMINALNA", "NORM.DIST": "ROZKŁ.NORMALNY",
+    "NORM.INV": "ROZKŁ.NORMALNY.ODWR", "NORM.S.DIST": "ROZKŁ.NORMALNY.S", "NORM.S.INV": "ROZKŁ.NORMALNY.S.ODWR", NORMDIST: "ROZKŁAD.NORMALNY", NORMINV: "ROZKŁAD.NORMALNY.ODW",
+    NORMSDIST: "ROZKŁAD.NORMALNY.S", NORMSINV: "ROZKŁAD.NORMALNY.S.ODW", NOT: "NIE", NOW: "TERAZ", NPER: "NPER",
+    NPV: "NPV", NUMBERVALUE: "WARTOŚĆ.LICZBOWA", OCT2BIN: "ÓSM.NA.DWÓJK", OCT2DEC: "ÓSM.NA.DZIES", OCT2HEX: "ÓSM.NA.SZESN",
+    ODD: "ZAOKR.DO.NPARZ", ODDFPRICE: "CENA.PIERW.OKR", ODDFYIELD: "RENT.PIERW.OKR", ODDLPRICE: "CENA.OST.OKR", ODDLYIELD: "RENT.OST.OKR",
+    OFFSET: "PRZESUNIĘCIE", OR: "LUB", PDURATION: "O.CZAS.TRWANIA", PEARSON: "PEARSON", PERCENTILE: "PERCENTYL",
+    "PERCENTILE.EXC": "PERCENTYL.PRZEDZ.OTW", "PERCENTILE.INC": "PERCENTYL.PRZEDZ.ZAMK", PERCENTOF: "ODSETEK", PERCENTRANK: "PROCENT.POZYCJA", "PERCENTRANK.EXC": "PROC.POZ.PRZEDZ.OTW",
+    "PERCENTRANK.INC": "PROC.POZ.PRZEDZ.ZAMK", PERMUT: "PERMUTACJE", PERMUTATIONA: "PERMUTACJE.A", PHI: "PHI", PI: "PI",
+    PMT: "PMT", POISSON: "ROZKŁAD.POISSON", "POISSON.DIST": "ROZKŁ.POISSON", POWER: "POTĘGA", PPMT: "PPMT",
+    PRICE: "CENA", PRICEDISC: "CENA.DYSK", PRICEMAT: "CENA.WYKUP", PROB: "PRAWDPD", PRODUCT: "ILOCZYN",
+    PROPER: "Z.WIELKIEJ.LITERY", PV: "PV", QUARTILE: "KWARTYL", "QUARTILE.EXC": "KWARTYL.PRZEDZ.OTW", "QUARTILE.INC": "KWARTYL.PRZEDZ.ZAMK",
+    QUOTIENT: "CZ.CAŁK.DZIELENIA", RADIANS: "RADIANY", RAND: "LOS", RANDARRAY: "LOSOWA.TABLICA", RANDBETWEEN: "LOS.ZAKR",
+    RANK: "POZYCJA", "RANK.AVG": "POZYCJA.ŚR", "RANK.EQ": "POZYCJA.NAJW", RATE: "RATE", RECEIVED: "KWOTA.WYKUP",
+    REDUCE: "REDUCE", REGEXEXTRACT: "REGEXWYODRĘBNIJ", REGEXREPLACE: "REGEXZASTĄP", REGEXTEST: "REGEXTEST", REPLACE: "ZASTĄP",
+    REPLACEB: "ZASTĄP.B", REPT: "POWT", RIGHT: "PRAWY", RIGHTB: "PRAWY.B", ROMAN: "RZYMSKIE",
+    ROUND: "ZAOKR", ROUNDDOWN: "ZAOKR.DÓŁ", ROUNDUP: "ZAOKR.GÓRA", ROW: "WIERSZ", ROWS: "ILE.WIERSZY",
+    RRI: "RÓWNOW.STOPA.PROC", RSQ: "R.KWADRAT", SCAN: "SCAN", SEARCH: "SZUKAJ.TEKST", SEARCHB: "SZUKAJ.TEKST.B",
+    SEC: "SEC", SECH: "SECH", SECOND: "SEKUNDA", SEQUENCE: "SEKWENCJA", SERIESSUM: "SUMA.SZER.POT",
+    SHEET: "ARKUSZ", SHEETS: "ARKUSZE", SIGN: "ZNAK.LICZBY", SIN: "SIN", SINH: "SINH",
+    SKEW: "SKOŚNOŚĆ", "SKEW.P": "SKOŚNOŚĆ.P", SLN: "SLN", SLOPE: "NACHYLENIE", SMALL: "MIN.K",
+    SORT: "SORTUJ", SORTBY: "SORTUJ.WEDŁUG", SQRT: "PIERWIASTEK", SQRTPI: "PIERW.PI", STANDARDIZE: "NORMALIZUJ",
+    STDEV: "ODCH.STANDARDOWE", "STDEV.P": "ODCH.STAND.POPUL", "STDEV.S": "ODCH.STANDARD.PRÓBKI", STDEVA: "ODCH.STANDARDOWE.A", STDEVP: "ODCH.STANDARD.POPUL",
+    STDEVPA: "ODCH.STANDARD.POPUL.A", STEYX: "REGBŁSTD", SUBSTITUTE: "PODSTAW", SUBTOTAL: "SUMY.CZĘŚCIOWE", SUM: "SUMA",
+    SUMIF: "SUMA.JEŻELI", SUMIFS: "SUMA.WARUNKÓW", SUMPRODUCT: "SUMA.ILOCZYNÓW", SUMSQ: "SUMA.KWADRATÓW", SUMX2MY2: "SUMA.X2.M.Y2",
+    SUMX2PY2: "SUMA.X2.P.Y2", SUMXMY2: "SUMA.XMY.2", SWITCH: "PRZEŁĄCZ", SYD: "SYD", T: "T",
+    "T.DIST": "ROZKŁ.T", "T.DIST.2T": "ROZKŁ.T.DS", "T.DIST.RT": "ROZKŁ.T.PS", "T.INV": "ROZKŁ.T.ODWR", "T.INV.2T": "ROZKŁ.T.ODWR.DS",
+    "T.TEST": "T.TEST", TAKE: "WYCINEK", TAN: "TAN", TANH: "TANH", TBILLEQ: "RENT.EKW.BS",
+    TBILLPRICE: "CENA.BS", TBILLYIELD: "RENT.BS", TDIST: "ROZKŁAD.T", TEXT: "TEKST", TEXTAFTER: "TEKST.PO",
+    TEXTBEFORE: "TEKST.PRZED", TEXTJOIN: "POŁĄCZ.TEKSTY", TEXTSPLIT: "PODZIEL.TEKST", TIME: "CZAS", TIMEVALUE: "CZAS.WARTOŚĆ",
+    TINV: "ROZKŁAD.T.ODW", TOCOL: "DO.KOLUMNY", TODAY: "DZIŚ", TOROW: "DO.WIERSZA", TRANSPOSE: "TRANSPONUJ",
+    TREND: "REGLINW", TRIM: "USUŃ.ZBĘDNE.ODSTĘPY", TRIMMEAN: "ŚREDNIA.WEWN", TRIMRANGE: "PRZYTNIJZAKRES", TRUE: "PRAWDA",
+    TRUNC: "LICZBA.CAŁK", TTEST: "TEST.T", TYPE: "TYP", UNICHAR: "ZNAK.UNICODE", UNICODE: "UNICODE",
+    UNIQUE: "UNIKATOWE", UPPER: "LITERY.WIELKIE", VALUE: "WARTOŚĆ", VALUETOTEXT: "WARTOŚĆ.NA.TEKST", VAR: "WARIANCJA",
+    "VAR.P": "WARIANCJA.POP", "VAR.S": "WARIANCJA.PRÓBKI", VARA: "WARIANCJA.A", VARP: "WARIANCJA.POPUL", VARPA: "WARIANCJA.POPUL.A",
+    VDB: "VDB", VLOOKUP: "WYSZUKAJ.PIONOWO", VSTACK: "STOS.PION", WEEKDAY: "DZIEŃ.TYG", WEEKNUM: "NUM.TYG",
+    WEIBULL: "ROZKŁAD.WEIBULL", "WEIBULL.DIST": "ROZKŁ.WEIBULL", WORKDAY: "DZIEŃ.ROBOCZY", "WORKDAY.INTL": "DZIEŃ.ROBOCZY.NIESTAND", WRAPCOLS: "ZAWIŃ.KOLUMNY",
+    WRAPROWS: "ZAWIŃ.WIERSZE", XIRR: "XIRR", XLOOKUP: "X.WYSZUKAJ", XMATCH: "X.DOPASUJ", XNPV: "XNPV",
+    XOR: "XOR", YEAR: "ROK", YEARFRAC: "CZĘŚĆ.ROKU", YIELD: "RENTOWNOŚĆ", YIELDDISC: "RENT.DYSK",
+    YIELDMAT: "RENT.WYKUP", "Z.TEST": "Z.TEST", ZTEST: "TEST.Z",
   };
   const EN_FROM_PL = {};
   Object.entries(PL_NAMES).forEach(([en, pl]) => { EN_FROM_PL[pl] = en; });
-  // aliasy bez polskich znaków (klawiatura tabletu) i stare nazwy
+  // aliasy bez polskich znaków (klawiatura tabletu) i zgodność wsteczna (MAKS → MAX)
   Object.entries(PL_NAMES).forEach(([en, pl]) => {
-    const ascii = pl.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
+    const ascii = pl.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Ł/g, "L");
     if (!EN_FROM_PL[ascii]) EN_FROM_PL[ascii] = en;
   });
-  // Funkcje dodane po Excelu 2007 — w pliku zapisuje się je z prefiksem _xlfn.
-  const XLFN = new Set(["IFS", "IFNA", "XOR", "SWITCH", "XLOOKUP", "XMATCH", "CONCAT", "TEXTJOIN", "MAXIFS", "MINIFS",
-    "DAYS", "CEILING.MATH", "FLOOR.MATH", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "RANK.EQ", "ISOWEEKNUM",
-    "UNIQUE", "VSTACK", "HSTACK", "TOCOL", "TOROW", "FILTER", "SORT", "SEQUENCE"]);
+  if (!EN_FROM_PL.MAKS) EN_FROM_PL.MAKS = "MAX";
+  // Funkcje dodane po Excelu 2007 — w pliku .xlsx zapisuje się je z prefiksem _xlfn.
+  const XLFN = new Set([
+    "ACOT", "ACOTH", "AGGREGATE", "ARABIC", "ARRAYTOTEXT", "BASE", "BETA.DIST", "BETA.INV",
+    "BINOM.DIST", "BINOM.DIST.RANGE", "BINOM.INV", "BITAND", "BITLSHIFT", "BITOR", "BITRSHIFT", "BITXOR",
+    "BYCOL", "BYROW", "CEILING.MATH", "CEILING.PRECISE", "CHISQ.DIST", "CHISQ.DIST.RT", "CHISQ.INV", "CHISQ.INV.RT",
+    "CHISQ.TEST", "CHOOSECOLS", "CHOOSEROWS", "COMBINA", "CONCAT", "CONFIDENCE.NORM", "CONFIDENCE.T", "COT",
+    "COTH", "COVARIANCE.P", "COVARIANCE.S", "CSC", "CSCH", "DAYS", "DECIMAL", "DROP",
+    "ECMA.CEILING", "ENCODEURL", "ERF.PRECISE", "ERFC.PRECISE", "EXPAND", "EXPON.DIST", "F.DIST", "F.DIST.RT",
+    "F.INV", "F.INV.RT", "F.TEST", "FILTER", "FLOOR.MATH", "FLOOR.PRECISE", "FORECAST.ETS", "FORECAST.ETS.CONFINT",
+    "FORECAST.ETS.SEASONALITY", "FORECAST.ETS.STAT", "FORECAST.LINEAR", "FORMULATEXT", "GAMMA", "GAMMA.DIST", "GAMMA.INV", "GAMMALN.PRECISE",
+    "GAUSS", "HSTACK", "HYPGEOM.DIST", "IFNA", "IFS", "IMCOSH", "IMCOT", "IMCSC",
+    "IMCSCH", "IMSEC", "IMSECH", "IMSINH", "IMTAN", "ISFORMULA", "ISO.CEILING", "ISOMITTED",
+    "ISOWEEKNUM", "LAMBDA", "LET", "LOGNORM.DIST", "LOGNORM.INV", "MAKEARRAY", "MAP", "MAXIFS",
+    "MINIFS", "MODE.MULT", "MODE.SNGL", "MUNIT", "NEGBINOM.DIST", "NETWORKDAYS.INTL", "NORM.DIST", "NORM.INV",
+    "NORM.S.DIST", "NORM.S.INV", "NUMBERVALUE", "PDURATION", "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTOF", "PERCENTRANK.EXC",
+    "PERCENTRANK.INC", "PERMUTATIONA", "PHI", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC", "RANDARRAY", "RANK.AVG",
+    "RANK.EQ", "REDUCE", "REGEXEXTRACT", "REGEXREPLACE", "REGEXTEST", "RRI", "SCAN", "SEC",
+    "SECH", "SEQUENCE", "SHEET", "SHEETS", "SKEW.P", "SORT", "SORTBY", "STDEV.P",
+    "STDEV.S", "SWITCH", "T.DIST", "T.DIST.2T", "T.DIST.RT", "T.INV", "T.INV.2T", "T.TEST",
+    "TAKE", "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TEXTSPLIT", "TOCOL", "TOROW", "TRIMRANGE",
+    "UNICHAR", "UNICODE", "UNIQUE", "VALUETOTEXT", "VAR.P", "VAR.S", "VSTACK", "WEIBULL.DIST",
+    "WORKDAY.INTL", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH", "XOR", "Z.TEST",
+  ]);
   // funkcje, których wynik jest tablicą do rozlania (formula-calc.js: komórka-kotwica + sąsiednie)
-  const SPILL_FNS = new Set(["UNIQUE", "VSTACK", "HSTACK", "TOCOL", "TOROW", "FILTER", "SORT", "SEQUENCE"]);
+  const SPILL_FNS = new Set(["UNIQUE", "VSTACK", "HSTACK", "TOCOL", "TOROW", "FILTER", "SORT", "SEQUENCE", "TEXTSPLIT"]);
 
   // ── tokenizer ──────────────────────────────────────────────────────────────
   const LETTER = "A-Za-z_\\u00C0-\\u024F";
@@ -90,7 +181,7 @@
   const RE_COL_RANGE = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.])/;
   const RE_ROW_RANGE = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})(?![0-9.,])/;
   const RE_IDENT = new RegExp(`^[${LETTER}\\\\][${LETTER}0-9.\\\\]*`);
-  const RE_ERROR = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|ZERO!|DZIEL\/0!|ARG!|ADR!|NAZWA\?|LICZBA!|N\/D|ROZLANIE!|OBL!)/i;
+  const RE_ERROR = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|CIRC!|N\/IMPL|ZERO!|DZIEL\/0!|ARG!|ADR!|NAZWA\?|LICZBA!|N\/D|ROZLANIE!|OBL!|CYKL!)/i;
 
   function colToIndex(letters) {
     let c = 0;
@@ -232,10 +323,10 @@
       }
       const two = s.slice(i, i + 2);
       if (two === "<>" || two === "<=" || two === ">=") { toks.push({ t: "op", v: two, pos: i }); i += 2; continue; }
-      if ("+-*/^&=<>%(),;{}".includes(ch)) {
-        // „;” w zapisie angielskim/pliku = separator WIERSZY stałej tablicowej (semi); w PL to
-        // separator argumentów i kolumn, a wiersze oddziela „\\” (tak pisze serialize)
-        if (ch === ";") toks.push({ t: "op", v: ",", pos: i, semi: !pl });
+      if ("+-*/^&=<>%(),;{}#".includes(ch)) {
+        // „;” wewnątrz {} oddziela WIERSZE stałej tablicowej w obu językach (EN {1,2;3,4}, PL {1\2;3\4});
+        // poza {} w PL oddziela argumenty, a w EN jest separatorem wierszy (semi)
+        if (ch === ";") toks.push({ t: "op", v: ",", pos: i, semi: !pl || braces > 0 });
         else toks.push({ t: "op", v: ch, pos: i });
         i++;
         continue;
@@ -316,9 +407,27 @@
       if (isOp("+")) { p++; return { t: "un", op: "+", a: unary() }; }
       return postfix();
     }
+    function parseArgList() {
+      const args = [];
+      if (isOp(")")) { p++; return args; }
+      for (;;) {
+        if (isOp(",")) { args.push({ t: "missing" }); p++; continue; }
+        if (isOp(")")) { args.push({ t: "missing" }); p++; break; }
+        args.push(comparison());
+        if (isOp(",")) { p++; if (isOp(")")) { args.push({ t: "missing" }); p++; break; } continue; }
+        expectOp(")");
+        break;
+      }
+      return args;
+    }
     function postfix() {
       let node = primary();
-      while (isOp("%")) { p++; node = { t: "pct", a: node }; }
+      for (;;) {
+        if (isOp("%")) { p++; node = { t: "pct", a: node }; continue; }
+        if (isOp("#")) { p++; node = { t: "spill", a: node }; continue; }
+        if (isOp("(")) { p++; node = { t: "invoke", callee: node, args: parseArgList() }; continue; }
+        break;
+      }
       return node;
     }
     function primary() {
@@ -334,18 +443,7 @@
       if (tok.t === "name") { p++; return { t: "name", v: tok.v, sheet: tok.sheet }; }
       if (tok.t === "fn") {
         p++;
-        const name = canonicalFn(tok.v);
-        const args = [];
-        if (isOp(")")) { p++; return { t: "call", name, raw: tok.v, args }; }
-        for (;;) {
-          if (isOp(",")) { args.push({ t: "missing" }); p++; continue; }
-          if (isOp(")")) { args.push({ t: "missing" }); p++; break; }
-          args.push(comparison());
-          if (isOp(",")) { p++; if (isOp(")")) { args.push({ t: "missing" }); p++; break; } continue; }
-          expectOp(")");
-          break;
-        }
-        return { t: "call", name, raw: tok.v, args };
+        return { t: "call", name: canonicalFn(tok.v), raw: tok.v, args: parseArgList() };
       }
       if (tok.t === "op" && tok.v === "(") {
         p++;
@@ -354,16 +452,15 @@
         return { t: "paren", a: inner };
       }
       if (tok.t === "op" && tok.v === "{") {
-        // stała tablicowa {1,2;3,4} (EN/plik) albo {1;2\3;4} (PL): kolumny , / ;  wiersze ; / \
-        // Dawniej „;” w EN brane było za kolumnę — {1,"a";2,"b"} spłaszczało się do jednego
-        // wiersza (WYSZUKAJ.PIONOWO → #N/D!) i tak zostawało w pliku po zapisie.
+        // stała tablicowa: EN/plik {1,2;3,4} (kolumny ",", wiersze ";"),
+        // PL {1\2;3\4} (kolumny "\", wiersze ";") — wyrocznia Excela PL.
         p++;
         const rows = [[]];
         for (;;) {
           const v = unary();
           rows[rows.length - 1].push(v);
-          if ((isOp(",") && toks[p].semi) || isOp("\\")) { p++; rows.push([]); continue; }
-          if (isOp(",")) { p++; continue; }
+          if (isOp(",") && toks[p].semi) { p++; rows.push([]); continue; }
+          if (isOp("\\") || isOp(",")) { p++; continue; }
           if (isOp("}")) { p++; break; }
           throw syntaxError("Niepoprawna stała tablicowa", tok.pos);
         }
@@ -420,8 +517,10 @@
         case "paren": return `(${out(n.a)})`;
         case "un": return n.op + out(n.a);
         case "pct": return out(n.a) + "%";
+        case "spill": return out(n.a) + "#";
+        case "invoke": return `${out(n.callee)}(${n.args.map(out).join(sep)})`;
         case "bin": return out(n.a) + n.op + out(n.b);
-        case "array": return "{" + n.rows.map((r) => r.map(out).join(sep)).join(pl ? "\\" : ";") + "}";
+        case "array": return "{" + n.rows.map((r) => r.map(out).join(pl ? "\\" : ",")).join(";") + "}";
         case "call": {
           let name = n.name;
           if (pl) name = PL_NAMES[n.name] || n.name;
@@ -458,8 +557,9 @@
         return m;
       }
       if (n.t === "call") return { ...n, args: n.args.map(walk) };
+      if (n.t === "invoke") return { ...n, callee: walk(n.callee), args: n.args.map(walk) };
       if (n.t === "bin") return { ...n, a: walk(n.a), b: walk(n.b) };
-      if (n.t === "un" || n.t === "pct" || n.t === "paren") return { ...n, a: walk(n.a) };
+      if (n.t === "un" || n.t === "pct" || n.t === "paren" || n.t === "spill") return { ...n, a: walk(n.a) };
       if (n.t === "array") return { ...n, rows: n.rows.map((r) => r.map(walk)) };
       return n;
     };
@@ -487,8 +587,9 @@
         return { ...n, r1: n.r1 + dr, r2: n.r2 + dr, c1: n.c1 + dc, c2: n.c2 + dc };
       }
       if (n.t === "call") return { ...n, args: n.args.map(walk) };
+      if (n.t === "invoke") return { ...n, callee: walk(n.callee), args: n.args.map(walk) };
       if (n.t === "bin") return { ...n, a: walk(n.a), b: walk(n.b) };
-      if (n.t === "un" || n.t === "pct" || n.t === "paren") return { ...n, a: walk(n.a) };
+      if (n.t === "un" || n.t === "pct" || n.t === "paren" || n.t === "spill") return { ...n, a: walk(n.a) };
       if (n.t === "array") return { ...n, rows: n.rows.map((r) => r.map(walk)) };
       return n;
     };
@@ -1216,6 +1317,138 @@
     });
     return FN[fn](parts, ctx);
   };
+  const modeSngl = (ns) => {
+    if (!ns.length) return ERR["#N/A"];
+    const counts = new Map();
+    let best = null, maxC = 1;
+    for (const v of ns) counts.set(v, (counts.get(v) || 0) + 1);
+    for (const v of ns) { const c = counts.get(v); if (c > maxC) { maxC = c; best = v; } }
+    return best === null ? ERR["#N/A"] : best;
+  };
+  const percentileInc = (ns, p) => {
+    if (!ns.length || p < 0 || p > 1) return ERR["#NUM!"];
+    const s = ns.slice().sort((a, b) => a - b);
+    const idx = p * (s.length - 1);
+    const lo = Math.floor(idx), hi = Math.ceil(idx);
+    return s[lo] + (idx - lo) * (s[hi] - s[lo]);
+  };
+  const percentileExc = (ns, p) => {
+    if (!ns.length || p <= 0 || p >= 1) return ERR["#NUM!"];
+    const pos = p * (ns.length + 1);
+    if (pos < 1 || pos > ns.length) return ERR["#NUM!"];
+    const s = ns.slice().sort((a, b) => a - b);
+    const lo = Math.floor(pos) - 1, hi = Math.ceil(pos) - 1;
+    return s[lo] + (pos - Math.floor(pos)) * (s[hi] - s[lo]);
+  };
+  FN.AGGREGATE = (args, ctx) => {
+    if (args.length < 3) return ERR["#VALUE!"];
+    const rawFn = scalar(args[0], ctx), rawOpt = scalar(args[1], ctx);
+    if (isErr(rawFn)) return rawFn;
+    if (isErr(rawOpt)) return rawOpt;
+    const fnNum = num(rawFn), optNumVal = num(rawOpt);
+    if (isErr(fnNum)) return fnNum;
+    if (isErr(optNumVal)) return optNumVal;
+    const fnCode = Math.trunc(fnNum), optCode = Math.trunc(optNumVal);
+    if (fnCode < 1 || fnCode > 19 || optCode < 0 || optCode > 7) return ERR["#VALUE!"];
+    const ignoreNested = optCode <= 3;
+    const ignoreHidden = optCode === 1 || optCode === 3 || optCode === 5 || optCode === 7;
+    const ignoreErrors = optCode === 2 || optCode === 3 || optCode === 6 || optCode === 7;
+    const isSub = ignoreNested && typeof ctx.formula === "function"
+      ? (sh, r, c) => /\b(?:_xlfn\.)?(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(ctx.formula(sh, r, c) || "")
+      : null;
+    const hiddenSkip = ignoreHidden && typeof ctx.rowHidden === "function"
+      ? (sh, r) => ctx.rowHidden(sh, r) > 0
+      : null;
+    const filterArg = (a) => {
+      if (isRange(a)) {
+        if (!isSub && !hiddenSkip && !ignoreErrors) return a;
+        const fr = new Range(a.ctx, a.sheet, a.r1, a.c1, a.r2, a.c2);
+        fr.at = (i, j) => {
+          if (hiddenSkip && hiddenSkip(a.sheet, a.r1 + i)) return null;
+          if (isSub && isSub(a.sheet, a.r1 + i, a.c1 + j)) return null;
+          const v = Range.prototype.at.call(fr, i, j);
+          return ignoreErrors && isErr(v) ? null : v;
+        };
+        return fr;
+      }
+      if (isMatrix(a)) {
+        if (!ignoreErrors) return a;
+        return a.map((row) => row.map((v) => (isErr(v) ? null : v)));
+      }
+      if (ignoreErrors && isErr(a)) return { t: "missing" };
+      return a;
+    };
+    if (fnCode <= 13) {
+      const parts = args.slice(2).map(filterArg);
+      if (fnCode === 13) {
+        const ns = numbersFrom(parts);
+        return isErr(ns) ? ns : modeSngl(ns);
+      }
+      const map = {
+        1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 6: "PRODUCT",
+        7: "STDEV.S", 8: "STDEV.P", 9: "SUM", 10: "VAR.S", 11: "VAR.P", 12: "MEDIAN",
+      };
+      return FN[map[fnCode]](parts, ctx);
+    }
+    // kody 14–19: forma tablicowa AGGREGATE(fn, opt, array, k)
+    if (args.length < 4 || noArg(args[3])) return ERR["#VALUE!"];
+    const rawK = scalar(args[3], ctx);
+    if (isErr(rawK)) return rawK;
+    const k = num(rawK);
+    if (isErr(k)) return k;
+    const arr = filterArg(args[2]);
+    if (fnCode === 14) return FN.LARGE([arr, k], ctx);
+    if (fnCode === 15) return FN.SMALL([arr, k], ctx);
+    const ns = numbersFrom([arr]);
+    if (isErr(ns)) return ns;
+    if (fnCode === 16) return percentileInc(ns, k);
+    if (fnCode === 17) {
+      const q = Math.trunc(k);
+      return q < 0 || q > 4 ? ERR["#NUM!"] : percentileInc(ns, q / 4);
+    }
+    if (fnCode === 18) return percentileExc(ns, k);
+    const q = Math.trunc(k);
+    return q < 1 || q > 3 ? ERR["#NUM!"] : percentileExc(ns, q / 4);
+  };
+
+  // finansowe: PMT, FV, PV
+  FN.PMT = (args, ctx) => {
+    const rate = num(scalar(args[0], ctx)), nper = num(scalar(args[1], ctx)), pv = num(scalar(args[2], ctx));
+    const fv = optNum(args[3], ctx, 0), type = optNum(args[4], ctx, 0);
+    if (isErr(rate)) return rate; if (isErr(nper)) return nper; if (isErr(pv)) return pv;
+    if (isErr(fv)) return fv; if (isErr(type)) return type;
+    if (nper === 0) return ERR["#NUM!"];
+    const tp = type ? 1 : 0;
+    if (rate === 0) return -(pv + fv) / nper;
+    const pvif = Math.pow(1 + rate, nper);
+    const denom = (1 + rate * tp) * (pvif - 1);
+    if (denom === 0 || !Number.isFinite(pvif)) return ERR["#NUM!"];
+    const res = (-rate * (pv * pvif + fv)) / denom;
+    return Number.isFinite(res) ? res : ERR["#NUM!"];
+  };
+  FN.FV = (args, ctx) => {
+    const rate = num(scalar(args[0], ctx)), nper = num(scalar(args[1], ctx)), pmt = num(scalar(args[2], ctx));
+    const pv = optNum(args[3], ctx, 0), type = optNum(args[4], ctx, 0);
+    if (isErr(rate)) return rate; if (isErr(nper)) return nper; if (isErr(pmt)) return pmt;
+    if (isErr(pv)) return pv; if (isErr(type)) return type;
+    const tp = type ? 1 : 0;
+    if (rate === 0) return -(pv + pmt * nper);
+    const pvif = Math.pow(1 + rate, nper);
+    const res = -(pv * pvif + (pmt * (1 + rate * tp) * (pvif - 1)) / rate);
+    return Number.isFinite(res) ? res : ERR["#NUM!"];
+  };
+  FN.PV = (args, ctx) => {
+    const rate = num(scalar(args[0], ctx)), nper = num(scalar(args[1], ctx)), pmt = num(scalar(args[2], ctx));
+    const fv = optNum(args[3], ctx, 0), type = optNum(args[4], ctx, 0);
+    if (isErr(rate)) return rate; if (isErr(nper)) return nper; if (isErr(pmt)) return pmt;
+    if (isErr(fv)) return fv; if (isErr(type)) return type;
+    const tp = type ? 1 : 0;
+    if (rate === 0) return -(fv + pmt * nper);
+    const pvif = Math.pow(1 + rate, nper);
+    if (pvif === 0 || !Number.isFinite(pvif)) return ERR["#NUM!"];
+    const res = -(fv + (pmt * (1 + rate * tp) * (pvif - 1)) / rate) / pvif;
+    return Number.isFinite(res) ? res : ERR["#NUM!"];
+  };
 
   // logiczne (leniwe)
   const isMissing = (n) => !n || n.t === "missing";
@@ -1357,6 +1590,127 @@
       parts.push(t);
     }
     return parts.join(sep);
+  };
+  // TEKST.PRZED / TEKST.PO / PODZIEL.TEKST (Excel 365)
+  const delimsOf = (arg, ctx) => {
+    const out = [];
+    for (const v of flat(arg)) {
+      if (isErr(v)) return v;
+      out.push(text(v, ctx));
+    }
+    return out;
+  };
+  const findDelims = (str, delims, ignoreCase, fromEnd) => {
+    const hay = ignoreCase ? str.toLowerCase() : str;
+    const ds = delims.map((d) => (ignoreCase ? d.toLowerCase() : d));
+    const matches = [];
+    if (!fromEnd) {
+      for (let i = 0; i < hay.length;) {
+        let hit = -1;
+        for (let k = 0; k < ds.length; k++) {
+          const d = ds[k];
+          if (d.length && hay.startsWith(d, i)) { hit = d.length; break; }
+        }
+        if (hit > 0) { matches.push({ start: i, end: i + hit }); i += hit; }
+        else i++;
+      }
+    } else {
+      for (let i = hay.length; i > 0;) {
+        let hit = -1;
+        for (let k = 0; k < ds.length; k++) {
+          const d = ds[k];
+          if (d.length && i >= d.length && hay.startsWith(d, i - d.length)) { hit = d.length; break; }
+        }
+        if (hit > 0) { matches.push({ start: i - hit, end: i }); i -= hit; }
+        else i--;
+      }
+    }
+    return matches;
+  };
+  const textBeforeAfter = (isAfter) => (args, ctx) => {
+    if (args.length < 2) return ERR["#VALUE!"];
+    const v0 = scalar(args[0], ctx);
+    if (isErr(v0)) return v0;
+    const str = text(v0, ctx);
+    const delims = delimsOf(args[1], ctx);
+    if (isErr(delims)) return delims;
+    if (!delims.length) return ERR["#VALUE!"];
+    const instRaw = noArg(args[2]) ? 1 : scalar(args[2], ctx);
+    if (isErr(instRaw)) return instRaw;
+    const inst = num(instRaw);
+    if (isErr(inst)) return inst;
+    const k = Math.trunc(inst);
+    if (k === 0) return ERR["#VALUE!"];
+    const mmRaw = noArg(args[3]) ? 0 : scalar(args[3], ctx);
+    if (isErr(mmRaw)) return mmRaw;
+    const mm = num(mmRaw);
+    if (isErr(mm) || (mm !== 0 && mm !== 1)) return ERR["#VALUE!"];
+    const meRaw = noArg(args[4]) ? 0 : scalar(args[4], ctx);
+    if (isErr(meRaw)) return meRaw;
+    const me = num(meRaw);
+    if (isErr(me) || (me !== 0 && me !== 1)) return ERR["#VALUE!"];
+    const hasFallback = !noArg(args[5]);
+    const fallback = hasFallback ? scalar(args[5], ctx) : ERR["#N/A"];
+    if (delims.some((d) => d === "")) {
+      if (k > 0) return isAfter ? str : "";
+      return isAfter ? "" : str;
+    }
+    const fromEnd = k < 0;
+    const matches = findDelims(str, delims, mm === 1, fromEnd);
+    const need = Math.abs(k);
+    if (need <= matches.length) {
+      const m = matches[need - 1];
+      return isAfter ? str.slice(m.end) : str.slice(0, m.start);
+    }
+    if (me === 1 && need === matches.length + 1) {
+      if (k > 0) return isAfter ? "" : str;
+      return isAfter ? str : "";
+    }
+    return fallback;
+  };
+  FN.TEXTBEFORE = textBeforeAfter(false);
+  FN.TEXTAFTER = textBeforeAfter(true);
+  FN.TEXTSPLIT = (args, ctx) => {
+    if (args.length < 2) return ERR["#VALUE!"];
+    const v0 = scalar(args[0], ctx);
+    if (isErr(v0)) return v0;
+    const str = text(v0, ctx);
+    const hasCol = !noArg(args[1]);
+    const hasRow = !noArg(args[2]);
+    if (!hasCol && !hasRow) return ERR["#VALUE!"];
+    const colDelims = hasCol ? delimsOf(args[1], ctx) : null;
+    if (isErr(colDelims)) return colDelims;
+    const rowDelims = hasRow ? delimsOf(args[2], ctx) : null;
+    if (isErr(rowDelims)) return rowDelims;
+    if ((colDelims && colDelims.some((d) => d === "")) || (rowDelims && rowDelims.some((d) => d === ""))) return ERR["#VALUE!"];
+    const ignRaw = noArg(args[3]) ? false : scalar(args[3], ctx);
+    if (isErr(ignRaw)) return ignRaw;
+    const ign = bool(ignRaw);
+    if (isErr(ign)) return ign;
+    const mmRaw = noArg(args[4]) ? 0 : scalar(args[4], ctx);
+    if (isErr(mmRaw)) return mmRaw;
+    const mm = num(mmRaw);
+    if (isErr(mm) || (mm !== 0 && mm !== 1)) return ERR["#VALUE!"];
+    const padWith = noArg(args[5]) ? ERR["#N/A"] : scalar(args[5], ctx);
+    const splitBy = (s, delims) => {
+      const ms = findDelims(s, delims, mm === 1, false);
+      const parts = [];
+      let prev = 0;
+      for (const m of ms) {
+        parts.push(s.slice(prev, m.start));
+        prev = m.end;
+      }
+      parts.push(s.slice(prev));
+      return ign ? parts.filter((x) => x !== "") : parts;
+    };
+    const rowStrings = rowDelims ? splitBy(str, rowDelims) : [str];
+    if (!rowStrings.length) return ERR["#CALC!"];
+    const rows = rowStrings.map((rs) => (colDelims ? splitBy(rs, colDelims) : [rs]));
+    const nonEmptyRows = ign ? rows.filter((r) => r.length > 0) : rows;
+    if (!nonEmptyRows.length) return ERR["#CALC!"];
+    const width = Math.max(...nonEmptyRows.map((r) => r.length));
+    if (width === 0) return ERR["#CALC!"];
+    return nonEmptyRows.map((r) => Array.from({ length: width }, (_, j) => (j < r.length ? r[j] : padWith)));
   };
   FN.REPT = (args, ctx) => {
     const v = scalar(args[0], ctx); if (isErr(v)) return v;
@@ -1990,6 +2344,20 @@
         const x = num(scalar(evalNode(n.a, ctx), ctx));
         return isErr(x) ? x : x / 100;
       }
+      case "spill": {
+        const v = evalNode(n.a, ctx);
+        if (isErr(v)) return v;
+        if (!isRange(v) || v.rows !== 1 || v.cols !== 1) return ERR["#REF!"];
+        const sp = typeof ctx.spillRange === "function" ? ctx.spillRange(v.sheet, v.r1, v.c1) : null;
+        if (!sp) return ERR["#REF!"];
+        return new Range(ctx, v.sheet, sp.r1, sp.c1, sp.r2, sp.c2);
+      }
+      case "invoke": {
+        const callee = evalNode(n.callee, ctx);
+        if (callee === UNSUPPORTED) return UNSUPPORTED;
+        if (isErr(callee)) return callee;
+        return ERR["#VALUE!"];
+      }
       case "bin": {
         const a = evalNode(n.a, ctx);
         const b = evalNode(n.b, ctx);
@@ -2010,7 +2378,7 @@
       default: return ERR["#VALUE!"];
     }
   }
-  const INFO_FNS = new Set(["ISERROR", "ISERR", "ISNA", "ISBLANK", "ISNUMBER", "ISTEXT", "ISNONTEXT", "ISLOGICAL", "N", "T"]);
+  const INFO_FNS = new Set(["ISERROR", "ISERR", "ISNA", "ISBLANK", "ISNUMBER", "ISTEXT", "ISNONTEXT", "ISLOGICAL", "N", "T", "AGGREGATE", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT"]);
 
   // Formuła tablicowa / rozlewana: PEŁNY wynik jako macierz (formula-calc.js rozlewa go na sąsiednie
   // komórki). Zakres → wartości (pusta komórka = 0), pojedyncza wartość → [[v]].
@@ -2029,6 +2397,7 @@
   function isSpillFormula(ast) {
     let n = ast;
     while (n && n.t === "paren") n = n.a;
+    if (n && n.t === "spill") return true;
     return !!(n && n.t === "call" && SPILL_FNS.has(n.name));
   }
 
@@ -2060,8 +2429,9 @@
         case "sref": out.push({ table: n.table, spec: n.spec }); break;
         case "name": out.push({ name: n.v, sheet: n.sheet }); break;
         case "call": n.args.forEach(walk); break;
+        case "invoke": walk(n.callee); n.args.forEach(walk); break;
         case "bin": walk(n.a); walk(n.b); break;
-        case "un": case "pct": case "paren": walk(n.a); break;
+        case "un": case "pct": case "paren": case "spill": walk(n.a); break;
         case "array": n.rows.forEach((r) => r.forEach(walk)); break;
         default: break;
       }
@@ -2073,12 +2443,15 @@
   function functionsOf(ast, acc = new Set()) {
     if (!ast || typeof ast !== "object") return acc;
     if (ast.t === "call") { acc.add(ast.name); ast.args.forEach((a) => functionsOf(a, acc)); }
+    else if (ast.t === "invoke") { functionsOf(ast.callee, acc); ast.args.forEach((a) => functionsOf(a, acc)); }
     else if (ast.t === "bin") { functionsOf(ast.a, acc); functionsOf(ast.b, acc); }
     else if (ast.a) functionsOf(ast.a, acc);
     else if (ast.t === "array") ast.rows.forEach((r) => r.forEach((x) => functionsOf(x, acc)));
     return acc;
   }
-  const isSupported = (name) => !!(FN[name] || LAZY[name]);
+  const JS_SUPPORTED_FUNCTIONS = new Set([...Object.keys(FN), ...Object.keys(LAZY)]);
+  const isSupported = (name) => JS_SUPPORTED_FUNCTIONS.has(name);
+  const isKnownFunction = (name) => Object.prototype.hasOwnProperty.call(PL_NAMES, canonicalFn(name));
   // Funkcje „datowe” — Excel przy formacie Ogólnym sam ustawia komórce format daty.
   const DATE_RESULT_FNS = new Set(["TODAY", "NOW", "DATE", "EDATE", "EOMONTH", "WORKDAY", "DATEVALUE"]);
   function resultLooksLikeDate(ast) {
@@ -2099,6 +2472,8 @@
     ["SUMIFS", "math", "suma_zakres; zakres1; kryterium1; …"], ["AVERAGEIF", "stat", "zakres; kryterium; [średnia_zakres]"],
     ["AVERAGEIFS", "stat", "średnia_zakres; zakres1; kryterium1; …"], ["MAXIFS", "stat", "maks_zakres; zakres1; kryterium1; …"],
     ["MINIFS", "stat", "min_zakres; zakres1; kryterium1; …"], ["SUMPRODUCT", "math", "tablica1; [tablica2]; …"], ["SUBTOTAL", "math", "funkcja; zakres1; …"],
+    ["AGGREGATE", "math", "funkcja; opcje; zakres; [k]"],
+    ["PMT", "math", "stopa; liczba_rat; wa; [wp]; [typ]"], ["FV", "math", "stopa; liczba_rat; rata; [wa]; [typ]"], ["PV", "math", "stopa; liczba_rat; rata; [wp]; [typ]"],
     ["ROUND", "math", "liczba; miejsca"], ["ROUNDUP", "math", "liczba; miejsca"], ["ROUNDDOWN", "math", "liczba; miejsca"], ["INT", "math", "liczba"],
     ["TRUNC", "math", "liczba; [miejsca]"], ["ABS", "math", "liczba"], ["MOD", "math", "liczba; dzielnik"], ["POWER", "math", "liczba; potęga"],
     ["SQRT", "math", "liczba"], ["PRODUCT", "math", "liczba1; …"], ["CEILING.MATH", "math", "liczba; [istotność]"], ["FLOOR.MATH", "math", "liczba; [istotność]"],
@@ -2120,7 +2495,9 @@
     ["WORKDAY", "date", "start; dni; [święta]"], ["HOUR", "date", "czas"], ["MINUTE", "date", "czas"], ["TIME", "date", "godz; min; sek"],
     ["LEN", "text", "tekst"], ["LEFT", "text", "tekst; [ile]"], ["RIGHT", "text", "tekst; [ile]"], ["MID", "text", "tekst; start; ile"],
     ["UPPER", "text", "tekst"], ["LOWER", "text", "tekst"], ["PROPER", "text", "tekst"], ["TRIM", "text", "tekst"], ["CONCAT", "text", "tekst1; …"],
-    ["TEXTJOIN", "text", "separator; pomiń_puste; tekst1; …"], ["TEXT", "text", "wartość; format"], ["VALUE", "text", "tekst"],
+    ["TEXTJOIN", "text", "separator; pomiń_puste; tekst1; …"], ["TEXTBEFORE", "text", "tekst; ogranicznik; [wystąpienie]; [wielkość_liter]; [dopasuj_koniec]; [jeśli_brak]"],
+    ["TEXTAFTER", "text", "tekst; ogranicznik; [wystąpienie]; [wielkość_liter]; [dopasuj_koniec]; [jeśli_brak]"],
+    ["TEXTSPLIT", "text", "tekst; ogr_kolumn; [ogr_wierszy]; [pomiń_puste]; [wielkość_liter]; [wypełnij]"], ["TEXT", "text", "wartość; format"], ["VALUE", "text", "tekst"],
     ["FIND", "text", "szukany; tekst; [start]"], ["SEARCH", "text", "szukany; tekst; [start]"], ["SUBSTITUTE", "text", "tekst; stary; nowy; [które]"],
     ["REPLACE", "text", "tekst; start; ile; nowy"], ["REPT", "text", "tekst; razy"], ["EXACT", "text", "tekst1; tekst2"],
     ["ISBLANK", "info", "wartość"], ["ISNUMBER", "info", "wartość"], ["ISTEXT", "info", "wartość"], ["ISERROR", "info", "wartość"], ["ISNA", "info", "wartość"],
@@ -2221,9 +2598,9 @@
 
   const api = {
     makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow,
-    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, isSupported, resultLooksLikeDate,
+    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, isSupported, isKnownFunction, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, CATALOG, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, CATALOG, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;
