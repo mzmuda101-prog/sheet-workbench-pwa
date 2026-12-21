@@ -66,17 +66,24 @@ let swbFormulaPointingUntil = 0;
     const rank = catalogRank.has(en) ? catalogRank.get(en) : (hasSyn ? 1000 : 2000);
     return { en, pl, plAscii: foldAscii(pl), cat: catName, rank };
   }).sort((a, b) => a.rank - b.rank || a.pl.localeCompare(b.pl, "pl"));
-  function syntaxOf(en) {
+  function syntaxPartsOf(en) {
+    const sep = lang() === "pl" ? "; " : ", ";
     const row = typeof FE.catalogEntry === "function" ? FE.catalogEntry(en) : FE.CATALOG.find((x) => x[0] === en);
-    if (!row) return `${fnLabel(en)}(…)`;
-    let args = row[2];
+    if (!row) return { name: fnLabel(en), args: ["…"], sep };
+    let argsStr = row[2];
+    if (!argsStr) return { name: fnLabel(en), args: [], sep };
     if (lang() !== "pl") {
-      args = args.replace(/;/g, ",").replace(/[\p{L}_]+/gu, (w) => {
+      argsStr = argsStr.replace(/;/g, ",").replace(/[\p{L}_]+/gu, (w) => {
         const m = w.match(/^([\p{L}_]+?)(\d*)$/u);
         return m && ARG_EN[m[1]] ? ARG_EN[m[1]] + m[2] : w;
       });
     }
-    return `${fnLabel(en)}(${args})`;
+    const splitRe = lang() === "pl" ? /\s*;\s*/ : /\s*,\s*/;
+    return { name: fnLabel(en), args: argsStr.split(splitRe).filter(Boolean), sep };
+  }
+  function syntaxOf(en) {
+    const p = syntaxPartsOf(en);
+    return `${p.name}(${p.args.join(p.sep)})`;
   }
 
   // ── aktywne pole formuły ───────────────────────────────────────────────────
@@ -154,54 +161,136 @@ let swbFormulaPointingUntil = 0;
   box.className = "fx-suggest";
   box.hidden = true;
   box.setAttribute("role", "listbox");
+  box.addEventListener("pointerdown", (e) => {
+    // Dotyk/klik w pasek składni nie odbiera fokusu polu formuły (klawiatura ekranowa zostaje)
+    if (!/** @type {Element} */ (e.target).closest(".fx-suggest-item")) e.preventDefault();
+  });
   document.body.appendChild(box);
   let boxInput = null;
   let items = [];
   let sel = 0;
+  let dismissedState = "";
+
+  function resolveFnName(raw) {
+    let en = String(raw || "").replace(/^_xlfn\./i, "").toUpperCase();
+    if (FE.EN_FROM_PL[en]) en = FE.EN_FROM_PL[en];
+    return (FE.isEngineSupported ? FE.isEngineSupported(en) : FE.isKnownFunction(en)) ? en : null;
+  }
 
   function currentWord(input) {
     const pos = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, pos);
+    // Nie podpowiadaj nazwy funkcji w środku istniejącego tokena (np. klik między A i 1 w A1)
+    if (/^[A-Za-z0-9À-ɏ_.]/.test(input.value.slice(pos, pos + 1))) return null;
     const m = before.match(/(^|[=(,;+\-*/^&<> ])([A-Za-zÀ-ɏ_][A-Za-z0-9À-ɏ_.]*)$/);
     if (!m) return null;
     // nie podpowiadaj w środku tekstu w cudzysłowie
     if (((before.match(/"/g) || []).length % 2) === 1) return null;
     return { word: m[2], start: pos - m[2].length, end: pos };
   }
-  // najgłębiej otwarta funkcja przed kursorem → podpowiedź składni
+
+  // Najgłębiej otwarta funkcja w pozycji kursora + indeks aktywnego argumentu (skan w przód —
+  // działa też dla kursora w środku tekstu w cudzysłowie, np. „Tak” w JEŻELI(…; "Tak"; "Nie")).
   function openCall(input) {
-    const before = input.value.slice(0, input.selectionStart ?? input.value.length);
-    let depth = 0;
+    const s = String(input.value || "");
+    const pos = Math.max(0, Math.min(input.selectionStart ?? s.length, s.length));
+    const isPl = lang() === "pl";
+    /** @type {Array<{ fn: string | null, argIdx: number }>} */
+    const stack = [];
     let inStr = false;
-    for (let i = before.length - 1; i >= 0; i--) {
-      const ch = before[i];
-      if (ch === '"') inStr = !inStr;
+    let braceDepth = 0;
+    for (let i = 0; i < pos; i++) {
+      const ch = s[i];
+      if (ch === '"') {
+        if (inStr && s[i + 1] === '"') { i++; continue; }
+        inStr = !inStr;
+        continue;
+      }
       if (inStr) continue;
-      if (ch === ")") depth++;
-      else if (ch === "(") {
-        if (depth === 0) {
-          const m = before.slice(0, i).match(/([A-Za-zÀ-ɏ_][A-Za-z0-9À-ɏ_.]*)$/);
-          if (!m) return null;
-          let en = m[1].toUpperCase();
-          if (FE.EN_FROM_PL[en]) en = FE.EN_FROM_PL[en];
-          return (FE.isEngineSupported ? FE.isEngineSupported(en) : FE.isKnownFunction(en)) ? en : null;
-        }
-        depth--;
+      if (ch === "{") { braceDepth++; continue; }
+      if (ch === "}") { if (braceDepth > 0) braceDepth--; continue; }
+      if (braceDepth > 0) continue;
+      if (ch === "(") {
+        const m = s.slice(0, i).match(/([A-Za-zÀ-ɏ_][A-Za-z0-9À-ɏ_.]*)$/);
+        stack.push({ fn: m ? resolveFnName(m[1]) : null, argIdx: 0 });
+      } else if (ch === ")") {
+        if (stack.length) stack.pop();
+      } else if (ch === ";" || ch === ",") {
+        if (ch === "," && isPl && i > 0 && /\d/.test(s[i - 1]) && /\d/.test(s[i + 1] || "")) continue;
+        if (stack.length) stack[stack.length - 1].argIdx++;
+      }
+    }
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].fn) return { fn: /** @type {string} */ (stack[i].fn), argIdx: stack[i].argIdx };
+    }
+    // Kursor stoi na nazwie funkcji tuż przed „(” (np. klik w „SUMA” w „=SUMA(A1:A5)”)
+    if (!inStr && braceDepth === 0) {
+      let l = pos;
+      let r = pos;
+      while (l > 0 && /[A-Za-z0-9À-ɏ_.]/.test(s[l - 1])) l--;
+      while (r < s.length && /[A-Za-z0-9À-ɏ_.]/.test(s[r])) r++;
+      if (r > l && s[r] === "(") {
+        const fn = resolveFnName(s.slice(l, r));
+        if (fn) return { fn, argIdx: -1 };
       }
     }
     return null;
   }
+
+  function buildSyntaxHint(call) {
+    const p = syntaxPartsOf(call.fn);
+    const hint = document.createElement("div");
+    hint.className = "fx-suggest-hint";
+    hint.dataset.fn = call.fn;
+    hint.dataset.argIndex = String(call.argIdx);
+    const fnEl = document.createElement("span");
+    fnEl.className = "fx-hint-fn";
+    fnEl.textContent = p.name;
+    hint.append(fnEl, "(");
+    const lastIsEllipsis = p.args.length > 0 && p.args[p.args.length - 1] === "…";
+    let activeIdx = -1;
+    if (call.argIdx >= 0 && p.args.length > 0) {
+      if (call.argIdx < p.args.length) activeIdx = call.argIdx;
+      else if (lastIsEllipsis) activeIdx = p.args.length - 1;
+    }
+    p.args.forEach((arg, idx) => {
+      if (idx > 0) hint.append(p.sep);
+      const isAct = idx === activeIdx;
+      const el = document.createElement(isAct ? "strong" : "span");
+      el.className = isAct ? "fx-hint-arg is-active" : "fx-hint-arg";
+      el.textContent = arg;
+      hint.append(el);
+    });
+    hint.append(")");
+    return hint;
+  }
+
   function place(input) {
     const r = input.getBoundingClientRect();
     const vv = window.visualViewport;
-    const top = r.bottom + 4;
-    box.style.left = `${Math.max(8, Math.min(r.left, (vv ? vv.width : window.innerWidth) - 300))}px`;
-    box.style.top = `${top}px`;
-    box.style.maxHeight = `${Math.max(120, (vv ? vv.height : window.innerHeight) - top - 12)}px`;
+    const vvLeft = vv ? vv.offsetLeft : 0;
+    const vvTop = vv ? vv.offsetTop : 0;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const boxW = Math.min(box.offsetWidth || 320, Math.max(180, vw - 16));
+    const boxH = box.offsetHeight || 40;
+    const left = Math.max(vvLeft + 8, Math.min(r.left, vvLeft + vw - boxW - 8));
+    const spaceBelow = vvTop + vh - r.bottom - 12;
+    const spaceAbove = r.top - vvTop - 12;
+    const flipAbove = spaceBelow < Math.min(boxH + 4, 120) && spaceAbove > spaceBelow;
+    const top = flipAbove ? Math.max(vvTop + 8, r.top - boxH - 4) : r.bottom + 4;
+    const maxH = flipAbove ? Math.max(80, r.top - top - 4) : Math.max(80, spaceBelow);
+    box.style.left = `${Math.round(left)}px`;
+    box.style.top = `${Math.round(top)}px`;
+    box.style.maxHeight = `${Math.round(maxH)}px`;
   }
-  function hide() { box.hidden = true; boxInput = null; items = []; }
-  function render(input) {
-    const w = currentWord(input);
+  function hide() { box.hidden = true; box.classList.remove("is-hint-only"); boxInput = null; items = []; }
+  function render(input, { suggest = false } = {}) {
+    if (!input || !String(input.value).trimStart().startsWith("=")) { hide(); return; }
+    const stateKey = `${input.value}|${input.selectionStart ?? ""}`;
+    if (!suggest && dismissedState && dismissedState === stateKey) return;
+    dismissedState = "";
+    const w = suggest ? currentWord(input) : null;
     const call = openCall(input);
     items = [];
     if (w && w.word.length >= 1) {
@@ -229,6 +318,7 @@ let swbFormulaPointingUntil = 0;
     if (!items.length && !call) { hide(); return; }
     sel = Math.min(sel, Math.max(0, items.length - 1));
     box.replaceChildren();
+    if (call) box.appendChild(buildSyntaxHint(call));
     if (items.length) {
       items.forEach((en, i) => {
         const b = document.createElement("button");
@@ -246,13 +336,9 @@ let swbFormulaPointingUntil = 0;
         b.addEventListener("pointerdown", (e) => { e.preventDefault(); accept(i); });
         box.appendChild(b);
       });
-    } else if (call) {
-      const hint = document.createElement("div");
-      hint.className = "fx-suggest-hint";
-      hint.textContent = syntaxOf(call);
-      box.appendChild(hint);
     }
     boxInput = input;
+    box.classList.toggle("is-hint-only", !items.length && !!call);
     box.hidden = false;
     place(input);
   }
@@ -265,31 +351,68 @@ let swbFormulaPointingUntil = 0;
     const v = input.value;
     setInput(input, v.slice(0, w.start) + name + v.slice(w.end), w.start + name.length);
     sel = 0;
-    render(input);
+    render(input, { suggest: true });
     input.focus();
+  }
+  function syncCaretHint(input) {
+    if (!input || !String(input.value).trimStart().startsWith("=")) { hide(); return; }
+    render(input, { suggest: false });
   }
   document.addEventListener("input", (e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);
     if (!(input && input.tagName === "INPUT" && (input.classList.contains("cell-editor") || input === fxInput))) return;
     if (!String(input.value).trimStart().startsWith("=")) { hide(); return; }
-    render(input);
+    render(input, { suggest: true });
   });
+  document.addEventListener("focusin", (e) => {
+    const input = /** @type {HTMLInputElement} */ (e.target);
+    if (!(input && input.tagName === "INPUT" && (input.classList.contains("cell-editor") || input === fxInput))) return;
+    dismissedState = "";
+    if (!String(input.value).trimStart().startsWith("=")) { hide(); return; }
+    syncCaretHint(input);
+    requestAnimationFrame(() => { if (document.activeElement === input) syncCaretHint(input); });
+  });
+  const onPointerCaret = (e) => {
+    const input = /** @type {HTMLInputElement} */ (e.target);
+    if (!(input && input.tagName === "INPUT" && (input.classList.contains("cell-editor") || input === fxInput))) return;
+    dismissedState = "";
+    syncCaretHint(input);
+  };
+  document.addEventListener("click", onPointerCaret);
+  document.addEventListener("mouseup", onPointerCaret);
   document.addEventListener("keyup", (e) => {
     const input = activeFormulaInput();
-    if (input && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End")) render(input);
+    if (!input) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End" || e.key === "PageUp" || e.key === "PageDown") {
+      syncCaretHint(input);
+    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !items.length) {
+      syncCaretHint(input);
+    }
+  });
+  document.addEventListener("selectionchange", () => {
+    const input = activeFormulaInput();
+    if (!input) return;
+    const keepSuggest = items.length > 0 && boxInput === input;
+    render(input, { suggest: keepSuggest });
   });
   // Klawisze listy idą PRZED obsługą edytora (Enter/Tab zatwierdzałyby komórkę).
   document.addEventListener("keydown", (e) => {
     if (box.hidden || !boxInput || e.target !== boxInput || !items.length) {
-      if (!box.hidden && e.key === "Escape" && e.target === boxInput) { hide(); e.stopPropagation(); e.preventDefault(); }
+      if (!box.hidden && e.key === "Escape" && e.target === boxInput) {
+        dismissedState = `${boxInput.value}|${boxInput.selectionStart ?? ""}`;
+        hide();
+        e.stopPropagation();
+        e.preventDefault();
+      }
       return;
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-      render(boxInput);
+      render(boxInput, { suggest: true });
     } else if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       accept(sel);
     } else if (e.key === "Escape") {
+      dismissedState = `${boxInput.value}|${boxInput.selectionStart ?? ""}`;
       hide();
     } else return;
     e.preventDefault();
@@ -298,7 +421,12 @@ let swbFormulaPointingUntil = 0;
   document.addEventListener("focusout", (e) => {
     if (e.target === boxInput) setTimeout(() => { if (document.activeElement !== boxInput) hide(); }, 0);
   });
-  window.addEventListener("resize", () => { if (!box.hidden && boxInput) place(boxInput); }, { passive: true });
+  const onViewportChange = () => { if (!box.hidden && boxInput) place(boxInput); };
+  window.addEventListener("resize", onViewportChange, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", onViewportChange, { passive: true });
+    window.visualViewport.addEventListener("scroll", onViewportChange, { passive: true });
+  }
 
   // ── Autosumowanie ──────────────────────────────────────────────────────────
   const SUM_FNS = ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"];

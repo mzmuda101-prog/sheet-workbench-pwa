@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.07", pl: [
+    "Gdy klikniesz w środek już wpisanej formuły w pasku formuły albo przesuwasz po niej kursor strzałkami, od razu pokazuje się dymek ze składnią i podświetlonym aktywnym argumentem — także w formułach zagnieżdżonych (np. SUMA wewnątrz JEŻELI).",
+    "Główne liczniki w pasku statystyk pod tabelą (Suma, Średnia, Liczba, Min, Max oraz sumy kolumn) płynnie przechodzą między liczbami przy zmianie zaznaczenia, z poszanowaniem ustawienia „Ogranicz ruch”.",
+  ], en: [
+    "Clicking inside an existing formula in the formula bar or moving the cursor with arrow keys now immediately shows the syntax tooltip with the active argument highlighted — including inside nested calls (such as SUM inside IF).",
+    "Main counters in the stats bar below the table (Sum, Average, Count, Min, Max and column totals) now transition smoothly between numbers when the selection changes, respecting the Reduce Motion setting.",
+  ] },
   { v: "v1.16.06", pl: [
     "Aplikacja liczy teraz prawie 500 funkcji Excela lokalnie w przeglądarce i offline — w tym finansowe (IRR, XIRR, NPV, XNPV, RATE, NPER), nowoczesne Excel 365 (LET, LAMBDA, WIERSZAMI/BYROW, MAP, REDUCE, SCAN, REGEXWYODRĘBNIJ), odwołania pośrednie (ADR.POŚR, PRZESUNIĘCIE) oraz rozbudowaną statystykę i funkcje inżynierskie.",
     "Zwykłe arkusze nadal działają w dotychczasowym błyskawicznym silniku bez dodatkowego obciążenia pamięci, a silnik rozszerzony uruchamia się w tle dopiero wtedy, gdy arkusz faktycznie używa jednej z nowych funkcji.",
