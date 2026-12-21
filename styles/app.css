@@ -8893,9 +8893,11 @@ body.rp-active { overflow: hidden; }
 #dataTable tbody td.ghost-col-cell { background: transparent; }
 /* jak w Excelu (sprawdzone 2026-11-20): komórki za danymi wyglądają jak puste komórki — białe, z tą samą
    siatką w każdym wierszu. Wiersze nad nagłówkiem: bez szarego tła; wiersze danych nie mają komórek-duchów
-   (wirtualizacja), więc linię siatki przedłuża pseudokomórka na końcu wiersza (obie kolumny-duchy). */
+   (wirtualizacja), więc linię siatki przedłuża pseudokomórka na końcu wiersza (obie kolumny-duchy).
+   Klasa .has-ghost-cols (row-grow.js) zamiast :has(> colgroup > col.ghost-col): w Blink selektor :has()
+   na #dataTable unieważniał style całej tabeli przy każdej mutacji DOM (np. cell-spill podczas scrolla). */
 #dataTable thead tr.pre-row > td.ghost-col-cell { background: transparent; }
-#dataTable:has(> colgroup > col.ghost-col) tbody tr[data-row-key]::after {
+#dataTable.has-ghost-cols tbody tr[data-row-key]::after {
   content: ""; display: table-cell; padding: 0;
   border-bottom: 1px solid var(--border-subtle);
   border-image: linear-gradient(var(--border-subtle), var(--border-subtle)) 0 0 1 0 / 0 0 1px 0 / 0 96px 0 0;

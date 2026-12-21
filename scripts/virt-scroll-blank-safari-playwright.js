@@ -329,6 +329,101 @@ async function run() {
       hashScaleRes.idleRanAfterUnmount,
     );
 
+    // 4. Regresja #dataTable:has(> colgroup > col.ghost-col) w Blink:
+    // Połączenie w tych samych wierszach wylewania tekstu (cell-spill) + wąskich dat (###) + kolumn ghost (.has-ghost-cols)
+    // nie może powodować powrotu selektora :has() na #dataTable ani blokady przeliczania stylów podczas scrolla.
+    const ghostSpillRes = await page.evaluate(async () => {
+      // Upewnij się, że jesteśmy w trybie Edycji z aktywnymi ghost-col
+      document.documentElement.classList.remove("swb-view-mode");
+      manualColumnWidths[2] = 48; // wąska kolumna dat -> ###
+      manualColumnWidths[17] = 68; // kolumna z długim tekstem (obok pusta kol. 18) -> cell-spill
+      for (let r = 0; r < baseRows.length; r++) {
+        baseRows[r].values[17] = "Bardzo długi opis wylewający się na pustą komórkę obok";
+        baseRows[r].display[17] = "Bardzo długi opis wylewający się na pustą komórkę obok";
+        baseRows[r].values[18] = null;
+        baseRows[r].display[18] = "";
+        baseRows[r].display[2] = "18 września 2026";
+        if (baseRows[r].cellStyles && baseRows[r].cellStyles[2]) {
+          delete baseRows[r].cellStyles[2].fontScale;
+          baseRows[r].cellStyles[2].bold = false;
+        }
+      }
+      renderActiveTable();
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      swbSpill.invalidate();
+      swbSpill.flush();
+
+      // Sprawdź, że żaden załadowany arkusz CSS nie ma :has(...) na #dataTable
+      let hasTableSelector = false;
+      for (const sheet of Array.from(document.styleSheets)) {
+        let rules;
+        try { rules = sheet.cssRules; } catch { continue; }
+        for (const rule of Array.from(rules || [])) {
+          const sel = /** @type {any} */ (rule).selectorText;
+          if (typeof sel === "string" && /#dataTable[^{]*:has\(/.test(sel)) hasTableSelector = true;
+        }
+      }
+
+      const hasGhostClass = tableEl.classList.contains("has-ghost-cols");
+      const ghostColCount = document.querySelectorAll("#dataTable > colgroup > col.ghost-col").length;
+
+      // 8 szybkich skoków scrolla przez 563 wiersze z jednoczesnym cell-spill + ### + ghost-col
+      let maxStepMs = 0;
+      let totalMs = 0;
+      for (let step = 1; step <= 8; step++) {
+        const t0 = performance.now();
+        tableWrapEl.scrollTop = step * 1100;
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        const dt = performance.now() - t0;
+        totalMs += dt;
+        if (dt > maxStepMs) maxStepMs = dt;
+      }
+
+      const spillCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="17"].cell-spill > span.spill-t').length;
+      const hashCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="2"].cell-hash').length;
+
+      // Włączenie filtra ukrywa duchy-kolumny -> klasa has-ghost-cols musi zniknąć razem z col.ghost-col
+      const prevView = viewRows;
+      viewRows = baseRows.slice(0, 10);
+      renderActiveTable();
+      await new Promise((res) => requestAnimationFrame(res));
+      const filteredHasGhost = tableEl.classList.contains("has-ghost-cols");
+      const filteredGhostCols = document.querySelectorAll("#dataTable > colgroup > col.ghost-col").length;
+      viewRows = prevView;
+      renderActiveTable();
+
+      return {
+        hasTableSelector,
+        hasGhostClass,
+        ghostColCount,
+        spillCount,
+        hashCount,
+        filteredHasGhost,
+        filteredGhostCols,
+        maxStepMs: Math.round(maxStepMs),
+        totalMs: Math.round(totalMs),
+      };
+    });
+
+    check(
+      "4a. brak selektora #dataTable:has(...) w CSS",
+      ghostSpillRes.hasTableSelector === false,
+      ghostSpillRes,
+    );
+    check(
+      "4b. kolumny ghost ustawiają #dataTable.has-ghost-cols i znikają przy filtrze",
+      ghostSpillRes.hasGhostClass === true
+        && ghostSpillRes.ghostColCount === 2
+        && ghostSpillRes.filteredHasGhost === false
+        && ghostSpillRes.filteredGhostCols === 0,
+      ghostSpillRes,
+    );
+    check(
+      "4c. jednoczesny cell-spill + ### + ghost-col działa podczas przewijania bez blokady",
+      ghostSpillRes.spillCount > 10 && ghostSpillRes.hashCount > 10 && ghostSpillRes.maxStepMs < 600,
+      ghostSpillRes,
+    );
+
     check("brak błędów JS na stronie", errors.length === 0, errors);
   } finally {
     await browser.close();
