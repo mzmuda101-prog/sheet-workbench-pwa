@@ -550,6 +550,8 @@ let swbFormulaPointingUntil = 0;
     }
     render(fxInput);
   }
+  window.swbInsertFormulaFunction = insertFn;
+  window.swbFormulaSyntax = syntaxOf;
   function buildDlg() {
     dlg.setAttribute("aria-label", t("insertFunction"));
     const head = document.createElement("div");

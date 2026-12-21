@@ -1,0 +1,456 @@
+/* command-palette.css — styl wspólnej palety poleceń (app/command-palette.js).
+   Wspólny plik rodziny aplikacji (Sheet Workbench / Documents Workbench):
+   kopiowany 1:1, kolory bierze ze zmiennych aplikacji (--accent, --surface, --ink…),
+   a gdy ich nie ma — z wartości zapasowych poniżej.
+
+   ZASADA RUCHU (emil-design-eng / remove-animations):
+   Paleta otwierana skrótem klawiszowym (⌘K / Ctrl+K) ma 0 ms animacji otwierania,
+   zamykania i nawigacji strzałkami — otwiera się natychmiast jak Raycast. */
+
+.cp-backdrop {
+  --cp-accent: var(--accent, #2f6f5c);
+  --cp-on-accent: var(--on-accent, #fff);
+  --cp-ink: var(--ink, #1a1d19);
+  --cp-muted: var(--muted, #62685d);
+  --cp-surface: var(--surface, #ffffff);
+  --cp-surface-2: var(--surface-2, #f4f2ec);
+  --cp-border: var(--border, rgba(120, 120, 120, 0.28));
+  --cp-field: var(--field, #ffffff);
+  --cp-font: var(--font, ui-sans-serif, system-ui, -apple-system, sans-serif);
+  --cp-mono: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+
+  position: fixed;
+  inset: 0;
+  z-index: var(--cp-z, 9998);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 88px) 16px max(16px, env(safe-area-inset-bottom, 0px));
+  background: rgba(10, 12, 14, 0.44);
+  font-family: var(--cp-font);
+  overscroll-behavior: contain;
+}
+
+.cp-backdrop[hidden] {
+  display: none;
+}
+
+.cp-dialog {
+  width: min(600px, 100%);
+  max-height: min(72dvh, 560px);
+  display: flex;
+  flex-direction: column;
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  border: 1px solid var(--cp-border);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28), 0 4px 16px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+/* ── pole wyszukiwania ── */
+.cp-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--cp-border);
+  background: var(--cp-surface);
+  flex: none;
+}
+
+.cp-search-ico {
+  flex: none;
+  color: var(--cp-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cp-ink);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 4px 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.cp-input::placeholder {
+  color: var(--cp-muted);
+  opacity: 0.85;
+}
+
+.cp-clear,
+.cp-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cp-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cp-clear[hidden] {
+  display: none;
+}
+
+.cp-close {
+  border: 1px solid var(--cp-border);
+  font-size: 12px;
+  padding: 0 9px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cp-clear:hover,
+  .cp-close:hover {
+    background: color-mix(in srgb, var(--cp-ink) 8%, transparent);
+    color: var(--cp-ink);
+  }
+}
+
+.cp-clear:active,
+.cp-close:active {
+  background: color-mix(in srgb, var(--cp-ink) 12%, transparent);
+}
+
+.cp-clear:focus-visible,
+.cp-close:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: -2px;
+}
+
+/* ── lista wyników ── */
+.cp-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px;
+}
+
+.cp-group {
+  margin-bottom: 6px;
+}
+
+.cp-group:last-child {
+  margin-bottom: 0;
+}
+
+.cp-group-title {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cp-muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cp-item {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--cp-ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cp-item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--cp-accent) 14%, transparent);
+}
+
+.cp-item[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cp-item:not([aria-disabled="true"]):hover {
+    background: color-mix(in srgb, var(--cp-ink) 6%, transparent);
+  }
+  .cp-item[aria-selected="true"]:hover {
+    background: color-mix(in srgb, var(--cp-accent) 18%, transparent);
+  }
+}
+
+.cp-item:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--cp-accent) 22%, transparent);
+}
+
+.cp-item-ico {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cp-ink) 6%, transparent);
+  color: var(--cp-muted);
+}
+
+.cp-item[aria-selected="true"] .cp-item-ico {
+  background: color-mix(in srgb, var(--cp-accent) 20%, transparent);
+  color: var(--cp-accent);
+}
+
+.cp-item-ico svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cp-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cp-item-label {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--cp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-item-sub {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--cp-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-item-sub.cp-mono {
+  font-family: var(--cp-mono);
+  font-size: 11.5px;
+}
+
+.cp-item-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cp-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cp-ink) 8%, transparent);
+  color: var(--cp-muted);
+  white-space: nowrap;
+}
+
+.cp-badge.is-current {
+  background: color-mix(in srgb, var(--cp-accent) 16%, transparent);
+  color: var(--cp-accent);
+}
+
+.cp-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--cp-border);
+  background: var(--cp-surface-2);
+  color: var(--cp-muted);
+  font-family: var(--cp-font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* ── stan pusty ── */
+.cp-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--cp-muted);
+  font-size: 14px;
+}
+
+/* ── stopka podpowiedzi klawiatury ── */
+.cp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--cp-border);
+  background: var(--cp-surface-2);
+  color: var(--cp-muted);
+  font-size: 11.5px;
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cp-foot-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-foot-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── dyskretny przycisk otwierania we wstążce (desktop) ── */
+.cp-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border, rgba(120, 120, 120, 0.28));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink, #1a1d19) 4%, transparent);
+  color: var(--muted, #62685d);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cp-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.cp-trigger kbd {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cp-trigger:hover {
+    background: color-mix(in srgb, var(--ink, #1a1d19) 9%, transparent);
+    color: var(--ink, #1a1d19);
+    border-color: color-mix(in srgb, var(--ink, #1a1d19) 24%, transparent);
+  }
+}
+
+.cp-trigger:active {
+  background: color-mix(in srgb, var(--ink, #1a1d19) 13%, transparent);
+}
+
+.cp-trigger:focus-visible {
+  outline: 2px solid var(--accent, #2f6f5c);
+  outline-offset: 1px;
+}
+
+/* Jedna funkcja = jedno miejsce: gdy wstążka pokazuje przycisk ⌘K, ukryj pozycję w menu ⋯ */
+body.rb-on #cmdPaletteMenuItem {
+  display: none;
+}
+
+/* ── dotyk i wąskie ekrany (telefon 390 px, iPad) ── */
+@media (pointer: coarse) {
+  .cp-input {
+    font-size: 16px; /* bez powiększania strony w iOS Safari */
+  }
+  .cp-item {
+    min-height: 44px;
+    padding: 9px 12px;
+  }
+  .cp-clear,
+  .cp-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .cp-kbd,
+  .cp-foot {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .cp-backdrop {
+    padding: max(10px, env(safe-area-inset-top, 0px)) 10px max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .cp-dialog {
+    max-height: calc(100dvh - max(20px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)));
+    border-radius: 12px;
+  }
+  .cp-input {
+    font-size: 16px;
+  }
+  .cp-item {
+    min-height: 44px;
+    padding: 9px 10px;
+  }
+  .cp-foot {
+    display: none;
+  }
+  .cp-kbd {
+    display: none;
+  }
+}

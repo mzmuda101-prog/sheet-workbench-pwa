@@ -67,6 +67,7 @@ const SWB_SHORTCUTS = [
   { cat: "file", keys: ["mod", "alt", "S"], text: "saveAs" },
   { cat: "file", keys: ["mod", "shift", "E"], text: "exportCsv" },
   // aplikacja
+  { cat: "app", keys: ["mod", "K"], text: "commandPaletteShortcut" },
   { cat: "app", keys: ["mod", "/"], text: "shortcutsPaletteShortcut" },
   { cat: "app", keys: ["mod", "alt", "/"], text: "themeQuickShortcut" },
   { cat: "app", keys: ["Q"], text: "quickWheelShortcut" },
