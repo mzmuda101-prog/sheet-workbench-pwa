@@ -177,6 +177,36 @@ function swbDescribeCall(node, ctx, d) {
     case "PMT": return `stała rata przy stopie ${d(a[0])}, ${d(a[1])} ratach i kwocie ${d(a[2])}`;
     case "FV": return `wartość przyszła przy stopie ${d(a[0])}, ${d(a[1])} okresach i racie ${d(a[2])}`;
     case "PV": return `wartość bieżąca przy stopie ${d(a[0])}, ${d(a[1])} okresach i racie ${d(a[2])}`;
+    case "IRR": return `wewnętrzna stopa zwrotu (IRR) dla przepływów ${d(a[0])}`;
+    case "XIRR": return `wewnętrzna stopa zwrotu (XIRR) dla przepływów ${d(a[0])} i dat ${d(a[1])}`;
+    case "NPV": return `wartość bieżąca netto (NPV) przy stopie ${d(a[0])} dla ${list(a.slice(1))}`;
+    case "XNPV": return `wartość bieżąca netto (XNPV) przy stopie ${d(a[0])} dla przepływów ${d(a[1])} i dat ${d(a[2])}`;
+    case "RATE": return `stopa procentowa dla ${d(a[0])} okresów, raty ${d(a[1])} i kwoty ${d(a[2])}`;
+    case "NPER": return `liczba okresów przy stopie ${d(a[0])}, racie ${d(a[1])} i kwocie ${d(a[2])}`;
+    case "LET": return `obliczenie z lokalnymi zmiennymi (LET): ${d(a[a.length - 1])}`;
+    case "LAMBDA": return `funkcja własna LAMBDA(${a.slice(0, -1).map(d).join(", ")} → ${d(a[a.length - 1])})`;
+    case "BYROW": return `zastosowanie funkcji ${d(a[1])} dla każdego wiersza w ${d(a[0])}`;
+    case "BYCOL": return `zastosowanie funkcji ${d(a[1])} dla każdej kolumny w ${d(a[0])}`;
+    case "MAP": return `przekształcenie elementów ${list(a.slice(0, -1))} przez ${d(a[a.length - 1])}`;
+    case "REDUCE": return `zwinięcie ${d(a[1])} do jednej wartości funkcją ${d(a[2])}`;
+    case "SCAN": return `narastające obliczenie na ${d(a[1])} funkcją ${d(a[2])}`;
+    case "INDIRECT": return `odwołanie pośrednie do adresu z tekstu ${d(a[0])}`;
+    case "OFFSET": return `odwołanie przesunięte od ${d(a[0])} o ${d(a[1])} wierszy i ${d(a[2])} kolumn`;
+    case "VSTACK": return `połączenie pionowe tablic ${list(a)}`;
+    case "HSTACK": return `połączenie poziome tablic ${list(a)}`;
+    case "UNIQUE": return `unikatowe wartości z ${d(a[0])}`;
+    case "FILTER": return `wiersze z ${d(a[0])}, gdzie ${d(a[1])}`;
+    case "SORT": return `posortowane dane z ${d(a[0])}`;
+    case "TAKE": return `pierwsze ${d(a[1])} wierszy z ${d(a[0])}`;
+    case "DROP": return `${d(a[0])} z pominięciem ${d(a[1])} wierszy`;
+    case "REGEXEXTRACT": return `fragment tekstu ${d(a[0])} pasujący do wzorca ${d(a[1])}`;
+    case "REGEXREPLACE": return `zamiana wzorca ${d(a[1])} w ${d(a[0])} na ${d(a[2])}`;
+    case "REGEXTEST": return `czy ${d(a[0])} pasuje do wzorca ${d(a[1])}`;
+    case "NORM.S.INV": return `odwrotność standardowego rozkładu normalnego dla ${d(a[0])}`;
+    case "NORM.S.DIST": return `standardowy rozkład normalny dla ${d(a[0])}`;
+    case "CORREL": return `współczynnik korelacji między ${d(a[0])} a ${d(a[1])}`;
+    case "SLOPE": return `nachylenie prostej regresji dla ${d(a[0])} względem ${d(a[1])}`;
+    case "FORECAST": case "FORECAST.LINEAR": return `prognoza liniowa dla ${d(a[0])} na podstawie ${d(a[1])} i ${d(a[2])}`;
     case "LEFT": return `pierwsze ${a[1] ? d(a[1]) : "1"} znaki z ${d(a[0])}`;
     case "RIGHT": return `ostatnie ${a[1] ? d(a[1]) : "1"} znaki z ${d(a[0])}`;
     case "MID": return `${d(a[2])} znaków z ${d(a[0])}, od znaku nr ${d(a[1])}`;
@@ -232,13 +262,21 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
     ctx.refs.length = 0;
     sentence = cap(swbDescribeNode(ast, ctx)) + ".";
   }
-  const unknown = [...FE.functionsOf(ast)].filter((n) => !FE.isSupported(n));
+  const fns = [...(FE.unboundFunctionsOf ? FE.unboundFunctionsOf(ast) : FE.functionsOf(ast))];
+  const unknown = fns.filter((n) => !FE.isKnownFunction(n));
+  const jsOnlyOk = fns.every((n) => FE.isSupported(n));
   const selfRef = FE.refsOf(ast).some((dref) => !dref.table && !dref.name && (dref.sheet == null || dref.sheet === sheet)
     && r >= Math.min(dref.r1, dref.r2) && r <= Math.max(dref.r1, dref.r2) && c >= Math.min(dref.c1, dref.c2) && c <= Math.max(dref.c1, dref.c2));
   let result = null;
   const evalCtx = typeof fcContext === "function" ? fcContext(sheet, r, c) : null;
-  if (!unknown.length && !selfRef && evalCtx) {
+  if (jsOnlyOk && !selfRef && evalCtx) {
     try { result = FE.evaluate(ast, evalCtx); } catch { result = null; }
+  } else if (!unknown.length && !selfRef && typeof workbook !== "undefined" && workbook && sheet && workbook.Sheets[sheet]) {
+    // Funkcja liczona w backendzie WASM (IronCalc) — pokaż aktualny policzony wynik komórki
+    const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
+    if (cell && cell.f && cell.t !== "z" && cell.v !== undefined && cell.v !== null) {
+      result = cell.t === "e" ? (FE.ERR[cell.w || cell.v] || { err: String(cell.w || cell.v) }) : cell.v;
+    }
   }
   const seen = new Set();
   const refs = ctx.refs.filter((x) => (seen.has(x.addr) ? false : seen.add(x.addr))).slice(0, 12).map((x) => {

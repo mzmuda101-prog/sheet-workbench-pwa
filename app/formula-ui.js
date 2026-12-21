@@ -37,10 +37,38 @@ let swbFormulaPointingUntil = 0;
     opcje: "options", stopa: "rate", liczba_rat: "nper", wa: "pv", wp: "fv", rata: "pmt",
     ogranicznik: "delimiter", wystąpienie: "instance_num", wielkość_liter: "match_mode", dopasuj_koniec: "match_end",
     ogr_kolumn: "col_delimiter", ogr_wierszy: "row_delimiter", wypełnij: "pad_with",
+    wartości: "values", daty: "dates", okres: "per", koszt: "cost", wartość_rezydualna: "salvage",
+    nr_okresu: "period", współczynnik: "factor", stopa_nom: "nominal_rate", stopa_efekt: "effect_rate",
+    liczba_okresów: "npery", okres_pocz: "start_period", okres_końc: "end_period", stopa_fin: "finance_rate",
+    stopa_reinw: "reinvest_rate", nazwa: "name", obliczenie: "calculation", parametr: "parameter",
+    lambda: "lambda", wartość_pocz: "initial_value", wiersze: "rows", kolumny: "columns", argument: "argument",
+    tekst_odw: "ref_text", wysokość: "height", szerokość: "width", typ_odw: "abs_num", arkusz: "sheet_text",
+    nr_kol: "col_num", liczba_zawinięć: "wrap_count", według: "by_array", adres: "link_location", etykieta: "friendly_name",
+    wzorzec: "pattern", zamiana: "replacement", sep_dzies: "decimal_separator", sep_grup: "group_separator",
+    bez_przecinków: "no_commas", średnia: "mean", odch_stand: "standard_dev", skumulowany: "cumulative",
+    prawdop: "probability", stopnie_swob: "deg_freedom", kwartyl: "quart", znane_y: "known_y", znane_x: "known_x",
+    dane: "data_array", przedziały: "bins_array", data_pocz: "start_date", data_końc: "end_date", podstawa: "basis",
+    metoda: "method", weekend: "weekend", tekst_czasu: "time_text", maks: "max", całkowite: "integer",
+    macierz: "array", wybierane: "number_chosen", z_jedn: "from_unit", na_jedn: "to_unit",
+    cz_rzecz: "real_num", cz_uroj: "i_num", przyrostek: "suffix", baza: "database", pole: "field", kryteria: "criteria",
+    wartość_błędu: "error_val", typ_info: "info_type",
   };
+  const foldAscii = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
+  // Prekompilowany indeks wszystkich ~498 funkcji (PL + EN + ASCII + kategoria) -> natychmiastowe podpowiedzi.
+  // Funkcje z opisaną składnią (najczęstsze) idą pierwsze, reszta alfabetycznie.
+  const catalogRank = new Map();
+  let rankIdx = 0;
+  (FE.CATALOG || []).forEach((row) => { if (!catalogRank.has(row[0])) catalogRank.set(row[0], rankIdx++); });
+  const FN_INDEX = (FE.ALL_FUNCTIONS || Object.keys(FE.PL_NAMES)).map((en) => {
+    const pl = FE.PL_NAMES[en] || en;
+    const catName = typeof FE.functionCategory === "function" ? FE.functionCategory(en) : "math";
+    const hasSyn = typeof FE.catalogEntry === "function" && !!FE.catalogEntry(en);
+    const rank = catalogRank.has(en) ? catalogRank.get(en) : (hasSyn ? 1000 : 2000);
+    return { en, pl, plAscii: foldAscii(pl), cat: catName, rank };
+  }).sort((a, b) => a.rank - b.rank || a.pl.localeCompare(b.pl, "pl"));
   function syntaxOf(en) {
-    const row = FE.CATALOG.find((x) => x[0] === en);
-    if (!row) return "";
+    const row = typeof FE.catalogEntry === "function" ? FE.catalogEntry(en) : FE.CATALOG.find((x) => x[0] === en);
+    if (!row) return `${fnLabel(en)}(…)`;
     let args = row[2];
     if (lang() !== "pl") {
       args = args.replace(/;/g, ",").replace(/[\p{L}_]+/gu, (w) => {
@@ -130,7 +158,6 @@ let swbFormulaPointingUntil = 0;
   let boxInput = null;
   let items = [];
   let sel = 0;
-  const allNames = () => FE.CATALOG.map((x) => x[0]).filter((en) => FE.isSupported(en));
 
   function currentWord(input) {
     const pos = input.selectionStart ?? input.value.length;
@@ -157,7 +184,7 @@ let swbFormulaPointingUntil = 0;
           if (!m) return null;
           let en = m[1].toUpperCase();
           if (FE.EN_FROM_PL[en]) en = FE.EN_FROM_PL[en];
-          return FE.isSupported(en) && FE.CATALOG.some((x) => x[0] === en) ? en : null;
+          return FE.isKnownFunction(en) ? en : null;
         }
         depth--;
       }
@@ -179,12 +206,24 @@ let swbFormulaPointingUntil = 0;
     items = [];
     if (w && w.word.length >= 1) {
       const q = w.word.toUpperCase();
-      const qa = q.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
-      const ascii = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
-      items = allNames().filter((en) => {
-        const pl = FE.PL_NAMES[en] || en;
-        return en.startsWith(q) || pl.startsWith(q) || ascii(pl).startsWith(qa);
-      }).sort((a, b) => fnLabel(a).length - fnLabel(b).length).slice(0, 8);
+      const qa = foldAscii(q);
+      const isPl = lang() === "pl";
+      const matched = [];
+      for (let i = 0; i < FN_INDEX.length; i++) {
+        const entry = FN_INDEX[i];
+        if (entry.en.startsWith(q) || entry.pl.startsWith(q) || entry.plAscii.startsWith(qa)) {
+          matched.push(entry);
+        }
+      }
+      matched.sort((a, b) => {
+        const la = isPl ? a.pl : a.en;
+        const lb = isPl ? b.pl : b.en;
+        const pa = la.startsWith(q) || (isPl && a.plAscii.startsWith(qa)) ? 0 : 1;
+        const pb = lb.startsWith(q) || (isPl && b.plAscii.startsWith(qa)) ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        return la.length - lb.length || la.localeCompare(lb);
+      });
+      items = matched.slice(0, 8).map((e) => e.en);
       if (items.length === 1 && fnLabel(items[0]) === q) items = [];
     }
     if (!items.length && !call) { hide(); return; }
@@ -350,7 +389,7 @@ let swbFormulaPointingUntil = 0;
   dlg.hidden = true;
   dlg.setAttribute("role", "dialog");
   document.body.appendChild(dlg);
-  const CATS = ["all", "math", "stat", "logic", "lookup", "date", "text", "info"];
+  const CATS = ["all", "math", "stat", "fin", "logic", "lookup", "date", "text", "info", "eng", "db"];
   let cat = "all";
   function closeDlg(focusBack) {
     if (dlg.hidden) return;
@@ -400,23 +439,26 @@ let swbFormulaPointingUntil = 0;
     hint.textContent = t("fnInsertHint");
     const fill = () => {
       const q = search.value.trim().toUpperCase();
-      const ascii = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
-      list.replaceChildren(...FE.CATALOG.filter(([en, c]) => FE.isSupported(en) && (cat === "all" || c === cat)
-        && (!q || en.includes(q) || (FE.PL_NAMES[en] || "").includes(q) || ascii(FE.PL_NAMES[en] || "").includes(ascii(q))))
-        .map(([en]) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "fx-dialog-item";
-          const n = document.createElement("span");
-          n.className = "fx-suggest-name";
-          n.textContent = fnLabel(en);
-          const syn = document.createElement("span");
-          syn.className = "fx-suggest-syntax";
-          syn.textContent = syntaxOf(en);
-          b.append(n, syn);
-          b.addEventListener("click", () => insertFn(en));
-          return b;
-        }));
+      const qa = foldAscii(q);
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < FN_INDEX.length; i++) {
+        const entry = FN_INDEX[i];
+        if (cat !== "all" && entry.cat !== cat) continue;
+        if (q && !entry.en.includes(q) && !entry.pl.includes(q) && !entry.plAscii.includes(qa)) continue;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "fx-dialog-item";
+        const n = document.createElement("span");
+        n.className = "fx-suggest-name";
+        n.textContent = fnLabel(entry.en);
+        const syn = document.createElement("span");
+        syn.className = "fx-suggest-syntax";
+        syn.textContent = syntaxOf(entry.en);
+        b.append(n, syn);
+        b.addEventListener("click", () => insertFn(entry.en));
+        frag.appendChild(b);
+      }
+      list.replaceChildren(frag);
     };
     tabs.replaceChildren(...CATS.map((c) => {
       const b = document.createElement("button");

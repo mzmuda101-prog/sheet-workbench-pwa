@@ -174,10 +174,10 @@ async function run() {
   await page.keyboard.press("Escape"); // zamyka edytor
   await sleep(150);
 
-  // 10. funkcja spoza silnika
-  await typeInCell(4, 4, "=FORECAST(1;B2:B5;C2:C5)");
+  // 10. funkcja spoza silnika (~498 funkcji jest już liczone lokalnie; CUBEVALUE to funkcja OLAP spoza silnika)
+  await typeInCell(4, 4, '=CUBEVALUE("conn";"member")');
   ok("10. komórka: (policzy Excel)", (await shown(4, 4)) === "(policzy Excel)", await shown(4, 4));
-  ok("10. formuła do zapisu", (await page.evaluate(() => pendingEdits.Dane.E5?.f)) === "FORECAST(1,B2:B5,C2:C5)", await page.evaluate(() => pendingEdits.Dane.E5));
+  ok("10. formuła do zapisu", (await page.evaluate(() => pendingEdits.Dane.E5?.f)) === 'CUBEVALUE("conn","member")', await page.evaluate(() => pendingEdits.Dane.E5));
 
   // 11. zapis
   const b64 = await page.evaluate(async () => {
@@ -204,7 +204,7 @@ print(json.dumps({r: [f[r].value, v[r].value] for r in refs}))
     ok("11. E2 =C2*Kurs!B1", res.E2[0] === "=C2*Kurs!B1", res.E2);
     ok("11. F2 =IF(B2>5,\"dużo\",\"mało\")", res.F2[0] === '=IF(B2>5,"dużo","mało")' && res.F2[1] === "mało", res.F2);
     ok("11. F3 =SUM(B3:B4,1.5)", res.F3[0] === "=SUM(B3:B4,1.5)" && res.F3[1] === 14.5, res.F3);
-    ok("11. E5 bez wyniku (policzy Excel)", res.E5[0] === "=FORECAST(1,B2:B5,C2:C5)" && res.E5[1] === null, res.E5);
+    ok("11. E5 bez wyniku (policzy Excel)", res.E5[0] === '=CUBEVALUE("conn","member")' && res.E5[1] === null, res.E5);
   }
   const ooxml = require("./ooxml-validate.js");
   if (ooxml.available()) {

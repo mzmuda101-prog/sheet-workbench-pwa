@@ -1326,6 +1326,7 @@ async function buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, 
           if (wsCell && wsCell.F && wsCell.F.split(":")[0] === ref && typeof FormulaEngine !== "undefined") {
             let dyn = false;
             try { dyn = FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" })); } catch { dyn = false; }
+            if (!dyn && wsCell.F.includes(":") && wsCell.F !== `${ref}:${ref}`) dyn = true;
             if (dyn) spillRefs.push({ sheetName, ref, newRef: wsCell.F });
           }
         }
@@ -1467,6 +1468,7 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
       if (!wsCell || !wsCell.F || wsCell.F.split(":")[0] !== ref || typeof FormulaEngine === "undefined") continue;
       let dyn = false;
       try { dyn = FormulaEngine.isSpillFormula(FormulaEngine.parse(String(p.f), { lang: "en" })); } catch { dyn = false; }
+      if (!dyn && wsCell.F.includes(":") && wsCell.F !== `${ref}:${ref}`) dyn = true;
       if (!dyn) continue;
       if (dynCm === undefined) dynCm = await ensureDynamicArrayMetadata(zip);
       const newRef = wsCell.F;

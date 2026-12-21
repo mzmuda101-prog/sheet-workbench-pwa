@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.05";
+const CACHE_VERSION = "v1.16.06";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -54,6 +54,8 @@ const SHELL_ASSETS = [
   `./app/virt-rows.js?v=${ASSET_V}`,
   `./app/conditional-formatting.js?v=${ASSET_V}`,
   `./app/formula-engine.js?v=${ASSET_V}`,
+  `./app/formula-backend.js?v=${ASSET_V}`,
+  `./app/formula-wasm-worker.js?v=${ASSET_V}`,
   `./app/sheet-ops.js?v=${ASSET_V}`,
   `./app/row-ops.js?v=${ASSET_V}`,
   `./app/formula-calc.js?v=${ASSET_V}`,
@@ -121,6 +123,7 @@ const HEAVY_ASSETS = [
   "./lib/xlsx.full.min.js",
   "./lib/jszip.min.js",
   "./lib/html2canvas.min.js", // „Pobierz PDF” w raporcie — ma działać offline
+  `./app/wasm/sheet-formula.wasm?v=${ASSET_V}`, // silnik ~498 funkcji Excela (leniwy Worker, dociągany w tle pod offline)
   "./assets/media/mateusz-intro.mp4",
 ];
 
@@ -130,7 +133,8 @@ function isStaticAsset(url) {
 
 function isHeavyAsset(url) {
   return /\/lib\/(?:xlsx\.full\.min|jszip\.min|html2canvas\.min)\.js$/i.test(url.pathname)
-    || /\/assets\/media\/mateusz-intro\.mp4$/i.test(url.pathname);
+    || /\/assets\/media\/mateusz-intro\.mp4$/i.test(url.pathname)
+    || /\/app\/wasm\/sheet-formula\.wasm$/i.test(url.pathname);
 }
 
 // Lokalnie (npm run dev) pliki zmieniają się bez podbicia ?v=, więc tam zostaje
