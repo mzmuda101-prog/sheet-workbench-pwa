@@ -34,6 +34,9 @@ let swbFormulaPointingUntil = 0;
     funkcja: "function", odwołanie: "reference", tablica_szukana: "lookup_array", tablica_wynikowa: "return_array",
     jeśli_brak: "if_not_found", tryb: "match_mode", kierunek: "search_mode", wektor: "vector", czas: "time",
     godz: "hour", min: "minute", sek: "second", wartość_jeśli_błąd: "value_if_error", wartość_jeśli_brak: "value_if_na",
+    opcje: "options", stopa: "rate", liczba_rat: "nper", wa: "pv", wp: "fv", rata: "pmt",
+    ogranicznik: "delimiter", wystąpienie: "instance_num", wielkość_liter: "match_mode", dopasuj_koniec: "match_end",
+    ogr_kolumn: "col_delimiter", ogr_wierszy: "row_delimiter", wypełnij: "pad_with",
   };
   function syntaxOf(en) {
     const row = FE.CATALOG.find((x) => x[0] === en);
@@ -127,7 +130,7 @@ let swbFormulaPointingUntil = 0;
   let boxInput = null;
   let items = [];
   let sel = 0;
-  const allNames = () => FE.CATALOG.map((x) => x[0]);
+  const allNames = () => FE.CATALOG.map((x) => x[0]).filter((en) => FE.isSupported(en));
 
   function currentWord(input) {
     const pos = input.selectionStart ?? input.value.length;
@@ -154,7 +157,7 @@ let swbFormulaPointingUntil = 0;
           if (!m) return null;
           let en = m[1].toUpperCase();
           if (FE.EN_FROM_PL[en]) en = FE.EN_FROM_PL[en];
-          return FE.CATALOG.some((x) => x[0] === en) ? en : null;
+          return FE.isSupported(en) && FE.CATALOG.some((x) => x[0] === en) ? en : null;
         }
         depth--;
       }
@@ -398,7 +401,7 @@ let swbFormulaPointingUntil = 0;
     const fill = () => {
       const q = search.value.trim().toUpperCase();
       const ascii = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/Ł/g, "L");
-      list.replaceChildren(...FE.CATALOG.filter(([en, c]) => (cat === "all" || c === cat)
+      list.replaceChildren(...FE.CATALOG.filter(([en, c]) => FE.isSupported(en) && (cat === "all" || c === cat)
         && (!q || en.includes(q) || (FE.PL_NAMES[en] || "").includes(q) || ascii(FE.PL_NAMES[en] || "").includes(ascii(q))))
         .map(([en]) => {
           const b = document.createElement("button");

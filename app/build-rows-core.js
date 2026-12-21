@@ -435,6 +435,7 @@
   const ERR_PL = {
     "#NULL!": "#ZERO!", "#DIV/0!": "#DZIEL/0!", "#VALUE!": "#ARG!", "#REF!": "#ADR!",
     "#NAME?": "#NAZWA?", "#NUM!": "#LICZBA!", "#N/A": "#N/D", "#SPILL!": "#ROZLANIE!", "#CALC!": "#OBL!",
+    "#CIRC!": "#CYKL!", "#N/IMPL": "#N/IMPL",
   };
 
   // Kopia swbLocalizeDateWords z workbook.js — polskie nazwy miesięcy/dni w datach.

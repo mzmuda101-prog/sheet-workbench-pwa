@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.05", pl: [
+    "Formuły obsługują 7 nowych funkcji Excela: AGREGUJ (z pomijaniem błędów, ukrytych wierszy i zagnieżdżonych sum), finansowe PMT, FV i PV oraz tekstowe TEKST.PRZED, TEKST.PO i PODZIEL.TEKST (z rozlewaniem wyniku na sąsiednie komórki).",
+    "Działają odwołania do rozlanego zakresu (np. =SUMA(A1#)) oraz polskie stałe tablicowe w zapisie {1\\2;3\\4}, a słownik nazw PL↔EN rozpoznaje już wszystkie ~500 oficjalnych funkcji Microsoft Excela.",
+  ], en: [
+    "Formulas now support 7 new Excel functions: AGGREGATE (ignoring errors, hidden rows and nested subtotals), financial PMT, FV and PV, and text functions TEXTBEFORE, TEXTAFTER and TEXTSPLIT (with 2D dynamic array spilling).",
+    "Spilled range references (such as =SUM(A1#)) and Polish array constants {1\\2;3\\4} now work properly, and the PL↔EN function dictionary covers all ~500 official Microsoft Excel functions.",
+  ] },
   { v: "v1.16.04", pl: [
     "Długi opis polecenia w środku koła poleceń można teraz przewinąć, żeby przeczytać go do końca. Kółkiem myszy lub dwoma palcami na touchpadzie przewijasz, gdy kursor jest w środku koła, a na iPadzie przeciągasz palcem po środku. Gdy jest więcej tekstu, opis delikatnie zanika przy brzegu. Krótkie opisy wyglądają jak dawniej.",
   ], en: [
