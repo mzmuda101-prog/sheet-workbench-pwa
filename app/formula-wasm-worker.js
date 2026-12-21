@@ -193,9 +193,10 @@ function ensureEngine() {
           check(w.sf_rename_sheet(sheet, writeStr(name)), "renameSheet");
         },
         defineName(name, formula, scope) {
-          try {
-            w.sf_define_name(scope, writeStr(`${name}\0${formula}`));
-          } catch { /* niepoprawna/drukarska nazwa z pliku nie może blokować reszty skoroszytu */ }
+          const clean = String(formula || "").replace(/^\s*=/, "");
+          const rc = w.sf_define_name(scope, writeStr(`${name}\0${clean}`));
+          if (rc !== 1) return readErr();
+          return null;
         },
         setRowHidden(sheet, row1, hidden) {
           check(w.sf_set_row_hidden(sheet, row1, hidden ? 1 : 0), "setRowHidden");
@@ -229,17 +230,19 @@ self.onmessage = async (event) => {
       for (let i = 1; i < sheets.length; i++) {
         eng.addSheet(sheets[i]);
       }
+      const warnings = [];
       if (Array.isArray(msg.names)) {
         for (const nm of msg.names) {
           if (nm && nm.name && nm.formula) {
-            eng.defineName(nm.name, nm.formula, Number.isInteger(nm.scope) ? nm.scope : -1);
+            const err = eng.defineName(nm.name, nm.formula, Number.isInteger(nm.scope) ? nm.scope : -1);
+            if (err) warnings.push(`defineName(${nm.name}): ${err}`);
           }
         }
       }
       if (msg.batch && msg.batch.byteLength) {
         eng.loadBatch(msg.batch instanceof Uint8Array ? msg.batch : new Uint8Array(msg.batch));
       }
-      self.postMessage({ id, epoch, op, ok: true });
+      self.postMessage({ id, epoch, op, ok: true, warnings });
       return;
     }
     if (op === "setCells") {

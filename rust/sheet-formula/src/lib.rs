@@ -595,4 +595,41 @@ mod tests {
 
         sf_reset();
     }
+
+    fn read_err() -> String {
+        let len = sf_error_len();
+        let ptr = sf_error_ptr();
+        let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+        String::from_utf8_lossy(slice).into_owned()
+    }
+
+    #[test]
+    fn defined_names_work_without_leading_equals() {
+        sf_reset();
+        assert_eq!(sf_init(write_in(b"en|UTC|en")), 1);
+        assert_eq!(sf_rename_sheet(0, write_in(b"Dane")), 1);
+        assert_eq!(sf_add_sheet(write_in(b"Inny")), 1);
+
+        // ironcalc_base przyjmuje nazwy zakresowe bez początkowego "="
+        assert_eq!(sf_define_name(-1, write_in(b"Lista\0Dane!$A$2:$A$4")), 1, "err={}", read_err());
+        assert_eq!(sf_define_name(0, write_in(b"Lokalna\0Dane!$A$2")), 1, "err={}", read_err());
+        assert_eq!(sf_define_name(-1, write_in(b"ZlaNazwa\0=Dane!$A$2:$A$4")), 0);
+
+        let mut batch = Vec::new();
+        push_num(&mut batch, 0, 2, 1, 10.0);
+        push_num(&mut batch, 0, 3, 1, 20.0);
+        push_num(&mut batch, 0, 4, 1, 30.0);
+        push_formula(&mut batch, 0, 2, 2, "=SUM(Lista)");
+        push_formula(&mut batch, 0, 4, 2, "=Lokalna+5");
+        push_formula(&mut batch, 1, 1, 1, "=SUM(Lista)");
+        assert_eq!(sf_load_batch(write_in(&batch)), 1);
+        assert_eq!(sf_evaluate(), 1);
+        assert_eq!(sf_get_results_json(), 1);
+        let out = read_out();
+        assert!(out.contains("[0,1,1,\"n\",60.0]"), "SUM(Lista): {out}");
+        assert!(out.contains("[0,3,1,\"n\",15.0]"), "Lokalna+5: {out}");
+        assert!(out.contains("[1,0,0,\"n\",60.0]"), "Inny!SUM(Lista): {out}");
+
+        sf_reset();
+    }
 }

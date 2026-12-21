@@ -151,7 +151,7 @@
           }
           return;
         }
-        p.resolve(undefined);
+        p.resolve(d.warnings && d.warnings.length ? { warnings: d.warnings } : undefined);
       };
       w.onerror = (ev) => {
         const msg = ev && ev.message ? ev.message : "Błąd krytyczny Web Workera formuł";

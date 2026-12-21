@@ -2426,6 +2426,8 @@ function buildSheetFormulaMaps() {
 }
 
 async function buildOutputBytes(ext) {
+  // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
+  if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);

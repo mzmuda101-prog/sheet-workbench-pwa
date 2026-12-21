@@ -127,6 +127,8 @@ let fcWasmLoadedSheets = null;
 let fcWasmNeedsReload = false;
 /** @type {Promise<void>|null} */
 let fcWasmInFlight = null;
+/** @type {Map<string, Set<number>>} */
+const fcWasmHiddenRowsBySheet = new Map();
 /** @type {Map<string, { sheet: string, r: number, c: number }>} */
 const fcWasmPendingUpdates = new Map();
 /** @type {Set<string>} */
@@ -139,6 +141,7 @@ function swbFormulaDispose() {
   fcWasmLoadedSheets = null;
   fcWasmNeedsReload = false;
   fcWasmInFlight = null;
+  fcWasmHiddenRowsBySheet.clear();
   fcWasmPendingUpdates.clear();
   fcWasmAutoDate.clear();
   fcIndex = null;
@@ -153,8 +156,17 @@ function swbFormulaBackendStats() {
   return fcBackend ? fcBackend.stats() : { spawns: 0, terminates: 0, active: false };
 }
 
-function swbFormulaWhenIdle() {
-  return fcWasmInFlight ? fcWasmInFlight.catch(() => {}) : Promise.resolve();
+function swbFormulaWhenIdle(timeoutMs = 5000) {
+  // Jeśli przeliczenie czeka jeszcze w mikrozadaniu (np. natychmiastowy zapis po wpisaniu formuły),
+  // uruchom je od razu, zanim poczekamy na Workera.
+  if (fcPending || fcForce) fcFlush();
+  const p = fcWasmInFlight;
+  if (!p) return Promise.resolve();
+  if (!(timeoutMs > 0)) return p.catch(() => {});
+  return Promise.race([
+    p.catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
 }
 
 if (typeof window !== "undefined") {
@@ -175,12 +187,17 @@ function fcParseFile(f, r, c) {
       try {
         const ast = FC.parse(f, { lang: "en" });
         const fns = [...(FC.unboundFunctionsOf ? FC.unboundFunctionsOf(ast) : FC.functionsOf(ast))];
+        const isEng = FC.isEngineSupported || FC.isKnownFunction;
         const ok = fns.every((n) => FC.isSupported(n));
-        const wasm = !ok && fns.some((n) => !FC.isSupported(n) && FC.isKnownFunction(n));
-        const hasUnknown = fns.some((n) => !FC.isSupported(n) && !FC.isKnownFunction(n));
+        const wasm = !ok && fns.some((n) => !FC.isSupported(n) && isEng(n));
+        const hasUnknown = fns.some((n) => !FC.isSupported(n) && !isEng(n));
         const dynamicRef = fns.some((n) => FC_DYNAMIC_REF_FNS.has(n));
-        e = { ast, ok, wasm, hasUnknown, dynamicRef };
-      } catch { e = { ast: null, ok: false, wasm: false, hasUnknown: false, dynamicRef: false }; }
+        const hasTextFn = fns.includes("TEXT");
+        const hasAggregate = fns.includes("AGGREGATE");
+        e = { ast, ok, wasm, hasUnknown, dynamicRef, hasTextFn, hasAggregate };
+      } catch {
+        e = { ast: null, ok: false, wasm: false, hasUnknown: false, dynamicRef: false, hasTextFn: false, hasAggregate: false };
+      }
       if (r != null) fcShapeRemember(f, r, c, e);
     }
     if (fcAstCache.size > 50000) fcAstCache.clear();
@@ -271,6 +288,8 @@ function fcFromShape(f, r, c) {
     wasm: base.e.wasm,
     hasUnknown: base.e.hasUnknown,
     dynamicRef: base.e.dynamicRef,
+    hasTextFn: base.e.hasTextFn,
+    hasAggregate: base.e.hasAggregate,
   };
 }
 
@@ -320,6 +339,8 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
     wasm: !!p.wasm && (!cell.F || spill),
     hasUnknown: !!p.hasUnknown,
     dynamicRef: !!p.dynamicRef,
+    hasTextFn: !!p.hasTextFn,
+    hasAggregate: !!p.hasAggregate,
     spill, deps, tables: tables.length ? tables : null,
   });
   if (p.wasm && (!cell.F || spill)) idx.wasmCount = (idx.wasmCount || 0) + 1;
@@ -498,8 +519,58 @@ function swbFormulaRowHiddenChanged(sheet, row0, hidden) {
   if (!fcBackend || !fcBackend.isActive() || fcWasmWb !== workbook || !workbook) return;
   const si = workbook.SheetNames.indexOf(sheet);
   if (si < 0) return;
-  fcBackend.setRowHidden(si, row0, !!hidden).catch(() => {});
+  let set = fcWasmHiddenRowsBySheet.get(sheet);
+  if (!set) { set = new Set(); fcWasmHiddenRowsBySheet.set(sheet, set); }
+  const h = !!hidden;
+  if (h === set.has(row0)) return;
+  if (h) set.add(row0); else set.delete(row0);
+  fcBackend.setRowHidden(si, row0, h).catch(() => {});
   swbFormulaTouched(sheet, row0, 0);
+}
+
+// Synchronizuje stan ukrytych/odfiltrowanych wierszy z aktywnym Workerem (dla SUBTOTAL(109;...)).
+function swbFormulaSyncHiddenRows(sheet) {
+  if (!fcBackend || !fcBackend.isActive() || fcWasmWb !== workbook || !workbook || !sheet) return;
+  const si = workbook.SheetNames.indexOf(sheet);
+  if (si < 0) return;
+  const ws = workbook.Sheets[sheet];
+  if (!ws) return;
+  const want = new Set();
+  const rowsMeta = ws["!rows"];
+  if (Array.isArray(rowsMeta)) {
+    for (let r = 0; r < rowsMeta.length; r++) {
+      if (rowsMeta[r] && rowsMeta[r].hidden) want.add(r);
+    }
+  }
+  if (sheet === currentSheetName && typeof lastAppliedFilters !== "undefined" && lastAppliedFilters && lastAppliedFilters.filtering
+    && typeof baseRows !== "undefined" && Array.isArray(baseRows) && typeof viewRows !== "undefined" && Array.isArray(viewRows)) {
+    const visible = new Set();
+    for (let i = 0; i < viewRows.length; i++) {
+      if (viewRows[i] && Number.isFinite(viewRows[i].rowIndex0)) visible.add(viewRows[i].rowIndex0);
+    }
+    for (let i = 0; i < baseRows.length; i++) {
+      const r0 = baseRows[i] && baseRows[i].rowIndex0;
+      if (Number.isFinite(r0) && !visible.has(r0)) want.add(r0);
+    }
+  }
+  let prev = fcWasmHiddenRowsBySheet.get(sheet);
+  if (!prev) { prev = new Set(); fcWasmHiddenRowsBySheet.set(sheet, prev); }
+  let changed = false;
+  for (const r of want) {
+    if (!prev.has(r)) {
+      prev.add(r);
+      fcBackend.setRowHidden(si, r, true).catch(() => {});
+      changed = true;
+    }
+  }
+  for (const r of [...prev]) {
+    if (!want.has(r)) {
+      prev.delete(r);
+      fcBackend.setRowHidden(si, r, false).catch(() => {});
+      changed = true;
+    }
+  }
+  if (changed) swbFormulaTouched(sheet, 0, 0);
 }
 function fcIndexBaseReset() { fcBaseCtx = null; } // resolwer tabel w kontekście czyta currentTables od nowa
 
@@ -655,14 +726,57 @@ function fcSpill(sheet, r, c, cell, m) {
 }
 
 // ── ewaluacja całego skoroszytu w backendzie WASM (Wariant 1B) ──────────────
+// Konstrukcje, których minimalny snapshot IronCalc nie powinien nadpisywać (linki zewnętrzne
+// [1]Arkusz!A1, zakresy 3D Arkusz1:Arkusz3!A1, CSE, nieznane/VBA funkcje, AGGREGATE).
+const FC_UNSUPPORTED_EXTERNAL_RE = /\[[^\]]+\][^!\]]*!|(?:^|[^A-Za-z0-9_'\]])[^!:,()\s+\-*/^&<>=]+:[^!:,()\s+\-*/^&<>=]+!/;
+const FC_ARRAY_ACCEPTING_FNS = new Set([
+  "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "COUNTBLANK", "MEDIAN", "PRODUCT", "STDEV", "STDEVP", "STDEV.S", "STDEV.P",
+  "VAR", "VARP", "VAR.S", "VAR.P", "SUMPRODUCT", "SUBTOTAL", "AGGREGATE", "COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS",
+  "AVERAGEIF", "AVERAGEIFS", "MINIFS", "MAXIFS", "FILTER", "UNIQUE", "SORT", "SORTBY", "VSTACK", "HSTACK", "TOCOL", "TOROW",
+  "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS", "EXPAND", "WRAPROWS", "WRAPCOLS", "TRANSPOSE", "INDEX", "ROWS", "COLUMNS",
+  "BYROW", "BYCOL", "MAP", "REDUCE", "SCAN", "LAMBDA", "MAKEARRAY", "MMULT", "MINVERSE", "MDETERM", "CONCAT", "TEXTJOIN",
+  "IRR", "XIRR", "NPV", "XNPV", "CORREL", "SLOPE", "INTERCEPT", "FORECAST", "FORECAST.LINEAR", "PERCENTILE", "PERCENTILE.INC",
+  "PERCENTILE.EXC", "QUARTILE", "QUARTILE.INC", "QUARTILE.EXC", "FREQUENCY", "LARGE", "SMALL", "RANK", "RANK.EQ", "RANK.AVG",
+]);
+const FC_SCALAR_ARG0_FNS = new Set([
+  "VLOOKUP", "HLOOKUP", "MATCH", "XMATCH", "XLOOKUP", "LOOKUP", "IF", "SWITCH", "CHOOSE",
+  "LEFT", "RIGHT", "MID", "LEN", "TRIM", "UPPER", "LOWER", "PROPER", "TEXT", "VALUE",
+  "YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "ISOWEEKNUM", "EDATE", "EOMONTH", "DATEDIF",
+  "ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "TRUNC", "ABS", "SIGN", "SQRT", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT",
+  "REGEXEXTRACT", "REGEXREPLACE", "REGEXTEST",
+]);
+
+function fcIsFrozenFormula(cell, entry) {
+  if (!cell || !cell.f) return false;
+  if (!entry || !entry.ast) return true;
+  if (entry.hasUnknown) return true;
+  if (entry.hasAggregate) return true;
+  if (cell.F && !entry.spill) return true; // wielokomórkowa formuła CSE (nie tablica dynamiczna)
+  if (FC_UNSUPPORTED_EXTERNAL_RE.test(String(cell.f))) return true;
+  return false;
+}
+
+function fcStaticValueSpec(cell) {
+  if (!cell || cell.t === "z") return { kind: "z" };
+  if (cell.t === "e") return { kind: "e", value: String(cell.w || cell.v || "#VALUE!") };
+  if (cell.v instanceof Date) return { kind: "n", value: FC.jsDateToSerial(cell.v) };
+  if (cell.t === "b") return { kind: "b", value: !!cell.v };
+  if (cell.t === "n" || cell.t === "d") {
+    const num = typeof cell.v === "number" ? cell.v : Number(cell.v);
+    return Number.isFinite(num) ? { kind: "n", value: num } : { kind: "z" };
+  }
+  if (cell.v === undefined || cell.v === null) return { kind: "z" };
+  return { kind: "s", value: String(cell.v) };
+}
+
 // Rozwija odwołania tabel strukturalnych (Tabela[@Kolumna]) na zakresy A1 przed wysłaniem do backendu.
-function fcResolveStructuredAst(ast, ctx) {
+function fcResolveStructuredAst(ast, ctx, { alwaysSheet = false } = {}) {
   const walk = (n) => {
     if (!n || typeof n !== "object") return n;
     if (n.t === "sref") {
       const rng = ctx.structured ? ctx.structured(n.table, n.spec, ctx) : null;
       if (!rng) return { t: "err", v: "#REF!" };
-      const sh = rng.sheet === ctx.sheetName ? null : rng.sheet;
+      const sh = alwaysSheet || rng.sheet !== ctx.sheetName ? rng.sheet : null;
       if (rng.r1 === rng.r2 && rng.c1 === rng.c2) {
         return { t: "ref", sheet: sh, r: rng.r1, c: rng.c1, ar: false, ac: false };
       }
@@ -678,11 +792,134 @@ function fcResolveStructuredAst(ast, ctx) {
   return walk(ast);
 }
 
+function fcLookupDefinedNameDef(wb, name, sheetName) {
+  const list = (wb && wb.Workbook && Array.isArray(wb.Workbook.Names)) ? wb.Workbook.Names : null;
+  if (!list || !list.length) return null;
+  const low = String(name).toLowerCase();
+  const scopeIdx = wb.SheetNames ? wb.SheetNames.indexOf(sheetName) : -1;
+  return list.find((n) => n && n.Name && n.Name.toLowerCase() === low && n.Sheet === scopeIdx)
+    || list.find((n) => n && n.Name && n.Name.toLowerCase() === low && (n.Sheet === undefined || n.Sheet === null))
+    || null;
+}
+
+// Przygotowuje AST formuły dla IronCalc:
+// 1) rozwija Tabela[...] na A1,
+// 2) rozwija nazwy zdefiniowane (stałe Kurs/Vat, zakresy Lista, tabele Tabela1[Cena]) bez naruszania LET/LAMBDA,
+// 3) dla zwykłych (nie-tablicowych) formuł rozwiązuje przecięcie niejawne (np. =A:A*2, =VLOOKUP(A:A;...)),
+// 4) tłumaczy polskie kody formatu w TEKST() (rrrr->yyyy, gg->hh, przecinek->kropka).
+function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
+  const ctx = fcContext(sheet, r, c);
+  const plMode = typeof currentLang === "string" && currentLang === "pl";
+  const allowImplicit = !(cell && cell.F) && !FC.isSpillFormula(ast);
+
+  const intersectRange = (n) => {
+    if (!n || n.t !== "range") return n;
+    if (n.c1 === n.c2 && r >= n.r1 && r <= n.r2) {
+      return { t: "ref", sheet: n.sheet, r, c: n.c1, ar: false, ac: !!n.ac1 };
+    }
+    if (n.r1 === n.r2 && c >= n.c1 && c <= n.c2) {
+      return { t: "ref", sheet: n.sheet, r: n.r1, c, ar: !!n.ar1, ac: false };
+    }
+    return n;
+  };
+
+  const walk = (n, bound, inArrayFn, expectScalar, depth) => {
+    if (!n || typeof n !== "object" || depth > 14) return n;
+    if (n.t === "sref") {
+      const rng = ctx.structured ? ctx.structured(n.table, n.spec, ctx) : null;
+      if (!rng) return { t: "err", v: "#REF!" };
+      const sh = rng.sheet === sheet ? null : rng.sheet;
+      const out = rng.r1 === rng.r2 && rng.c1 === rng.c2
+        ? { t: "ref", sheet: sh, r: rng.r1, c: rng.c1, ar: false, ac: false }
+        : { t: "range", sheet: sh, r1: rng.r1, c1: rng.c1, r2: rng.r2, c2: rng.c2, ar1: false, ac1: false, ar2: false, ac2: false };
+      return expectScalar && allowImplicit && !inArrayFn ? intersectRange(out) : out;
+    }
+    if (n.t === "name") {
+      const up = String(n.v).toUpperCase();
+      if (!bound || !bound.has(up)) {
+        const targetSheet = n.sheet != null ? (fcSheetFor(n.sheet) || sheet) : sheet;
+        const def = fcLookupDefinedNameDef(wb, n.v, targetSheet);
+        if (def && def.Ref && def.Ref !== "#N/A" && !String(def.Ref).includes("#REF!")) {
+          try {
+            const defAst = FC.parse(String(def.Ref), { lang: "en" });
+            const defSheet = Number.isInteger(def.Sheet) && wb.SheetNames[def.Sheet] ? wb.SheetNames[def.Sheet] : sheet;
+            const resolved = fcResolveStructuredAst(defAst, fcContext(defSheet, r, c), { alwaysSheet: true });
+            const expanded = walk(resolved, bound, inArrayFn, expectScalar, depth + 1);
+            if (expanded.t === "ref" || expanded.t === "range" || expanded.t === "num" || expanded.t === "str" || expanded.t === "bool") {
+              return expanded;
+            }
+            return { t: "paren", a: expanded };
+          } catch { /* zostaw nazwę bez zmian */ }
+        }
+      }
+      return n;
+    }
+    if (n.t === "range") {
+      if (allowImplicit && !inArrayFn && (expectScalar || n.cols || n.rows)) {
+        return intersectRange(n);
+      }
+      return n;
+    }
+    if (n.t === "call") {
+      if (n.name === "LET" && n.args.length >= 3) {
+        const nextBound = new Set(bound || []);
+        const newArgs = n.args.slice();
+        for (let i = 0; i + 1 < n.args.length; i += 2) {
+          newArgs[i + 1] = walk(n.args[i + 1], nextBound, true, false, depth + 1);
+          if (n.args[i] && n.args[i].t === "name") nextBound.add(String(n.args[i].v).toUpperCase());
+        }
+        newArgs[n.args.length - 1] = walk(n.args[n.args.length - 1], nextBound, true, false, depth + 1);
+        return { ...n, args: newArgs };
+      }
+      if (n.name === "LAMBDA" && n.args.length >= 1) {
+        const nextBound = new Set(bound || []);
+        for (let i = 0; i < n.args.length - 1; i++) {
+          if (n.args[i] && n.args[i].t === "name") nextBound.add(String(n.args[i].v).toUpperCase());
+        }
+        const newArgs = n.args.slice();
+        newArgs[n.args.length - 1] = walk(n.args[n.args.length - 1], nextBound, true, false, depth + 1);
+        return { ...n, args: newArgs };
+      }
+      const childInArray = inArrayFn || FC_ARRAY_ACCEPTING_FNS.has(n.name);
+      const scalar0 = allowImplicit && !inArrayFn && FC_SCALAR_ARG0_FNS.has(n.name);
+      const newArgs = n.args.map((a, idx) => {
+        if (plMode && n.name === "TEXT" && idx === 1 && a && a.t === "str" && typeof FC.plTextFormatToEn === "function") {
+          return { ...a, v: FC.plTextFormatToEn(a.v) };
+        }
+        return walk(a, bound, childInArray, idx === 0 && scalar0, depth + 1);
+      });
+      return { ...n, args: newArgs };
+    }
+    if (n.t === "invoke") {
+      return {
+        ...n,
+        callee: walk(n.callee, bound, true, false, depth + 1),
+        args: n.args.map((a) => walk(a, bound, true, false, depth + 1)),
+      };
+    }
+    if (n.t === "bin") {
+      return {
+        ...n,
+        a: walk(n.a, bound, inArrayFn, false, depth + 1),
+        b: walk(n.b, bound, inArrayFn, false, depth + 1),
+      };
+    }
+    if (n.t === "un" || n.t === "pct" || n.t === "paren" || n.t === "spill") {
+      return { ...n, a: walk(n.a, bound, n.t === "spill" ? true : inArrayFn, false, depth + 1) };
+    }
+    if (n.t === "array") {
+      return { ...n, rows: n.rows.map((row) => row.map((x) => walk(x, bound, true, false, depth + 1))) };
+    }
+    return n;
+  };
+  return walk(ast, null, false, false, 0);
+}
+
 function fcFormulaForBackend(sheet, r, c, cell, entry) {
   if (entry && entry.ast) {
     try {
-      const resolved = entry.tables ? fcResolveStructuredAst(entry.ast, fcContext(sheet, r, c)) : entry.ast;
-      return "=" + FC.serialize(resolved, { lang: "en" });
+      const rewritten = fcRewriteForBackend(entry.ast, workbook, sheet, r, c, cell);
+      return "=" + FC.serialize(rewritten, { lang: "en" });
     } catch { /* fallback do surowego tekstu formuły */ }
   }
   const f = String(cell.f || "");
@@ -691,17 +928,12 @@ function fcFormulaForBackend(sheet, r, c, cell, entry) {
 
 function fcCellToBackendSpec(sheet, r, c, cell, entry) {
   if (!cell || cell.t === "z") return { kind: "z" };
-  if (cell.f) return { kind: "f", value: fcFormulaForBackend(sheet, r, c, cell, entry) };
-  if (cell._spill) return { kind: "z" };
-  if (cell.t === "e") return { kind: "e", value: String(cell.w || cell.v || "#VALUE!") };
-  if (cell.v instanceof Date) return { kind: "n", value: FC.jsDateToSerial(cell.v) };
-  if (cell.t === "b") return { kind: "b", value: !!cell.v };
-  if (cell.t === "n" || cell.t === "d") {
-    const num = typeof cell.v === "number" ? cell.v : Number(cell.v);
-    return Number.isFinite(num) ? { kind: "n", value: num } : { kind: "z" };
+  if (cell.f) {
+    if (fcIsFrozenFormula(cell, entry)) return fcStaticValueSpec(cell);
+    return { kind: "f", value: fcFormulaForBackend(sheet, r, c, cell, entry) };
   }
-  if (cell.v === undefined || cell.v === null) return { kind: "z" };
-  return { kind: "s", value: String(cell.v) };
+  if (cell._spill) return { kind: "z" };
+  return fcStaticValueSpec(cell);
 }
 
 // Selektywne ładowanie kolumn (-66% RAM na 290k):
@@ -733,7 +965,8 @@ function fcBuildWasmSnapshot(wb, idx) {
     }
     const ws = wb.Sheets[e.sheet];
     const cell = ws && ws[e.ref];
-    if (cell && cell.F && cell.F.split(":")[0] === e.ref) {
+    // Pomijamy jako „spill” WYŁĄCZNIE komórki tablic dynamicznych (e.spill), NIGDY starych tablic CSE!
+    if (e.spill && cell && cell.F && cell.F.split(":")[0] === e.ref) {
       try {
         const g = XLSX.utils.decode_range(cell.F);
         let set = spillCellsBySheet.get(e.sheet);
@@ -746,21 +979,22 @@ function fcBuildWasmSnapshot(wb, idx) {
     }
   });
 
-  // Nazwy zdefiniowane z pliku
+  // Nazwy zdefiniowane z pliku: rozwijamy Tabela[Kolumna] na A1 i wysyłamy do IronCalc bez „=”,
+  // ale tylko nazwy zakresowe (ref/range — ironcalc_base odrzuca stałe jak Kurs=4.25, te rozwijamy w AST).
   const names = [];
   const rawNames = (wb.Workbook && Array.isArray(wb.Workbook.Names)) ? wb.Workbook.Names : [];
   for (const nm of rawNames) {
     if (!nm || !nm.Name || !nm.Ref) continue;
     if (/^_xlnm\./i.test(nm.Name)) continue;
-    const refStr = String(nm.Ref).trim();
+    const refStr = String(nm.Ref).trim().replace(/^=/, "");
     if (!refStr || refStr === "#N/A" || refStr.includes("#REF!")) continue;
     const scope = Number.isInteger(nm.Sheet) ? nm.Sheet : -1;
-    const formula = refStr.startsWith("=") ? refStr : "=" + refStr;
-    names.push({ name: nm.Name, formula, scope });
+    const defSheet = scope >= 0 && sheets[scope] ? sheets[scope] : (sheets[0] || "");
     try {
-      const ast = FC.parse(formula, { lang: "en" });
+      const ast = FC.parse(refStr, { lang: "en" });
       for (const fn of FC.functionsOf(ast)) if (FC_DYNAMIC_REF_FNS.has(fn)) hasDynamicRef = true;
-      for (const r of FC.refsOf(ast)) {
+      const resolved = fcResolveStructuredAst(ast, fcContext(defSheet, 0, 0), { alwaysSheet: true });
+      for (const r of FC.refsOf(resolved)) {
         if (r.sheet != null) {
           const sh = fcSheetFor(r.sheet);
           if (sh) {
@@ -768,6 +1002,10 @@ function fcBuildWasmSnapshot(wb, idx) {
             else for (let cc = r.c1; cc <= r.c2; cc++) markCol(sh, cc);
           }
         }
+      }
+      if (resolved.t === "ref" || resolved.t === "range") {
+        const cleanFormula = FC.serialize(resolved, { lang: "en" });
+        names.push({ name: nm.Name, formula: cleanFormula, scope });
       }
     } catch { /* nieparsowalna nazwa */ }
   }
@@ -778,18 +1016,31 @@ function fcBuildWasmSnapshot(wb, idx) {
   const hiddenRows = [];
   /** @type {Map<string, Set<number>|null>} */
   const loadedCols = new Map();
+  fcWasmHiddenRowsBySheet.clear();
 
   for (let si = 0; si < sheets.length; si++) {
     const sn = sheets[si];
     const ws = wb.Sheets[sn];
     if (!ws) { loadedCols.set(sn, new Set()); continue; }
 
+    const hiddenSet = new Set();
     const rowsMeta = ws["!rows"];
     if (Array.isArray(rowsMeta)) {
       for (let r = 0; r < rowsMeta.length; r++) {
-        if (rowsMeta[r] && rowsMeta[r].hidden) hiddenRows.push({ sheet: si, row: r, hidden: true });
+        if (rowsMeta[r] && rowsMeta[r].hidden) hiddenSet.add(r);
       }
     }
+    if (sn === currentSheetName && typeof lastAppliedFilters !== "undefined" && lastAppliedFilters && lastAppliedFilters.filtering
+      && typeof baseRows !== "undefined" && Array.isArray(baseRows) && typeof viewRows !== "undefined" && Array.isArray(viewRows)) {
+      const visible = new Set();
+      for (let i = 0; i < viewRows.length; i++) if (viewRows[i] && Number.isFinite(viewRows[i].rowIndex0)) visible.add(viewRows[i].rowIndex0);
+      for (let i = 0; i < baseRows.length; i++) {
+        const r0 = baseRows[i] && baseRows[i].rowIndex0;
+        if (Number.isFinite(r0) && !visible.has(r0)) hiddenSet.add(r0);
+      }
+    }
+    fcWasmHiddenRowsBySheet.set(sn, hiddenSet);
+    hiddenSet.forEach((r) => hiddenRows.push({ sheet: si, row: r, hidden: true }));
 
     const keys = Object.keys(ws);
     const wanted = usedColsBySheet.get(sn);
@@ -808,9 +1059,22 @@ function fcBuildWasmSnapshot(wb, idx) {
       const cell = ws[ref];
       if (!cell) continue;
       if (cell.f) {
-        if (cell.F && cell.F.split(":")[0] !== ref) continue;
         const { r, c } = XLSX.utils.decode_cell(ref);
         const entry = idx.entries.get(`${sn}\u0000${ref}`);
+        if (fcIsFrozenFormula(cell, entry)) {
+          // Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE):
+          // wyślij jej bieżący cached value jako wartość statyczną, żeby zależne komórki nie dostały #NAZWA?
+          if (entry && entry.ok && entry.hasAggregate) {
+            try {
+              const av = FC.evaluate(entry.ast, fcContext(sn, r, c));
+              if (av !== FC.UNSUPPORTED) fcStore(cell, av);
+            } catch { /* zostaw cached value */ }
+          }
+          const spec = fcStaticValueSpec(cell);
+          if (spec.kind !== "z") cells.push({ sheet: si, row: r, col: c, kind: spec.kind, value: spec.value });
+          continue;
+        }
+        if (cell.F && cell.F.split(":")[0] !== ref) continue;
         cells.push({ sheet: si, row: r, col: c, kind: "f", value: fcFormulaForBackend(sn, r, c, cell, entry) });
         continue;
       }
@@ -818,7 +1082,7 @@ function fcBuildWasmSnapshot(wb, idx) {
       if (cell.t === "z" || (cell.v === undefined && cell.t !== "e")) continue;
       const { r, c } = XLSX.utils.decode_cell(ref);
       if (!loadAll && wanted && !wanted.has(c)) continue;
-      const spec = fcCellToBackendSpec(sn, r, c, cell, null);
+      const spec = fcStaticValueSpec(cell);
       if (spec.kind !== "z") cells.push({ sheet: si, row: r, col: c, kind: spec.kind, value: spec.value });
     }
   }
@@ -920,7 +1184,16 @@ function fcApplyWasmResults(wb, idx, results, t0) {
     if (!cell || !cell.f) continue;
     const key = `${sn}\u0000${ref}`;
     const entry = idx.entries.get(key);
-    if (entry && entry.hasUnknown) continue;
+    if (fcIsFrozenFormula(cell, entry)) continue;
+
+    const val = fcFromWasmVal(t, v);
+    const isPendingFormula = !!(typeof pendingEdits === "object" && pendingEdits && pendingEdits[sn] && pendingEdits[sn][ref] && pendingEdits[sn][ref].f);
+    // Ochrona istniejących zwykłych formuł z pliku przed niekompatybilnym #SPILL!/#N/IMPL z IronCalc
+    if (!isPendingFormula && !cell.F && entry && entry.ast && !FC.isSpillFormula(entry.ast)
+      && FC.isErr(val) && (val.err === "#SPILL!" || val.err === "#N/IMPL")
+      && cell.t !== "z" && cell.t !== "e" && cell.v !== undefined && cell.v !== null && cell.v !== "") {
+      continue;
+    }
 
     if (cell.F) {
       const cleared = fcClearOwnSpill(ws, sn, r, c, cell);
@@ -930,9 +1203,16 @@ function fcApplyWasmResults(wb, idx, results, t0) {
         else if (sn === currentSheetName) rebuildNeeded = true;
       }
     }
-    const val = fcFromWasmVal(t, v);
     const hadEmptyDisplay = cell.w === "";
     const changed = fcStore(cell, val);
+    // Jeśli to znana funkcja tablicowa (np. UNIKATOWE), która teraz zwróciła 1x1, oznacz jako spill,
+    // żeby po powrocie do trybu JS nadal potrafiła się rozlewać przy wzroście danych.
+    if (entry && entry.ast && FC.isSpillFormula(entry.ast)) {
+      entry.spill = true;
+      if (!entry.wasm && !entry.hasUnknown) entry.ok = true;
+      cell.F = `${ref}:${ref}`;
+      if (idx.spills) idx.spills.add(key); else idx.spills = new Set([key]);
+    }
     if (fcWasmAutoDate.delete(key) && typeof val === "number" && entry && entry.ast && FC.resultLooksLikeDate(entry.ast)
       && (!cell.z || cell.z === "General") && typeof cfmtRecord === "function") {
       cfmtRecord(sn, ref, { numFmt: "yyyy-mm-dd" });
@@ -957,7 +1237,7 @@ function fcApplyWasmResults(wb, idx, results, t0) {
     if (!cell || !cell.f) continue;
     const key = `${sn}\u0000${ref}`;
     const entry = idx.entries.get(key);
-    if (entry && entry.hasUnknown) continue;
+    if (fcIsFrozenFormula(cell, entry)) continue;
 
     const h = Math.max(1, spillRows | 0);
     const w = Math.max(1, spillCols | 0);
@@ -970,6 +1250,10 @@ function fcApplyWasmResults(wb, idx, results, t0) {
       if (dr >= 0 && dr < h && dc >= 0 && dc < w) m[dr][dc] = fcFromWasmVal(k[3], k[4]);
     }
     const res = fcSpill(sn, r, c, cell, m);
+    if (entry) {
+      entry.spill = true;
+      if (entry.ast && !entry.wasm && !entry.hasUnknown) entry.ok = true;
+    }
     if (idx.spills) idx.spills.add(key);
     else idx.spills = new Set([key]);
     fcSyncPendingFormulaResult(sn, ref, cell);
@@ -984,6 +1268,28 @@ function fcApplyWasmResults(wb, idx, results, t0) {
       else if (sn === currentSheetName) rebuildNeeded = true;
     }
   }
+
+  // Przebieg końcowy dla formuł JS zależnych od polskiego locale TEKST() (55/55 wyroczni Excela PL)
+  // oraz AGGREGATE (nieobecne w ironcalc_base 0.9.1) — liczy się już na świeżych wynikach IronCalc.
+  const isPl = typeof currentLang === "string" && currentLang === "pl";
+  idx.entries.forEach((e) => {
+    if (!e || !e.ok || !e.ast) return;
+    if (!((isPl && e.hasTextFn) || e.hasAggregate)) return;
+    const ws = wb.Sheets[e.sheet];
+    const cell = ws && ws[e.ref];
+    if (!cell || !cell.f) return;
+    try {
+      const v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c));
+      if (v === FC.UNSUPPORTED) return;
+      const changed = fcStore(cell, v);
+      fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
+      if (changed) {
+        changedCount++;
+        if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
+        else if (e.sheet === currentSheetName) rebuildNeeded = true;
+      }
+    } catch { /* zostaw wynik */ }
+  });
 
   if (changedCount) {
     bumpSheetDataStamp();
@@ -1034,7 +1340,12 @@ function fcRunWasmEval(wb, idx) {
     fcWasmLoadedCols = built.loadedCols;
     fcWasmLoadedSheets = built.sheets;
     fcWasmNeedsReload = false;
-    job = fcBackend.loadWorkbook(built.snapshot).then(() => fcBackend.evaluate(version));
+    job = fcBackend.loadWorkbook(built.snapshot).then((loadRes) => {
+      if (loadRes && Array.isArray(loadRes.warnings) && loadRes.warnings.length && typeof log === "function") {
+        log(`Silnik formuł WASM (ostrzeżenia nazw): ${loadRes.warnings.slice(0, 3).join("; ")}`, "warning");
+      }
+      return fcBackend.evaluate(version);
+    });
   } else {
     job = (updates.length ? fcBackend.setCells(updates) : Promise.resolve()).then(() => fcBackend.evaluate(version));
   }
@@ -1121,12 +1432,18 @@ function fcFlush() {
     fcRunWasmEval(workbook, idx);
     return;
   }
+  let exitedWasm = false;
   if (fcBackend && fcBackend.isActive()) {
     fcBackend.dispose();
     fcWasmWb = null;
     fcWasmLoadedCols = null;
     fcWasmLoadedSheets = null;
+    fcWasmHiddenRowsBySheet.clear();
     fcWasmPendingUpdates.clear();
+    exitedWasm = true;
+  }
+  if (exitedWasm && typeof renderActiveTable === "function") {
+    queueMicrotask(() => renderActiveTable());
   }
   const t0 = performance.now();
   // zbiór formuł do przeliczenia (BFS po zależnościach)
@@ -1135,6 +1452,15 @@ function fcFlush() {
   const queue = [];
   pending.forEach((k) => {
     const [sheet, r, c] = k.split("\u0000");
+    if (exitedWasm) {
+      const ref = XLSX.utils.encode_cell({ r: +r, c: +c });
+      const selfKey = `${sheet}\u0000${ref}`;
+      const selfCell = workbook.Sheets[sheet] && workbook.Sheets[sheet][ref];
+      if (selfCell && selfCell.f && selfCell.w === "" && idx.entries.has(selfKey) && !seen.has(selfKey)) {
+        seen.add(selfKey);
+        queue.push(selfKey);
+      }
+    }
     fcDependents(sheet, +r, +c).forEach((key) => { if (!seen.has(key)) { seen.add(key); queue.push(key); } });
     // zmiana w obszarze rozlania (wpis w środku listy, usunięta przeszkoda) — kotwica liczy się od nowa
     if (idx.spills) idx.spills.forEach((key) => {
@@ -1181,7 +1507,7 @@ function fcFlush() {
         const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
         if (!cell || !cell.f) continue;
         let v;
-        if (e.spill && cell.F) {
+        if ((e.spill || (e.ast && FC.isSpillFormula(e.ast))) && cell.F) {
           let m;
           try { m = FC.evaluateArray(e.ast, fcContext(e.sheet, e.r, e.c)); } catch { continue; }
           if (m === FC.UNSUPPORTED) continue;
@@ -1271,10 +1597,16 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
     return "error";
   }
   const fns = [...(FC.unboundFunctionsOf ? FC.unboundFunctionsOf(ast) : FC.functionsOf(ast))];
+  const isEng = FC.isEngineSupported || FC.isKnownFunction;
   const unknownJs = fns.filter((n) => !FC.isSupported(n));
-  const trulyUnknown = unknownJs.filter((n) => !FC.isKnownFunction(n));
-  const alreadyWasm = !!(fcIndex && fcIndex.wb === workbook && fcWorkbookNeedsWasm(fcIndex));
-  const useWasm = !!(fcBackend && trulyUnknown.length === 0 && (unknownJs.length > 0 || alreadyWasm));
+  const trulyUnknown = unknownJs.filter((n) => !isEng(n));
+  // Sprawdź ile formuł WASM ZOSTAJE w skoroszycie PO nadpisaniu tej komórki —
+  // zastąpienie jedynej formuły IronCalc zwykłą formułą JS musi od razu policzyć się w JS!
+  const prevEntry = fcIndex && fcIndex.wb === workbook ? fcIndex.entries.get(`${currentSheetName}\u0000${ref}`) : null;
+  const remainingWasm = fcIndex && fcIndex.wb === workbook
+    ? Math.max(0, (fcIndex.wasmCount || 0) - (prevEntry && prevEntry.wasm ? 1 : 0))
+    : 0;
+  const useWasm = !!(fcBackend && trulyUnknown.length === 0 && (unknownJs.length > 0 || remainingWasm > 0));
 
   if (useWasm) {
     fcWasmAutoDate.add(`${currentSheetName}\u0000${ref}`);

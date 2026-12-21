@@ -285,6 +285,8 @@ function evalArr(src, ctx, lang = "en") {
   }
   check(!FE.isKnownFunction("NIEISTNIEJE_XYZ"), "nieznana funkcja -> isKnownFunction = false");
   check(Array.isArray(FE.ALL_FUNCTIONS) && FE.ALL_FUNCTIONS.length >= 498, `ALL_FUNCTIONS ma ${FE.ALL_FUNCTIONS?.length} wpisów`);
+  check(Array.isArray(FE.UI_FUNCTIONS) && FE.UI_FUNCTIONS.length === FE.ALL_FUNCTIONS.length - 4, `UI_FUNCTIONS pomija 4 niezaimplementowane FORECAST.ETS*: ${FE.UI_FUNCTIONS?.length}`);
+  check(!FE.isEngineSupported("FORECAST.ETS") && !FE.isEngineSupported("FORECAST.ETS.STAT") && FE.isEngineSupported("XIRR"), "isEngineSupported wyklucza FORECAST.ETS*");
   const validCats = new Set(["math", "stat", "fin", "logic", "lookup", "date", "text", "info", "eng", "db"]);
   check(FE.ALL_FUNCTIONS.every((en) => validCats.has(FE.functionCategory(en))), "Wszystkie 498 funkcji mają poprawną kategorię w UI");
 

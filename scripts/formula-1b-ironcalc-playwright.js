@@ -223,7 +223,7 @@ async function runCore() {
     const expByrow = swbExplainFormula("=WIERSZAMI(C2:D4;LAMBDA(r;SUMA(r)))", { sheet: "Finanse", r: 1, c: 6 });
     return { totalCount, regexFound, expXirr, expByrow };
   });
-  ok("4. Okno fx ma >= 498 funkcji", uiCheck.totalCount >= 498, uiCheck.totalCount);
+  ok("4. Okno fx ma 494 działające funkcje (bez 4 niezaimplementowanych FORECAST.ETS*)", uiCheck.totalCount >= 494 && uiCheck.totalCount <= 498, uiCheck.totalCount);
   ok("4. Szukajka fx znajduje REGEXWYODRĘBNIJ", uiCheck.regexFound.includes("REGEXWYODRĘBNIJ"), uiCheck.regexFound);
   ok("4. Wyjaśnij formułę: XIRR i WIERSZAMI bez fałszywego unknown i z polskim opisem",
     uiCheck.expXirr.ok && uiCheck.expXirr.unknown.length === 0 && /XIRR/.test(uiCheck.expXirr.sentence)
@@ -272,6 +272,199 @@ print(json.dumps({
   await openFile(jsFile, "Dane");
   const afterSwitch = await page.evaluate(() => swbFormulaBackendStats());
   ok("6. Zmiana pliku wywołuje dispose() / worker.terminate()", afterSwitch.terminates >= 1 && !afterSwitch.active, afterSwitch);
+
+  // ── 7. Regresje z recenzji PR #51 (6 błędów blokujących + FORECAST.ETS + SUBTOTAL) ─
+  const regFile = path.join(tmp, "regressions-1b.xlsx");
+  const pyReg = spawnSync(PY, ["-I", "-c", `
+import sys, zipfile
+from openpyxl import Workbook
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.worksheet.formula import ArrayFormula
+
+wb = Workbook()
+ws = wb.active
+ws.title = "Dane"
+ws.append(["Val", "Cena", "C", "CSE", "Spec", "Wynik", "Spill", "Txt"])
+ws.append([10, 10, 100, None, None, None, None, None])
+ws.append([20, 20, 200, None, None, None, None, None])
+ws.append([30, 30, 300, None, None, None, None, None])
+ws.append([10, 40, 400, None, None, None, None, None])
+for _ in range(6):
+    ws.append([None]*8)
+
+# Tabela strukturalna Tabela1 (A1:B5 -> kolumny Val, Cena)
+tab = Table(displayName="Tabela1", ref="A1:B5")
+tab.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+ws.add_table(tab)
+
+# Nazwy zdefiniowane: zakres, stałe Kurs/Vat i tabela strukturalna
+wb.defined_names.add(DefinedName("Lista", attr_text="Dane!$B$2:$B$4"))
+wb.defined_names.add(DefinedName("Kurs", attr_text="4.25"))
+wb.defined_names.add(DefinedName("Vat", attr_text="0.23"))
+wb.defined_names.add(DefinedName("TabelaCena", attr_text="Tabela1[Cena]"))
+
+# Drugi arkusz (dla zakresu 3D)
+ws2 = wb.create_sheet("Inny")
+ws2.append(["H", "B"])
+ws2.append([1, 17])
+
+# Formuły oparte na nazwach zdefiniowanych (wiersze 6..9 kolumna F)
+ws["F6"] = "=SUM(Lista)"
+ws["F7"] = "=Kurs*2"
+ws["F8"] = "=100*Vat"
+ws["F9"] = "=SUM(TabelaCena)"
+
+# Formuły niekompatybilne / chronione (wstrzykniemy im cached values poniżej w XML)
+ws["D2"] = ArrayFormula("D2:D4", "=A2:A4*3")   # legacy CSE (Excel zapisuje też wartości w D3, D4)
+ws["D3"] = 60
+ws["D4"] = 90
+ws["E2"] = "=MojaVBA(A2)"                      # VBA UDF (cached 42)
+ws["E3"] = "=E2+1"                             # zależna od VBA -> 43
+ws["E4"] = "=[1]Kurs!A1*2"                     # link zewnętrzny (cached 99)
+ws["E5"] = "=SUM(Dane:Inny!B2)"                # 3D ref (cached 77)
+ws["E6"] = "=SUM(A2:INDEX(A:A,4))"             # dynamic range (cached 60)
+ws["E7"] = "=A:A*2"                            # przecięcie niejawne (wiersz 7 -> A7 lub ustawimy na wierszu 2 w C6)
+ws["E8"] = "=VLOOKUP(A:A,A1:B5,2,0)"           # przecięcie niejawne (na wierszu 2 poniżej)
+ws["H2"] = "=A:A*2"                            # wiersz 2: A2*2 = 20
+ws["H3"] = "=VLOOKUP(A:A,A1:B5,2,0)"           # wiersz 3: A3=20 -> B3=20
+ws["H4"] = "=AGGREGATE(9,6,B2:B4)"             # AGGREGATE = 60 (brak w IronCalc!)
+ws["H5"] = '=TEXT(45658,"rrrr-mm-dd")'         # polski TEKST() -> 2025-01-01
+ws["H6"] = "=SUBTOTAL(109,B2:B4)"              # SUBTOTAL(109) -> 60 (po ukryciu wiersza 3 -> 40)
+
+wb.save(sys.argv[1])
+
+# Dopisz cached <v> do komórek CSE / VBA / link / 3D / dynamic range (jak zapis Excela)
+import xml.etree.ElementTree as ET
+NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ET.register_namespace("", NS)
+with zipfile.ZipFile(sys.argv[1], "r") as zin:
+    items = {n: zin.read(n) for n in zin.namelist()}
+root = ET.fromstring(items["xl/worksheets/sheet1.xml"])
+cached_vals = {"D2": "30", "D3": "60", "D4": "90", "E2": "42", "E4": "99", "E5": "77", "E6": "60"}
+for c in root.findall(f".//{{{NS}}}c"):
+    ref = c.attrib.get("r")
+    if ref in cached_vals:
+        c.attrib["t"] = "n"
+        v_el = c.find(f"{{{NS}}}v")
+        if v_el is None:
+            v_el = ET.SubElement(c, f"{{{NS}}}v")
+        v_el.text = cached_vals[ref]
+items["xl/worksheets/sheet1.xml"] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as zout:
+    for n, data in items.items():
+        zout.writestr(n, data)
+`, regFile], { encoding: "utf8" });
+  if (pyReg.status !== 0) throw new Error("openpyxl reg fixture error: " + pyReg.stderr);
+
+  await openFile(regFile, "Dane");
+  // Upewnij się że na starcie (zanim wpiszemy ADR.POŚR) Worker NIE wystartował
+  const preRegSpawns = await page.evaluate(() => swbFormulaBackendStats().spawns);
+  // FORECAST.ETS nie uruchamia IronCalc i daje (policzy Excel)
+  await page.evaluate(async () => {
+    swbFormulaCommitAt(9, 5, "=FORECAST.ETS(1;B2:B4;A2:A4)", { silent: true });
+    await new Promise((r) => setTimeout(r, 80));
+  });
+  const afterEts = await page.evaluate(() => ({
+    spawns: swbFormulaBackendStats().spawns,
+    w: workbook.Sheets.Dane.F10?.w,
+  }));
+  ok("7a. FORECAST.ETS nie uruchamia Workera IronCalc i pokazuje (policzy Excel)",
+    afterEts.spawns === preRegSpawns && afterEts.w === "(policzy Excel)", afterEts);
+
+  // R1 + R3 + R4 + R5 (część 1): wpisujemy ADR.POŚR + UNIKATOWE + polski TEKST w LET
+  await page.evaluate(async () => {
+    swbFormulaCommitAt(1, 5, '=ADR.POŚR("B2")', { silent: true });                  // F2 -> 10 (jedyna formuła WASM na razie)
+    swbFormulaCommitAt(1, 6, "=UNIKATOWE(A2:A5)", { silent: true });                 // G2:G4 -> [10, 20, 30]
+    swbFormulaCommitAt(6, 7, '=LET(d;45658;TEKST(d;"rrrr-mm-dd"))', { silent: true }); // H7 -> "2025-01-01"
+    await swbFormulaWhenIdle(5000);
+  });
+  const regState1 = await page.evaluate(() => {
+    const ws = workbook.Sheets.Dane;
+    return {
+      F2: ws.F2?.v,
+      F6: ws.F6?.v, F7: ws.F7?.v, F8: ws.F8?.v, F9: ws.F9?.v,
+      D2: ws.D2?.v, D3: ws.D3?.v, D4: ws.D4?.v, D2F: ws.D2?.F,
+      E2: ws.E2?.v, E3: ws.E3?.v, E4: ws.E4?.v, E5: ws.E5?.v, E6: ws.E6?.v,
+      H2: ws.H2?.v, H3: ws.H3?.v, H4: ws.H4?.v, H5: ws.H5?.v, H6: ws.H6?.v, H7: ws.H7?.v,
+      G2F: ws.G2?.F, Gvals: [ws.G2?.v, ws.G3?.v, ws.G4?.v, ws.G5?.v],
+    };
+  });
+  ok("7-R1. Nazwy zdefiniowane w IronCalc: Lista=60, Kurs*2=8.5, 100*Vat=23, TabelaCena=100",
+    regState1.F2 === 10 && regState1.F6 === 60 && regState1.F7 === 8.5 && regState1.F8 === 23 && regState1.F9 === 100,
+    { F2: regState1.F2, F6: regState1.F6, F7: regState1.F7, F8: regState1.F8, F9: regState1.F9 });
+  ok("7-R3. Ochrona CSE (D2:D4), VBA+zależna (E2=42, E3=43), link/3D/INDEX (E4=99, E5=77, E6=60), przecięcie niejawne (H2=20, H3=20) i AGGREGATE (H4=60)",
+    regState1.D2 === 30 && regState1.D3 === 60 && regState1.D4 === 90 && regState1.D2F === "D2:D4"
+    && regState1.E2 === 42 && regState1.E3 === 43 && regState1.E4 === 99 && regState1.E5 === 77 && regState1.E6 === 60
+    && regState1.H2 === 20 && regState1.H3 === 20 && regState1.H4 === 60,
+    regState1);
+  ok("7-R4. Polski TEKST(\"rrrr-mm-dd\") w trybie IronCalc daje 2025-01-01 (także wewnątrz LET)",
+    regState1.H5 === "2025-01-01" && regState1.H7 === "2025-01-01",
+    { H5: regState1.H5, H7: regState1.H7 });
+
+  // Ukrycie wiersza 3 (rowIndex0 = 2, B3 = 20) aktualizuje SUBTOTAL(109, B2:B4) z 60 na 40
+  await page.evaluate(async () => {
+    swbFormulaRowHiddenChanged("Dane", 2, true);
+    await swbFormulaWhenIdle(5000);
+  });
+  const subHidden = await page.evaluate(() => workbook.Sheets.Dane.H6?.v);
+  ok("7-SUBTOTAL. swbFormulaRowHiddenChanged aktualizuje SUBTOTAL(109) z 60 na 40", subHidden === 40, subHidden);
+
+  // R2 + R5: usuń H7 (LET) i zastąp ostatnią formułę IronCalc F2 (=ADR.POŚR) zwykłą formułą JS =SUMA(B2:B4)!
+  await page.evaluate(async () => {
+    updateSheetCell(6, 7, parseCellInput("")); // usuń H7 (LET) -> F2 jest teraz JEDYNĄ formułą WASM
+    await swbFormulaWhenIdle(5000);
+    swbFormulaCommitAt(1, 5, "=SUMA(B2:B4)", { silent: true }); // zamień F2 na zwykłe SUMA
+    await swbFormulaWhenIdle(5000);
+  });
+  const afterReturnJs = await page.evaluate(() => ({
+    stats: swbFormulaBackendStats(),
+    F2v: workbook.Sheets.Dane.F2?.v,
+    F2w: workbook.Sheets.Dane.F2?.w,
+    F2pe: pendingEdits.Dane?.F2,
+    F2dom: document.querySelector('#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="5"]')?.textContent,
+  }));
+  ok("7-R2. Zamiana jedynej formuły IronCalc na =SUMA(B2:B4) liczy 60 od razu w JS i ubija Workera",
+    afterReturnJs.F2v === 60 && afterReturnJs.F2pe?.v === 60 && afterReturnJs.F2dom === "60" && !afterReturnJs.stats.active,
+    afterReturnJs);
+
+  // R5: po powrocie do JS zmiana A5=99 musi rozlać UNIKATOWE(A2:A5) na 4 wiersze!
+  await page.evaluate(async () => {
+    updateSheetCell(4, 0, parseCellInput("99")); // A5 = 99
+    await new Promise((r) => setTimeout(r, 120));
+  });
+  const afterSpillJs = await page.evaluate(() => {
+    const ws = workbook.Sheets.Dane;
+    return {
+      F: ws.G2?.F,
+      vals: [ws.G2?.v, ws.G3?.v, ws.G4?.v, ws.G5?.v],
+      active: swbFormulaBackendStats().active,
+    };
+  });
+  ok("7-R5. Po powrocie do JS UNIKATOWE(A2:A5) wpisane w trybie IronCalc dalej rozlewa się na 4 wiersze",
+    afterSpillJs.F === "G2:G5" && afterSpillJs.vals.join(",") === "10,20,30,99" && !afterSpillJs.active,
+    afterSpillJs);
+
+  // R6: natychmiastowy zapis .xlsx po wpisaniu =WIERSZAMI(...) na zimnym starcie (ZERO sleep!)
+  await openFile(wasmFile, "Finanse");
+  const coldSaveXml = await page.evaluate(async () => {
+    swbFormulaCommitAt(1, 6, "=WIERSZAMI(C2:D4;LAMBDA(r;SUMA(r)))", { silent: true });
+    // NATYCHMIASTOWY buildOutputBytes bez żadnego sleep ani ręcznego swbFormulaWhenIdle!
+    const bytes = await buildOutputBytes("xlsx");
+    const zip = await JSZip.loadAsync(bytes);
+    const sheetXml = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    const metaXml = zip.file("xl/metadata.xml") ? await zip.file("xl/metadata.xml").async("string") : "";
+    return {
+      cell: (sheetXml.match(/<c r="G2"[^>]*>.*?<\/c>/) || [""])[0],
+      hasMeta: /XLDAPR/.test(metaXml) && /fDynamic="1"/.test(metaXml),
+    };
+  });
+  ok("7-R6. Natychmiastowy zapis po =WIERSZAMI(...) czeka na Workera i zapisuje t=\"array\", cm, ref=\"G2:G4\" i <v>15</v>",
+    /cm="1"/.test(coldSaveXml.cell)
+    && /<f t="array" ref="G2:G4">_xlfn\.BYROW\(C2:D4,_xlfn\.LAMBDA\(r,SUM\(r\)\)\)<\/f>/.test(coldSaveXml.cell)
+    && /<v>15<\/v>/.test(coldSaveXml.cell)
+    && coldSaveXml.hasMeta,
+    coldSaveXml);
 
   await browser.close();
   fs.rmSync(tmp, { recursive: true, force: true });

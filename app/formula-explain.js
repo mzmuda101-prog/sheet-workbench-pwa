@@ -263,7 +263,8 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
     sentence = cap(swbDescribeNode(ast, ctx)) + ".";
   }
   const fns = [...(FE.unboundFunctionsOf ? FE.unboundFunctionsOf(ast) : FE.functionsOf(ast))];
-  const unknown = fns.filter((n) => !FE.isKnownFunction(n));
+  const isEng = FE.isEngineSupported || FE.isKnownFunction;
+  const unknown = fns.filter((n) => !isEng(n));
   const jsOnlyOk = fns.every((n) => FE.isSupported(n));
   const selfRef = FE.refsOf(ast).some((dref) => !dref.table && !dref.name && (dref.sheet == null || dref.sheet === sheet)
     && r >= Math.min(dref.r1, dref.r2) && r <= Math.max(dref.r1, dref.r2) && c >= Math.min(dref.c1, dref.c2) && c <= Math.max(dref.c1, dref.c2));

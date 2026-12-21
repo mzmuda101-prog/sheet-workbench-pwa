@@ -1879,6 +1879,60 @@
     if (!isDate) r = r.replace(/(\d),(?=\d{3})/g, "$1\u00a0").replace(/(\d)\.(\d)/g, "$1,$2"); // 1,234.5 → 1 234,5
     return r.replace(new RegExp(DOT, "g"), ".").replace(new RegExp(COMMA, "g"), ",");
   }
+  // Tłumaczy polski kod formatu TEKST() (rrrr, gg, przecinek dziesiętny, spacja tysięcy, polskie kolory)
+  // na równoważny kod angielski dla backendu bez locale PL (np. IronCalc w locale „en”).
+  function plTextFormatToEn(fmt) {
+    const s = String(fmt || "");
+    const bare = s.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "");
+    const dateFmt = /[dmrgs]|(^|[^0#?,])e(?![+-])|am\/pm|a\/p/i.test(bare.replace(/e[+-]/gi, ""));
+    const isPh = (ch) => ch === "0" || ch === "#" || ch === "?";
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '"') {
+        const j = s.indexOf('"', i + 1);
+        const end = j < 0 ? s.length - 1 : j;
+        out += s.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+      if (ch === "\\") { out += s.slice(i, i + 2); i++; continue; }
+      if (ch === "[") {
+        const j = s.indexOf("]", i);
+        const end = j < 0 ? s.length - 1 : j;
+        const body = s.slice(i + 1, end);
+        const lcid = /^\$[^-]*-([0-9a-f]+)$/i.exec(body);
+        if (lcid) {
+          const sym = body.slice(1, body.lastIndexOf("-"));
+          if (sym) out += `"${sym}"`;
+        } else {
+          const col = PL_COLORS[body.toLowerCase()];
+          out += col ? `[${col}]` : /^kolor\d+$/i.test(body) ? `[Color${body.slice(5)}]` : `[${body}]`;
+        }
+        i = end;
+        continue;
+      }
+      if (dateFmt) {
+        const lower = ch.toLowerCase();
+        if (lower === "r") { out += ch === "R" ? "Y" : "y"; continue; }
+        if (lower === "e" && s[i + 1] !== "+" && s[i + 1] !== "-") { out += "yyyy"; continue; }
+        if (lower === "g") { out += ch === "G" ? "H" : "h"; continue; }
+        out += ch;
+        continue;
+      }
+      if (ch === ",") { out += "."; continue; }
+      if (ch === " ") {
+        let k = i; while (k > 0 && s[k - 1] === " ") k--;
+        const prev = k > 0 ? s[k - 1] : "";
+        let n = i; while (n < s.length && s[n] === " ") n++;
+        const next = s[n] || "";
+        if (isPh(prev) && isPh(next)) { out += ","; continue; }
+      }
+      out += ch;
+    }
+    return out;
+  }
+
   FN.TEXT = (args, ctx) => {
     const v = scalar(args[0], ctx);
     if (isErr(v)) return v;
@@ -2519,8 +2573,15 @@
     return acc;
   }
   const JS_SUPPORTED_FUNCTIONS = new Set([...Object.keys(FN), ...Object.keys(LAZY)]);
+  // Funkcje obecne w słowniku PL_NAMES, które w ironcalc_base v0.9.1 zwracają #N/IMPL —
+  // nie pokazujemy ich jako obsługiwanych w UI i nie przełączamy przez nie skoroszytu na IronCalc.
+  const IRONCALC_UNIMPL_FNS = new Set(["FORECAST.ETS", "FORECAST.ETS.CONFINT", "FORECAST.ETS.SEASONALITY", "FORECAST.ETS.STAT"]);
   const isSupported = (name) => JS_SUPPORTED_FUNCTIONS.has(name);
   const isKnownFunction = (name) => Object.prototype.hasOwnProperty.call(PL_NAMES, canonicalFn(name));
+  const isEngineSupported = (name) => {
+    const c = canonicalFn(name);
+    return JS_SUPPORTED_FUNCTIONS.has(c) || (Object.prototype.hasOwnProperty.call(PL_NAMES, c) && !IRONCALC_UNIMPL_FNS.has(c));
+  };
   // Funkcje „datowe” — Excel przy formacie Ogólnym sam ustawia komórce format daty.
   const DATE_RESULT_FNS = new Set(["TODAY", "NOW", "DATE", "EDATE", "EOMONTH", "WORKDAY", "DATEVALUE"]);
   function resultLooksLikeDate(ast) {
@@ -2658,6 +2719,7 @@
     return "math";
   }
   const ALL_FUNCTIONS = Object.keys(PL_NAMES).sort();
+  const UI_FUNCTIONS = ALL_FUNCTIONS.filter((en) => !IRONCALC_UNIMPL_FNS.has(en));
   function catalogEntry(en) { return CATALOG_MAP.get(en) || null; }
 
   // ── tabele Excela: Tabela[Kolumna], Tabela[[#This Row],[od]], Tabela[@od], Tabela[] ──
@@ -2754,10 +2816,10 @@
   }
 
   const api = {
-    makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow,
-    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, resultLooksLikeDate,
+    makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow, plTextFormatToEn,
+    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, isEngineSupported, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, CATALOG, ALL_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;

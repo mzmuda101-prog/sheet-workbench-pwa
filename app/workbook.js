@@ -2120,6 +2120,7 @@ function applyFilters() {
   };
   if (typeof renderActiveFilters === "function") renderActiveFilters();
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
+  if (typeof swbFormulaSyncHiddenRows === "function" && currentSheetName) swbFormulaSyncHiddenRows(currentSheetName);
 }
 
 // Odświeżenie po zmianie danych lub nazw kolumn (te same filtry i reguły), a nie nowe sortowanie:

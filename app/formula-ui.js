@@ -59,7 +59,7 @@ let swbFormulaPointingUntil = 0;
   const catalogRank = new Map();
   let rankIdx = 0;
   (FE.CATALOG || []).forEach((row) => { if (!catalogRank.has(row[0])) catalogRank.set(row[0], rankIdx++); });
-  const FN_INDEX = (FE.ALL_FUNCTIONS || Object.keys(FE.PL_NAMES)).map((en) => {
+  const FN_INDEX = (FE.UI_FUNCTIONS || FE.ALL_FUNCTIONS || Object.keys(FE.PL_NAMES)).map((en) => {
     const pl = FE.PL_NAMES[en] || en;
     const catName = typeof FE.functionCategory === "function" ? FE.functionCategory(en) : "math";
     const hasSyn = typeof FE.catalogEntry === "function" && !!FE.catalogEntry(en);
@@ -184,7 +184,7 @@ let swbFormulaPointingUntil = 0;
           if (!m) return null;
           let en = m[1].toUpperCase();
           if (FE.EN_FROM_PL[en]) en = FE.EN_FROM_PL[en];
-          return FE.isKnownFunction(en) ? en : null;
+          return (FE.isEngineSupported ? FE.isEngineSupported(en) : FE.isKnownFunction(en)) ? en : null;
         }
         depth--;
       }
