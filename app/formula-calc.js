@@ -149,6 +149,7 @@ function swbFormulaDispose() {
   fcBaseCtx = null;
   fcPending = null;
   fcForce = null;
+  fcUncachedOnly = false;
   if (fcBackend) fcBackend.dispose();
 }
 
@@ -433,6 +434,12 @@ function swbFormulaPrewarm() {
   const ric = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8, didTimeout: false }), 60));
   const tick = (dl) => {
     if (!fcIndexBuild || fcIndexBuild.wb !== wb || workbook !== wb) return; // dokończone przez edycję albo nowy plik
+    // Nie zabieraj klatek w trakcie aktywnego przewijania (w Safari bez rIC fallback setTimeout 60 ms
+    // odpalał się pod palcem/gładzikiem).
+    if (typeof swbVirt !== "undefined" && swbVirt.isScrolling && swbVirt.isScrolling()) {
+      ric(tick, { timeout: 1500 });
+      return;
+    }
     const budget = Math.max(4, Math.min(10, dl && dl.timeRemaining ? dl.timeRemaining() : 8));
     if (fcBuildStep(budget)) fcFinishBuild();
     else ric(tick, { timeout: 1500 });
@@ -1272,35 +1279,57 @@ function fcApplyWasmResults(wb, idx, results, t0) {
   // Przebieg końcowy dla formuł JS zależnych od polskiego locale TEKST() (55/55 wyroczni Excela PL)
   // oraz AGGREGATE (nieobecne w ironcalc_base 0.9.1) — liczy się już na świeżych wynikach IronCalc.
   const isPl = typeof currentLang === "string" && currentLang === "pl";
+  const postEntries = [];
   idx.entries.forEach((e) => {
-    if (!e || !e.ok || !e.ast) return;
-    if (!((isPl && e.hasTextFn) || e.hasAggregate)) return;
-    const ws = wb.Sheets[e.sheet];
-    const cell = ws && ws[e.ref];
-    if (!cell || !cell.f) return;
-    try {
-      const v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c));
-      if (v === FC.UNSUPPORTED) return;
-      const changed = fcStore(cell, v);
-      fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
-      if (changed) {
-        changedCount++;
-        if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
-        else if (e.sheet === currentSheetName) rebuildNeeded = true;
-      }
-    } catch { /* zostaw wynik */ }
+    if (e && e.ok && e.ast && ((isPl && e.hasTextFn) || e.hasAggregate)) postEntries.push(e);
   });
+  if (postEntries.length) {
+    fcContext(currentSheetName, 0, 0);
+    const matrixCache = FC.makeMatrixCache ? FC.makeMatrixCache() : null;
+    fcBaseCtx.matrixCache = matrixCache;
+    try {
+      for (let i = 0; i < postEntries.length; i++) {
+        const e = postEntries[i];
+        const ws = wb.Sheets[e.sheet];
+        const cell = ws && ws[e.ref];
+        if (!cell || !cell.f) continue;
+        try {
+          const v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c));
+          if (v === FC.UNSUPPORTED) continue;
+          const changed = fcStore(cell, v);
+          fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
+          if (changed) {
+            if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
+            changedCount++;
+            if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
+            else if (e.sheet === currentSheetName) rebuildNeeded = true;
+          }
+        } catch { /* zostaw wynik */ }
+      }
+    } finally {
+      if (fcBaseCtx) fcBaseCtx.matrixCache = null;
+    }
+  }
 
   if (changedCount) {
     bumpSheetDataStamp();
-    if (rebuildNeeded && typeof rebuildCurrentSheetData === "function") {
-      rebuildCurrentSheetData();
-      if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
-    } else if (renderNeeded) {
-      renderActiveTable();
-      if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
+    const repaint = () => {
+      if (wb !== workbook) return;
+      if (rebuildNeeded && typeof rebuildCurrentSheetData === "function") {
+        rebuildCurrentSheetData();
+        if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
+      } else if (renderNeeded) {
+        renderActiveTable();
+        if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
+      }
+      if (typeof cfRepaintAfterEdit === "function") cfRepaintAfterEdit();
+    };
+    // Nie przebudowuj <tbody> w połowie gestu przewijania — poczekaj na koniec ruchu (~220 ms).
+    if (typeof swbVirt !== "undefined" && swbVirt.isScrolling && swbVirt.isScrolling() && typeof swbVirt.onIdle === "function") {
+      swbVirt.onIdle(repaint);
+    } else {
+      repaint();
     }
-    if (typeof cfRepaintAfterEdit === "function") cfRepaintAfterEdit();
     if (typeof log === "function") log(`Przeliczono ${changedCount} kom. formuł (WASM, ${Math.round(performance.now() - t0)} ms)`, "info");
   }
 }
@@ -1365,11 +1394,13 @@ function fcRunWasmEval(wb, idx) {
 // ── przeliczenie ────────────────────────────────────────────────────────────
 let fcPending = null; // Set "arkusz\u0000r\u0000c"
 let fcRecalcing = false;
+let fcUncachedOnly = false; // true = wyłącznie przeliczenie brakujących <v> po otwarciu pliku
 
 // Wołane przy każdej zmianie wartości (updateSheetCell / formuła / Cofnij). Liczymy raz,
 // po zakończeniu bieżącego zadania — wklejenie 500 komórek = jedno przeliczenie.
 function swbFormulaTouched(sheet, r, c) {
   if (!FC || fcRecalcing) return;
+  fcUncachedOnly = false;
   if (fcWasmWb === workbook) fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c });
   if (!fcPending) {
     fcPending = new Set();
@@ -1382,8 +1413,10 @@ function swbFormulaTouched(sheet, r, c) {
 // Przelicz same te formuły (i ich zależne) — np. po usunięciu arkusza odwołania w pliku są już „#REF!”,
 // a w komórce została stara wartość (sheet-ops-ui.js). keys = ["arkusz\u0000A1", …]
 let fcForce = null;
-function swbFormulaRecalcCells(keys) {
+function swbFormulaRecalcCells(keys, opts = {}) {
   if (!FC || !keys || !keys.length) return;
+  if (!opts.uncachedOnly) fcUncachedOnly = false;
+  else if (!fcPending) fcUncachedOnly = true;
   fcForce = (fcForce || []).concat(keys);
   if (!fcPending) {
     fcPending = new Set();
@@ -1407,7 +1440,7 @@ function swbFormulaRecalcUncached() {
       if (cell && cell.f && (cell.t === "z" || cell.v == null)) keys.push(`${name}\u0000${ref}`);
     }
   }
-  if (keys.length) swbFormulaRecalcCells(keys);
+  if (keys.length) swbFormulaRecalcCells(keys, { uncachedOnly: true });
   return keys.length;
 }
 
@@ -1416,6 +1449,8 @@ function fcFlush() {
   fcPending = null;
   const force = fcForce;
   fcForce = null;
+  const uncachedOnly = fcUncachedOnly;
+  fcUncachedOnly = false;
   if (!pending || (!pending.size && !(force && force.length)) || !workbook) return;
   if (fcWasmWb && fcWasmWb !== workbook && fcBackend) {
     fcBackend.dispose();
@@ -1428,12 +1463,16 @@ function fcFlush() {
   }
   // Wariant 1B: gdy choć jedna formuła skoroszytu używa funkcji IronCalc spoza naszego JS,
   // cały skoroszyt przelicza leniwy Web Worker WASM (zero mieszania dwóch grafów).
-  if (fcBackend && fcWorkbookNeedsWasm(idx)) {
+  // Wyjątek przy otwarciu pliku (swbFormulaRecalcUncached): jeśli SAME brakujące formuły
+  // (i ich zależne) korzystają wyłącznie z funkcji JS, liczymy je w JS bez budowania snapshotu
+  // 7 arkuszy i bez spawnowania Workera WASM (regresja v1.16.06: zbędny re-render podczas scrolla).
+  const needsWasmWorkbook = !!(fcBackend && fcWorkbookNeedsWasm(idx));
+  if (needsWasmWorkbook && !uncachedOnly) {
     fcRunWasmEval(workbook, idx);
     return;
   }
   let exitedWasm = false;
-  if (fcBackend && fcBackend.isActive()) {
+  if (!needsWasmWorkbook && fcBackend && fcBackend.isActive()) {
     fcBackend.dispose();
     fcWasmWb = null;
     fcWasmLoadedCols = null;
@@ -1485,6 +1524,16 @@ function fcFlush() {
     if (order.length > 200000) break; // bezpiecznik
   }
   if (!order.length) return;
+  if (needsWasmWorkbook && uncachedOnly) {
+    const orderNeedsWasm = order.some((key) => {
+      const e = idx.entries.get(key);
+      return !!(e && e.wasm);
+    });
+    if (orderNeedsWasm) {
+      fcRunWasmEval(workbook, idx);
+      return;
+    }
+  }
   let renderNeeded = false;
   let rebuildNeeded = false; // rozlanie weszło w wiersze, których tabela nie rysuje
   let changedCount = 0;

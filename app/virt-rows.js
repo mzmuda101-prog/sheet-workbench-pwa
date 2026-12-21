@@ -40,6 +40,10 @@ const VIRT_IDLE_MS = 220;        // spoczynek po przewijaniu → wyrównanie dri
 const VIRT_LOOKAHEAD_MS = 250;
 const VIRT_MAX_AHEAD = 4;
 const VIRT_BEHIND = 0.6;
+// Budżet komórek DOM w oknie: wąskie arkusze (3–6 kol.) dostają pełne 4 ekrany zapasu,
+// ale szerokie stylowane tabele (np. 33 kol.) nie puchną do >200 wierszy (6700 <td> naraz),
+// co w Safari/WebKit blokowało główny wątek i pozwalało kompozytorowi wyjechać na pusty spacer.
+const VIRT_MAX_WINDOW_CELLS = 3800;
 
 const swbVirt = (() => {
   const urlForced = (() => {
@@ -63,6 +67,9 @@ const swbVirt = (() => {
   let touchActive = false;
   let lastScrollAt = 0;
   let idleTimer = 0;
+  let measureRaf = 0;
+  /** @type {Array<() => void>} */
+  const idleCallbacks = [];
   let lastUserInputAt = 0; // kółko / klawisz (zdarzenie scroll tuż po nim)
   let pointerHeld = false;  // przeciąganie paska przewijania trwa, póki przycisk wciśnięty
   let hitBottom = false;
@@ -84,8 +91,16 @@ const swbVirt = (() => {
   function fixedHeightOf(row, useExcelLayout) {
     let h = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
     // tylko WŁASNA wysokość wiersza z pliku — domyślną arkusza (excelFileRowHeight) wiersz po narysowaniu
-    // przekracza o 1–2 px (czcionka, obramowanie), więc tu jej nie zakładamy: takie wiersze są mierzone
-    if (!h && useExcelLayout) h = toPixelHeight(currentSheetRowHeights[row.rowIndex0]) || 0;
+    // przekracza o 1–2 px (czcionka, obramowanie), więc tu jej nie zakładamy: takie wiersze są mierzone.
+    // Wysokość z Excela rośnie razem z powiększeniem (identycznie jak excelFileRowHeight w table.js) —
+    // bez mnożenia przez zoom przy 110% model rozjeżdżał się o ~10% (>1000 px na 563 wierszach).
+    if (!h && useExcelLayout) {
+      const own = toPixelHeight(currentSheetRowHeights[row.rowIndex0]);
+      if (own) {
+        const zoom = (typeof zoomLevelEl !== "undefined" && parseFloat(zoomLevelEl.value)) || 1;
+        h = Math.round(own * zoom);
+      }
+    }
     return h || 0;
   }
 
@@ -228,12 +243,53 @@ const swbVirt = (() => {
     return changed;
   }
 
+  function applyMeasuredHeights(changed) {
+    if (!defaultMeasured) {
+      const t = typicalHeight();
+      if (t) {
+        defaultMeasured = true;
+        if (Math.abs(t - defaultH) > 0.01) {
+          defaultH = t;
+          for (let i = 0; i < st.n; i++) if (!st.known[i]) st.h[i] = defaultH;
+          tbodyEl.style.setProperty("--vr-row-h", `${defaultH}px`);
+          changed = true;
+        }
+      }
+    }
+    if (changed) rebuildPrefix();
+  }
+
+  // Odczyt wysokości po naturalnym layoucie przeglądarki (rAF) — bez wymuszania synchronicznego
+  // reflow PRZED setSpacer() w trakcie przewijania w dół lub skoku (w WebKit oszczędza cały
+  // podwójny przeliczenie układu tabeli na każdym kroku scrolla).
+  function scheduleMeasure() {
+    if (measureRaf || !st) return;
+    measureRaf = requestAnimationFrame(() => {
+      measureRaf = 0;
+      if (!st) return;
+      const list = [];
+      for (let i = st.s; i <= st.e; i++) {
+        if (!heightCache.has(st.keys[i])) list.push(i);
+      }
+      if (!list.length) return;
+      if (!measure(list)) return;
+      applyMeasuredHeights(true);
+      st.drift = st.topPx - st.prefix[st.s];
+      const wantBot = st.prefix[st.n] - st.prefix[st.e + 1];
+      const curBot = st.bottomSpacer.isConnected ? parseFloat(st.bottomSpacer.firstChild.style.height) || 0 : 0;
+      if (Math.abs(wantBot - curBot) > 1) setSpacer("bottom", wantBot);
+      const { top: domTop, clientH } = viewport();
+      fillViewport(domTop, clientH);
+    });
+  }
+
   // Ustawia DOM na wiersze [ns, ne]. anchor = { i, domTop } — wiersz, który ma zostać
   // dokładnie tam, gdzie był (y względem góry <tbody>), albo null (skok).
-  function place(ns, ne, anchor) {
+  function place(ns, ne, anchor, syncMeasure = false) {
     [ns, ne] = clampToMerges(ns, ne);
     const oldS = st.s; const oldE = st.e;
     const added = [];
+    const spillFresh = [];
     const overlap = st.nodes.length && ns <= oldE && ne >= oldS;
     if (!overlap) {
       st.nodes.forEach((tr) => tr.remove());
@@ -242,7 +298,7 @@ const swbVirt = (() => {
       for (let i = ns; i <= ne; i++) { const tr = buildRow(i); nodes.push(tr); frag.appendChild(tr); added.push(i); }
       if (st.bottomSpacer.isConnected) tbodyEl.insertBefore(frag, st.bottomSpacer);
       else tbodyEl.appendChild(frag);
-      if (typeof swbSpill !== "undefined") swbSpill.scheduleRows(nodes);
+      spillFresh.push(...nodes);
       st.nodes = nodes;
     } else {
       // zdejmij to, co wyjeżdża (okna się nakładają, więc coś zawsze zostaje)
@@ -254,7 +310,7 @@ const swbVirt = (() => {
         const fresh = [];
         for (let i = ns; i < st.s; i++) { const tr = buildRow(i); fresh.push(tr); frag.appendChild(tr); added.push(i); }
         tbodyEl.insertBefore(frag, st.nodes[0]);
-        if (typeof swbSpill !== "undefined") swbSpill.scheduleRows(fresh);
+        spillFresh.push(...fresh);
         st.nodes = fresh.concat(st.nodes);
         st.s = ns;
       }
@@ -266,24 +322,21 @@ const swbVirt = (() => {
         for (let i = curE + 1; i <= ne; i++) { const tr = buildRow(i); st.nodes.push(tr); frag.appendChild(tr); added.push(i); fresh.push(tr); }
         if (st.bottomSpacer.isConnected) tbodyEl.insertBefore(frag, st.bottomSpacer);
         else tbodyEl.appendChild(frag);
-        if (typeof swbSpill !== "undefined") swbSpill.scheduleRows(fresh);
+        spillFresh.push(...fresh);
       }
     }
     st.s = ns; st.e = ne;
 
-    if (added.length && measure(added)) {
-      if (!defaultMeasured) {
-        const t = typicalHeight();
-        if (t) {
-          defaultMeasured = true;
-          if (Math.abs(t - defaultH) > 0.01) {
-            defaultH = t;
-            for (let i = 0; i < st.n; i++) if (!st.known[i]) st.h[i] = defaultH;
-            tbodyEl.style.setProperty("--vr-row-h", `${defaultH}px`);
-          }
-        }
-      }
-      rebuildPrefix();
+    // Pomiar synchroniczny PRZED setSpacer("top") jest potrzebny WYŁĄCZNIE gdy dokładamy
+    // niezmierzone wiersze NAD kotwicą (przewijanie w górę w nieodwiedzone miejsce), na starcie
+    // (kalibracja defaultH) albo gdy wywołujący jawnie tego potrzebuje (np. zawijanie przy dole).
+    // Przy przewijaniu w dół i skokach górny wypełniacz NIE zależy od wysokości nowych wierszy,
+    // więc mierzymy je w rAF (po naturalnym layoucie → zero wymuszonego reflow w onScroll).
+    const unmeasured = added.length ? added.filter((i) => !heightCache.has(st.keys[i])) : [];
+    const needSync = unmeasured.length > 0
+      && (syncMeasure || !defaultMeasured || (!!anchor && unmeasured.some((i) => i < anchor.i)));
+    if (needSync) {
+      applyMeasuredHeights(measure(unmeasured));
     }
 
     // górny wypełniacz: kotwica trzyma widoczny wiersz w miejscu
@@ -301,21 +354,30 @@ const swbVirt = (() => {
     st.drift = st.topPx - st.prefix[ns];
     setSpacer("bottom", st.prefix[st.n] - st.prefix[ne + 1]);
     if (shift) tableWrapEl.scrollTop += shift;
+    // Kolejność rAF: najpierw odczyt wysokości (scheduleMeasure), POTEM zapisy klas/spanów w swbSpill,
+    // żeby odczyt getBoundingClientRect() nie wymuszał drugiego layoutu po mutacjach swbSpill.
+    if (unmeasured.length > 0 && !needSync) scheduleMeasure();
+    if (spillFresh.length && typeof swbSpill !== "undefined") swbSpill.scheduleRows(spillFresh);
     prunePool();
     return shift;
   }
 
-  // Typowa wysokość = mediana zmierzonych wierszy bez wymuszonej wysokości.
+  // Typowa wysokość = mediana zmierzonych wierszy bez wymuszonej wysokości
+  // (a gdy wszystkie zmierzone wiersze mają wymuszoną wysokość z pliku — ich mediana,
+  // żeby defaultH i budżet okna znały prawdziwą gęstość i defaultMeasured nie zostawało false).
   function typicalHeight() {
     const hs = [];
+    const all = [];
     for (let i = st.s; i <= st.e && hs.length < 200; i++) {
-      if (st.fixed[i]) continue;
       const c = heightCache.get(st.keys[i]);
-      if (c) hs.push(c.h);
+      if (!c) continue;
+      all.push(c.h);
+      if (!st.fixed[i]) hs.push(c.h);
     }
-    if (!hs.length) return 0;
-    hs.sort((a, b) => a - b);
-    return hs[hs.length >> 1];
+    const src = hs.length ? hs : all;
+    if (!src.length) return 0;
+    src.sort((a, b) => a - b);
+    return src[src.length >> 1];
   }
 
   function viewport() {
@@ -331,8 +393,13 @@ const swbVirt = (() => {
     // liczą pozycję celu z modelu i duży zapas z przodu je rozjeżdżał (virt-guard 7–9)
     const byUser = pointerHeld || touchActive || performance.now() - lastUserInputAt < 500;
     if (!byUser || fast < 0.5 || performance.now() - lastScrollAt > 150) return { up: VIRT_OVERSCAN, down: VIRT_OVERSCAN };
-    // słabsze urządzenia: mniejszy zapas (więcej wierszy naraz = dłuższa klatka)
-    const cap = typeof IS_LOW_POWER !== "undefined" && IS_LOW_POWER ? 2.5 : VIRT_MAX_AHEAD;
+    // słabsze urządzenia oraz szerokie tabele: mniejszy zapas z przodu, żeby jedno place()
+    // nie blokowało głównego wątku w Safari/WebKit (co dawało białą siatkę podczas flingu)
+    const baseCap = typeof IS_LOW_POWER !== "undefined" && IS_LOW_POWER ? 2.5 : VIRT_MAX_AHEAD;
+    const rowsPerScreen = Math.max(1, clientH / Math.max(16, defaultH));
+    const cols = Math.max(1, (st ? st.colCount : 10) + 1);
+    const budgetCap = Math.max(1.0, (VIRT_MAX_WINDOW_CELLS / (cols * rowsPerScreen)) - 1 - VIRT_BEHIND);
+    const cap = Math.min(baseCap, budgetCap);
     const ahead = Math.min(cap, Math.max(VIRT_OVERSCAN, 1 + fast));
     return velocity > 0 ? { up: VIRT_BEHIND, down: ahead } : { up: ahead, down: VIRT_BEHIND };
   }
@@ -358,10 +425,13 @@ const swbVirt = (() => {
     // licznik dla testów: ekran wyjechał poza narysowane wiersze (to widać jako chwilową pustkę)
     stats.checks++;
     if ((st.s > 0 && domTop < covTop) || (st.e < st.n - 1 && domTop + clientH > covBottom)) stats.misses++;
-    // przy szybkim ruchu dorysowujemy wcześniej — margines rośnie razem z zapasem z przodu
+    // przy szybkim ruchu dorysowujemy wcześniej, ale zachowujemy histerezę (>= 0,35 ekranu),
+    // żeby przyspieszanie kółka/gładzika nie wywoływało place() w każdej pojedynczej klatce
     const o = overscan(clientH);
-    const needTop = st.s > 0 && domTop - clientH * Math.max(VIRT_MARGIN, o.up * 0.8) < covTop;
-    const needBottom = st.e < st.n - 1 && domTop + clientH + clientH * Math.max(VIRT_MARGIN, o.down * 0.8) > covBottom;
+    const trigUp = Math.min(Math.max(VIRT_MARGIN, o.up * 0.65), Math.max(VIRT_MARGIN, o.up - 0.35));
+    const trigDown = Math.min(Math.max(VIRT_MARGIN, o.down * 0.65), Math.max(VIRT_MARGIN, o.down - 0.35));
+    const needTop = st.s > 0 && domTop - clientH * trigUp < covTop;
+    const needBottom = st.e < st.n - 1 && domTop + clientH + clientH * trigDown > covBottom;
     if (!force && !needTop && !needBottom) return;
 
     // Widok na samym dole (End, skok programu na koniec) zostaje na dole, gdy dorysowane wiersze okażą
@@ -382,7 +452,8 @@ const swbVirt = (() => {
       if (Math.abs(ei < ns ? ns - ei : ei - ne) < 300) { ns = Math.min(ns, ei); ne = Math.max(ne, ei); }
       else if (activeCellEditor.input) activeCellEditor.input.blur(); // za daleko — zatwierdź (blur = commit)
     }
-    const shift = place(ns, ne, anchor);
+    const syncAtBottom = atBottom && typeof tableEl !== "undefined" && tableEl && tableEl.classList.contains("wrap-cells");
+    const shift = place(ns, ne, anchor, syncAtBottom);
     fillViewport(domTop + shift, clientH);
     if (atBottom && st.e === st.n - 1) {
       const max = tableWrapEl.scrollHeight - clientH;
@@ -424,6 +495,17 @@ const swbVirt = (() => {
   // W spoczynku po dotarciu do dołu: dorysuj koniec, zmierz, wyzeruj drift i dociągnij widok do końca.
   function settle() {
     if (!st || inMotion()) return;
+    if (measureRaf) {
+      cancelAnimationFrame(measureRaf);
+      measureRaf = 0;
+      const list = [];
+      for (let i = st.s; i <= st.e; i++) if (!heightCache.has(st.keys[i])) list.push(i);
+      if (list.length) {
+        applyMeasuredHeights(measure(list));
+        st.drift = st.topPx - st.prefix[st.s];
+        setSpacer("bottom", st.prefix[st.n] - st.prefix[st.e + 1]);
+      }
+    }
     // …chyba że użytkownik zdążył odjechać w górę dalej niż o dwa ekrany (przesunięcia kotwicy są mniejsze)
     const wantBottom = hitBottom
       && tableWrapEl.scrollTop + tableWrapEl.clientHeight >= tableWrapEl.scrollHeight - 2 * tableWrapEl.clientHeight;
@@ -432,7 +514,7 @@ const swbVirt = (() => {
       const { clientH } = viewport();
       for (let k = 0; k < 4 && st.e < st.n - 1; k++) {
         const [ns] = desiredRange(st.prefix[st.n] - clientH, clientH);
-        place(ns, st.n - 1, null);
+        place(ns, st.n - 1, null, true);
       }
     }
     // W spoczynku zerujemy drift: wypełniacz i scrollTop w tej samej klatce = bez ruchu na ekranie.
@@ -446,6 +528,10 @@ const swbVirt = (() => {
       const max = tableWrapEl.scrollHeight - tableWrapEl.clientHeight;
       if (tableWrapEl.scrollTop < max - 1) tableWrapEl.scrollTop = max;
       afterWindowChange();
+    }
+    if (idleCallbacks.length) {
+      const cbs = idleCallbacks.splice(0);
+      for (const cb of cbs) { try { cb(); } catch { /* ignore */ } }
     }
   }
 
@@ -500,6 +586,7 @@ const swbVirt = (() => {
   }
 
   function unmount() {
+    if (measureRaf) { cancelAnimationFrame(measureRaf); measureRaf = 0; }
     if (!st) return;
     st = null;
     if (tbodyEl) tbodyEl.classList.remove("is-virtual");
@@ -631,8 +718,18 @@ const swbVirt = (() => {
   function indexOfKey(key) { return st ? (st.keyIndex.get(key) ?? -1) : -1; }
   function renderedRange() { return st ? { s: st.s, e: st.e, n: st.n, drift: st.drift } : null; }
 
+  function onIdle(cb) {
+    if (typeof cb !== "function") return;
+    if (!st || !inMotion()) { cb(); return; }
+    idleCallbacks.push(cb);
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(settle, VIRT_IDLE_MS);
+  }
+
   return {
     enabled, setEnabled, isForcedByUrl, isActive, mount, unmount, update, stats,
     ensureRowRendered, ensureRowByIndex0, hasKey, indexOfKey, renderedRange, viewAnchor,
+    isScrolling: () => !!st && inMotion(),
+    onIdle,
   };
 })();

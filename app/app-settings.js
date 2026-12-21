@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.08", pl: [
+    "Przewijanie dużych i szerokich arkuszy w Safari jest teraz znacznie płynniejsze — tabela nie robi się pusta i nie pokazuje przez chwilę samej siatki podczas szybkiego przesuwania gładzikiem.",
+    "Przy powiększeniu tabeli (np. 110%) wiersze utrzymują dokładną pozycję podczas przewijania, bez rozjeżdżania się wysokości.",
+    "Otwieranie wieloarkuszowych plików z formułami nie uruchamia już w tle rozszerzonego silnika obliczeń bez potrzeby, więc przełączanie zakładek i przewijanie działają od razu płynnie.",
+  ], en: [
+    "Scrolling large and wide sheets in Safari is now much smoother — the table no longer goes blank or flashes an empty grid during fast trackpad scrolling.",
+    "When zoomed in (for example at 110%), rows keep their exact position while scrolling without height drift.",
+    "Opening multi-sheet workbooks with formulas no longer starts the extended background formula engine unnecessarily, so switching tabs and scrolling stay smooth right away.",
+  ] },
   { v: "v1.16.07", pl: [
     "Gdy klikniesz w środek już wpisanej formuły w pasku formuły albo przesuwasz po niej kursor strzałkami, od razu pokazuje się dymek ze składnią i podświetlonym aktywnym argumentem — także w formułach zagnieżdżonych (np. SUMA wewnątrz JEŻELI).",
     "Główne liczniki w pasku statystyk pod tabelą (Suma, Średnia, Liczba, Min, Max oraz sumy kolumn) płynnie przechodzą między liczbami przy zmianie zaznaczenia, z poszanowaniem ustawienia „Ogranicz ruch”.",
