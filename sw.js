@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.06";
+const CACHE_VERSION = "v1.16.07";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -23,6 +23,8 @@ const SHELL_ASSETS = [
   "./assets/fonts/space-grotesk-latin.woff2",
   "./assets/fonts/space-grotesk-latin-ext.woff2",
   `./app/core.js?v=${ASSET_V}`,
+  `./app/nf-engine.js?v=${ASSET_V}`,
+  `./app/nf-bridge.js?v=${ASSET_V}`,
   `./app/language.js?v=${ASSET_V}`,
   `./app/app-dialog.js?v=${ASSET_V}`,
   `./app/theme-early.js?v=${ASSET_V}`,

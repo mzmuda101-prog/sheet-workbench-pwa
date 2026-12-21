@@ -5054,9 +5054,30 @@ tbody.has-cell-range tr.row-focused td.cell-in-range {
   font-variant-numeric: tabular-nums;
   color: var(--accent);
 }
+:root {
+  --nf-base-ms: 260ms;
+  --nf-speed: 1;
+}
+number-flow {
+  display: inline-block;
+  vertical-align: baseline;
+  font-variant-numeric: tabular-nums;
+  --number-flow-mask-height: 0.28em;
+}
+.cell-stat-value number-flow::part(group),
+.fx-explain-result-val number-flow::part(group) {
+  width: 0.24em;
+  overflow: hidden;
+}
+.fx-explain-result-val {
+  font-variant-numeric: tabular-nums;
+}
 @keyframes cellStatsIn {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cell-stats-bar { animation: none; }
 }
 
 .cell-editor {
@@ -8962,6 +8983,10 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
   background: var(--surface);
   box-shadow: 0 14px 32px rgba(18, 30, 23, 0.22);
 }
+.fx-suggest.is-hint-only {
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+}
 .fx-suggest[hidden] { display: none; }
 .fx-suggest-item, .fx-dialog-item {
   display: flex;
@@ -8984,7 +9009,19 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
 }
 .fx-suggest-name { font-size: 13px; font-weight: 700; color: var(--ink); }
 .fx-suggest-syntax, .fx-suggest-hint { font-size: 11.5px; color: var(--muted-strong); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-.fx-suggest-hint { padding: 6px 10px; }
+.fx-suggest-hint { padding: 6px 10px; line-height: 1.45; }
+.fx-suggest:not(.is-hint-only) .fx-suggest-hint {
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 3px;
+}
+.fx-hint-fn { font-weight: 700; color: var(--ink); }
+.fx-hint-arg.is-active {
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-light);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
 :is(#dataTable) tbody td.fx-pointed { box-shadow: inset 0 0 0 2px var(--accent); }
 .fx-dialog { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
 .fx-dialog[hidden] { display: none; }

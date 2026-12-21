@@ -324,7 +324,25 @@ function swbExplainRender(box, formula, info) {
   }
   if (info.unknown.length) box.append(el("p", "lai-note", t("fxExplainUnknown", { fns: info.unknown.map(swbExplainFn).join(", ") })));
   if (info.selfRef) box.append(el("p", "lai-warn", t("fxExplainSelfRef")));
-  if (info.result != null) box.append(el("p", "fx-explain-result", t("fxExplainResult", { value: info.result })));
+  if (info.result != null) {
+    const resP = el("p", "fx-explain-result", "");
+    const tpl = t("fxExplainResult", { value: "\u0000" });
+    const sepIdx = tpl.indexOf("\u0000");
+    if (sepIdx >= 0) {
+      const before = tpl.slice(0, sepIdx);
+      const after = tpl.slice(sepIdx + 1);
+      if (before) resP.append(document.createTextNode(before));
+      const valSpan = el("span", "fx-explain-result-val", "");
+      const synced = typeof SwbNumberFlow !== "undefined"
+        && SwbNumberFlow.sync(valSpan, String(info.result), { animate: false });
+      if (!synced) valSpan.textContent = String(info.result);
+      resP.append(valSpan);
+      if (after) resP.append(document.createTextNode(after));
+    } else {
+      resP.textContent = t("fxExplainResult", { value: info.result });
+    }
+    box.append(resP);
+  }
 }
 
 function swbOpenFormulaExplain({ formula, sheet = currentSheetName, r, c }) {

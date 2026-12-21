@@ -1268,25 +1268,70 @@ function computeViewTotals() {
     )
     .sort((a, b) => a.colIdx - b.colIdx)
     .slice(0, 8) // chronimy pasek przed zalaniem przy arkuszach z wieloma kolumnami liczb
-    .map((p) => ({ header: p.header, sum: p.sum }));
+    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum }));
   return { rowCount: viewRows.length, columns };
 }
 
-function renderCellStatsChips(parts) {
-  const frag = document.createDocumentFragment();
-  parts.forEach(([label, value]) => {
-    const chip = document.createElement("span");
-    chip.className = "cell-stat";
-    const l = document.createElement("span");
-    l.className = "cell-stat-label";
-    l.textContent = label;
-    const v = document.createElement("span");
-    v.className = "cell-stat-value";
-    v.textContent = value;
-    chip.append(l, v);
-    frag.appendChild(chip);
+function renderCellStatsChips(parts, { animate = true } = {}) {
+  const wasHidden = cellStatsBarEl.classList.contains("hidden");
+  const canAnimate = animate && !wasHidden;
+  /** @type {Map<string, HTMLElement>} */
+  const existing = new Map();
+  Array.from(cellStatsBarEl.children).forEach((child) => {
+    const el = /** @type {HTMLElement} */ (child);
+    if (el.dataset && el.dataset.statKey) existing.set(el.dataset.statKey, el);
   });
-  cellStatsBarEl.replaceChildren(frag);
+
+  /** @type {Set<string>} */
+  const keepKeys = new Set();
+  const ordered = parts.map((item) => {
+    const key = String(item[0]);
+    const label = String(item[1]);
+    const value = String(item[2]);
+    const useNf = item[3] === true;
+    const willChange = item[4] === true;
+    keepKeys.add(key);
+
+    let chip = existing.get(key);
+    let created = false;
+    if (!chip) {
+      chip = document.createElement("span");
+      chip.className = "cell-stat";
+      chip.dataset.statKey = key;
+      const l = document.createElement("span");
+      l.className = "cell-stat-label";
+      const v = document.createElement("span");
+      v.className = "cell-stat-value";
+      chip.append(l, v);
+      created = true;
+    }
+    const lEl = chip.querySelector(".cell-stat-label");
+    const vEl = chip.querySelector(".cell-stat-value");
+    if (lEl && lEl.textContent !== label) lEl.textContent = label;
+    if (vEl) {
+      const synced = useNf && typeof SwbNumberFlow !== "undefined"
+        && SwbNumberFlow.sync(vEl, value, { animate: canAnimate && !created, willChange });
+      if (!synced) vEl.textContent = value;
+    }
+    return chip;
+  });
+
+  // Remove stale chips not in the new set
+  Array.from(cellStatsBarEl.children).forEach((child) => {
+    const el = /** @type {HTMLElement} */ (child);
+    if (!el.dataset || !keepKeys.has(el.dataset.statKey || "")) el.remove();
+  });
+
+  // Reorder in place without detaching already-ordered nodes (preserves active WAAPI animations in WebKit)
+  let cursor = cellStatsBarEl.firstElementChild;
+  for (let i = 0; i < ordered.length; i++) {
+    const chip = ordered[i];
+    if (chip === cursor) {
+      cursor = cursor.nextElementSibling;
+    } else {
+      cellStatsBarEl.insertBefore(chip, cursor);
+    }
+  }
   cellStatsBarEl.classList.remove("hidden");
 }
 
@@ -1453,18 +1498,20 @@ function updateCellStats() {
   if (hasRange) {
     const stats = computeSelectionStats(rect);
     if (stats && stats.cellCount > 0) {
+      /** @type {Array<[string, string, string, boolean, boolean]>} */
       const parts = [
-        [t("cellStatsRange"), `${rect.rowCount}×${rect.colCount}`],
-        [t("cellStatsCount"), formatStatNumber(stats.cellCount)],
+        ["range", t("cellStatsRange"), `${rect.rowCount}×${rect.colCount}`, false, false],
+        ["count", t("cellStatsCount"), formatStatNumber(stats.cellCount), true, false],
       ];
       if (stats.numericCount > 0) {
-        parts.push([t("cellStatsSum"), formatStatNumber(stats.sum)]);
-        parts.push([t("cellStatsAvg"), formatStatNumber(stats.avg)]);
-        parts.push([t("cellStatsMin"), formatStatNumber(stats.min)]);
-        parts.push([t("cellStatsMax"), formatStatNumber(stats.max)]);
+        parts.push(["sum", t("cellStatsSum"), formatStatNumber(stats.sum), true, true]);
+        parts.push(["avg", t("cellStatsAvg"), formatStatNumber(stats.avg), true, true]);
+        parts.push(["min", t("cellStatsMin"), formatStatNumber(stats.min), true, false]);
+        parts.push(["max", t("cellStatsMax"), formatStatNumber(stats.max), true, false]);
       }
+      const modeChanged = cellStatsBarEl.classList.contains("view-totals");
       cellStatsBarEl.classList.remove("view-totals");
-      renderCellStatsChips(parts);
+      renderCellStatsChips(parts, { animate: !modeChanged });
       return;
     }
   }
@@ -1478,9 +1525,11 @@ function updateCellStats() {
     cellStatsBarEl.replaceChildren();
     return;
   }
-  const parts = totals.columns.map((col) => [`Σ ${col.header}`, formatStatNumber(col.sum)]);
+  /** @type {Array<[string, string, string, boolean, boolean]>} */
+  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, formatStatNumber(col.sum), idx < 4, idx < 2]);
+  const modeChanged = !cellStatsBarEl.classList.contains("view-totals");
   cellStatsBarEl.classList.add("view-totals");
-  renderCellStatsChips(parts);
+  renderCellStatsChips(parts, { animate: !modeChanged });
 }
 
 function shouldIgnoreTableArrowNavigation() {
