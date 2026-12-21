@@ -79,6 +79,21 @@ function evalArr(src, ctx, lang = "en") {
   check(FE.serialize(FE.shift(astInvRef, 1, 2), { lang: "en" }) === "LAMBDA(x,x+C2)(D3)", "shift wewnątrz invoke");
   check(FE.refsOf(astInvRef).filter((r) => !r.name).length === 2, `refsOf wewnątrz invoke: ${FE.refsOf(astInvRef).filter((r) => !r.name).length}`);
 
+  // 1a-bis. Doprecyzowana reguła wywołania postfiksowego (recenzja PR #50):
+  // =1(2), =A1:B2 (C1), ="abc"(1) muszą być błędem składni, nie #VALUE!
+  const mustSyntaxFail = ["=1(2)", "=A1:B2 (C1)", '="abc"(1)', "=(1)(2)"];
+  for (const badSrc of mustSyntaxFail) {
+    let threw = false;
+    try { FE.parse(badSrc, { lang: "en" }); } catch (e) { threw = !!e.formulaSyntax; }
+    check(threw, `Wywołanie postfiksowe ${badSrc} powinno dać błąd składni`);
+  }
+  // Wywołania kaskadowe i zmienne z LET/LAMBDA nadal działają
+  check(FE.parse("=LAMBDA(x;LAMBDA(y;x+y))(3)(4)", { lang: "pl" }).t === "invoke", "curried LAMBDA(x)(y)");
+  check(FE.parse("=(LAMBDA(x;x+1))(5)", { lang: "pl" }).t === "invoke", "nawiasowe (LAMBDA)(5)");
+  const letFnAst = FE.parse("=LET(f;LAMBDA(x;x*2);f(5))", { lang: "pl" });
+  const unbound = [...FE.unboundFunctionsOf(letFnAst)];
+  check(unbound.includes("LET") && unbound.includes("LAMBDA") && !unbound.includes("F"), `unboundFunctionsOf(LET f): ${unbound.join(",")}`);
+
   // 1b. Operator zakresu rozlanego # (A1#)
   const astSpill = FE.parse("=SUMA(A1#)", { lang: "pl" });
   check(FE.serialize(astSpill, { lang: "en" }) === "SUM(A1#)", `A1# PL->EN: ${FE.serialize(astSpill, { lang: "en" })}`);
@@ -150,18 +165,28 @@ function evalArr(src, ctx, lang = "en") {
   check(evalF("=AGGREGATE(9,7,D1:D9)", aggCtx, "en") === 220, `AGGREGATE(9,7) ign hidden+err = ${evalF("=AGGREGATE(9,7,D1:D9)", aggCtx, "en")}`);
   check(evalF("=AGGREGATE(9,2,D1:D9)", aggCtx, "en") === 230, `AGGREGATE(9,2) ign err+nested = ${evalF("=AGGREGATE(9,2,D1:D9)", aggCtx, "en")}`);
   check(evalF("=AGGREGATE(9,6,D1:D9)", aggCtx, "en") === 330, `AGGREGATE(9,6) ign err only = ${evalF("=AGGREGATE(9,6,D1:D9)", aggCtx, "en")}`);
+  // recenzja PR #50: bezpośredni błąd skalarny w argumencie AGGREGATE propaguje się jak w Excelu (nie jest ignorowany)
+  check(evalF("=AGGREGATE(1,6,1/0,3)", aggCtx, "en") === "#DIV/0!", `AGGREGATE(1,6,1/0,3) = ${evalF("=AGGREGATE(1,6,1/0,3)", aggCtx, "en")}`);
+  check(evalF("=AGGREGATE(2,6,1/0,3)", aggCtx, "en") === "#DIV/0!", `AGGREGATE(2,6,1/0,3) = ${evalF("=AGGREGATE(2,6,1/0,3)", aggCtx, "en")}`);
+  check(evalF("=AGGREGATE(9,6,D5,3)", aggCtx, "en") === 3, `AGGREGATE(9,6,D5,3) (błąd w referencji) = ${evalF("=AGGREGATE(9,6,D5,3)", aggCtx, "en")}`);
 
-  // 2b. PMT, FV, PV (wyrocznia Excela)
-  const finCtx = mkCtx({});
+  // 2b. PMT, FV, PV (wyrocznia Excela + poprawki PR #50: rate=-1 i duże stopy)
+  const finCtx = mkCtx({ A1: null });
   check(approx(evalF("=PMT(0.05/12,360,200000)", finCtx, "en"), -1073.643246, 1e-5), "PMT basic");
   check(approx(evalF("=PMT(0,06/12;60;10000;-2000;1)", finCtx, "pl"), -163.84426, 1e-5), "PMT PL fv+type=1");
   check(approx(evalF("=PMT(0,12,1200)", finCtx, "en"), -100, 1e-9), "PMT rate=0");
+  check(evalF("=PMT(-1,5,100)", finCtx, "en") === "#NUM!", `PMT(-1,5,100) = ${evalF("=PMT(-1,5,100)", finCtx, "en")}`);
+  check(approx(evalF("=PMT(1E10,100,100)", finCtx, "en"), -1e12, 1e-9), `PMT(1E10,100,100) = ${evalF("=PMT(1E10,100,100)", finCtx, "en")}`);
   check(approx(evalF("=FV(0.05/12,120,-500,-1000,0)", finCtx, "en"), 79288.14941, 1e-5), "FV basic");
   check(approx(evalF("=FV(0,05/12;120;-500;-1000;1)", finCtx, "pl"), 79611.65407, 1e-5), "FV PL type=1");
   check(approx(evalF("=FV(0,10,-100,-500)", finCtx, "en"), 1500, 1e-9), "FV rate=0");
   check(approx(evalF("=PV(0.08/12,60,-500,0,0)", finCtx, "en"), 24659.21656, 1e-5), "PV basic");
   check(approx(evalF("=PV(0,08/12;60;-500;-1000;1)", finCtx, "pl"), 25494.82297, 1e-5), "PV PL fv+type=1");
   check(approx(evalF("=PV(0,12,-100,-500)", finCtx, "en"), 1700, 1e-9), "PV rate=0");
+  check(evalF("=PV(-1,5,100)", finCtx, "en") === "#DIV/0!", `PV(-1,5,100) = ${evalF("=PV(-1,5,100)", finCtx, "en")}`);
+  // recenzja PR #50: aliasy STDEVP / VARP w szybkim JS
+  check(approx(evalF("=ODCH.STANDARD.POPUL(10;20;30)", finCtx, "pl"), evalF("=STDEV.P(10,20,30)", finCtx, "en"), 1e-9), "ODCH.STANDARD.POPUL (STDEVP) w JS");
+  check(approx(evalF("=WARIANCJA.POPUL(10;20;30)", finCtx, "pl"), evalF("=VAR.P(10,20,30)", finCtx, "en"), 1e-9), "WARIANCJA.POPUL (VARP) w JS");
 
   // 2c. TEXTBEFORE / TEKST.PRZED, TEXTAFTER / TEKST.PO, TEXTSPLIT / PODZIEL.TEKST
   check(evalF('=TEXTBEFORE("a-b-c","-")', finCtx, "en") === "a", "TEXTBEFORE basic");
@@ -193,6 +218,10 @@ function evalArr(src, ctx, lang = "en") {
     Array.isArray(splitMat) && splitMat.length === 2 && splitMat[0].length === 3 && splitMat[0][2] === "#N/A" && splitMat[1][2] === "e",
     `TEXTSPLIT 2D default #N/A pad: ${JSON.stringify(splitMat)}`,
   );
+  // recenzja PR #50: TEXTSPLIT na pustej komórce i "" -> #VALUE! (z ignore_empty i bez)
+  check(evalF('=TEXTSPLIT(A1,",")', finCtx, "en") === "#VALUE!", `TEXTSPLIT(pusta) = ${evalF('=TEXTSPLIT(A1,",")', finCtx, "en")}`);
+  check(evalF('=TEXTSPLIT(A1,",",,TRUE)', finCtx, "en") === "#VALUE!", `TEXTSPLIT(pusta, ignore_empty) = ${evalF('=TEXTSPLIT(A1,",",,TRUE)', finCtx, "en")}`);
+  check(evalF('=PODZIEL.TEKST("";",")', finCtx, "pl") === "#VALUE!", `PODZIEL.TEKST("") = ${evalF('=PODZIEL.TEKST("";",")', finCtx, "pl")}`);
 }
 
 // ── 3. Integralność słownika 498 funkcji PL<->EN, _xlfn., błędy IronCalc ────
@@ -246,17 +275,18 @@ function evalArr(src, ctx, lang = "en") {
     check(out === `${fn}(1)`, `Bez _xlfn. dla ${fn}: ${out}`);
   }
 
-  // Oddzielenie funkcji obsługiwanych lokalnie w JS od słownika PL<->EN
-  check(FE.JS_SUPPORTED_FUNCTIONS instanceof Set && FE.JS_SUPPORTED_FUNCTIONS.size === 147, `JS_SUPPORTED_FUNCTIONS.size = ${FE.JS_SUPPORTED_FUNCTIONS?.size} (oczekiwano 147)`);
-  for (const fn of ["AGGREGATE", "PMT", "FV", "PV", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT"]) {
+  // Oddzielenie funkcji obsługiwanych lokalnie w JS od słownika PL<->EN (147 + STDEVP + VARP = 149)
+  check(FE.JS_SUPPORTED_FUNCTIONS instanceof Set && FE.JS_SUPPORTED_FUNCTIONS.size === 149, `JS_SUPPORTED_FUNCTIONS.size = ${FE.JS_SUPPORTED_FUNCTIONS?.size} (oczekiwano 149)`);
+  for (const fn of ["AGGREGATE", "PMT", "FV", "PV", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "STDEVP", "VARP"]) {
     check(FE.isSupported(fn) && FE.isKnownFunction(fn), `${fn} obsługiwana w JS i w słowniku`);
   }
   for (const fn of ["LAMBDA", "LET", "BYROW", "INDIRECT", "OFFSET", "XIRR", "NORM.S.INV"]) {
-    check(!FE.isSupported(fn) && FE.isKnownFunction(fn), `${fn} w słowniku, ale jeszcze NIE w JS (Etap 1b)`);
+    check(!FE.isSupported(fn) && FE.isKnownFunction(fn), `${fn} w słowniku (Etap 1b WASM), nie w szybkim JS`);
   }
   check(!FE.isKnownFunction("NIEISTNIEJE_XYZ"), "nieznana funkcja -> isKnownFunction = false");
-  // UI autouzupełniania / fx (CATALOG) obiecuje wyłącznie funkcje obsługiwane w Etapie 1a
-  check(FE.CATALOG.every(([en]) => FE.isSupported(en)), "Wszystkie wpisy w CATALOG są obsługiwane przez JS");
+  check(Array.isArray(FE.ALL_FUNCTIONS) && FE.ALL_FUNCTIONS.length >= 498, `ALL_FUNCTIONS ma ${FE.ALL_FUNCTIONS?.length} wpisów`);
+  const validCats = new Set(["math", "stat", "fin", "logic", "lookup", "date", "text", "info", "eng", "db"]);
+  check(FE.ALL_FUNCTIONS.every((en) => validCats.has(FE.functionCategory(en))), "Wszystkie 498 funkcji mają poprawną kategorię w UI");
 
   // Mapowanie wewnętrznych błędów IronCalc pod Etap 1b
   check(FE.ERR_PL["#CIRC!"] === "#CYKL!", `ERR_PL[#CIRC!] = ${FE.ERR_PL["#CIRC!"]}`);

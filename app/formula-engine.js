@@ -170,7 +170,12 @@
     "WORKDAY.INTL", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH", "XOR", "Z.TEST",
   ]);
   // funkcje, których wynik jest tablicą do rozlania (formula-calc.js: komórka-kotwica + sąsiednie)
-  const SPILL_FNS = new Set(["UNIQUE", "VSTACK", "HSTACK", "TOCOL", "TOROW", "FILTER", "SORT", "SEQUENCE", "TEXTSPLIT"]);
+  const SPILL_FNS = new Set([
+    "UNIQUE", "VSTACK", "HSTACK", "TOCOL", "TOROW", "FILTER", "SORT", "SEQUENCE", "TEXTSPLIT",
+    "BYROW", "BYCOL", "MAP", "SCAN", "MAKEARRAY", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
+    "EXPAND", "WRAPROWS", "WRAPCOLS", "SORTBY", "RANDARRAY", "TRANSPOSE", "TRIMRANGE",
+    "FREQUENCY", "LINEST", "LOGEST", "TREND", "GROWTH", "MMULT", "MINVERSE", "MUNIT", "MODE.MULT",
+  ]);
 
   // ── tokenizer ──────────────────────────────────────────────────────────────
   const LETTER = "A-Za-z_\\u00C0-\\u024F";
@@ -420,12 +425,18 @@
       }
       return args;
     }
+    function canInvoke(node) {
+      if (!node) return false;
+      if (node.t === "call" || node.t === "invoke" || node.t === "name") return true;
+      if (node.t === "paren") return canInvoke(node.a);
+      return false;
+    }
     function postfix() {
       let node = primary();
       for (;;) {
         if (isOp("%")) { p++; node = { t: "pct", a: node }; continue; }
         if (isOp("#")) { p++; node = { t: "spill", a: node }; continue; }
-        if (isOp("(")) { p++; node = { t: "invoke", callee: node, args: parseArgList() }; continue; }
+        if (isOp("(") && canInvoke(node)) { p++; node = { t: "invoke", callee: node, args: parseArgList() }; continue; }
         break;
       }
       return node;
@@ -523,7 +534,8 @@
         case "array": return "{" + n.rows.map((r) => r.map(out).join(pl ? "\\" : ",")).join(";") + "}";
         case "call": {
           let name = n.name;
-          if (pl) name = PL_NAMES[n.name] || n.name;
+          if (!Object.prototype.hasOwnProperty.call(PL_NAMES, n.name) && n.raw) name = n.raw;
+          else if (pl) name = PL_NAMES[n.name] || n.name;
           else if (opts.file && XLFN.has(n.name)) name = "_xlfn." + n.name;
           return `${name}(${n.args.map(out).join(sep)})`;
         }
@@ -998,9 +1010,9 @@
     return ns.reduce((a, b) => a + (b - mean) ** 2, 0) / (pop ? n : n - 1);
   };
   FN.VAR = FN["VAR.S"] = agg((ns) => variance(ns, false));
-  FN["VAR.P"] = agg((ns) => variance(ns, true));
+  FN.VARP = FN["VAR.P"] = agg((ns) => variance(ns, true));
   FN.STDEV = FN["STDEV.S"] = agg((ns) => { const v = variance(ns, false); return isErr(v) ? v : Math.sqrt(v); });
-  FN["STDEV.P"] = agg((ns) => { const v = variance(ns, true); return isErr(v) ? v : Math.sqrt(v); });
+  FN.STDEVP = FN["STDEV.P"] = agg((ns) => { const v = variance(ns, true); return isErr(v) ? v : Math.sqrt(v); });
   FN.COUNT = (args) => {
     let n = 0;
     for (const a of args) {
@@ -1375,10 +1387,15 @@
         if (!ignoreErrors) return a;
         return a.map((row) => row.map((v) => (isErr(v) ? null : v)));
       }
-      if (ignoreErrors && isErr(a)) return { t: "missing" };
       return a;
     };
     if (fnCode <= 13) {
+      // Excel: błąd przekazany wprost jako argument skalarny (np. =AGGREGATE(1;6;1/0;3))
+      // zawsze propaguje się dalej, nawet przy opcjach ignorowania błędów (2, 3, 6, 7).
+      for (let i = 2; i < args.length; i++) {
+        const a = args[i];
+        if (!isRange(a) && !isMatrix(a) && isErr(a)) return a;
+      }
       const parts = args.slice(2).map(filterArg);
       if (fnCode === 13) {
         const ns = numbersFrom(parts);
@@ -1392,6 +1409,7 @@
     }
     // kody 14–19: forma tablicowa AGGREGATE(fn, opt, array, k)
     if (args.length < 4 || noArg(args[3])) return ERR["#VALUE!"];
+    if (!isRange(args[2]) && !isMatrix(args[2]) && isErr(args[2])) return args[2];
     const rawK = scalar(args[3], ctx);
     if (isErr(rawK)) return rawK;
     const k = num(rawK);
@@ -1417,12 +1435,19 @@
     const fv = optNum(args[3], ctx, 0), type = optNum(args[4], ctx, 0);
     if (isErr(rate)) return rate; if (isErr(nper)) return nper; if (isErr(pv)) return pv;
     if (isErr(fv)) return fv; if (isErr(type)) return type;
-    if (nper === 0) return ERR["#NUM!"];
+    if (nper === 0 || rate === -1) return ERR["#NUM!"];
     const tp = type ? 1 : 0;
     if (rate === 0) return -(pv + fv) / nper;
     const pvif = Math.pow(1 + rate, nper);
+    if (Number.isNaN(pvif)) return ERR["#NUM!"];
+    if (!Number.isFinite(pvif)) {
+      const d = 1 + rate * tp;
+      if (d === 0) return ERR["#NUM!"];
+      const res = (-rate * pv) / d;
+      return Number.isFinite(res) ? res : ERR["#NUM!"];
+    }
     const denom = (1 + rate * tp) * (pvif - 1);
-    if (denom === 0 || !Number.isFinite(pvif)) return ERR["#NUM!"];
+    if (denom === 0) return ERR["#NUM!"];
     const res = (-rate * (pv * pvif + fv)) / denom;
     return Number.isFinite(res) ? res : ERR["#NUM!"];
   };
@@ -1444,8 +1469,14 @@
     if (isErr(fv)) return fv; if (isErr(type)) return type;
     const tp = type ? 1 : 0;
     if (rate === 0) return -(fv + pmt * nper);
+    if (rate === -1) return nper === 0 ? -fv : ERR["#DIV/0!"];
     const pvif = Math.pow(1 + rate, nper);
-    if (pvif === 0 || !Number.isFinite(pvif)) return ERR["#NUM!"];
+    if (Number.isNaN(pvif)) return ERR["#NUM!"];
+    if (pvif === 0) return ERR["#DIV/0!"];
+    if (!Number.isFinite(pvif)) {
+      const res = -(pmt * (1 + rate * tp)) / rate;
+      return Number.isFinite(res) ? res : ERR["#NUM!"];
+    }
     const res = -(fv + (pmt * (1 + rate * tp) * (pvif - 1)) / rate) / pvif;
     return Number.isFinite(res) ? res : ERR["#NUM!"];
   };
@@ -1674,6 +1705,8 @@
     if (args.length < 2) return ERR["#VALUE!"];
     const v0 = scalar(args[0], ctx);
     if (isErr(v0)) return v0;
+    // Excel: pusta komórka lub "" w TEXTSPLIT zawsze zwraca #VALUE! (#ARG!), z ignore_empty i bez
+    if (v0 === null || v0 === undefined || v0 === "") return ERR["#VALUE!"];
     const str = text(v0, ctx);
     const hasCol = !noArg(args[1]);
     const hasRow = !noArg(args[2]);
@@ -2398,6 +2431,7 @@
     let n = ast;
     while (n && n.t === "paren") n = n.a;
     if (n && n.t === "spill") return true;
+    if (n && n.t === "call" && n.name === "LET" && n.args.length >= 3) return isSpillFormula(n.args[n.args.length - 1]);
     return !!(n && n.t === "call" && SPILL_FNS.has(n.name));
   }
 
@@ -2449,6 +2483,41 @@
     else if (ast.t === "array") ast.rows.forEach((r) => r.forEach((x) => functionsOf(x, acc)));
     return acc;
   }
+  // Jak functionsOf, ale pomija lokalne nazwy zmiennych związanych przez LET(...) i LAMBDA(...),
+  // dzięki czemu wywołania np. LET(f; LAMBDA(x; x*2); f(5)) nie są mylone z nieznaną funkcją „F”.
+  function unboundFunctionsOf(ast, bound = null, acc = new Set()) {
+    if (!ast || typeof ast !== "object") return acc;
+    if (ast.t === "call") {
+      if (!bound || !bound.has(ast.name)) acc.add(ast.name);
+      if (ast.name === "LET" && ast.args.length >= 3) {
+        const next = new Set(bound || []);
+        for (let i = 0; i + 1 < ast.args.length; i += 2) {
+          unboundFunctionsOf(ast.args[i + 1], next, acc);
+          if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
+        }
+        unboundFunctionsOf(ast.args[ast.args.length - 1], next, acc);
+      } else if (ast.name === "LAMBDA" && ast.args.length >= 1) {
+        const next = new Set(bound || []);
+        for (let i = 0; i < ast.args.length - 1; i++) {
+          if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
+        }
+        unboundFunctionsOf(ast.args[ast.args.length - 1], next, acc);
+      } else {
+        ast.args.forEach((a) => unboundFunctionsOf(a, bound, acc));
+      }
+    } else if (ast.t === "invoke") {
+      unboundFunctionsOf(ast.callee, bound, acc);
+      ast.args.forEach((a) => unboundFunctionsOf(a, bound, acc));
+    } else if (ast.t === "bin") {
+      unboundFunctionsOf(ast.a, bound, acc);
+      unboundFunctionsOf(ast.b, bound, acc);
+    } else if (ast.a) {
+      unboundFunctionsOf(ast.a, bound, acc);
+    } else if (ast.t === "array") {
+      ast.rows.forEach((r) => r.forEach((x) => unboundFunctionsOf(x, bound, acc)));
+    }
+    return acc;
+  }
   const JS_SUPPORTED_FUNCTIONS = new Set([...Object.keys(FN), ...Object.keys(LAZY)]);
   const isSupported = (name) => JS_SUPPORTED_FUNCTIONS.has(name);
   const isKnownFunction = (name) => Object.prototype.hasOwnProperty.call(PL_NAMES, canonicalFn(name));
@@ -2473,7 +2542,7 @@
     ["AVERAGEIFS", "stat", "średnia_zakres; zakres1; kryterium1; …"], ["MAXIFS", "stat", "maks_zakres; zakres1; kryterium1; …"],
     ["MINIFS", "stat", "min_zakres; zakres1; kryterium1; …"], ["SUMPRODUCT", "math", "tablica1; [tablica2]; …"], ["SUBTOTAL", "math", "funkcja; zakres1; …"],
     ["AGGREGATE", "math", "funkcja; opcje; zakres; [k]"],
-    ["PMT", "math", "stopa; liczba_rat; wa; [wp]; [typ]"], ["FV", "math", "stopa; liczba_rat; rata; [wa]; [typ]"], ["PV", "math", "stopa; liczba_rat; rata; [wp]; [typ]"],
+    ["PMT", "fin", "stopa; liczba_rat; wa; [wp]; [typ]"], ["FV", "fin", "stopa; liczba_rat; rata; [wa]; [typ]"], ["PV", "fin", "stopa; liczba_rat; rata; [wp]; [typ]"],
     ["ROUND", "math", "liczba; miejsca"], ["ROUNDUP", "math", "liczba; miejsca"], ["ROUNDDOWN", "math", "liczba; miejsca"], ["INT", "math", "liczba"],
     ["TRUNC", "math", "liczba; [miejsca]"], ["ABS", "math", "liczba"], ["MOD", "math", "liczba; dzielnik"], ["POWER", "math", "liczba; potęga"],
     ["SQRT", "math", "liczba"], ["PRODUCT", "math", "liczba1; …"], ["CEILING.MATH", "math", "liczba; [istotność]"], ["FLOOR.MATH", "math", "liczba; [istotność]"],
@@ -2502,6 +2571,94 @@
     ["REPLACE", "text", "tekst; start; ile; nowy"], ["REPT", "text", "tekst; razy"], ["EXACT", "text", "tekst1; tekst2"],
     ["ISBLANK", "info", "wartość"], ["ISNUMBER", "info", "wartość"], ["ISTEXT", "info", "wartość"], ["ISERROR", "info", "wartość"], ["ISNA", "info", "wartość"],
   ];
+
+  const CATALOG_EXTRA = [
+    ["IRR", "fin", "wartości; [wynik]"], ["XIRR", "fin", "wartości; daty; [wynik]"], ["NPV", "fin", "stopa; wartość1; [wartość2]; …"],
+    ["XNPV", "fin", "stopa; wartości; daty"], ["RATE", "fin", "liczba_rat; rata; wa; [wp]; [typ]; [wynik]"],
+    ["NPER", "fin", "stopa; rata; wa; [wp]; [typ]"], ["IPMT", "fin", "stopa; okres; liczba_rat; wa; [wp]; [typ]"],
+    ["PPMT", "fin", "stopa; okres; liczba_rat; wa; [wp]; [typ]"], ["MIRR", "fin", "wartości; stopa_fin; stopa_reinw"],
+    ["SLN", "fin", "koszt; wartość_rezydualna; okres"], ["DB", "fin", "koszt; wartość_rezydualna; okres; nr_okresu"],
+    ["DDB", "fin", "koszt; wartość_rezydualna; okres; nr_okresu; [współczynnik]"], ["EFFECT", "fin", "stopa_nom; liczba_okresów"],
+    ["NOMINAL", "fin", "stopa_efekt; liczba_okresów"], ["CUMIPMT", "fin", "stopa; liczba_rat; wa; okres_pocz; okres_końc; typ"],
+    ["CUMPRINC", "fin", "stopa; liczba_rat; wa; okres_pocz; okres_końc; typ"],
+    ["LET", "logic", "nazwa1; wartość1; …; obliczenie"], ["LAMBDA", "logic", "[parametr1]; …; obliczenie"],
+    ["BYROW", "logic", "tablica; lambda"], ["BYCOL", "logic", "tablica; lambda"],
+    ["MAP", "logic", "tablica1; …; lambda"], ["REDUCE", "logic", "[wartość_pocz]; tablica; lambda"],
+    ["SCAN", "logic", "[wartość_pocz]; tablica; lambda"], ["MAKEARRAY", "logic", "wiersze; kolumny; lambda"],
+    ["ISOMITTED", "logic", "argument"],
+    ["INDIRECT", "lookup", "tekst_odw; [a1]"], ["OFFSET", "lookup", "odwołanie; wiersze; kolumny; [wysokość]; [szerokość]"],
+    ["ADDRESS", "lookup", "nr_wiersza; nr_kolumny; [typ_odw]; [a1]; [arkusz]"], ["FORMULATEXT", "lookup", "odwołanie"],
+    ["AREAS", "lookup", "odwołanie"], ["TAKE", "lookup", "tablica; wiersze; [kolumny]"], ["DROP", "lookup", "tablica; wiersze; [kolumny]"],
+    ["CHOOSECOLS", "lookup", "tablica; nr_kol1; …"], ["CHOOSEROWS", "lookup", "tablica; nr_wiersza1; …"],
+    ["EXPAND", "lookup", "tablica; wiersze; [kolumny]; [wypełnij]"], ["WRAPROWS", "lookup", "wektor; liczba_zawinięć; [wypełnij]"],
+    ["WRAPCOLS", "lookup", "wektor; liczba_zawinięć; [wypełnij]"], ["SORTBY", "lookup", "tablica; według1; [kolejność1]; …"],
+    ["TRANSPOSE", "lookup", "tablica"], ["TRIMRANGE", "lookup", "zakres; [wiersze]; [kolumny]"], ["HYPERLINK", "lookup", "adres; [etykieta]"],
+    ["REGEXEXTRACT", "text", "tekst; wzorzec; [tryb]; [wielkość_liter]"],
+    ["REGEXREPLACE", "text", "tekst; wzorzec; zamiana; [wystąpienie]; [wielkość_liter]"],
+    ["REGEXTEST", "text", "tekst; wzorzec; [wielkość_liter]"],
+    ["NUMBERVALUE", "text", "tekst; [sep_dzies]; [sep_grup]"], ["ARRAYTOTEXT", "text", "tablica; [format]"],
+    ["VALUETOTEXT", "text", "wartość; [format]"], ["FIXED", "text", "liczba; [miejsca]; [bez_przecinków]"],
+    ["UNICHAR", "text", "liczba"], ["UNICODE", "text", "tekst"], ["ENCODEURL", "text", "tekst"],
+    ["NORM.DIST", "stat", "x; średnia; odch_stand; skumulowany"], ["NORM.INV", "stat", "prawdop; średnia; odch_stand"],
+    ["NORM.S.DIST", "stat", "z; skumulowany"], ["NORM.S.INV", "stat", "prawdop"],
+    ["T.DIST", "stat", "x; stopnie_swob; skumulowany"], ["T.DIST.2T", "stat", "x; stopnie_swob"],
+    ["T.INV", "stat", "prawdop; stopnie_swob"], ["T.INV.2T", "stat", "prawdop; stopnie_swob"],
+    ["PERCENTILE.INC", "stat", "tablica; k"], ["PERCENTILE.EXC", "stat", "tablica; k"],
+    ["QUARTILE.INC", "stat", "tablica; kwartyl"], ["QUARTILE.EXC", "stat", "tablica; kwartyl"],
+    ["CORREL", "stat", "tablica1; tablica2"], ["SLOPE", "stat", "znane_y; znane_x"], ["INTERCEPT", "stat", "znane_y; znane_x"],
+    ["FORECAST", "stat", "x; znane_y; znane_x"], ["FORECAST.LINEAR", "stat", "x; znane_y; znane_x"],
+    ["STDEV.P", "stat", "liczba1; …"], ["STDEVP", "stat", "liczba1; …"], ["VAR.S", "stat", "liczba1; …"], ["VAR.P", "stat", "liczba1; …"], ["VARP", "stat", "liczba1; …"],
+    ["MODE.SNGL", "stat", "liczba1; …"], ["FREQUENCY", "stat", "dane; przedziały"], ["GEOMEAN", "stat", "liczba1; …"],
+    ["YEARFRAC", "date", "data_pocz; data_końc; [podstawa]"], ["DAYS360", "date", "data_pocz; data_końc; [metoda]"],
+    ["ISOWEEKNUM", "date", "data"], ["NETWORKDAYS.INTL", "date", "od; do; [weekend]; [święta]"],
+    ["WORKDAY.INTL", "date", "start; dni; [weekend]; [święta]"], ["TIMEVALUE", "date", "tekst_czasu"],
+    ["RANDARRAY", "math", "[wiersze]; [kolumny]; [min]; [maks]; [całkowite]"],
+    ["MMULT", "math", "macierz1; macierz2"], ["MINVERSE", "math", "macierz"], ["MDETERM", "math", "macierz"],
+    ["GCD", "math", "liczba1; …"], ["LCM", "math", "liczba1; …"], ["COMBIN", "math", "liczba; wybierane"],
+    ["FACT", "math", "liczba"], ["SIN", "math", "liczba"], ["COS", "math", "liczba"], ["TAN", "math", "liczba"],
+    ["LOG", "math", "liczba; [podstawa]"], ["LOG10", "math", "liczba"], ["LN", "math", "liczba"], ["EXP", "math", "liczba"],
+    ["CONVERT", "eng", "liczba; z_jedn; na_jedn"], ["COMPLEX", "eng", "cz_rzecz; cz_uroj; [przyrostek]"],
+    ["BIN2DEC", "eng", "liczba"], ["DEC2BIN", "eng", "liczba; [miejsca]"], ["DEC2HEX", "eng", "liczba; [miejsca]"], ["HEX2DEC", "eng", "liczba"],
+    ["DSUM", "db", "baza; pole; kryteria"], ["DAVERAGE", "db", "baza; pole; kryteria"], ["DCOUNT", "db", "baza; pole; kryteria"],
+    ["DCOUNTA", "db", "baza; pole; kryteria"], ["DMIN", "db", "baza; pole; kryteria"], ["DMAX", "db", "baza; pole; kryteria"],
+    ["DGET", "db", "baza; pole; kryteria"], ["DPRODUCT", "db", "baza; pole; kryteria"],
+    ["ISFORMULA", "info", "odwołanie"], ["ERROR.TYPE", "info", "wartość_błędu"], ["TYPE", "info", "wartość"],
+    ["SHEET", "info", "[wartość]"], ["SHEETS", "info", "[odwołanie]"], ["CELL", "info", "typ_info; [odwołanie]"],
+  ];
+  const CATALOG_MAP = new Map();
+  CATALOG.forEach((row) => CATALOG_MAP.set(row[0], row));
+  CATALOG_EXTRA.forEach((row) => { if (!CATALOG_MAP.has(row[0])) CATALOG_MAP.set(row[0], row); });
+  const FIN_FNS = new Set([
+    "ACCRINT", "ACCRINTM", "AMORDEGRC", "AMORLINC", "COUPDAYBS", "COUPDAYS", "COUPDAYSNC", "COUPNCD", "COUPNUM", "COUPPCD",
+    "CUMIPMT", "CUMPRINC", "DB", "DDB", "DISC", "DOLLARDE", "DOLLARFR", "DURATION", "EFFECT", "FV", "FVSCHEDULE",
+    "INTRATE", "IPMT", "IRR", "ISPMT", "MDURATION", "MIRR", "NOMINAL", "NPER", "NPV", "ODDFPRICE", "ODDFYIELD",
+    "ODDLPRICE", "ODDLYIELD", "PDURATION", "PMT", "PPMT", "PRICE", "PRICEDISC", "PRICEMAT", "PV", "RATE", "RECEIVED",
+    "RRI", "SLN", "SYD", "TBILLEQ", "TBILLPRICE", "TBILLYIELD", "VDB", "XIRR", "XNPV", "YIELD", "YIELDDISC", "YIELDMAT",
+  ]);
+  const DB_FNS = new Set(["DAVERAGE", "DCOUNT", "DCOUNTA", "DGET", "DMAX", "DMIN", "DPRODUCT", "DSTDEV", "DSTDEVP", "DSUM", "DVAR", "DVARP"]);
+  const ENG_RE = /^(?:BESSEL|BIN2|BIT|COMPLEX|CONVERT|DEC2|DELTA|ERF|GESTEP|HEX2|IM[A-Z]|OCT2)/;
+  const DATE_RE = /^(?:DATE|DAY|EDATE|EOMONTH|HOUR|ISOWEEKNUM|MINUTE|MONTH|NETWORKDAYS|NOW|SECOND|TIME|TODAY|WEEK|WORKDAY|YEAR)/;
+  const INFO_RE = /^(?:CELL|ERROR\.TYPE|INFO|IS[A-Z]|N$|NA$|SHEET|TYPE$)/;
+  const TEXT_RE = /^(?:ARRAYTOTEXT|ASC|CHAR|CLEAN|CODE|CONCAT|DOLLAR$|ENCODEURL|EXACT|FIND|FIXED|LEFT|LEN|LOWER|MID|NUMBERVALUE|PROPER|REGEX|REPLACE|REPT|RIGHT|SEARCH|SUBSTITUTE|T$|TEXT|TRIM$|UNICHAR|UNICODE|UPPER|VALUE)/;
+  const STAT_RE = /^(?:AVEDEV|AVERAGE|BETA|BINOM|CHI|CONFIDENCE|CORREL|COUNT|COVAR|CRITBINOM|DEVSQ|EXPON|F\.|FDIST|FINV|FISHER|FORECAST|FREQUENCY|FTEST|GAMMA|GAUSS|GEOMEAN|GROWTH|HARMEAN|HYPGEOM|INTERCEPT|KURT|LARGE|LINEST|LOGEST|LOGINV|LOGNORM|MAX|MEDIAN|MIN|MODE|NEGBINOM|NORM|PEARSON|PERCENT|PERMUT|PHI|POISSON|PROB|QUARTILE|RANK|RSQ|SKEW|SLOPE|SMALL|STANDARDIZE|STDEV|STEYX|T\.|TDIST|TINV|TREND|TRIMMEAN|TTEST|VAR|WEIBULL|Z\.|ZTEST)/;
+  const LOGIC_RE = /^(?:AND|BYCOL|BYROW|FALSE|IF|LAMBDA|LET|MAKEARRAY|MAP|NOT|OR|REDUCE|SCAN|SWITCH|TRUE|XOR)$/;
+  const LOOKUP_RE = /^(?:ADDRESS|AREAS|CHOOSE|COLUMN|DROP|EXPAND|FILTER|FORMULATEXT|HLOOKUP|HSTACK|HYPERLINK|INDEX|INDIRECT|LOOKUP|MATCH|OFFSET|ROW|SORT|TAKE|TOCOL|TOROW|TRANSPOSE|TRIMRANGE|UNIQUE|VLOOKUP|VSTACK|WRAP|XLOOKUP|XMATCH)/;
+  function functionCategory(en) {
+    const row = CATALOG_MAP.get(en);
+    if (row && row[1]) return row[1];
+    if (FIN_FNS.has(en)) return "fin";
+    if (DB_FNS.has(en)) return "db";
+    if (ENG_RE.test(en)) return "eng";
+    if (LOGIC_RE.test(en)) return "logic";
+    if (LOOKUP_RE.test(en)) return "lookup";
+    if (DATE_RE.test(en)) return "date";
+    if (TEXT_RE.test(en)) return "text";
+    if (INFO_RE.test(en)) return "info";
+    if (STAT_RE.test(en)) return "stat";
+    return "math";
+  }
+  const ALL_FUNCTIONS = Object.keys(PL_NAMES).sort();
+  function catalogEntry(en) { return CATALOG_MAP.get(en) || null; }
 
   // ── tabele Excela: Tabela[Kolumna], Tabela[[#This Row],[od]], Tabela[@od], Tabela[] ──
   // tables: { nazwa(lower): { sheet, r1, c1, r2, c2, columns: [nazwy], headerRows, totalsRows } }
@@ -2598,9 +2755,9 @@
 
   const api = {
     makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow,
-    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, isSupported, isKnownFunction, resultLooksLikeDate,
+    parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, CATALOG, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, CATALOG, ALL_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;
