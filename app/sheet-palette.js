@@ -56,6 +56,21 @@ const swbCommandPalette = (() => {
     cb.checked = !cb.checked;
     cb.dispatchEvent(new Event("change", { bubbles: true }));
   };
+  const openRowOpsMenu = (kind) => () => {
+    const act = kind === "ins" ? "rowOpsIns" : "rowOpsDel";
+    const rbBtn = /** @type {HTMLElement | null} */ (document.querySelector(`[data-rb-act="${act}"]`));
+    const rbVisible = !!rbBtn && rbBtn.getBoundingClientRect().width > 0;
+    if (typeof swbRowOpsUi !== "undefined" && swbRowOpsUi?.openMenu) {
+      const cell = typeof focusedCellState !== "undefined" && focusedCellState && typeof findCellElement === "function"
+        ? findCellElement(focusedCellState)
+        : null;
+      const cellVisible = !!cell && cell.getBoundingClientRect().width > 0;
+      const anchor = rbVisible ? rbBtn : (cellVisible ? cell : { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 3) });
+      swbRowOpsUi.openMenu(kind, anchor, { from: rbVisible ? rbBtn : cell, keyboard: true });
+    } else if (rbBtn) {
+      rbBtn.click();
+    }
+  };
 
   // Ikony SVG 24×24 (spójne ze wstążką i kołem poleceń)
   const IC = {
@@ -380,7 +395,7 @@ const swbCommandPalette = (() => {
         disabled: () => !isEdit() || !isWide(),
         disabledReason: needEditMsg,
         keywords: ["wstaw wiersz", "dodaj wiersz", "nowy wiersz", "wstaw kolumne", "dodaj kolumne", "insert row", "insert column", "add row"],
-        run: clickSel('[data-rb-act="rowOpsIns"]'),
+        run: openRowOpsMenu("ins"),
       },
       {
         id: "delete-row-col",
@@ -391,7 +406,7 @@ const swbCommandPalette = (() => {
         disabled: () => !isEdit() || !isWide(),
         disabledReason: needEditMsg,
         keywords: ["usun wiersz", "skasuj wiersz", "usun kolumne", "skasuj kolumne", "delete row", "delete column", "remove row"],
-        run: clickSel('[data-rb-act="rowOpsDel"]'),
+        run: openRowOpsMenu("del"),
       },
       {
         id: "fill-down",
@@ -693,14 +708,14 @@ const swbCommandPalette = (() => {
     if (!normQ && names.length < 2) return null;
 
     const cur = typeof currentSheetName === "string" ? currentSheetName : "";
+    const qWords = normQ ? normQ.split(/\s+/) : [];
+    const asksForSheets = qWords.some((w) => w === "arkusz" || w === "arkusze" || w === "zakladka" || w === "zakladki" || w === "sheet" || w === "sheets" || w === "tab" || w === "tabs");
     const matched = [];
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       const normName = SwbCommandPalette.normalizeText(name);
-      if (normQ) {
-        if (!normName.includes(normQ) && !normQ.includes("arkusz") && !normQ.includes("zaklad") && !normQ.includes("sheet") && !normQ.includes("tab")) {
-          continue;
-        }
+      if (normQ && !normName.includes(normQ) && !asksForSheets) {
+        continue;
       }
       const rows = estimateSheetRows(workbook.Sheets?.[name]);
       const isCur = name === cur;
@@ -816,6 +831,7 @@ const swbCommandPalette = (() => {
 
   function insertExcelFunction(en) {
     if (!hasFile()) return;
+    if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
     // Na telefonie (body.ph-on) pasek formuły (#editBars) jest ukryty poza trybem .ph-editing — pokaż go przed fokusem
     if (document.body.classList.contains("ph-on")) {
       document.body.classList.add("ph-editing");

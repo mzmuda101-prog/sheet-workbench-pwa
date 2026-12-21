@@ -69,6 +69,44 @@ body.rb-on .table-panel { padding-top: 4px; }
 }
 .rb-act { display: flex; align-items: center; gap: 4px; flex: none; }
 
+/* Dyskretny przycisk Palety poleceń (⌘K) we wstążce Sheet Workbench */
+.cp-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border, rgba(120, 120, 120, 0.28));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink, #1a1d19) 4%, transparent);
+  color: var(--muted, #62685d);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cp-trigger svg { width: 14px; height: 14px; flex: none; }
+.cp-trigger kbd { font-family: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0.01em; color: inherit; }
+@media (hover: hover) and (pointer: fine) {
+  .cp-trigger:hover {
+    background: color-mix(in srgb, var(--ink, #1a1d19) 9%, transparent);
+    color: var(--ink, #1a1d19);
+    border-color: color-mix(in srgb, var(--ink, #1a1d19) 24%, transparent);
+  }
+}
+.cp-trigger:active { background: color-mix(in srgb, var(--ink, #1a1d19) 13%, transparent); }
+.cp-trigger:focus-visible { outline: 2px solid var(--accent, #2f6f5c); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .cp-trigger { min-height: 36px; min-width: 36px; padding: 0 10px; }
+}
+/* Jedna funkcja = jedno miejsce: gdy wstążka pokazuje przycisk ⌘K, ukryj pozycję w menu ⋯ */
+body.rb-on #cmdPaletteMenuItem { display: none; }
+
 /* kontrolki przeniesione do rzędu 1 — wysokość 28 px jak w makiecie */
 body.rb-on .rb-act .hero-save { block-size: 28px; padding: 0 12px; border-radius: 8px; box-shadow: none; }
 body.rb-on .rb-act .app-menu-btn { inline-size: 28px; block-size: 28px; border: 0; background: none; box-shadow: none; border-radius: 7px; }

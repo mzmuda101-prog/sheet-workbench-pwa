@@ -607,6 +607,13 @@ const SwbCommandPalette = (() => {
       }
     });
 
+    dialog.addEventListener("pointerdown", (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && !target.closest("input, button")) {
+        e.preventDefault();
+      }
+    });
+
     dialog.addEventListener("keydown", (e) => {
       if (!openState) return;
       if (e.key === "Escape") {
@@ -654,8 +661,14 @@ const SwbCommandPalette = (() => {
       }
     });
 
-    // ── globalny skrót ⌘K / Ctrl+K (capture: działa nawet w tabeli i polu wyszukiwania) ──
+    // ── globalny skrót ⌘K / Ctrl+K oraz Escape gdy paleta jest otwarta (capture) ──
     function onGlobalKeyDown(e) {
+      if (openState && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close({ restoreFocus: true });
+        return;
+      }
       if (o.shortcut === false) return;
       if (!isPrimaryMod(e) || e.altKey || e.shiftKey) return;
       const isK = e.code === "KeyK" || (typeof e.key === "string" && e.key.toLowerCase() === "k");

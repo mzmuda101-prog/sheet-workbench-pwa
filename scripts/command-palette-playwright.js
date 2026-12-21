@@ -210,7 +210,7 @@ async function run() {
     });
     ok("Kliknięcie funkcji wstawia =XIRR() do paska formuły z kursorem w środku", fxState.value.startsWith("=XIRR(") && fxState.focused && fxState.caret === 6, fxState);
 
-    // ── 7. Nawigacja strzałkami i sprawdzanie minimalnego rozmiaru dotykowego na 390 px ──
+    // ── 7. Nawigacja strzałkami, Escape po kliknięciu nagłówka grupy, granica słowa „tabela” i pozycja menu Wstaw ──
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.press("ArrowDown");
@@ -223,7 +223,49 @@ async function run() {
     if (MOBILE) {
       ok("390 px: wysokość pozycji palety ≥ 44 px", navState.height >= 44, navState.height);
     }
+
+    // Słowo „tabela” nie powinno wypychać sekcji arkuszy (dawniej łapało podciąg „tab”)
+    await page.fill("#cmdPaletteInput", "tabela");
+    const tabelaSheets = await page.evaluate(() => document.querySelectorAll('#cmdPaletteList .cp-item[data-cp-sec="sheets"]').length);
+    ok("Zapytanie „tabela” nie wypycha niepasujących zakładek arkuszy", tabelaSheets === 0, tabelaSheets);
+
+    // Kliknięcie nieklikalnego nagłówka grupy (.cp-group-title) nie psuje zamykania przez Escape
+    await page.click("#cmdPaletteList .cp-group-title");
     await page.keyboard.press("Escape");
+    const closedAfterGroupClick = await page.evaluate(() => document.getElementById("cmdPaletteBackdrop")?.hidden === true);
+    ok("Escape zamyka paletę także po kliknięciu w nagłówek grupy", closedAfterGroupClick, closedAfterGroupClick);
+
+    if (!MOBILE) {
+      // Desktop: na innej karcie wstążki (Widok) uruchomienie „Wstaw wiersz lub kolumnę” otwiera menu w widocznym miejscu, nie w rogu (8, 8)
+      await page.click("#rbTab-view");
+      await sleep(80);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.fill("#cmdPaletteInput", "wstaw wiersz");
+      await page.click('#cmdPaletteList .cp-item[data-cp-id="insert-row-col"]');
+      await sleep(120);
+      const rowMenuPos = await page.evaluate(() => {
+        const m = document.querySelector(".ro-menu:not([hidden])");
+        if (!m) return null;
+        const r = m.getBoundingClientRect();
+        return { left: Math.round(r.left), top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      ok("Menu Wstaw wiersz z innej karty wstążki nie ląduje w rogu (8,8)", !!rowMenuPos && (rowMenuPos.left > 24 || rowMenuPos.top > 24) && rowMenuPos.w > 0, rowMenuPos);
+      await page.keyboard.press("Escape");
+    } else {
+      // Telefon 390 px: w trybie Podgląd (tylko odczyt) wstawienie funkcji nie dodaje ph-editing
+      await page.evaluate(() => {
+        document.body.classList.remove("ph-editing");
+        const viewItem = /** @type {HTMLElement | null} */ (document.querySelector('#rbModeMenu [data-rb-mode="view"]'));
+        if (viewItem) viewItem.click();
+      });
+      await sleep(100);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.fill("#cmdPaletteInput", "xirr");
+      await page.click('#cmdPaletteList .cp-item[data-cp-id="fn:XIRR"]');
+      await sleep(100);
+      const phEditingInView = await page.evaluate(() => document.body.classList.contains("ph-editing"));
+      ok("390 px w trybie Podgląd: wstawienie funkcji nie włącza ph-editing", phEditingInView === false, phEditingInView);
+    }
 
     ok("Brak błędów JS i konsoli", errors.length === 0, errors);
   } finally {
