@@ -9,13 +9,13 @@
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
   { v: "v1.16.08", pl: [
-    "Przewijanie dużych i szerokich arkuszy w Safari jest teraz znacznie płynniejsze — tabela nie robi się pusta i nie pokazuje przez chwilę samej siatki podczas szybkiego przesuwania gładzikiem.",
-    "Przy powiększeniu tabeli (np. 110%) wiersze utrzymują dokładną pozycję podczas przewijania, bez rozjeżdżania się wysokości.",
-    "Otwieranie wieloarkuszowych plików z formułami nie uruchamia już w tle rozszerzonego silnika obliczeń bez potrzeby, więc przełączanie zakładek i przewijanie działają od razu płynnie.",
+    "Płynniejsze przewijanie dużych i szerokich arkuszy (mniej przeliczeń układu i brak wielokrotnego odczytu stylów komórek w trakcie ruchu).",
+    "Dokładniejsza pozycja wierszy przy powiększeniu tabeli (np. 110%).",
+    "Otwieranie wieloarkuszowych plików z formułami nie uruchamia już w tle rozszerzonego silnika obliczeń bez potrzeby.",
   ], en: [
-    "Scrolling large and wide sheets in Safari is now much smoother — the table no longer goes blank or flashes an empty grid during fast trackpad scrolling.",
-    "When zoomed in (for example at 110%), rows keep their exact position while scrolling without height drift.",
-    "Opening multi-sheet workbooks with formulas no longer starts the extended background formula engine unnecessarily, so switching tabs and scrolling stay smooth right away.",
+    "Smoother scrolling on large and wide sheets (fewer layout recalculations and no repeated cell style reads while scrolling).",
+    "More accurate row positioning when the table is zoomed (for example at 110%).",
+    "Opening multi-sheet workbooks with formulas no longer starts the extended background formula engine unnecessarily.",
   ] },
   { v: "v1.16.07", pl: [
     "Gdy klikniesz w środek już wpisanej formuły w pasku formuły albo przesuwasz po niej kursor strzałkami, od razu pokazuje się dymek ze składnią i podświetlonym aktywnym argumentem — także w formułach zagnieżdżonych (np. SUMA wewnątrz JEŻELI).",

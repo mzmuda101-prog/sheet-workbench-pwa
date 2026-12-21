@@ -217,9 +217,117 @@ async function run() {
       });
       check(`zoom ${Math.round(zoom * 100)}%: brak synchronicznego layoutu (tr.getBoundingClientRect) przy scrollu w dół`, m.scrollTrGbcr === 0, m);
       check(`zoom ${Math.round(zoom * 100)}%: brak lawiny getComputedStyle w swbSpill (<= 40)`, m.csCalls <= 40, m);
-      check(`zoom ${Math.round(zoom * 100)}%: okno DOM pod budżetem dla 33 kol. (<= 145 wierszy)`, m.maxDomRows <= 145, m);
+      check(`zoom ${Math.round(zoom * 100)}%: okno DOM pod budżetem dla 33 kol. (<= 180 wierszy)`, m.maxDomRows <= 180, m);
       check(`zoom ${Math.round(zoom * 100)}%: drift wysokości wierszy przy zoomie <= 40 px`, m.maxAbsDrift <= 40, m);
     }
+
+    // 2. Regresja hashStyleCache (--cell-font-scale i row-subheader):
+    // Wąska kolumna dat (~72 px): normalna data (scale 1) mieści się bez ###, powiększona (scale 1.8) -> ###.
+    // Sprawdzamy obie kolejności (duża pierwsza i normalna pierwsza), żeby wykryć zatrucie cache'u stylów.
+    const hashScaleRes = await page.evaluate(async () => {
+      zoomLevelEl.value = "1";
+      applyZoom();
+      tableWrapEl.scrollTop = 0;
+      const prevNoReuse = window.__swbNoRowReuse;
+      window.__swbNoRowReuse = true;
+      // Ustaw szerokość kolumny 2 (od) na 72 px: "18 sty 26" (12.5px) mieści się, przy 1.8x (22.5px) daje ###
+      manualColumnWidths[2] = 72;
+      const runOrder = async (bigIdx) => {
+        for (let r = 0; r < 4; r++) {
+          const st = { ...(baseRows[r].cellStyles[2] || {}) };
+          delete st.fontScale;
+          st.bold = false;
+          if (r === bigIdx) st.fontScale = 1.8;
+          baseRows[r].cellStyles[2] = st;
+          baseRows[r].display[2] = "18 sty 26";
+        }
+        renderActiveTable();
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        swbSpill.invalidate();
+        swbSpill.flush();
+        const rows = [...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].slice(0, 4);
+        return rows.map((tr) => {
+          const td = tr.querySelector('td[data-col-index="2"]');
+          return {
+            row: tr.dataset.rowIndex,
+            scale: td ? td.style.getPropertyValue("--cell-font-scale") : "",
+            hasHash: !!(td && td.classList.contains("cell-hash")),
+            hash: td ? (td.dataset.hash || "") : "",
+          };
+        });
+      };
+      const bigFirst = await runOrder(0);
+      const normalFirst = await runOrder(2);
+
+      // Sprawdź też podnagłówek (row-subheader, font-weight: 600 vs normal 400):
+      // przy 3 wierszach w wąskiej kolumnie (0 = row-subheader, 1 = zwykły, 2 = zwykły)
+      // po wyczyszczeniu cache muszą paść dokładnie 2 odczyty getComputedStyle na kolumnie 2
+      // (osobny klucz dla row-subheader, a wiersz 2 trafia już w cache z wiersza 1).
+      manualColumnWidths[2] = 66;
+      for (let r = 0; r < 3; r++) {
+        const st = { ...(baseRows[r].cellStyles[2] || {}) };
+        delete st.fontScale;
+        st.bold = false;
+        baseRows[r].cellStyles[2] = st;
+        baseRows[r].display[2] = "18 września 26";
+      }
+      baseRows[0].isSubheader = true;
+      baseRows[1].isSubheader = false;
+      baseRows[2].isSubheader = false;
+      cellStyleShowSubheaders = true;
+      renderActiveTable();
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      let col2CsCalls = 0;
+      const origCS = window.getComputedStyle;
+      window.getComputedStyle = function (el, ...rest) {
+        if (el && el.tagName === "TD" && el.dataset && el.dataset.colIndex === "2") col2CsCalls++;
+        return origCS.call(this, el, ...rest);
+      };
+      swbSpill.invalidate();
+      swbSpill.flush();
+      window.getComputedStyle = origCS;
+      const subRes = {
+        col2CsCalls,
+        row0Sub: !!document.querySelector('#dataTable tbody tr[data-row-key]')?.classList.contains("row-subheader"),
+      };
+      baseRows[0].isSubheader = false;
+      window.__swbNoRowReuse = prevNoReuse;
+
+      // 3. Kolejka swbVirt.onIdle opróżnia się nawet jeśli wirtualizacja wyłączy się przed settle()
+      tableWrapEl.scrollTop = 500;
+      tableWrapEl.dispatchEvent(new Event("scroll"));
+      let idleRanAfterUnmount = false;
+      swbVirt.onIdle(() => { idleRanAfterUnmount = true; });
+      swbVirt.unmount();
+      await new Promise((res) => setTimeout(res, 60));
+
+      return { bigFirst, normalFirst, subRes, idleRanAfterUnmount };
+    });
+
+    check(
+      "2a. hashStyleCache (--cell-font-scale, duża pierwsza): wiersz 0 ma ###, wiersze 1-2 czytelne",
+      hashScaleRes.bigFirst[0]?.hasHash === true
+        && hashScaleRes.bigFirst[1]?.hasHash === false
+        && hashScaleRes.bigFirst[2]?.hasHash === false,
+      hashScaleRes.bigFirst,
+    );
+    check(
+      "2b. hashStyleCache (--cell-font-scale, normalna pierwsza): wiersze 0-1 czytelne, wiersz 2 ma ###",
+      hashScaleRes.normalFirst[0]?.hasHash === false
+        && hashScaleRes.normalFirst[1]?.hasHash === false
+        && hashScaleRes.normalFirst[2]?.hasHash === true,
+      hashScaleRes.normalFirst,
+    );
+    check(
+      "2c. hashStyleCache (row-subheader): podnagłówek ma osobny klucz w cache od zwykłych wierszy",
+      hashScaleRes.subRes.row0Sub === true && hashScaleRes.subRes.col2CsCalls === 2,
+      hashScaleRes.subRes,
+    );
+    check(
+      "3. swbVirt.onIdle opróżnia kolejkę także po unmount() przed settle()",
+      hashScaleRes.idleRanAfterUnmount === true,
+      hashScaleRes.idleRanAfterUnmount,
+    );
 
     check("brak błędów JS na stronie", errors.length === 0, errors);
   } finally {

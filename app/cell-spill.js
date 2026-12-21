@@ -108,9 +108,13 @@ const swbSpill = (() => {
   const hashStyleCache = new Map();
   function hashMetricsOf(td) {
     const padCls = td.classList.contains("cell-narrow") ? "n" : td.classList.contains("cell-tight") ? "t" : "d";
+    const pre = td.classList.contains("pre-cell") ? "1" : "0";
+    const tr = td.parentElement;
+    const sub = tr && tr.classList.contains("row-subheader") ? "1" : "0";
     const st = td.style;
+    const fontScale = st.getPropertyValue("--cell-font-scale").trim();
     const savedFs = td._swbHash ? td._swbHash.split("|")[1] : "";
-    const key = `${padCls}|${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${savedFs}`;
+    const key = `${padCls}|${pre}|${sub}|${fontScale}|${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${savedFs}`;
     let m = hashStyleCache.get(key);
     if (!m) {
       const cs = getComputedStyle(td);
@@ -137,7 +141,8 @@ const swbSpill = (() => {
     if (!num || !text || !ctx2d) return "";
     let w = widths[i] || 0;
     for (let k = 1; k < td.colSpan; k++) w += widths[i + k] || 0;
-    if (text.length * fontPx * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
+    const scale = parseFloat(td.style.getPropertyValue("--cell-font-scale")) || 1;
+    if (text.length * fontPx * Math.max(1, scale) * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
     const m = hashMetricsOf(td);
     ctx2d.font = m.font;
     const inner = w - m.padX;

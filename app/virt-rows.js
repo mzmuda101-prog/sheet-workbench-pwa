@@ -41,9 +41,9 @@ const VIRT_LOOKAHEAD_MS = 250;
 const VIRT_MAX_AHEAD = 4;
 const VIRT_BEHIND = 0.6;
 // Budżet komórek DOM w oknie: wąskie arkusze (3–6 kol.) dostają pełne 4 ekrany zapasu,
-// ale szerokie stylowane tabele (np. 33 kol.) nie puchną do >200 wierszy (6700 <td> naraz),
-// co w Safari/WebKit blokowało główny wątek i pozwalało kompozytorowi wyjechać na pusty spacer.
-const VIRT_MAX_WINDOW_CELLS = 3800;
+// a szerokie stylowane tabele (np. 33 kol.) utrzymują ~2 ekrany zapasu także na dużych ekranach
+// (1608×1051) bez puchnięcia DOM powyżej ~5500 komórek naraz.
+const VIRT_MAX_WINDOW_CELLS = 5500;
 
 const swbVirt = (() => {
   const urlForced = (() => {
@@ -493,8 +493,15 @@ const swbVirt = (() => {
   // są jeszcze tylko szacunkiem: model kończył się wcześniej niż prawdziwe wiersze i ostatnie ~60 wierszy
   // dochodziło dopiero przy kolejnych próbach (RODO 563 w., 2026-11-02: dół → wiersz 504 zamiast 564).
   // W spoczynku po dotarciu do dołu: dorysuj koniec, zmierz, wyzeruj drift i dociągnij widok do końca.
+  function flushIdleCallbacks() {
+    if (!idleCallbacks.length) return;
+    const cbs = idleCallbacks.splice(0);
+    for (const cb of cbs) { try { cb(); } catch { /* ignore */ } }
+  }
+
   function settle() {
-    if (!st || inMotion()) return;
+    if (!st) { flushIdleCallbacks(); return; }
+    if (inMotion()) return;
     if (measureRaf) {
       cancelAnimationFrame(measureRaf);
       measureRaf = 0;
@@ -529,10 +536,7 @@ const swbVirt = (() => {
       if (tableWrapEl.scrollTop < max - 1) tableWrapEl.scrollTop = max;
       afterWindowChange();
     }
-    if (idleCallbacks.length) {
-      const cbs = idleCallbacks.splice(0);
-      for (const cb of cbs) { try { cb(); } catch { /* ignore */ } }
-    }
+    flushIdleCallbacks();
   }
 
   function onScroll() {
@@ -587,6 +591,7 @@ const swbVirt = (() => {
 
   function unmount() {
     if (measureRaf) { cancelAnimationFrame(measureRaf); measureRaf = 0; }
+    if (idleCallbacks.length) { clearTimeout(idleTimer); idleTimer = setTimeout(flushIdleCallbacks, 0); }
     if (!st) return;
     st = null;
     if (tbodyEl) tbodyEl.classList.remove("is-virtual");
