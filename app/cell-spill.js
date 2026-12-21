@@ -100,7 +100,34 @@ const swbSpill = (() => {
   }
 
   // ### zamiast za szerokiej liczby/daty. Szerokość tekstu z canvas (bez czytania układu strony).
+  // Cache stylu tekstu i paddingu per (klasa szerokości + inline style): w arkuszu z wąskimi
+  // kolumnami dat bez cache getComputedStyle(td) odpalało się 900–4000× na przewinięcie,
+  // wymuszając w WebKit pełne przeliczenia stylów po każdej mutacji setHash().
   const ctx2d = document.createElement("canvas").getContext("2d");
+  /** @type {Map<string, { font: string, fs: number, padX: number, hashW: number }>} */
+  const hashStyleCache = new Map();
+  function hashMetricsOf(td) {
+    const padCls = td.classList.contains("cell-narrow") ? "n" : td.classList.contains("cell-tight") ? "t" : "d";
+    const pre = td.classList.contains("pre-cell") ? "1" : "0";
+    const tr = td.parentElement;
+    const sub = tr && tr.classList.contains("row-subheader") ? "1" : "0";
+    const st = td.style;
+    const fontScale = st.getPropertyValue("--cell-font-scale").trim();
+    const savedFs = td._swbHash ? td._swbHash.split("|")[1] : "";
+    const key = `${padCls}|${pre}|${sub}|${fontScale}|${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${savedFs}`;
+    let m = hashStyleCache.get(key);
+    if (!m) {
+      const cs = getComputedStyle(td);
+      const fs = (savedFs ? parseFloat(savedFs) : parseFloat(cs.fontSize)) || fontPx;
+      const font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      ctx2d.font = font;
+      const hashW = ctx2d.measureText("#").width || (fs * 0.6);
+      m = { font, fs, padX, hashW };
+      hashStyleCache.set(key, m);
+    }
+    return m;
+  }
   function hashFor(td, row, i, sheet) {
     const v = row.values[i];
     let num = v instanceof Date || typeof v === "boolean";
@@ -114,14 +141,13 @@ const swbSpill = (() => {
     if (!num || !text || !ctx2d) return "";
     let w = widths[i] || 0;
     for (let k = 1; k < td.colSpan; k++) w += widths[i + k] || 0;
-    if (text.length * fontPx * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
-    const cs = getComputedStyle(td);
-    // z ### komórka ma font-size: 0 — wtedy rozmiar zapamiętany przy nadaniu ###
-    const fs = (td._swbHash ? parseFloat(td._swbHash.split("|")[1]) : parseFloat(cs.fontSize)) || fontPx;
-    ctx2d.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
-    const inner = w - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const scale = parseFloat(td.style.getPropertyValue("--cell-font-scale")) || 1;
+    if (text.length * fontPx * Math.max(1, scale) * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
+    const m = hashMetricsOf(td);
+    ctx2d.font = m.font;
+    const inner = w - m.padX;
     if (ctx2d.measureText(text).width <= inner) return "";
-    return "#".repeat(Math.max(1, Math.floor(inner / ctx2d.measureText("#").width))) + "|" + fs;
+    return "#".repeat(Math.max(1, Math.floor(inner / m.hashW))) + "|" + m.fs;
   }
   function setHash(td, h) {
     if ((td._swbHash || "") === h) return;
@@ -140,6 +166,16 @@ const swbSpill = (() => {
       const i = td.dataset.colIndex;
       if (i !== undefined && !td.classList.contains("row-head")) byCol[+i] = td;
     }
+    const hashOps = [];
+    for (let i = 0; i < byCol.length; i++) {
+      const td = byCol[i];
+      if (!td) continue;
+      if (!off && row && !td.classList.contains("cell-editing")) {
+        const nextHash = hashFor(td, row, i, sheet);
+        if ((td._swbHash || "") !== nextHash) hashOps.push([td, nextHash]);
+      }
+    }
+    for (let k = 0; k < hashOps.length; k++) setHash(hashOps[k][0], hashOps[k][1]);
     for (let i = 0; i < byCol.length; i++) {
       const td = byCol[i];
       if (!td) continue;
@@ -148,7 +184,6 @@ const swbSpill = (() => {
       const h = String((style && style.horizontal) || "").toLowerCase();
       // edycja wpisuje tekst prosto w <td> (i woła refreshRow) — przywróć zasady zawijania z table.js
       if (td.classList.contains("cell-wrap") && !td.classList.contains("cell-editing") && typeof applyExcelWrap === "function") applyExcelWrap(td, v, true);
-      if (!off && row && !td.classList.contains("cell-editing")) setHash(td, hashFor(td, row, i, sheet));
       if (off || !row || !isText(v) || (i < frozen)
         || td.classList.contains("cell-merged") || td.classList.contains("cell-wrap") || td.classList.contains("cell-editing")
         || (style && style.userWrap) || NO_SPILL_ALIGN.has(h)) { clear(td); continue; }
@@ -217,6 +252,7 @@ const swbSpill = (() => {
   function invalidate() {
     widths = null;
     zoomCache = null;
+    hashStyleCache.clear();
     schedule();
   }
   // jedna komórka zmieniła treść w miejscu (edycja, Cofnij) — przelicz jej wiersz

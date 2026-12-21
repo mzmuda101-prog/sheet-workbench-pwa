@@ -770,10 +770,11 @@ const swbRowGrow = (() => {
     if (!table) return;
     table.querySelectorAll("col.ghost-col, .ghost-col-cell").forEach((el) => el.remove());
     const derived = typeof dcAppliedCount === "number" ? dcAppliedCount : 0;
-    if (!canAdd() || filtered() || derived > 0) return;
     const cg = table.querySelector("colgroup");
     const head = typeof theadEl !== "undefined" ? theadEl : table.tHead;
-    if (!cg || !head) return;
+    const hasGhost = !!(canAdd() && !filtered() && !(derived > 0) && cg && head);
+    table.classList.toggle("has-ghost-cols", hasGhost);
+    if (!hasGhost) return;
     const n = currentDisplayModel.headers.length;
     for (let g = 1; g <= GHOST_COLS; g++) {
       const col = document.createElement("col");

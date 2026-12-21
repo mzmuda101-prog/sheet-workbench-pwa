@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.08", pl: [
+    "Płynniejsze przewijanie dużych i szerokich arkuszy (mniej przeliczeń układu i brak wielokrotnego odczytu stylów komórek w trakcie ruchu).",
+    "Dokładniejsza pozycja wierszy przy powiększeniu tabeli (np. 110%).",
+    "Otwieranie wieloarkuszowych plików z formułami nie uruchamia już w tle rozszerzonego silnika obliczeń bez potrzeby.",
+  ], en: [
+    "Smoother scrolling on large and wide sheets (fewer layout recalculations and no repeated cell style reads while scrolling).",
+    "More accurate row positioning when the table is zoomed (for example at 110%).",
+    "Opening multi-sheet workbooks with formulas no longer starts the extended background formula engine unnecessarily.",
+  ] },
   { v: "v1.16.07", pl: [
     "Gdy klikniesz w środek już wpisanej formuły w pasku formuły albo przesuwasz po niej kursor strzałkami, od razu pokazuje się dymek ze składnią i podświetlonym aktywnym argumentem — także w formułach zagnieżdżonych (np. SUMA wewnątrz JEŻELI).",
     "Główne liczniki w pasku statystyk pod tabelą (Suma, Średnia, Liczba, Min, Max oraz sumy kolumn) płynnie przechodzą między liczbami przy zmianie zaznaczenia, z poszanowaniem ustawienia „Ogranicz ruch”.",
