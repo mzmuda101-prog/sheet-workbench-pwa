@@ -33,6 +33,7 @@ let toastNudge = false, toastNudged = false; // jednorazowa podpowiedź „to st
 let toastMouse = false; // mysz RUSZYŁA się nad dymkami
 let toastPointer = "mouse";
 let toastDwell = 0, toastDwellX = 0, toastDwellY = 0;
+/** @type {any} */ let toastShut = null; // zwinięty strzałką: kursor go nie otworzy, dopóki z niego nie zjedzie
 /** @type {any} */ let toastDrag = null;
 let toastDragEnd = -1e9;
 let toastRaf = 0, toastFrameAt = 0;
@@ -342,6 +343,7 @@ document.addEventListener("pointermove", (e) => {
     const over = toastBox.childElementCount > 0 && toastBox.contains(/** @type {Node} */ (e.target));
     if (!over && toastMouse && e.buttons && liveToasts().some(toastPeeked)) return; // zaznaczanie tekstu wyjechało za brzeg
     if (over !== toastMouse || (over && !toastStackOpen)) toastHover(over);
+    if (toastShut && !toastShut.contains(e.target)) toastShut = null;
     toastRest(e, over);
     return;
   }
@@ -416,6 +418,7 @@ function toastHover(over) {
   if (over) setToastStack(true);
   else {
     toastRest(null, false);
+    toastShut = null;
     const peeked = liveToasts().filter(toastPeeked);
     if (liveToasts().every((el) => !el._t.open || el._t.peek)) setToastStack(false);
     else peeked.forEach((el) => toastExpand(el, false, 0, true));
@@ -437,7 +440,12 @@ function toastRest(e, over) {
     toastDwell = setTimeout(() => {
       if (toastQMoving) { wait(); return; } // stos się jeszcze rozkłada
       const el = /** @type {any} */ (document.elementFromPoint(toastDwellX, toastDwellY)?.closest(".toast-body")?.closest(".toast"));
-      if (!el?._t || el._t.open || !el._t.extra || el.classList.contains("out")) return;
+      if (!el?._t || el === toastShut || el._t.open || !el._t.extra || el.classList.contains("out")) return;
+      // poprzedni otwarty kursorem się zwija; bliższy krawędzi tylko wtedy, gdy ten nie wyjedzie przez to spod kursora
+      const list = liveToasts();
+      const text = el._t.body.getBoundingClientRect();
+      let room = el._t.extra + (toastLift < 0 ? toastDwellY - text.top : text.bottom - toastDwellY);
+      for (const old of list.filter(toastPeeked)) if (list.indexOf(old) > list.indexOf(el) || (room -= old._t.extra) >= 0) toastExpand(old, false, 0, true);
       toastExpand(el, true, 0, true);
     }, TOAST_DWELL_MS);
   };
@@ -502,7 +510,12 @@ function toastAdd(el, ms, { details = "", plain = false } = {}) {
   body.append(det);
   body.after(more);
   el.append(close);
-  more.addEventListener("click", (e) => { e.stopPropagation(); toastExpand(el, !el._t.open); });
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (toastPeeked(el)) { el._t.peek = false; return; } // otworzył go sam kursor: strzałka przypina, dopiero następna zwija
+    toastExpand(el, !el._t.open);
+    toastShut = toastMouse && !el._t.open ? el : null;
+  });
   close.addEventListener("click", (e) => { e.stopPropagation(); toastClose(el); });
   body.addEventListener("scroll", () => { el._t.top = body.scrollTop; toastFog(el, el.classList.contains("is-long")); }, { passive: true });
   el._t = { body, details: det, more, close, x: 0, v: 0, c: 0, cv: 0, y: null, at: 0, open: false, peek: false, top: 0, range: -1, moving: false, fly: false, fade: false, enter: true, dirty: true, extra: 0, h: 0, full: 0, bodyFull: 0, timer: 0, left: ms, end: 0 };

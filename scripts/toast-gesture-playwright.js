@@ -345,6 +345,46 @@ async function mousePart(browser) {
   check("mysz: po zjechaniu się zwija", await opened(page, false), null);
   await clear(page);
 
+  // otworzył go sam kursor: strzałka (mysz, Enter) najpierw przypina, potem zwija
+  for (const how of ["kliknięcie", "Enter"]) {
+    const arrow = async () => {
+      if (how === "Enter") { await page.focus(".toast-more"); await page.keyboard.press("Enter"); return; }
+      await page.mouse.move(...await at(".toast-more")); await page.mouse.down(); await page.mouse.up();
+    };
+    await show(page, LONG, "warning", { details: "Wiersze 14–25" });
+    await page.mouse.move(...await at(".toast-body", 0.3)); await opened(page);
+    await arrow(); await still(page);
+    const pinned = await opened(page);
+    await page.mouse.move(300, 500); await still(page);
+    check(`mysz: ${how} na strzałce przypina dymek otwarty kursorem, po zjechaniu zostaje`, pinned && await page.evaluate(() => liveToasts()[0]._t.open), pinned);
+    await arrow();
+    check(`mysz: drugie (${how}) zwija`, await opened(page, false), null);
+    if (how !== "Enter") {
+      // zegar strony: nasz odlicza po tym od najechania, więc gdy minie, tamten już zadziałał
+      const rest = async () => { await page.mouse.move(...await at(".toast-body", 0.3)); await page.evaluate(() => new Promise((r) => setTimeout(r, 400))); await still(page); return page.evaluate(() => liveToasts()[0]._t.open); };
+      const back = await rest();
+      await page.mouse.move(300, 500);
+      const again = await rest();
+      check("mysz: zwinięty strzałką otwiera się od kursora dopiero po zjechaniu", !back && again, { back, again });
+    }
+    await page.mouse.move(300, 500);
+    await clear(page);
+  }
+
+  // stos: kursor trzyma otwarty tylko ten dymek, na którym stoi (w obie strony)
+  for (let i = 0; i < 3; i++) await show(page, LONG + i, "warning");
+  const only = [];
+  for (const n of [0, 1, 2, 1, 0]) {
+    const p = await page.evaluate((n) => { const r = liveToasts()[n]._t.body.getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2]; }, n);
+    await page.mouse.move(p[0], p[1]);
+    if (!only.length) { await page.waitForFunction(() => toastStackOpen && !toastRaf); const q = await box(page, n); await page.mouse.move(q.x, q.y); }
+    await page.waitForFunction((n) => liveToasts()[n]._t.open && !toastRaf, n, { timeout: 4000 }).catch(() => {});
+    only.push(await page.evaluate(() => { const el = document.querySelectorAll(".toast:hover")[0]; return liveToasts().map((x) => (x._t.open ? (x === el ? "X" : "o") : "-")).join(""); }));
+  }
+  check("mysz: w stosie otwarty jest tylko dymek pod kursorem", only.join() === "X--,-X-,--X,-X-,X--", only);
+  await page.mouse.move(300, 500);
+  await clear(page);
+
   // kółko: tylko wnętrze długiego dymka, także na jego końcu
   const under = () => page.evaluate(() => [scrollX, scrollY, ...[...document.querySelectorAll(".table-wrap, .doc-viewport")].map((e) => e.scrollTop)].join());
   await show(page, LONG.repeat(12), "error");
