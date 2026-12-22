@@ -1836,12 +1836,11 @@ const EXPORT_DATE_TEXT_RE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}/;
 function exportXlsxCell(row, ci) {
   const raw = row.values ? row.values[ci] : undefined;
   const shown = String(getDisplayValue(row, ci) ?? "");
-  const toSerial = (d) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: toSerial(raw), z: "yyyy-mm-dd" };
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: swbSerialFromDate(raw), z: "yyyy-mm-dd" };
   if (typeof raw === "number" && Number.isFinite(raw)) {
     if (EXPORT_DATE_TEXT_RE.test(shown.trim())) {
       const d = parseDateFlexible(raw);
-      if (d instanceof Date) return { t: "n", v: toSerial(d), z: "yyyy-mm-dd" };
+      if (d instanceof Date) return { t: "n", v: swbSerialFromDate(d), z: "yyyy-mm-dd" };
     }
     return { t: "n", v: raw };
   }
@@ -2434,7 +2433,7 @@ function buildSheetFormulaMaps() {
 
 async function buildOutputBytes(ext) {
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
-  if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
+  if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
@@ -2442,7 +2441,8 @@ async function buildOutputBytes(ext) {
     try {
       // grow: dane urosły w dół (nowe wiersze) → tabele, filtry, CF i listy wyboru rosną razem z nimi
       const grow = typeof swbRowGrow !== "undefined" ? swbRowGrow.growInfo() : null;
-      bytes = await buildPatchedXlsx(originalFileBytes, pendingEdits, buildSheetFormulaMaps(), { grow, layout: pendingLayout });
+      const edits = typeof swbFormulaSaveEdits === "function" ? swbFormulaSaveEdits(pendingEdits) : pendingEdits; // + wyniki formuł z ekranu
+      bytes = await buildPatchedXlsx(originalFileBytes, edits, buildSheetFormulaMaps(), { grow, layout: pendingLayout });
     } catch (err) {
       log("ZIP-patch nie powiódł się — zapis przez xlsx-js-style (możliwa utrata tabel/wykresów).", "warning");
     }

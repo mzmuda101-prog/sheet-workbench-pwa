@@ -144,11 +144,13 @@ fn resolve_rel_path(base_dir: &str, target: &str) -> String {
 fn parse_workbook_xml(
     xml: &[u8],
     rels: &HashMap<String, (String, String)>,
-) -> (Vec<SheetMeta>, Vec<DefinedName>, i32, bool) {
+) -> (Vec<SheetMeta>, Vec<DefinedName>, i32, bool, Option<bool>) {
     let mut sheets = Vec::new();
     let mut names = Vec::new();
     let mut active_tab: i32 = -1;
     let mut date1904 = false;
+    // <calcPr fullCalcOnLoad="1"> = wynikom zapisanym w pliku nie można ufać (None: brak <calcPr>)
+    let mut full_calc: Option<bool> = None;
 
     let mut scanner = XmlScanner::new(xml);
     let mut cur_name: Option<DefinedName> = None;
@@ -161,6 +163,12 @@ fn parse_workbook_xml(
                         if let Some(v) = attr_val(attrs, b"date1904") {
                             date1904 = v == "1" || v.eq_ignore_ascii_case("true");
                         }
+                    }
+                    b"calcPr" => {
+                        let on = attr_val(attrs, b"fullCalcOnLoad")
+                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                            .unwrap_or(false);
+                        full_calc = Some(on);
                     }
                     b"workbookView" => {
                         if let Some(v) = attr_val(attrs, b"activeTab").and_then(|s| s.parse::<i32>().ok()) {
@@ -217,7 +225,7 @@ fn parse_workbook_xml(
             _ => {}
         }
     }
-    (sheets, names, active_tab, date1904)
+    (sheets, names, active_tab, date1904, full_calc)
 }
 
 /// Parsuje `xl/sharedStrings.xml` prosto do ciągłego bufora `strings_buf` + tablicy par `[off, len]`.
@@ -1285,7 +1293,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
     let rels_xml = zip.read_bytes("xl/_rels/workbook.xml.rels")?.unwrap_or_default();
     let wb_rels = parse_rels(&rels_xml);
 
-    let (sheets_meta, defined_names, active_tab, date1904) = parse_workbook_xml(&wb_xml, &wb_rels);
+    let (sheets_meta, defined_names, active_tab, date1904, full_calc) = parse_workbook_xml(&wb_xml, &wb_rels);
 
     // Style i motywy (+ lekki wycinek <dxfs> dla formatowania warunkowego bez drugiego ZIP)
     let (styles, dxfs_xml) = match zip.read_bytes("xl/styles.xml")? {
@@ -1460,7 +1468,14 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
     }
     json.push_str("],\"WBProps\":{\"date1904\":");
     json.push_str(if date1904 { "true" } else { "false" });
-    json.push_str("}}");
+    json.push('}');
+    if let Some(on) = full_calc {
+        // jak SheetJS: Workbook.CalcPr.fullCalcOnLoad
+        json.push_str(",\"CalcPr\":{\"fullCalcOnLoad\":");
+        json.push_str(if on { "true" } else { "false" });
+        json.push('}');
+    }
+    json.push('}');
 
     // Styles
     json_comma(&mut json, &mut top_f);

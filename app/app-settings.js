@@ -8,12 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
-  { v: "v1.16.10", pl: [
+  { v: "v1.16.12", pl: [
     "Polski plik CSV i TSV (np. wyciąg z banku) otwiera się poprawnie: „-50,00” i „3 500,00” to prawdziwe kwoty, daty dd.mm.rrrr są datami z działającym filtrem, a polskie litery są czytelne także w plikach z Excela (Windows-1250).",
     "Kody pocztowe, numery z zerami na początku, numery kont i telefonów zostają dokładnie takie jak w pliku. CSV można wybrać w oknie otwierania, także na iPhonie i iPadzie, a „Zapisz” tworzy nowy plik .xlsx i nie rusza oryginału.",
   ], en: [
     "Polish CSV and TSV files (such as bank statements) now open correctly: “-50,00” and “3 500,00” are real amounts, dd.mm.yyyy dates work with the date filter, and Polish characters are readable even in files saved by Excel (Windows-1250).",
     "Postal codes, numbers with leading zeros, account and phone numbers stay exactly as in the file. CSV files can be picked in the open dialog, including on iPhone and iPad, and Save creates a new .xlsx file without touching the original.",
+  ] },
+  { v: "v1.16.11", pl: [
+    "Zapisany plik ma dokładnie te wyniki, które widzisz na ekranie: po zmianie kwoty nowe są też sumy, salda i formuły w innych arkuszach. Widać je od razu także w podglądzie w telefonie i w poczcie.",
+    "Pliki zapisane wcześniej ze starymi sumami poprawiają się same po otwarciu. Zapisz je jeszcze raz, żeby dobre wyniki trafiły też do pliku.",
+    "Po wstawieniu lub usunięciu wiersza formuły w zapisanym pliku zachowują wyniki, a listy z UNIKATOWE, FILTRUJ i SORTUJ po ponownym otwarciu pokazują wszystkie pozycje.",
+  ], en: [
+    "The saved file now has exactly the results you see on screen: after you change an amount, totals, balances and formulas on other sheets are up to date too, including in phone and email previews.",
+    "Files saved earlier with outdated totals correct themselves when opened. Save them once more to store the right results in the file.",
+    "After inserting or deleting a row, formulas in the saved file keep their results, and UNIQUE, FILTER and SORT lists show every item when you reopen the file.",
   ] },
   { v: "v1.16.09", pl: [
     "Nowa Paleta poleceń (⌘K / Ctrl+K lub przycisk w górnym pasku / menu ⋯): błyskawicznie znajdujesz narzędzia po zwykłych słowach i synonimach (np. „rodo”, „przypnij”, „powtórki”), przeskakujesz między zakładkami arkuszy i wstawiasz dowolną z ~494 funkcji Excela prosto do paska formuły.",

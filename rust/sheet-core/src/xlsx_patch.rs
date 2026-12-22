@@ -319,6 +319,24 @@ pub enum CellEdit {
         dyn_ref: Option<String>,
         cm: Option<u32>,
     },
+    /// Sam wynik formuły policzonej w aplikacji (`payload.res`): nowe `<v>` i `t=`, tekst formuły zostaje.
+    /// `kid` = komórka rozlanego wyniku (wartość bez `<f>`, może jej jeszcze nie być w pliku).
+    Result {
+        t: String,
+        v: CellValue,
+        err: Option<String>,
+        arr_ref: Option<String>,
+        kid: bool,
+        fmt: Option<FmtDelta>,
+        xf: Option<u32>,
+    },
+}
+
+impl CellEdit {
+    /// Nowy wynik bez zmiany formuły i formatu — nie wymaga rozdzielenia formuł wspólnych (`t="shared"`).
+    fn is_result_only(&self) -> bool {
+        matches!(self, CellEdit::Result { kid: false, fmt: None, .. })
+    }
 }
 
 fn json_to_key(val: &JsonVal, out: &mut String) {
@@ -437,6 +455,23 @@ fn parse_cell_edit(val: &JsonVal) -> Option<CellEdit> {
             None
         }
     });
+
+    if let Some(res) = val.get("res") {
+        return Some(CellEdit::Result {
+            t: res.get("t").and_then(|v| v.as_str()).unwrap_or("n").to_string(),
+            v: match res.get("v") {
+                Some(JsonVal::Num(n)) => CellValue::Num(*n),
+                Some(JsonVal::Bool(b)) => CellValue::Bool(*b),
+                Some(JsonVal::Str(s)) => CellValue::Str(s.clone()),
+                _ => CellValue::None,
+            },
+            err: res.get("err").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            arr_ref: res.get("ref").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            kid: val.get("kid").and_then(|v| v.as_bool()).unwrap_or(false),
+            fmt,
+            xf,
+        });
+    }
 
     if val.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
         return Some(CellEdit::Clear { fmt });
@@ -992,6 +1027,164 @@ fn rebuild_attrs_keep_t_set_s(orig_attrs: &[u8], new_s: u32) -> Vec<u8> {
     out
 }
 
+/// Atrybuty komórki bez `r="…"` (reszta bez zmian).
+fn rebuild_attrs_without_r(attrs: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(attrs.len());
+    for (raw_k, _l, val) in RawAttrIter::new(attrs) {
+        if raw_k == b"r" {
+            continue;
+        }
+        out.push(b' ');
+        out.extend_from_slice(raw_k);
+        out.extend_from_slice(b"=\"");
+        out.extend_from_slice(val);
+        out.push(b'"');
+    }
+    out
+}
+
+/// Zakres pierwszego elementu `<{prefix}{name} …>` w treści komórki: `(start, koniec tagu, koniec elementu)`.
+fn find_child(inner: &[u8], prefix: &[u8], name: &[u8]) -> Option<(usize, usize, usize)> {
+    let mut open = vec![b'<'];
+    open.extend_from_slice(prefix);
+    open.extend_from_slice(name);
+    let mut from = 0usize;
+    loop {
+        let start = find_seq(inner, from, &open)?;
+        let after = start + open.len();
+        if !matches!(inner.get(after), Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')) {
+            from = after;
+            continue;
+        }
+        let gt = find_tag_end(inner, after)?;
+        if inner[gt - 1] == b'/' {
+            return Some((start, gt + 1, gt + 1));
+        }
+        let mut close = b"</".to_vec();
+        close.extend_from_slice(prefix);
+        close.extend_from_slice(name);
+        close.push(b'>');
+        let end = find_seq(inner, gt + 1, &close)? + close.len();
+        return Some((start, gt + 1, end));
+    }
+}
+
+/// Podmienia wynik w komórce (odpowiednik `applyResult` z `app/xlsx-patch.js`). Zwraca `(atrybuty, treść)` bez
+/// `r=`, albo `None`, gdy plik ma już ten wynik — wtedy komórka zostaje co do bajtu.
+#[allow(clippy::too_many_arguments)]
+fn apply_result(
+    prefix: &[u8],
+    attrs: &[u8],
+    inner: &[u8],
+    t: &str,
+    v: &CellValue,
+    err: Option<&str>,
+    arr_ref: Option<&str>,
+    kid: bool,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let f_span = find_child(inner, prefix, b"f");
+    if f_span.is_none() && !kid {
+        return None; // w pliku nie ma tu formuły — nie zgadujemy
+    }
+    let cur_v: Option<&[u8]> = find_child(inner, prefix, b"v").map(|(_, open_end, end)| {
+        let close_len = prefix.len() + 4; // </v>
+        if end >= open_end + close_len { &inner[open_end..end - close_len] } else { &inner[open_end..open_end] }
+    });
+    let cur_t = attr_raw(attrs, b"t").unwrap_or(b"n");
+
+    let mut new_f: Vec<u8> = Vec::new();
+    let mut f_changed = kid && f_span.is_some();
+    if let (Some((fs, open_end, fe)), false) = (f_span, kid) {
+        let f_bytes = &inner[fs..fe];
+        let f_attrs = &inner[fs + 2 + prefix.len()..open_end - 1];
+        match arr_ref {
+            Some(r) if attr_raw(f_attrs, b"t") == Some(b"array") && attr_raw(f_attrs, b"ref") != Some(r.as_bytes()) => {
+                f_changed = true;
+                let self_close = inner[open_end - 2] == b'/';
+                new_f.push(b'<');
+                new_f.extend_from_slice(prefix);
+                new_f.push(b'f');
+                let body = if self_close { &f_attrs[..f_attrs.len() - 1] } else { f_attrs };
+                for (raw_k, _l, val) in RawAttrIter::new(body) {
+                    new_f.push(b' ');
+                    new_f.extend_from_slice(raw_k);
+                    new_f.extend_from_slice(b"=\"");
+                    new_f.extend_from_slice(if raw_k == b"ref" { r.as_bytes() } else { val });
+                    new_f.push(b'"');
+                }
+                new_f.extend_from_slice(if self_close { b"/>" } else { b">" });
+                new_f.extend_from_slice(&inner[open_end..fe]);
+            }
+            _ => new_f.extend_from_slice(f_bytes),
+        }
+    }
+
+    let mut new_t: Option<&str> = None;
+    let mut text: Vec<u8> = Vec::new();
+    let mut has_v = true;
+    let same;
+    match (t, v, err) {
+        ("e", _, Some(code)) if is_file_error_code(code) => {
+            new_t = Some("e");
+            text.extend_from_slice(code.as_bytes());
+            same = cur_t == b"e" && cur_v == Some(code.as_bytes());
+        }
+        ("s", CellValue::Str(s), _) => {
+            new_t = Some("str");
+            write_sanitized_escaped_xml(&mut text, s);
+            same = cur_t == b"str" && cur_v.map(|c| unescape_xml(c) == unescape_xml(&text)).unwrap_or(false);
+        }
+        ("b", CellValue::Bool(b), _) => {
+            new_t = Some("b");
+            text.push(if *b { b'1' } else { b'0' });
+            same = cur_t == b"b" && cur_v == Some(text.as_slice());
+        }
+        (_, CellValue::Num(n), _) if n.is_finite() => {
+            text.extend_from_slice(format_excel_num(*n).as_bytes());
+            // data w pamięci ma dokładność sekundy — ułamek sekundy z pliku to ta sama wartość
+            let tol = if t == "d" { 1.2e-5 } else { 0.0 };
+            same = cur_t == b"n"
+                && cur_v
+                    .and_then(|c| std::str::from_utf8(c).ok())
+                    .and_then(|c| c.trim().parse::<f64>().ok())
+                    .map(|c| (c - n).abs() <= tol)
+                    .unwrap_or(false);
+        }
+        _ => {
+            has_v = false;
+            same = cur_v.is_none();
+        }
+    }
+    if same && !f_changed {
+        return None;
+    }
+
+    // `vm` = opis poprzedniej wartości (np. #ROZLANIE!) — do nowego wyniku już nie pasuje
+    let mut base = Vec::with_capacity(attrs.len());
+    for (raw_k, _l, val) in RawAttrIter::new(attrs) {
+        if raw_k == b"vm" {
+            continue;
+        }
+        base.push(b' ');
+        base.extend_from_slice(raw_k);
+        base.extend_from_slice(b"=\"");
+        base.extend_from_slice(val);
+        base.push(b'"');
+    }
+    let new_attrs = rebuild_cell_attrs(&base, None, false, false, new_t);
+    let mut new_inner = new_f;
+    if has_v {
+        new_inner.push(b'<');
+        new_inner.extend_from_slice(prefix);
+        new_inner.extend_from_slice(b"v>");
+        new_inner.extend_from_slice(&text);
+        new_inner.extend_from_slice(b"</");
+        new_inner.extend_from_slice(prefix);
+        new_inner.extend_from_slice(b"v>");
+    }
+    Some((new_attrs, new_inner))
+}
+
 /// Generuje XML dla jednej komórki (z opcjonalnym prefiksem przestrzeni nazw, np. `b"x:"`).
 #[allow(clippy::too_many_arguments)]
 fn build_cell_xml(
@@ -1101,6 +1294,46 @@ fn build_cell_xml(
             } else {
                 out.push(b'>');
                 out.extend_from_slice(orig_inner);
+                out.extend_from_slice(b"</");
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"c>");
+            }
+            Some(out)
+        }
+        CellEdit::Result { t, v, err, arr_ref, kid, fmt, xf } => {
+            if !existing && !*kid {
+                return None;
+            }
+            let start_attrs: Vec<u8> = match (existing, xf) {
+                (true, _) => orig_attrs.to_vec(),
+                (false, Some(s)) => format!(" s=\"{s}\"").into_bytes(),
+                _ => Vec::new(),
+            };
+            let next = apply_result(prefix, &start_attrs, orig_inner, t, v, err.as_deref(), arr_ref.as_deref(), *kid);
+            if next.is_none() && fmt.is_none() {
+                return None;
+            }
+            let (mut attrs, new_inner) =
+                next.unwrap_or_else(|| (rebuild_attrs_without_r(&start_attrs), orig_inner.to_vec()));
+            if let (Some(fd), Some(sw)) = (fmt.as_ref(), style_writer.as_deref_mut()) {
+                let idx = sw.with_fmt(extract_style_idx(&attrs).unwrap_or(0), Some(fd), false);
+                attrs = rebuild_attrs_keep_t_set_s(&attrs, idx);
+            }
+            if !existing && new_inner.is_empty() && fmt.is_none() {
+                return None;
+            }
+            let mut out = Vec::with_capacity(ref_str.len() + attrs.len() + new_inner.len() + 24);
+            out.push(b'<');
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(b"c r=\"");
+            out.extend_from_slice(ref_str.as_bytes());
+            out.push(b'"');
+            out.extend_from_slice(&attrs);
+            if new_inner.is_empty() {
+                out.extend_from_slice(b"/>");
+            } else {
+                out.push(b'>');
+                out.extend_from_slice(&new_inner);
                 out.extend_from_slice(b"</");
                 out.extend_from_slice(prefix);
                 out.extend_from_slice(b"c>");
@@ -1263,7 +1496,7 @@ fn build_cell_xml(
                 let code = err.as_deref().unwrap_or("");
                 if is_file_error_code(code) {
                     let attrs_bytes =
-                        rebuild_cell_attrs(base_attrs, final_s, replace_s, false, Some("e"));
+                        rebuild_cell_attrs(base_attrs, final_s, replace_s, true, Some("e"));
                     let mut out = Vec::with_capacity(64);
                     out.push(b'<');
                     out.extend_from_slice(prefix);
@@ -1288,7 +1521,7 @@ fn build_cell_xml(
             }
 
             let t_attr = if t_str == "b" { Some("b") } else { None };
-            let attrs_bytes = rebuild_cell_attrs(base_attrs, final_s, replace_s, false, t_attr);
+            let attrs_bytes = rebuild_cell_attrs(base_attrs, final_s, replace_s, true, t_attr);
 
             let num_opt: Option<f64> = match v {
                 CellValue::Num(n) if n.is_finite() => Some(*n),
@@ -1330,7 +1563,7 @@ fn build_inline_str_cell(
     replace_s: bool,
     text: &str,
 ) -> Vec<u8> {
-    let attrs_bytes = rebuild_cell_attrs(base_attrs, final_s, replace_s, false, Some("inlineStr"));
+    let attrs_bytes = rebuild_cell_attrs(base_attrs, final_s, replace_s, true, Some("inlineStr"));
     let mut out = Vec::with_capacity(text.len() + 64);
     out.push(b'<');
     out.extend_from_slice(prefix);
@@ -1393,13 +1626,20 @@ pub fn patch_sheet_xml(
 
     // 1a. Od-dzielanie grup formuł dzielonych (`t="shared"`), których dotknęła jakakolwiek edycja.
     for members in shared_groups.values() {
-        let touched = members.iter().any(|&ci| edits.contains_key(&cells[ci].ref_str));
+        // sam nowy wynik nie rusza tekstu formuły — grupa zostaje wspólna
+        let touched = members
+            .iter()
+            .any(|&ci| edits.get(&cells[ci].ref_str).is_some_and(|e| !e.is_result_only()));
         if !touched {
             continue;
         }
         for &ci in members {
             let c = &cells[ci];
-            let is_format_only = matches!(edits.get(&c.ref_str), Some(CellEdit::FormatOnly { .. }));
+            // (także sam nowy wynik: treść komórki zostaje, zmienia się tylko <v>)
+            let is_format_only = matches!(
+                edits.get(&c.ref_str),
+                Some(CellEdit::FormatOnly { .. }) | Some(CellEdit::Result { kid: false, .. })
+            );
             // Komórki bezpośrednio edytowane wartością/czyszczeniem dostaną nową treść w kroku 1b.
             if edits.contains_key(&c.ref_str) && !is_format_only {
                 continue;
@@ -1482,6 +1722,12 @@ pub fn patch_sheet_xml(
                 style_writer.as_deref_mut(),
             ) {
                 cell_replacements.insert(ci, new_xml);
+            } else if let (CellEdit::Result { .. }, Some(ui)) = (edit, unshared_inners.get(&ci)) {
+                // wynik bez zmian, ale formuła wspólna została rozdzielona przez edycję sąsiada
+                let mut same = inner[c.start..c.inner_start].to_vec();
+                same.extend_from_slice(ui);
+                same.extend_from_slice(&inner[c.inner_end..c.end]);
+                cell_replacements.insert(ci, same);
             }
         } else if let Some((row_num, col_idx)) = parse_cell_ref(ref_str.as_bytes()) {
             if let Some(new_xml) = build_cell_xml(
@@ -1818,6 +2064,24 @@ fn force_recalc_on_load(wb_xml: &[u8]) -> Option<Vec<u8>> {
         }
         pos = tag_end;
     }
+    // brak <calcPr>: dopisujemy w miejscu ze schematu (po nazwach, linkach zewnętrznych albo liście arkuszy)
+    for name in [&b"definedNames>"[..], b"externalReferences>", b"functionGroups>", b"sheets>"] {
+        let mut from = 0usize;
+        while let Some(lt) = find_seq(wb_xml, from, b"</") {
+            let gt = find_tag_end(wb_xml, lt + 1)?;
+            let tag = &wb_xml[lt + 2..gt + 1];
+            if local_name(tag) == name {
+                let prefix = &tag[..tag.len() - name.len()];
+                let mut out = wb_xml[..gt + 1].to_vec();
+                out.push(b'<');
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"calcPr fullCalcOnLoad=\"1\"/>");
+                out.extend_from_slice(&wb_xml[gt + 1..]);
+                return Some(out);
+            }
+            from = gt + 1;
+        }
+    }
     None
 }
 
@@ -1975,6 +2239,7 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
                             CellEdit::Clear { fmt: Some(_) } | CellEdit::FormatOnly { .. } => {
                                 needs_styles = true;
                             }
+                            CellEdit::Result { fmt: Some(_), .. } => needs_styles = true,
                             CellEdit::Set { t, fmt, .. } => {
                                 if t.as_deref() == Some("d") || fmt.is_some() {
                                     needs_styles = true;
@@ -2044,7 +2309,8 @@ pub fn patch_xlsx(orig_bytes: &[u8], req_json: &[u8]) -> Result<Vec<u8>, String>
                 patched = patch_cols_xml(&patched, cols);
             }
         }
-        touched = true;
+        // same wyniki identyczne jak w pliku = nic do zapisania
+        touched |= patched != sheet_xml || !edits.values().all(|e| e.is_result_only());
         if patched != sheet_xml {
             patcher.replace_or_add(sheet_path, patched);
         }
@@ -2329,6 +2595,60 @@ mod tests {
         assert!(!out.contains("&amp;gt;"));
         assert!(!out.contains("t=\"shared\""));
         assert!(out.contains("<c r=\"C1\" t=\"str\"><f>IF(A1&gt;0,A1&amp;\" &lt;x&gt; \"&amp;\"q\",\"\")</f><v>a</v></c>"));
+    }
+
+    fn mk_result(v: CellValue, t: &str, arr_ref: Option<&str>, kid: bool) -> CellEdit {
+        CellEdit::Result { t: t.to_string(), v, err: None, arr_ref: arr_ref.map(|s| s.to_string()), kid, fmt: None, xf: None }
+    }
+
+    #[test]
+    fn test_result_updates_only_v_and_keeps_formula() {
+        let xml = r#"<worksheet><sheetData><row r="1"><c r="A1" s="3"><f>SUM(B1:B2)</f><v>300</v></c><c r="B1"><f t="shared" ref="B1:C1" si="0">D1*2</f><v>2</v></c><c r="C1"><f t="shared" si="0"/><v>4</v></c><c r="D1" t="str"><f>"a"&amp;"b"</f><v>ab</v></c><c r="E1"><v>5</v></c></row></sheetData></worksheet>"#;
+        let mut edits = HashMap::new();
+        edits.insert("A1".to_string(), mk_result(CellValue::Num(1200.0), "n", None, false));
+        edits.insert("B1".to_string(), mk_result(CellValue::Num(2.0), "n", None, false));
+        edits.insert("C1".to_string(), mk_result(CellValue::Str("x<y".to_string()), "s", None, false));
+        edits.insert("D1".to_string(), mk_result(CellValue::Bool(true), "b", None, false));
+        edits.insert("E1".to_string(), mk_result(CellValue::Num(9.0), "n", None, false)); // nie formuła → bez zmian
+        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None, None)).unwrap();
+        assert_eq!(out, r#"<worksheet><sheetData><row r="1"><c r="A1" s="3"><f>SUM(B1:B2)</f><v>1200</v></c><c r="B1"><f t="shared" ref="B1:C1" si="0">D1*2</f><v>2</v></c><c r="C1" t="str"><f t="shared" si="0"/><v>x&lt;y</v></c><c r="D1" t="b"><f>"a"&amp;"b"</f><v>1</v></c><c r="E1"><v>5</v></c></row></sheetData></worksheet>"#);
+    }
+
+    #[test]
+    fn test_result_survives_unshare_by_neighbour_edit() {
+        let xml = r#"<worksheet><sheetData><row r="1"><c r="B1"><f t="shared" ref="B1:D1" si="0">E1*2</f><v>2</v></c><c r="C1"><f t="shared" si="0"/><v>4</v></c><c r="D1"><f t="shared" si="0"/><v>6</v></c></row></sheetData></worksheet>"#;
+        let mut fm = HashMap::new();
+        fm.insert("C1".to_string(), "F1*2".to_string());
+        fm.insert("D1".to_string(), "G1*2".to_string());
+        let mut edits = HashMap::new();
+        edits.insert("B1".to_string(), mk_num(7.0));
+        edits.insert("C1".to_string(), mk_result(CellValue::Num(40.0), "n", None, false));
+        edits.insert("D1".to_string(), mk_result(CellValue::Num(6.0), "n", None, false)); // wynik bez zmian
+        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, Some(&fm), None, None)).unwrap();
+        assert_eq!(out, r#"<worksheet><sheetData><row r="1"><c r="B1"><v>7</v></c><c r="C1"><f>F1*2</f><v>40</v></c><c r="D1"><f>G1*2</f><v>6</v></c></row></sheetData></worksheet>"#);
+    }
+
+    #[test]
+    fn test_result_spill_range_and_kids_with_prefix() {
+        let xml = r#"<x:worksheet><x:sheetData><x:row r="2"><x:c r="F2" cm="1" t="str"><x:f t="array" ref="F2:F3">UNIQUE(C2:C6)</x:f><x:v>a</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
+        let mut edits = HashMap::new();
+        edits.insert("F2".to_string(), mk_result(CellValue::Str("a".to_string()), "s", Some("F2:F4"), false));
+        edits.insert("F3".to_string(), mk_result(CellValue::Str("b".to_string()), "s", None, true));
+        edits.insert("F4".to_string(), mk_result(CellValue::Num(3.5), "n", None, true));
+        let out = String::from_utf8(patch_sheet_xml(xml.as_bytes(), &edits, None, None, None)).unwrap();
+        assert_eq!(out, r#"<x:worksheet><x:sheetData><x:row r="2"><x:c r="F2" cm="1" t="str"><x:f t="array" ref="F2:F4">UNIQUE(C2:C6)</x:f><x:v>a</x:v></x:c></x:row><x:row r="3"><x:c r="F3" t="str"><x:v>b</x:v></x:c></x:row><x:row r="4"><x:c r="F4"><x:v>3.5</x:v></x:c></x:row></x:sheetData></x:worksheet>"#);
+    }
+
+    #[test]
+    fn test_force_recalc_adds_missing_calc_pr_in_schema_order() {
+        let run = |x: &str| force_recalc_on_load(x.as_bytes()).map(|b| String::from_utf8(b).unwrap());
+        assert_eq!(run("<w><sheets><s/></sheets></w>").unwrap(), r#"<w><sheets><s/></sheets><calcPr fullCalcOnLoad="1"/></w>"#);
+        assert_eq!(
+            run("<x:w><x:sheets/><x:sheets></x:sheets><x:externalReferences></x:externalReferences></x:w>").unwrap(),
+            r#"<x:w><x:sheets/><x:sheets></x:sheets><x:externalReferences></x:externalReferences><x:calcPr fullCalcOnLoad="1"/></x:w>"#
+        );
+        assert_eq!(run("<w><sheets></sheets><definedNames></definedNames></w>").unwrap(), r#"<w><sheets></sheets><definedNames></definedNames><calcPr fullCalcOnLoad="1"/></w>"#);
+        assert_eq!(run(r#"<w><calcPr calcId="1"/></w>"#).unwrap(), r#"<w><calcPr calcId="1" fullCalcOnLoad="1"/></w>"#);
     }
 
     #[test]

@@ -136,6 +136,22 @@ async function main() {
     saved.amount[0] === "n" && saved.amount[1] === -50 && saved.date[0] === 46357 && Math.abs(saved.date[1] - (46361 + 14.5 / 24)) < 1e-6
     && saved.date[2] === "dd.mm.yyyy" && saved.text === "Żółć łąka", saved);
 
+  // formuła wpisana w otwartym CSV liczy na zaimportowanych wartościach, a zapis ma wynik z ekranu
+  const formulas = await page.evaluate(async () => {
+    const type = async (rowIndex0, col, raw) => {
+      if (raw.startsWith("=")) swbFormulaCommitAt(rowIndex0, col, raw, { silent: true }); // jak Enter w edytorze
+      else updateSheetCell(rowIndex0, col, parseCellInput(raw, rowIndex0, col));
+      await swbFormulaWhenIdle(10000);
+    };
+    await type(1, 1, "=SUMA(C2:C8)");
+    await type(2, 1, "=A2+1");
+    await type(1, 2, "-60"); // zmiana kwoty po wpisaniu formuły
+    const ws = XLSX.read(await buildOutputBytes("xlsx"), { cellFormula: true }).Sheets.Sheet1;
+    return { sum: [ws.B2?.f, ws.B2?.v], day: [ws.B3?.f, ws.B3?.v] };
+  });
+  check("formuły w CSV: suma po zmianie kwoty i data + 1 w zapisanym pliku",
+    formulas.sum[0] && Math.abs(formulas.sum[1] - 17662.66) < 1e-6 && formulas.day[0] === "A2+1" && formulas.day[1] === 46358, formulas);
+
   // 2. identyfikatory i wszystko niejednoznaczne = tekst
   await open("numery.csv", utf8(IDS));
   const ids = await cells();
