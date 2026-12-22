@@ -76,6 +76,27 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   check("w pliku zapisanym po Cofnij", await saved(), before);
   await page.evaluate(() => { redoLast(); redoLast(); });
   check("po Ponów", await read(), after);
+
+  // saldo =B2+A3, =B3+A4… na 15 tys. wierszy: każda edycja zatrzymywała ekran na kilka sekund (kwadratowe szukanie zależnych)
+  const N = 15000;
+  const saldo = await page.evaluate(async (N) => {
+    /** @type {any} */ const ws = { A1: { t: "s", v: "Kwota" }, B1: { t: "s", v: "Saldo" }, C1: { t: "s", v: "Tło" }, C2: { t: "n", v: 0, f: "LET(x,A2,x)" }, "!ref": `A1:C${N + 1}` };
+    for (let i = 2; i <= N + 1; i++) { ws["A" + i] = { t: "n", v: 1 }; ws["B" + i] = { t: "n", v: 0, f: i === 2 ? "AGGREGATE(9,6,A2:A5)" : `B${i - 1}+A${i}` }; }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Saldo");
+    hasUnsavedChanges = false;
+    if (await handleFile(new File([XLSX.write(wb, { type: "array", bookType: "xlsx" })], "saldo.xlsx", { type: XLSX_MIME }))) openDefaultSheet();
+    swbFormulaRecalcAll();
+    await swbFormulaWhenIdle(40000);
+    const t0 = performance.now();
+    updateSheetCell(1, 0, { type: "number", value: 101 });
+    await swbFormulaWhenIdle(40000);
+    return { ms: Math.round(performance.now() - t0), last: workbook.Sheets.Saldo["B" + (N + 1)].v };
+  }, N);
+  check(`saldo na ${N} wierszy`, saldo, { last: 104 + N - 1 });
+  console.log(`  edycja: ${saldo.ms} ms`);
+  if (saldo.ms > 3000) fails.push(`saldo na ${N} wierszy: edycja trwa ${saldo.ms} ms (limit 3000)`); // zwykle poniżej 0,5 s, przed poprawką 8 s
+
   await browser.close();
   if (fails.length) { console.error(`❌ formula-worker-chain (${ENGINE}): ${fails.join(", ")}`); process.exit(1); }
   console.log(`✅ formula-worker-chain (${ENGINE})`);

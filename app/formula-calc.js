@@ -632,34 +632,52 @@ function fcFilterKeys(idx) {
   return hit;
 }
 
-// Podane formuły i wszystkie, które z nich korzystają.
+// Podane formuły i wszystkie, które z nich korzystają. Każda komórka pyta tylko o zakresy, które ją obejmują, a znaleziona
+// formuła już nie wraca, więc długi łańcuch (saldo =B2+A3 na tysiące wierszy) kosztuje tyle, ile ma ogniw.
 function fcReaders(idx, keys) {
   const out = new Set(keys);
-  let front = [...out];
-  while (front.length) {
-    const at = new Map(); // arkusz → kolumna → wiersze (rosnąco)
-    front.forEach((key) => {
-      const e = idx.entries.get(key);
-      if (!at.has(e.sheet)) at.set(e.sheet, new Map());
-      const cols = at.get(e.sheet);
-      if (!cols.has(e.c)) cols.set(e.c, []);
-      cols.get(e.c).push(e.r);
-    });
-    front = [];
-    at.forEach((cols, sheet) => {
-      cols.forEach((rows) => rows.sort((a, b) => a - b));
-      for (const d of idx.bySheet.get(sheet) || []) {
-        if (out.has(d.key)) continue;
-        for (const [c, rows] of cols) {
-          if (c < d.c1 || c > d.c2) continue;
-          let lo = 0, hi = rows.length;
-          while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m] < d.r1) lo = m + 1; else hi = m; }
-          if (rows[lo] <= d.r2) { out.add(d.key); front.push(d.key); break; }
-        }
-      }
-    });
+  const at = new Map(); // arkusz → funkcja (r, c, fn) z fcRangeFinder
+  for (const key of out) { // Set oddaje też formuły dodane w trakcie
+    const e = idx.entries.get(key);
+    if (!at.has(e.sheet)) at.set(e.sheet, fcRangeFinder(idx.bySheet.get(e.sheet) || []));
+    at.get(e.sheet)(e.r, e.c, (/** @type {string} */ reader) => out.add(reader));
   }
   return out;
+}
+
+// Zakresy pogrupowane po kolumnach, w grupie według pierwszego wiersza; drzewo trzyma największy ostatni wiersz.
+// Oddaje zakresy obejmujące komórkę, każdy tylko raz.
+function fcRangeFinder(list) {
+  const groups = new Map();
+  for (const d of list) {
+    const k = d.c1 * 16384 + d.c2;
+    const g = groups.get(k);
+    if (g) g.items.push(d); else groups.set(k, { c1: d.c1, c2: d.c2, items: [d], size: 0, max: null });
+  }
+  const byCol = new Map();
+  const build = (g) => {
+    g.items.sort((a, b) => a.r1 - b.r1);
+    g.size = 1;
+    while (g.size < g.items.length) g.size *= 2;
+    g.max = new Float64Array(g.size * 2).fill(-1);
+    g.items.forEach((d, i) => { g.max[g.size + i] = d.r2; });
+    for (let i = g.size - 1; i > 0; i--) g.max[i] = Math.max(g.max[2 * i], g.max[2 * i + 1]);
+  };
+  const take = (g, i, from, span, r, fn) => { // węzeł i obejmuje zakresy from … from + span − 1
+    if (g.max[i] < r || from >= g.items.length || g.items[from].r1 > r) return;
+    if (i >= g.size) { g.max[i] = -1; fn(g.items[from].key); return; }
+    take(g, 2 * i, from, span / 2, r, fn);
+    take(g, 2 * i + 1, from + span / 2, span / 2, r, fn);
+    g.max[i] = Math.max(g.max[2 * i], g.max[2 * i + 1]);
+  };
+  return (r, c, fn) => {
+    let hit = byCol.get(c);
+    if (!hit) byCol.set(c, hit = [...groups.values()].filter((g) => c >= g.c1 && c <= g.c2));
+    for (const g of hit) {
+      if (!g.max) build(g);
+      take(g, 1, 0, g.size, r, fn);
+    }
+  };
 }
 
 // Wynik bez filtra dla komórki, która na ekranie pokazuje wynik z filtrem; null = to już inna formuła.
