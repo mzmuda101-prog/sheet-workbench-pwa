@@ -415,7 +415,7 @@ function swbSsfFormat(code, value) {
   // — do SSF idzie liczba seryjna z lokalnych składowych, jak przy zapisie (xlsx-patch).
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return null;
-    value = (Date.UTC(value.getFullYear(), value.getMonth(), value.getDate(), value.getHours(), value.getMinutes(), value.getSeconds(), value.getMilliseconds()) - Date.UTC(1899, 11, 30)) / 86400000;
+    value = swbSerialFromDate(value);
   }
   try { return ssf.format(code, value); } catch { /* druga próba niżej */ }
   const fixed = swbEscapeFormatDots(String(code));
@@ -725,6 +725,7 @@ const DATE_PARSE_CACHE_LIMIT = 20000;
 // Budujemy LOKALNĄ datę z komponentów UTC — dawniej new Date(ms) dawał północ UTC,
 // czyli 01:00/02:00 w Polsce, a przy zapisie komórka dostawała ułamek (45369,0417).
 function excelSerialToLocalDate(serial) {
+  if (serial >= 0 && serial < 60) serial += 1; // odwrotność swbSerialFromDate
   const u = new Date(Math.round((serial - 25569) * 86400000));
   if (Number.isNaN(u.getTime())) return null;
   return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(),
@@ -1700,8 +1701,9 @@ const SWB_ERROR_TEXT_RE = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTI
 const SWB_SORT_BLANK = 4;
 
 function swbSerialFromDate(d) {
-  return (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())
+  const s = (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds())
     - Date.UTC(1899, 11, 30)) / 86400000;
+  return s >= 1 && s < 61 ? s - 1 : s; // fikcyjny 29.02.1900 (opis w xlsx-patch.js)
 }
 
 // Klucz sortowania komórki: [ranga, wartość]. Ranga: 0 liczba/data, 1 tekst, 2 logiczna,

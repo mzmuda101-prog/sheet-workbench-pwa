@@ -66,9 +66,10 @@ const swbSheetOpsUi = (() => {
   // Plik z bieżącymi poprawkami (pendingEdits, dopisane wiersze, szerokości) — baza operacji na ZIP
   // i „zdjęcie” stanu do Cofnij.
   async function currentBytes() {
-    if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
+    if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
     const grow = typeof swbRowGrow !== "undefined" ? swbRowGrow.growInfo() : null;
-    return buildPatchedXlsx(originalFileBytes, pendingEdits, buildSheetFormulaMaps(), { grow, layout: pendingLayout });
+    const edits = typeof swbFormulaSaveEdits === "function" ? swbFormulaSaveEdits(pendingEdits) : pendingEdits;
+    return buildPatchedXlsx(originalFileBytes, edits, buildSheetFormulaMaps(), { grow, layout: pendingLayout });
   }
   // Wczytanie pliku od nowa (po operacji albo przy Cofnij/Ponów kroku „cały plik”) z zachowaniem
   // nazwy, uchwytu, trybu i stanu „niezapisane”; arkusz `sheet` na wierzchu.

@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.11", pl: [
+    "Zapisany plik ma dokładnie te wyniki, które widzisz na ekranie: po zmianie kwoty nowe są też sumy, salda i formuły w innych arkuszach. Widać je od razu także w podglądzie w telefonie i w poczcie.",
+    "Pliki zapisane wcześniej ze starymi sumami poprawiają się same po otwarciu. Zapisz je jeszcze raz, żeby dobre wyniki trafiły też do pliku.",
+    "Po wstawieniu lub usunięciu wiersza formuły w zapisanym pliku zachowują wyniki, a listy z UNIKATOWE, FILTRUJ i SORTUJ po ponownym otwarciu pokazują wszystkie pozycje.",
+  ], en: [
+    "The saved file now has exactly the results you see on screen: after you change an amount, totals, balances and formulas on other sheets are up to date too, including in phone and email previews.",
+    "Files saved earlier with outdated totals correct themselves when opened. Save them once more to store the right results in the file.",
+    "After inserting or deleting a row, formulas in the saved file keep their results, and UNIQUE, FILTER and SORT lists show every item when you reopen the file.",
+  ] },
   { v: "v1.16.09", pl: [
     "Nowa Paleta poleceń (⌘K / Ctrl+K lub przycisk w górnym pasku / menu ⋯): błyskawicznie znajdujesz narzędzia po zwykłych słowach i synonimach (np. „rodo”, „przypnij”, „powtórki”), przeskakujesz między zakładkami arkuszy i wstawiasz dowolną z ~494 funkcji Excela prosto do paska formuły.",
     "Paleta zapamiętuje 5 ostatnio użytych narzędzi, podpowiada gdzie dane polecenie mieszka w menu oraz jaki ma skrót klawiszowy, i otwiera się natychmiast bez opóźniających animacji.",

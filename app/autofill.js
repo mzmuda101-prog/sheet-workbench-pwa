@@ -82,7 +82,7 @@ function swbFillSerial(d) {
 }
 
 function swbFillDateFromSerial(serial) {
-  const u = new Date(Math.round((serial - 25569) * 86400000));
+  const u = new Date(Math.round((serial - 25569 + (serial >= 0 && serial < 60 ? 1 : 0)) * 86400000)); // odwrotność swbSerialFromDate
   return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds());
 }
 

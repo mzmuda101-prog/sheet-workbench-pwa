@@ -419,13 +419,11 @@ const swbRowOps = (() => {
     if (!m) return null;
     return { a: m[1], text: m[2] != null ? decodeXml(m[2]) : "", t: attr(m[1], "t"), si: attr(m[1], "si"), ref: attr(m[1], "ref") };
   }
-  function setCellFormula(cell, fAttrs, text, dropValue) {
+  // Wynik <v> zostaje: po wczytaniu aplikacja liczy wszystko od nowa (fullCalcOnLoad), a formuła, której nie
+  // umie policzyć, zachowuje ostatni wynik z Excela zamiast pustego miejsca.
+  function setCellFormula(cell, fAttrs, text) {
     const f = text == null || text === "" ? `<f${fAttrs}/>` : `<f${fAttrs}>${escText(text)}</f>`;
     cell.inner = cell.inner.replace(F_RE, () => f); // funkcja: „$1” w formule ($C$12) to nie grupa
-    if (dropValue) {
-      cell.inner = cell.inner.replace(/<v>[\s\S]*?<\/v>|<v\/>/, "");
-      cell.a = dropAttr(cell.a, "t");
-    }
   }
 
   // Formuły komórek arkusza `own` (cel albo inny): zwykłe, tablicowe i wspólne. posOf(r, c) → nowe
@@ -453,7 +451,7 @@ const swbRowOps = (() => {
             if (a && b) fa = setAttr(fa, "ref", fmtRange({ r1: a.r, c1: a.c, r2: b.r, c2: b.c }));
           }
         }
-        if (next !== f.text || fa !== f.a) setCellFormula(cell, fa, next, next !== f.text && f.t !== "array" && f.t !== "dataTable");
+        if (next !== f.text || fa !== f.a) setCellFormula(cell, fa, next);
         // shortcut: wynik tablicy z nowym #REF! = #REF! (bez IFERROR wokół); Excel i tak przelicza przy otwarciu
         if (f.t === "array" && f.ref && next.includes("#REF!") && !f.text.includes("#REF!")) refErr.push(parseRange(f.ref));
       }
@@ -490,11 +488,11 @@ const swbRowOps = (() => {
         for (const m of surv) { box.r1 = Math.min(box.r1, m.np.r); box.c1 = Math.min(box.c1, m.np.c); box.r2 = Math.max(box.r2, m.np.r); box.c2 = Math.max(box.c2, m.np.c); }
         for (const m of surv) {
           const fa = m === head ? setAttr(setAttr(m.f.a, "ref", fmtRange(box)), "si", m.f.si) : dropAttr(m.f.a, "ref");
-          setCellFormula(m.cell, fa, m === head ? m.nt : "", m.nt !== m.text);
+          setCellFormula(m.cell, fa, m === head ? m.nt : "");
         }
       } else {
         // odwołania przestały się przesuwać razem — każda komórka dostaje własną formułę
-        for (const m of surv) setCellFormula(m.cell, dropAttr(dropAttr(dropAttr(m.f.a, "t"), "si"), "ref"), m.nt, m.nt !== m.text);
+        for (const m of surv) setCellFormula(m.cell, dropAttr(dropAttr(dropAttr(m.f.a, "t"), "si"), "ref"), m.nt);
       }
     }
   }
@@ -980,7 +978,7 @@ const swbRowOps = (() => {
       let wb = info.wb.replace(/(<definedName\b[^>]*>)([^<]*)(<\/definedName>)/g, (m, o, f, c) => o + escText(rewrite(decodeXml(f), null, ctx)) + c);
       wb = /<calcPr\b/.test(wb)
         ? wb.replace(/<calcPr\b[^>]*?\/?>/, (tag) => setAttr(tag, "fullCalcOnLoad", "1"))
-        : wb.replace(/(<\/definedNames>|<\/sheets>)/, (m) => `${m}<calcPr fullCalcOnLoad="1"/>`);
+        : wb.replace(/<\/definedNames>|<\/externalReferences>(?![\s\S]*<\/definedNames>)|<\/sheets>(?![\s\S]*<\/(?:definedNames|externalReferences)>)/, (m) => `${m}<calcPr fullCalcOnLoad="1"/>`);
       if (wb !== info.wb) writes.set("xl/workbook.xml", wb);
       const parts = Object.keys(zip.files).filter((p) => !zip.files[p].dir && /^xl\/(charts|tables|pivotCache)\/[^/]+\.xml$/i.test(p) && !writes.has(p) && !removes.has(p));
       for (const p of parts) {

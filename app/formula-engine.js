@@ -2507,16 +2507,33 @@
   }
 
   // Odwołania formuły (do grafu zależności): [{ sheet|null, r1,c1,r2,c2 }] + tabele + nazwy.
+  // Zmienne LET(…) i parametry LAMBDA(…) to nie nazwy skoroszytu — pomijamy je w ich zasięgu.
   function refsOf(ast) {
     const out = [];
+    let bound = new Set();
+    const isVar = (a) => !!a && a.t === "name" && a.sheet == null;
     const walk = (n) => {
       if (!n || typeof n !== "object") return;
       switch (n.t) {
         case "ref": out.push({ sheet: n.sheet, r1: n.r, c1: n.c, r2: n.r, c2: n.c }); break;
         case "range": out.push({ sheet: n.sheet, r1: n.r1, c1: n.c1, r2: n.r2, c2: n.c2 }); break;
         case "sref": out.push({ table: n.table, spec: n.spec }); break;
-        case "name": out.push({ name: n.v, sheet: n.sheet }); break;
-        case "call": n.args.forEach(walk); break;
+        case "name": if (!isVar(n) || !bound.has(String(n.v).toUpperCase())) out.push({ name: n.v, sheet: n.sheet }); break;
+        case "call": {
+          const let3 = n.name === "LET" && n.args.length >= 3;
+          if (!let3 && n.name !== "LAMBDA") { n.args.forEach(walk); break; }
+          const outer = bound;
+          bound = new Set(outer);
+          n.args.forEach((a, i) => {
+            const slot = i < n.args.length - 1 && (!let3 || i % 2 === 0); // miejsce na nazwę zmiennej
+            if (!slot || !isVar(a)) walk(a);
+            // w LET zmienna obowiązuje dopiero PO swojej wartości, w LAMBDA od razu
+            const v = let3 ? (i % 2 === 1 ? n.args[i - 1] : null) : (slot ? a : null);
+            if (isVar(v)) bound.add(String(v.v).toUpperCase());
+          });
+          bound = outer;
+          break;
+        }
         case "invoke": walk(n.callee); n.args.forEach(walk); break;
         case "bin": walk(n.a); walk(n.b); break;
         case "un": case "pct": case "paren": case "spill": walk(n.a); break;
