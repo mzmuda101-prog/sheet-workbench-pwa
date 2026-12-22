@@ -1051,7 +1051,7 @@ const CELL_ACTIONS_ENABLED = (() => {
 //   - role="status" (info/success) albo role="alert" (błąd/ostrzeżenie); ikona ma opis dla czytnika;
 //   - najechanie myszą / fokus w dymku wstrzymuje znikanie (żeby zdążyć kliknąć akcję).
 // Fokus NIE przeskakuje sam do dymku (zabrałby go z tabeli w trakcie pracy) — przycisk akcji
-// jest zwykłym przyciskiem, osiągalnym Tabem; dymek bez akcji nie jest w kolejności Tab.
+// i ✕ są zwykłymi przyciskami, osiągalnymi Tabem.
 // Stos, gest palcem, rozwijanie, ✕ i zegar znikania: app/toast-stack.js (wspólny z Documents Workbench).
 const TOAST_MERGE_TYPES = new Set(["success", "info"]);
 let _lastMergeToast = null; // { el, type, at, api }
@@ -1069,7 +1069,7 @@ function toast(msg, type = "info", opts = null) {
   if (!TOAST_MS[type]) type = "info";
   const hasAction = !!(opts && opts.action && typeof opts.onAction === "function");
   const last = _lastMergeToast;
-  if (TOAST_MERGE_TYPES.has(type) && last && last.type === type && last.el.isConnected && !last.el.classList.contains("out")
+  if (TOAST_MERGE_TYPES.has(type) && last && last.type === type && !last.el._t.open && last.el.isConnected && !last.el.classList.contains("out")
     && performance.now() - last.at < TOAST_MERGE_MS) {
     last.at = performance.now();
     last.api.update(msg, opts, hasAction);

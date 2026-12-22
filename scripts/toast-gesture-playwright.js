@@ -63,18 +63,25 @@ async function finger(page) {
     by: (dy) => { at[1] += dy; return send("move", ...at); },
     up: () => send("up", ...at),
     async to(dy) { await this.by(dy); await frame(); },
-    /** Szybki ruch: trzy kroki co 16 ms. Czas niosą zdarzenia, więc zajęty serwer go nie spowolni. */
-    async flick(x, y, dy) {
+    /** Szybki ruch: `steps` kroków co 16 ms. Czas niosą zdarzenia, więc zajęty serwer go nie spowolni. */
+    async flick(x, y, dy, steps = 3) {
       const t0 = Date.now();
       await send("down", x, y, t0);
-      for (let i = 1; i <= 3; i++) await send("move", x, y + dy * i / 3, t0 + 16 * i);
-      await send("up", x, y + dy, t0 + 50);
+      for (let i = 1; i <= steps; i++) await send("move", x, y + dy * i / steps, t0 + 16 * i);
+      await send("up", x, y + dy, t0 + 16 * steps + 2);
     },
   };
 }
 const clear = (page) => page.evaluate(() => { document.querySelectorAll(".toast").forEach((x) => x.remove()); _lastMergeToast = null; toastNudged = true; });
 /** Nic się nie rusza. */
 const still = (page) => page.waitForFunction(() => !toastRaf && !document.getElementById("toastContainer").getAnimations({ subtree: true }).length);
+/** Klawiatura ekranowa na niby: widoczny kawałek strony od `top`, wysoki na `height`; bez argumentów = schowana. */
+const keyboard = (page, top, height) => page.evaluate(([top, height]) => {
+  const vv = /** @type {any} */ (visualViewport);
+  delete vv.offsetTop; delete vv.height;
+  if (height) for (const [k, v] of [["offsetTop", top], ["height", height]]) Object.defineProperty(vv, k, { configurable: true, value: v });
+  vv.dispatchEvent(new Event("resize"));
+}, [top, height]);
 const live = (page) => page.evaluate(() => liveToasts().length);
 const box = (page, n = 0) => page.evaluate((n) => { const r = liveToasts()[n]?.getBoundingClientRect(); return r && { x: r.left + 60, y: r.top + r.height / 2, top: r.top, bottom: r.bottom, h: r.height }; }, n);
 const show = async (page, msg, type, opts) => { await page.evaluate(([m, t, o]) => { window.undone = 0; toast(m, t, { duration: 60000, ...o, onAction: () => { window.undone++; } }); }, [msg, type, opts || {}]); await still(page); };
@@ -117,6 +124,25 @@ async function touchPart(browser) {
     const fly = await page.evaluate(() => { const t = document.querySelector(".toast"); return !t || t.classList.contains("out"); });
     check(n("krótki szybki ruch wyrzuca, „Cofnij” się nie wykonuje"), fly && await gone(page) && (await page.evaluate(() => window.undone)) === 0, { fly });
 
+    await show(page, "Zapisano plik", "success");
+    await f.flick(a.x, a.y, 30 * up, 1);
+    check(n("machnięcie oddane jako jeden ruch też wyrzuca"), await gone(page), await box(page));
+    await clear(page);
+
+    // klawiatura ekranowa: widać tylko kawałek strony (na iPhonie `fixed` o tym nie wie)
+    await show(page, "Wpisano do wiersza 6", "success", { action: "Cofnij" });
+    const rest = await box(page);
+    const seen = [];
+    for (const top of [0, 150]) { // 150 = Safari przesunęło stronę do pola
+      await keyboard(page, top, 391); await still(page);
+      const b = await box(page);
+      seen.push({ top: b.top - top, bottom: top + 391 - b.bottom });
+    }
+    check(n("nad klawiaturą ekranową widać cały dymek"), seen.every((x) => x.top >= 0 && x.bottom >= 0), seen);
+    await keyboard(page); await still(page);
+    check(n("po schowaniu klawiatury dymek wraca na miejsce"), Math.abs((await box(page)).top - rest.top) < 0.6, [rest, await box(page)]);
+    await clear(page);
+
     // złapanie w locie: dymek wyrzucany, zatrzymany w pół drogi
     await show(page, "Zapisano plik", "success");
     const home = await box(page);
@@ -154,6 +180,15 @@ async function touchPart(browser) {
     const e = await page.evaluate(() => { const r = document.querySelector(".toast-icon").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     await f.flick(e.x, e.y, 36 * up);
     check(n("rozwinięty też wylatuje od szybkiego ruchu"), await gone(page), await live(page));
+
+    // bardzo długi: zostawia miejsce, przewija się w środku i nie myli krawędzi następnym
+    await show(page, LONG.repeat(12), "error"); await page.evaluate(() => document.querySelector(".toast-more").click()); await still(page);
+    const huge = await page.evaluate(() => { const r = document.querySelector(".toast").getBoundingClientRect(), b = document.querySelector(".toast-body"); return { in: r.top >= 0 && r.bottom <= innerHeight, part: r.height / innerHeight, scroll: b.scrollHeight > b.clientHeight && getComputedStyle(b).overflowY === "auto" }; });
+    check(n("bardzo długi dymek przewija się w środku i nie zajmuje całego ekranu"), huge.in && huge.scroll && huge.part < 0.7, huge);
+    await show(page, "Następny", "warning");
+    const next = await page.evaluate(() => ({ lift: toastLift, all: liveToasts().map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; }) }));
+    check(n("następny staje przy tej samej krawędzi, oba na ekranie"), next.lift === -up && next.all.length === 2 && next.all.every((x) => x[0] >= 0 && x[1] <= PHONE.viewport.height) && (up < 0 ? next.all[1][0] >= next.all[0][1] : next.all[1][1] <= next.all[0][0]), next);
+    await clear(page);
 
     // stos
     for (const [m, t] of [["A", "warning"], ["B", "error"], ["C", "warning"]]) await show(page, m, t);
@@ -219,10 +254,6 @@ async function touchPart(browser) {
   const fit = await page.evaluate(() => liveToasts().every((x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
   check("14 dymków naraz mieści się na ekranie", fit, null);
   await clear(page);
-  await show(page, LONG.repeat(12), "error"); await page.evaluate(() => document.querySelector(".toast-more").click()); await still(page);
-  const huge = await page.evaluate(() => { const r = document.querySelector(".toast").getBoundingClientRect(), b = document.querySelector(".toast-body"); return { in: r.top >= 0 && r.bottom <= innerHeight, scroll: b.scrollHeight > b.clientHeight && getComputedStyle(b).overflowY === "auto" }; });
-  check("bardzo długi tekst mieści się i przewija w środku", huge.in && huge.scroll, huge);
-  await clear(page);
 
   // ogranicz ruch: samo przenikanie
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -251,6 +282,18 @@ async function mousePart(browser) {
   await page.click(".toast-close");
   check("mysz: ✕ zamyka także zwykłą informację", await gone(page), null);
   check("mysz: kursor zostaje w polu", (await page.evaluate(() => { const a = /** @type {any} */ (document.activeElement); return a.selectionStart ?? getSelection().anchorOffset; })) === 2, null);
+
+  // rozwinięty i zostawiony: następne znikają o czasie, kliknięcie obok go zwija i też znika
+  await show(page, LONG, "info", { duration: 1500, details: "Wiersze 14–25" });
+  await page.click(".toast-more"); await still(page);
+  await page.evaluate(() => toast("Nowa informacja", "info", { duration: 250 }));
+  check("mysz: nowa informacja nie podmienia rozwiniętej, którą ktoś czyta", await page.evaluate(() => liveToasts().length === 2 && !!document.querySelector(".toast.is-expanded")), await live(page));
+  await page.evaluate(() => { for (const m of ["A", "B", "C"]) toast(m, "warning", { duration: 250 }); });
+  await page.mouse.move(300, 500);
+  check("mysz: rozwinięty nie zatrzymuje następnych", await gone(page, 1) && await page.evaluate(() => liveToasts()[0]._t.open), await live(page));
+  await startRegion(page); await still(page);
+  check("mysz: kliknięcie obok zwija, potem dymek sam znika", await page.evaluate(() => !document.querySelector(".toast.is-expanded")) && await gone(page), await live(page));
+  await clear(page);
 
   await startRegion(page);
   await show(page, LONG, "info", { duration: 3000 });

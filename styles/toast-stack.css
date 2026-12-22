@@ -1,8 +1,11 @@
 /* toast-stack.css — układ i ruch dymków (app/toast-stack.js). Wspólny plik Sheet Workbench + Documents Workbench:
    ma być identyczny w obu repo. Kolory i położenie na ekranie są w app.css każdej aplikacji.
    Dymki leżą absolutnie od krawędzi, przy której stoją (.is-top = góra); `translate`, `scale` i wysokości pisze skrypt. */
-.toast-container { pointer-events: none; touch-action: none; }
-.toast-container.is-open { pointer-events: auto; } /* także szczeliny, żeby stos nie składał się między dymkami */
+.toast-container { height: 0; pointer-events: none; touch-action: none; }
+.toast-container.is-open { pointer-events: auto; }
+/* szczeliny rozłożonego stosu, żeby nie składał się między dymkami */
+.toast-container.is-open::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--toast-reach); }
+.toast-container.is-top.is-open::before { top: 0; bottom: auto; }
 .toast {
   position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box;
   display: flex; align-items: center; gap: 10px;
@@ -13,8 +16,8 @@
 @starting-style { .toast { opacity: 0; } }
 .toast-container.is-top .toast { top: 0; bottom: auto; transform-origin: 50% 0; }
 .toast-container.is-pulling .toast { transition: none; }
-/* w stosie pełne tło: przez szkło przedniego prześwitywały ramki tych pod spodem */
-.toast + .toast { background-color: var(--surface); }
+/* w stosie i po rozwinięciu pełne tło: przez szkło prześwitywały ramki pod spodem i strona pod długim tekstem */
+.toast + .toast, .toast.is-expanded { background-color: var(--surface); }
 /* schowany w stosie: widać tylko jego brzeg — treść znika, nie da się w nią trafić */
 .toast > * { transition: opacity 200ms var(--ease-out); }
 .toast.is-behind { overflow: hidden; }

@@ -27,6 +27,7 @@ let toastStackOpen = false;
 let toastQ = 0, toastQV = 0, toastQMoving = false;
 let toastSpread = 1; // o ile px rośnie stos przy rozkładaniu
 let toastLift = -1;
+let toastShift = 0; // przesunięcie całego stosu do widocznego kawałka strony (klawiatura ekranowa)
 let toastNudge = false, toastNudged = false; // jednorazowa podpowiedź „to stos, da się rozłożyć”
 let toastMouse = false; // mysz RUSZYŁA się nad dymkami
 let toastPointer = "mouse";
@@ -69,15 +70,29 @@ function toastMeasure(el) {
   T.dirty = false;
 }
 
+/** Krawędź z CSS (kontener ma zawsze zerową wysokość, więc długi dymek jej nie zmieni) i miejsce od niej w głąb ekranu.
+    Nie zerować wysokości na chwilę do pomiaru: Safari na iPhonie gubi wtedy kliknięcie „Cofnij” (symulator, iOS 18.6).
+    `fixed` nie wie o klawiaturze ekranowej: stos przesuwa się do tego, co naprawdę widać. */
+function toastDock() {
+  const top = parseFloat(getComputedStyle(toastBox).top), page = innerHeight;
+  if (!toastDrag) toastLift = top < page / 2 ? 1 : -1;
+  toastBox.classList.toggle("is-top", toastLift > 0);
+  const vv = window.visualViewport;
+  const all = !vv || vv.scale > 1.01; // powiększona strona: jak dotąd
+  const from = all ? 0 : vv.offsetTop, to = all ? page : from + vv.height;
+  const shift = toastLift > 0 ? from : Math.min(0, to - TOAST_GAP - top);
+  for (const el of toastAll()) if (el._t.y !== null) el._t.y += toastShift - shift; // dojeżdża, nie skacze
+  toastShift = shift;
+  toastBox.style.translate = shift ? `0 ${shift}px` : "";
+  return toastLift > 0 ? to - top - shift : top + shift - from;
+}
+
 function layoutToasts() {
   const all = toastAll();
-  if (!all.length) { toastStackOpen = toastMouse = false; toastQ = toastQV = 0; toastBox.style.height = ""; toastSync(); return; }
+  if (!all.length) { toastStackOpen = toastMouse = false; toastQ = toastQV = 0; toastSync(); return; }
   const list = liveToasts();
-  const r = toastBox.getBoundingClientRect();
-  if (!toastDrag) toastLift = r.top < innerHeight - r.bottom ? 1 : -1; // bliższa krawędź
-  toastBox.classList.toggle("is-top", toastLift > 0);
-  const near = toastLift > 0 ? r.top : innerHeight - r.bottom;
-  const avail = innerHeight - near - 24;
+  const avail = toastDock() - 24;
+  const most = Math.round(avail * 0.6); // rozwinięty zostawia miejsce na pracę i następne dymki
   if (list.length < 2) { toastStackOpen = false; if (!toastDrag) toastQ = toastQV = 0; }
   list.forEach((el) => { if (el._t.dirty) toastMeasure(el); });
   let y = 0, last = 0, over = 0;
@@ -88,8 +103,8 @@ function layoutToasts() {
     T.over = i > 0 && (over > 0 || y + need > avail) ? ++over : 0;
     T.y0 = i * TOAST_PEEK * (toastNudge ? 2 : 1);
     T.y1 = T.over ? last + Math.min(T.over, TOAST_VISIBLE - 1) * TOAST_PEEK : y;
-    T.extra = Math.max(0, Math.min(T.full, avail - y) - T.h);
-    T.cap = T.extra < T.full - T.h ? T.bodyFull - (T.full - T.h - T.extra) : 0; // dłuższy niż ekran: treść się przewija
+    T.extra = Math.max(0, Math.min(T.full, avail - y, most) - T.h);
+    T.cap = T.extra < T.full - T.h ? T.bodyFull - (T.full - T.h - T.extra) : 0; // za długi: treść się przewija
     if (T.open) { if (!T.extra) T.open = false; if (!T.moving && toastDrag?.el !== el) T.x = T.extra; }
     if (!T.over) { last = y; y += T.h + (T.open ? T.extra : 0) + TOAST_GAP; }
   });
@@ -137,7 +152,7 @@ function toastPlace(glide = false) {
     const gone = Math.max(0, -T.x) / Math.max(T.h, 1);
     el.style.opacity = T.fade ? "0" : T.x < 0 ? String(gone < 1 ? 1 - 0.6 * gone : Math.max(0, 0.4 * (2 - gone))) : "";
   }
-  toastBox.style.height = list.length ? `${Math.max(edge, h0)}px` : "";
+  toastBox.style.setProperty("--toast-reach", `${Math.max(edge, h0)}px`);
   toastBox.classList.toggle("is-open", toastStackOpen);
   if (glide) toastRun();
 }
@@ -216,12 +231,13 @@ function toastExpand(el, open, v = 0) {
   layoutToasts();
 }
 
-// ── czas znikania: stoi, gdy ktoś trzyma dymek, ma go rozwinięty, jest nad nim myszą albo fokusem ──
+// ── czas znikania: stoi, gdy ktoś trzyma dymek, rozłożył stos, jest nad nim myszą albo fokusem.
+//    Rozwinięty zatrzymuje tylko siebie, inaczej zostawiony zbierałby pod sobą wszystkie następne ──
 function toastSync() {
   const list = liveToasts();
-  const paused = toastStackOpen || toastMouse || !!toastDrag || toastBox.contains(document.activeElement) || list.some((el) => el._t.open);
+  const held = toastMouse || !!toastDrag || toastBox.contains(document.activeElement) || (toastStackOpen && !list.some((el) => el._t.open));
   for (const el of list) {
-    const T = el._t;
+    const T = el._t, paused = held || T.open;
     if (paused && T.timer) {
       clearTimeout(T.timer);
       T.timer = 0;
@@ -282,7 +298,7 @@ toastBox.addEventListener("pointerdown", (e) => {
   if (target.closest(".toast.is-scroll .toast-body")) return; // treść dłuższa niż ekran przewija się palcem jak zwykły tekst
   if (out) toastRevive(el);
   toastDragEnd = -1e9; // nowe dotknięcie: jego stuknięcie jest prawdziwe
-  toastDrag = { id: e.pointerId, el, y: e.clientY, sign: 0, base: 0, order: null, trail: [], tap: !target.closest("button") && !out };
+  toastDrag = { id: e.pointerId, el, y: e.clientY, sign: 0, base: 0, order: null, trail: [[e.timeStamp, e.clientY]], tap: !target.closest("button") && !out };
   const list = liveToasts();
   toastDrag.order = [el, ...list.filter((x) => x !== el)];
   if (toastStackOpen) toastDrag.order = list;
@@ -405,9 +421,9 @@ toastBox.addEventListener("keydown", (e) => {
   e.stopPropagation();
   toastClose(el);
 });
-// dotyk obok: zwija rozwinięte i składa stos
+// dotyk albo kliknięcie obok: zwija rozwinięte i składa stos
 document.addEventListener("pointerdown", (e) => {
-  if (e.pointerType === "mouse" || toastDrag || toastBox.contains(/** @type {Node} */ (e.target))) return;
+  if (toastDrag || toastBox.contains(/** @type {Node} */ (e.target))) return;
   if (toastStackOpen || liveToasts().some((el) => el._t.open)) setToastStack(false);
 }, true);
 /** F6 (obszary po kolei): wejście do najnowszego dymku. */
@@ -472,3 +488,4 @@ function toastTouched(el, ms, details = "") {
 
 new MutationObserver(layoutToasts).observe(toastBox, { childList: true }); // także testy usuwające dymki
 addEventListener("resize", () => { toastAll().forEach((el) => { el._t.dirty = true; }); layoutToasts(); });
+for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener(type, layoutToasts); // klawiatura ekranowa
