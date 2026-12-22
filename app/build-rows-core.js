@@ -400,7 +400,7 @@
     let date = value instanceof Date ? value : null;
     if (!date && typeof value === "number" && Number.isFinite(value)) {
       // numer seryjny = czas „ścienny" — lokalna data z komponentów UTC (bez przesunięcia strefy)
-      const u = new Date(Math.round((value - 25569) * 86400000));
+      const u = new Date(Math.round((value - 25569 + (value >= 0 && value < 60 ? 1 : 0)) * 86400000)); // 1900: xlsx-patch.js
       date = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
     }
     if (!date || Number.isNaN(date.getTime())) return shown;
@@ -471,6 +471,7 @@
         if (cell.z === "m/d/yy h:mm") return d + "." + PAD2[m] + "." + y + " " + PAD2[v.getHours()] + ":" + PAD2[v.getMinutes()];
       }
       v = (Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours(), v.getMinutes(), v.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
+      if (v >= 1 && v < 61) v -= 1; // fikcyjny 29.02.1900 (opis w xlsx-patch.js)
     }
     if (typeof v !== "number" || !Number.isFinite(v)) return null;
     try { return XLSX.SSF.format(PL_SHORT_DATE[cell.z], v); } catch { return null; }

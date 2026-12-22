@@ -1831,12 +1831,11 @@ const EXPORT_DATE_TEXT_RE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}/;
 function exportXlsxCell(row, ci) {
   const raw = row.values ? row.values[ci] : undefined;
   const shown = String(getDisplayValue(row, ci) ?? "");
-  const toSerial = (d) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: toSerial(raw), z: "yyyy-mm-dd" };
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: swbSerialFromDate(raw), z: "yyyy-mm-dd" };
   if (typeof raw === "number" && Number.isFinite(raw)) {
     if (EXPORT_DATE_TEXT_RE.test(shown.trim())) {
       const d = parseDateFlexible(raw);
-      if (d instanceof Date) return { t: "n", v: toSerial(d), z: "yyyy-mm-dd" };
+      if (d instanceof Date) return { t: "n", v: swbSerialFromDate(d), z: "yyyy-mm-dd" };
     }
     return { t: "n", v: raw };
   }

@@ -26,13 +26,16 @@ const CELL_BLOCK_RE = /<c r="([A-Z]+\d+)"([^>/]*)>([\s\S]*?)<\/c>|<c r="([A-Z]+\
 
 // Date -> numer seryjny Excela (system 1900, dni od 1899-12-30). Używa komponentów
 // lokalnych daty (tak jak SheetJS zwraca Date przy cellDates), niezależnie od strefy.
+// Excel ma fikcyjny 29.02.1900, więc liczby 1–59 (daty do 28.02.1900, [h]:mm od 24:00 do 1439:59)
+// są o jeden mniejsze niż dni od 1899-12-30 — tak samo czyta je xlsx-wasm.js i liczy formula-engine.js.
 function dateToExcelSerial(date) {
   const epoch = Date.UTC(1899, 11, 30);
   const utc = Date.UTC(
     date.getFullYear(), date.getMonth(), date.getDate(),
     date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds()
   );
-  return (utc - epoch) / 86400000;
+  const s = (utc - epoch) / 86400000;
+  return s >= 1 && s < 61 ? s - 1 : s;
 }
 
 function escapeXmlText(s) {
@@ -194,7 +197,7 @@ function applyResult(attrs, inner, payload) {
   const f = kid ? "" : (inner.match(/<f\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/f>)/) || [""])[0];
   if (!f && !kid) return null; // w pliku nie ma tu formuły — nie zgadujemy
   const hadF = kid && /<f\b/.test(inner);
-  const curV = (inner.match(/<v\b[^>/]*>([\s\S]*?)<\/v>/) || [])[1];
+  const curV = /<v\s*\/>/.test(inner) ? "" : (inner.match(/<v\b[^>/]*>([\s\S]*?)<\/v>/) || [])[1];
   const curT = (a0.match(/\bt="([^"]*)"/) || [])[1] || "n";
   const newF = res.ref && /\bt="array"/.test(f) ? f.replace(/\bref="[^"]*"/, `ref="${res.ref}"`) : f;
   let t = "";
@@ -878,11 +881,11 @@ async function forceRecalcOnLoad(zip) {
   const f = zip.file("xl/workbook.xml");
   if (!f) return;
   let xml = await f.async("string");
-  if (/<calcPr\b/.test(xml)) {
+  if (/<(?:\w+:)?calcPr\b/.test(xml)) {
     if (/\bfullCalcOnLoad=/.test(xml)) {
       xml = xml.replace(/\bfullCalcOnLoad="[^"]*"/, 'fullCalcOnLoad="1"');
     } else {
-      xml = xml.replace(/<calcPr\b/, '<calcPr fullCalcOnLoad="1"');
+      xml = xml.replace(/<(?:\w+:)?calcPr\b/, '$& fullCalcOnLoad="1"');
     }
     zipWriteUtf8Xml(zip, "xl/workbook.xml", xml);
     return;
@@ -1528,7 +1531,7 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
     Object.keys(cells).forEach((ref) => {
       const p = cells[ref];
       if (p && "note" in p) notes[ref] = p.note;
-      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.res))) valueCells[ref] = p; // xf: sam styl nowej komórki (row-grow.js)
+      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.f || p.res))) valueCells[ref] = p; // xf: sam styl nowej komórki (row-grow.js)
     });
     const xml = await zip.file(path).async("string");
     // formuły rozlewane wpisane/zmienione w aplikacji: zakres z bieżącego wyniku (cell.F), znacznik cm,

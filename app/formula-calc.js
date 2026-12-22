@@ -38,7 +38,7 @@ function fcTables() {
 function fcCellValue(cell) {
   if (!cell || cell.t === "z") return null;
   if (cell.t === "e") return FC.ERR[cell.w] || FC.ERR[cell.v] || { err: String(cell.w || "#VALUE!") };
-  if (cell.v instanceof Date) return FC.jsDateToSerial(cell.v);
+  if (cell.v instanceof Date) return fcDateSerial(cell);
   if (cell.t === "b") return !!cell.v;
   if (cell.t === "n" || cell.t === "d") return typeof cell.v === "number" ? cell.v : (cell.v == null ? null : Number(cell.v));
   if (cell.v === undefined || cell.v === null) return null;
@@ -329,7 +329,8 @@ function fcDepsOf(ast, sheet, r, c, info = {}) {
     if (ref.name) {
       const def = ctx.name(ref.name, ref.sheet, ctx);
       if (def && FC.isRange(def)) out.push({ sheet: def.sheet, r1: def.r1, c1: def.c1, r2: def.r2, c2: def.c2 });
-      else if (def == null || FC.isErr(def)) info.unresolved = true;
+      else if (def == null) info.unresolved = true;
+      else if (FC.isErr(def)) info.nameErr = true;
       else info.inexact = true;
       return;
     }
@@ -344,7 +345,7 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
   const { r, c } = XLSX.utils.decode_cell(ref);
   const key = `${sheet}\u0000${ref}`;
   const p = fcParseFile(cell.f, r, c);
-  /** @type {{ unresolved?: boolean, inexact?: boolean }} */
+  /** @type {{ unresolved?: boolean, nameErr?: boolean, inexact?: boolean }} */
   const info = {};
   const deps = fcDepsOf(p.ast, sheet, r, c, info);
   // formuła tablicowa: liczymy tylko rozlewaną (tablica dynamiczna, kotwica zakresu) — stare CSE zostają z pliku
@@ -360,8 +361,8 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
     dynamicRef: !!p.dynamicRef,
     hasTextFn: !!p.hasTextFn,
     hasAggregate: !!p.hasAggregate,
-    // LET/LAMBDA (tylko Worker) mają własne nazwy zmiennych — dla nich rozstrzyga wynik (fcFreezeUncomputable)
-    unresolved: !!info.unresolved && !p.wasm,
+    // nazwa, której nasz silnik nie policzył, może wyjść w Workerze — tam rozstrzyga wynik (fcFreezeUncomputable)
+    unresolved: !!info.unresolved || (!!info.nameErr && !p.wasm),
     inexact: !!info.inexact || !!p.dynamicRef,
     frozen: false,
     spill, deps, tables: tables.length ? tables : null,
@@ -370,15 +371,6 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
   if (spill) {
     if (!idx.spills) idx.spills = new Set();
     idx.spills.add(key);
-    // komórki wyniku z pliku są „własne” kotwicy (cudzy wpis w zakresie = #ROZLANIE!, nie nadpisanie)
-    const ws = workbook.Sheets[sheet];
-    try {
-      const g = XLSX.utils.decode_range(cell.F);
-      for (let rr = g.s.r; rr <= g.e.r; rr++) for (let cc = g.s.c; cc <= g.e.c; cc++) {
-        const x = ws[XLSX.utils.encode_cell({ r: rr, c: cc })];
-        if (x && !x.f) x._spill = ref;
-      }
-    } catch { /* zły zakres */ }
   }
   deps.forEach((d) => {
     if (!idx.bySheet.has(d.sheet)) idx.bySheet.set(d.sheet, []);
@@ -475,14 +467,15 @@ function swbFormulaCellChanged(sheet, ref) {
   if (fcIndexBuild && fcIndexBuild.wb === workbook) fcEnsureIndex();
   if (!fcIndex || fcIndex.wb !== workbook) return;
   const key = `${sheet}\u0000${ref}`;
-  const prevEntry = fcIndex.entries.get(key);
-  const hadSpill = !!(fcIndex.spills && fcIndex.spills.has(key));
+  // także lista z pliku usunięta, zanim indeks do niej doszedł
+  const hadSpill = !!(fcIndex.spills && fcIndex.spills.has(key))
+    || !!(fcFileSpills && fcFileSpills.wb === workbook && fcFileSpills.list.some((x) => x.sheet === sheet && x.ref === ref));
   fcIndexRemove(key);
   const ws = workbook.Sheets[sheet];
   const cell = ws && ws[ref];
   if (cell && cell.f) fcIndexAdd(sheet, ref, cell);
-  else if (hadSpill && ws && prevEntry) {
-    // Formuła rozlewana została usunięta (np. Cofnij / Delete) — wyczyść jej osierocone komórki _spill
+  if (hadSpill && ws && !(cell && cell.f && cell.F)) {
+    // Formuła rozlewana została usunięta albo zastąpiona inną — wyczyść jej osierocone komórki _spill
     let clearedAny = false;
     for (const k of Object.keys(ws)) {
       if (k.charCodeAt(0) === 33) continue;
@@ -631,12 +624,20 @@ function fcFormatted(cell, v) {
   return FC.generalText(v);
 }
 
-// Liczba seryjna → Date w czasie lokalnym (tak jak SheetJS z cellDates daje daty z pliku).
+// Liczba seryjna → Date w czasie lokalnym, dokładnie jak czyta je z pliku xlsx-wasm.js (odwrotność
+// FC.jsDateToSerial: do 28.02.1900 o dzień dalej, z milisekundami).
 function fcSerialToDate(serial) {
-  const ms = Math.round(serial * 86400000);
-  const u = new Date(Date.UTC(1899, 11, 30) + ms);
-  return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds());
+  const u = new Date(Date.UTC(1899, 11, 30) + Math.round((serial < 60 ? serial + 1 : serial) * 86400000));
+  return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds(), u.getUTCMilliseconds());
 }
+function fcIs1904() {
+  const p = workbook && workbook.Workbook && workbook.Workbook.WBProps;
+  return !!(p && p.date1904);
+}
+// System 1904: Date stoi 1462 dni dalej niż liczba w pliku. Daty silnik liczy w systemie 1900, ale czas
+// trwania ([h]:mm) nie ma początku kalendarza — 48:00 to zawsze 2.
+function fcDurationShift(z) { return fcIs1904() && swbFillIsTimeFmt(z) ? 1462 : 0; }
+function fcDateSerial(cell) { return FC.jsDateToSerial(cell.v) - fcDurationShift(cell.z); }
 function fcIsDateFormat(z) {
   return !!z && z !== "General" && typeof isDateFormatCode === "function" && isDateFormatCode(z);
 }
@@ -646,7 +647,11 @@ function fcIsDateFormat(z) {
 function fcStore(cell, v) {
   let t = fcTypeOf(v);
   let nv = FC.isErr(v) ? v.err : v;
-  if (t === "n" && fcIsDateFormat(cell.z) && v >= 0) { nv = fcSerialToDate(v); t = "d"; }
+  if (t === "n" && fcIsDateFormat(cell.z) && v >= 0) {
+    const s = v + fcDurationShift(cell.z);
+    const ms = Math.round(s * 86400000); // 59,99999999 z sumowania ułamków to też już 60. dzień
+    if (ms < 60 * 86400000 || ms >= 61 * 86400000) { nv = fcSerialToDate(s); t = "d"; } // 60. dzień (29.02.1900) zostaje liczbą, jak w xlsx-wasm.js
+  }
   const before = cell.v instanceof Date ? cell.v.getTime() : cell.v;
   const after = nv instanceof Date ? nv.getTime() : nv;
   const changed = before !== after || cell.t !== t;
@@ -657,9 +662,11 @@ function fcStore(cell, v) {
   return changed;
 }
 
-// Komórka ma zapisany wynik, którego nie wolno zgubić (nie: pusta, bez wyniku, błąd).
-function fcHasGoodValue(cell) {
-  return !!cell && cell.t !== "z" && cell.t !== "e" && cell.v !== undefined && cell.v !== null;
+// Formuła z pliku ma zapisany wynik (błąd to też wynik) — nie wolno go zgubić, gdy nie umiemy jej policzyć.
+// Wpisana w tej sesji takiego wyniku nie ma: pokazuje błąd, jak w Excelu.
+function fcHasSavedResult(cell, e) {
+  const pe = pendingEdits[e.sheet] && pendingEdits[e.sheet][e.ref];
+  return !!cell && cell.t !== "z" && cell.v !== undefined && cell.v !== null && !(pe && pe.f);
 }
 
 // Odświeża wiersz tabeli (bieżący arkusz) po zmianie komórki r,c.
@@ -788,7 +795,7 @@ function fcIsFrozenFormula(cell, entry) {
   if (entry.hasAggregate) return true;
   if (entry.frozen) return true;
   if (cell.F && !entry.spill) return true; // wielokomórkowa formuła CSE (nie tablica dynamiczna)
-  if (entry.unresolved && fcHasGoodValue(cell)) return true;
+  if (entry.unresolved && fcHasSavedResult(cell, entry)) return true;
   if (FC_UNSUPPORTED_EXTERNAL_RE.test(String(cell.f).replace(/"[^"]*"/g, '""'))) return true;
   return false;
 }
@@ -796,7 +803,7 @@ function fcIsFrozenFormula(cell, entry) {
 function fcStaticValueSpec(cell) {
   if (!cell || cell.t === "z") return { kind: "z" };
   if (cell.t === "e") return { kind: "e", value: String(cell.w || cell.v || "#VALUE!") };
-  if (cell.v instanceof Date) return { kind: "n", value: FC.jsDateToSerial(cell.v) };
+  if (cell.v instanceof Date) return { kind: "n", value: fcDateSerial(cell) };
   if (cell.t === "b") return { kind: "b", value: !!cell.v };
   if (cell.t === "n" || cell.t === "d") {
     const num = typeof cell.v === "number" ? cell.v : Number(cell.v);
@@ -982,8 +989,6 @@ function fcBuildWasmSnapshot(wb, idx) {
   let hasDynamicRef = false;
   /** @type {Map<string, Set<number>|null>} */
   const usedColsBySheet = new Map();
-  /** @type {Map<string, Set<string>>} */
-  const spillCellsBySheet = new Map();
 
   const markCol = (sh, c) => {
     const cur = usedColsBySheet.get(sh);
@@ -999,20 +1004,6 @@ function fcBuildWasmSnapshot(wb, idx) {
     for (const d of e.deps) {
       if (!Number.isFinite(d.c2)) markAllCols(d.sheet);
       else for (let cc = d.c1; cc <= d.c2; cc++) markCol(d.sheet, cc);
-    }
-    const ws = wb.Sheets[e.sheet];
-    const cell = ws && ws[e.ref];
-    // Pomijamy jako „spill” WYŁĄCZNIE komórki tablic dynamicznych (e.spill), NIGDY starych tablic CSE!
-    if (e.spill && cell && cell.F && cell.F.split(":")[0] === e.ref) {
-      try {
-        const g = XLSX.utils.decode_range(cell.F);
-        let set = spillCellsBySheet.get(e.sheet);
-        if (!set) { set = new Set(); spillCellsBySheet.set(e.sheet, set); }
-        for (let rr = g.s.r; rr <= g.e.r; rr++) for (let cc = g.s.c; cc <= g.e.c; cc++) {
-          if (rr === e.r && cc === e.c) continue;
-          set.add(XLSX.utils.encode_cell({ r: rr, c: cc }));
-        }
-      } catch { /* zły zakres */ }
     }
   });
 
@@ -1088,7 +1079,6 @@ function fcBuildWasmSnapshot(wb, idx) {
       continue;
     }
     loadedCols.set(sn, loadAll ? null : new Set(wanted));
-    const spillSet = spillCellsBySheet.get(sn);
 
     for (let i = 0; i < keys.length; i++) {
       const ref = keys[i];
@@ -1101,7 +1091,7 @@ function fcBuildWasmSnapshot(wb, idx) {
         if (fcIsFrozenFormula(cell, entry)) {
           // Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE):
           // wyślij jej bieżący cached value jako wartość statyczną, żeby zależne komórki nie dostały #NAZWA?
-          if (entry && entry.ok && entry.hasAggregate) {
+          if (entry && entry.ok && entry.hasAggregate && !(entry.unresolved && fcHasSavedResult(cell, entry))) {
             try {
               const av = FC.evaluate(entry.ast, fcContext(sn, r, c));
               if (av !== FC.UNSUPPORTED) fcStore(cell, av);
@@ -1115,7 +1105,7 @@ function fcBuildWasmSnapshot(wb, idx) {
         cells.push({ sheet: si, row: r, col: c, kind: "f", value: fcFormulaForBackend(sn, r, c, cell, entry) });
         continue;
       }
-      if (cell._spill || (spillSet && spillSet.has(ref))) continue;
+      if (cell._spill) continue; // wynik listy; cudzy wpis w jej zakresie idzie do silnika (#ROZLANIE!)
       if (cell.t === "z" || (cell.v === undefined && cell.t !== "e")) continue;
       const { r, c } = XLSX.utils.decode_cell(ref);
       if (!loadAll && wanted && !wanted.has(c)) continue;
@@ -1200,8 +1190,7 @@ function fcFreezeUncomputable(wb, idx, results) {
     const ref = XLSX.utils.encode_cell({ r, c });
     const cell = wb.Sheets[sn] && wb.Sheets[sn][ref];
     const entry = idx.entries.get(`${sn}\u0000${ref}`);
-    const pe = typeof pendingEdits === "object" && pendingEdits && pendingEdits[sn] && pendingEdits[sn][ref];
-    if (!cell || !cell.f || !entry || entry.frozen || (pe && pe.f) || !fcHasGoodValue(cell)) continue;
+    if (!cell || !cell.f || !entry || entry.frozen || !fcHasSavedResult(cell, entry)) continue;
     if (cell.F && v === "#SPILL!") continue; // prawdziwa przeszkoda na drodze listy
     const inherited = errs.some((x) => (x[0] !== si || x[1] !== r || x[2] !== c)
       && entry.deps.some((d) => d.sheet === wb.SheetNames[x[0]] && x[1] >= d.r1 && x[1] <= d.r2 && x[2] >= d.c1 && x[2] <= d.c2));
@@ -1258,6 +1247,9 @@ function fcApplyWasmResults(wb, idx, results, t0) {
       && cell.t !== "z" && cell.t !== "e" && cell.v !== undefined && cell.v !== null && cell.v !== "") {
       continue;
     }
+
+    // system dat 1904: goła liczba-data z pliku zostaje (jak w fcFlush)
+    if (cell.t === "n" && fcIs1904() && typeof val === "number" && Math.abs(val - cell.v) === 1462) continue;
 
     if (cell.F) {
       const cleared = fcClearOwnSpill(ws, sn, r, c, cell);
@@ -1349,7 +1341,7 @@ function fcApplyWasmResults(wb, idx, results, t0) {
         const e = postEntries[i];
         const ws = wb.Sheets[e.sheet];
         const cell = ws && ws[e.ref];
-        if (!cell || !cell.f) continue;
+        if (!cell || !cell.f || (e.unresolved && fcHasSavedResult(cell, e))) continue;
         try {
           const v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c));
           if (v === FC.UNSUPPORTED) continue;
@@ -1519,6 +1511,19 @@ function fcFileWantsRecalc() {
   return cp ? /^(1|true)$/i.test(String(cp.fullCalcOnLoad)) : null;
 }
 
+// Pozycje listy z pliku są „własne” kotwicy (cudzy wpis w zakresie = #ROZLANIE!, nie nadpisanie). Od razu przy
+// otwarciu, nie w indeksie budowanym w tle: wpis użytkownika sprzed końca budowy to już nie pozycja listy.
+function fcOwnFileSpill(ws, ref, cell) {
+  try {
+    const g = XLSX.utils.decode_range(cell.F);
+    const p = fcParseFile(cell.f, g.s.r, g.s.c);
+    if (!p.ast || !(FC.isSpillFormula(p.ast) || p.wasm)) return; // stara tablica CSE zostaje z pliku
+    for (let r = g.s.r; r <= g.e.r; r++) for (let c = g.s.c; c <= g.e.c; c++) {
+      const x = ws[XLSX.utils.encode_cell({ r, c })];
+      if (x && !x.f) x._spill = ref;
+    }
+  } catch { /* zły zakres */ }
+}
 // Po wczytaniu pliku, jak Excel przy otwarciu: gdy plik o to prosi — wszystkie formuły, inaczej tylko te
 // bez zapisanego wyniku (czytnik daje im t:"z", v:0; testerzy AI 2026-12-11, docs/AUDYT-TESTERZY.md nr 3).
 let fcFileSpills = null; // { wb, list: [{ sheet, ref, F }] } — zakresy tablic zapisane w pliku
@@ -1535,7 +1540,10 @@ function swbFormulaRecalcUncached() {
       const cell = ws[ref];
       if (!cell || !cell.f) continue;
       formulas++;
-      if (cell.F && cell.F.split(":")[0] === ref) list.push({ sheet: name, ref, F: cell.F });
+      if (cell.F && cell.F.split(":")[0] === ref) {
+        list.push({ sheet: name, ref, F: cell.F });
+        fcOwnFileSpill(ws, ref, cell);
+      }
       if (cell.t === "z" || cell.v == null) keys.push(`${name}\u0000${ref}`);
     }
   }
@@ -1559,8 +1567,7 @@ function fcResultPayload(cell) {
     return FC_OOXML_VALID_ERRORS.has(code) && code !== "#SPILL!" && code !== "#CALC!" ? { t: "e", err: code } : { t: "n", v: null };
   }
   if (cell.v instanceof Date) {
-    const d1904 = !!(workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904);
-    return { t: "d", v: FC.jsDateToSerial(cell.v) - (d1904 ? 1462 : 0) };
+    return { t: "d", v: FC.jsDateToSerial(cell.v) - (fcIs1904() ? 1462 : 0) };
   }
   if (cell.t === "b") return { t: "b", v: !!cell.v };
   if (typeof cell.v === "number") return { t: "n", v: Number.isFinite(cell.v) ? cell.v : null };
@@ -1620,8 +1627,9 @@ function swbFormulaSaveEdits(edits) {
     if (!ws || (anchor && anchor.f && !anchor._calc)) continue;
     eachKid(x.F, x.ref, (k) => {
       const c = ws[k];
-      if ((out[x.sheet] && k in out[x.sheet]) || (c && c.t !== "z")) return;
-      put(x.sheet, k, null);
+      const p = out[x.sheet] && out[x.sheet][k];
+      if ((c && c.t !== "z") || p === null || (p && ("t" in p || p.clear))) return;
+      put(x.sheet, k, p ? { ...p, clear: true } : null); // notatka albo format z tej sesji zostają
     });
   }
   return out;
@@ -1806,7 +1814,7 @@ function fcFlush() {
     }
   }
   order = fcTopoOrder(order, idx);
-  const d1904 = !!(workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904);
+  const d1904 = fcIs1904();
   let renderNeeded = false;
   let rebuildNeeded = false; // rozlanie weszło w wiersze, których tabela nie rysuje
   let changedCount = 0;
@@ -1829,7 +1837,7 @@ function fcFlush() {
         if (!e || !e.ok || !e.ast) continue;
         const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
         if (!cell || !cell.f) continue;
-        if (e.unresolved && fcHasGoodValue(cell)) continue; // nie umiemy policzyć — zapisany wynik zostaje
+        if (e.unresolved && fcHasSavedResult(cell, e)) continue; // nie umiemy policzyć — zapisany wynik zostaje
         let v;
         if ((e.spill || (e.ast && FC.isSpillFormula(e.ast))) && cell.F) {
           let m;

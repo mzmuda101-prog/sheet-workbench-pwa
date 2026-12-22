@@ -86,6 +86,14 @@ function undoCaptureCell(rowIndex0, colIndex0) {
   const ch = { cellRef, rowIndex0, col: colIndex0, snap: undoSnapshot(step.sheet, cellRef, rowIndex0, colIndex0, step.rowMap) };
   if (undoAutoDepth > 0) ch.auto = true;
   step.changes.push(ch);
+  // kotwica listy (UNIKATOWE, FILTRUJ…): pozycje znikną albo zmienią się razem z nią, więc wracają w tym
+  // samym kroku; te, które zostaną bez zmian, odpadną w undoCloseStep
+  const F = workbook.Sheets[currentSheetName]?.[cellRef]?.F;
+  if (!F || F.split(":")[0] !== cellRef) return;
+  const g = XLSX.utils.decode_range(F);
+  for (let r = g.s.r; r <= g.e.r; r++) for (let c = g.s.c; c <= g.e.c; c++) {
+    if (r !== rowIndex0 || c !== g.s.c) undoCaptureCell(r, c - currentStartCol);
+  }
 }
 
 function undoCloseStep() {

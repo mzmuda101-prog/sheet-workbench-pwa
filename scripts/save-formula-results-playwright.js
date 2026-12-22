@@ -55,8 +55,8 @@ setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroc
       api.patchXlsxAsync = p === "js" ? async () => { throw new Error("test: tor JS"); }
         : async (...a) => { const o = await patch.apply(api, a); if (o && o.byteLength > 22) T.wasm++; return o; };
     };
-    // sheets: { nazwa: treść <sheetData> }
-    T.make = async (sheets, calc) => {
+    // sheets: { nazwa: treść <sheetData> }; style s: 1 = kwota, 2 = [h]:mm:ss, 3 = data; x: przedrostek w workbook.xml
+    T.make = async (sheets, calc, { wbPr = "", x: px = "" } = {}) => {
       const zip = new JSZip();
       const names = Object.keys(sheets);
       const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -65,16 +65,16 @@ setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroc
       const ct = "application/vnd.openxmlformats-officedocument.spreadsheetml";
       zip.file("[Content_Types].xml", `${h}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${ct}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${ct}.styles+xml"/>${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${ct}.worksheet+xml"/>`).join("")}</Types>`);
       zip.file("_rels/.rels", `${h}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rt}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
-      zip.file("xl/workbook.xml", `${h}<workbook ${ns}><sheets>${names.map((x, i) => `<sheet name="${x}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${calc}</workbook>`);
+      zip.file("xl/workbook.xml", `${h}<${px}workbook ${px ? ns.replace("xmlns=", `xmlns:${px.slice(0, -1)}=`) : ns}>${wbPr}<${px}sheets>${names.map((x, i) => `<${px}sheet name="${x}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</${px}sheets>${calc}</${px}workbook>`);
       zip.file("xl/_rels/workbook.xml.rels", `${h}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${rt}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId99" Type="${rt}/styles" Target="styles.xml"/></Relationships>`);
-      zip.file("xl/styles.xml", `${h}<styleSheet ${ns}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>`);
+      zip.file("xl/styles.xml", `${h}<styleSheet ${ns}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>${[46, 14].map((x) => `<xf numFmtId="${x}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join("")}</cellXfs></styleSheet>`);
       names.forEach((x, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, `${h}<worksheet ${ns}><sheetData>${sheets[x]}</sheetData></worksheet>`));
       return zip.generateAsync({ type: "uint8array" });
     };
     T.open = async (bytes) => {
       setDirtyState(false); // bez pytania o niezapisane zmiany poprzedniego scenariusza
       await handleFile(new File([bytes], "test.xlsx"));
-      for (let i = 0; i < 400 && !(Array.isArray(baseRows) && baseRows.length); i++) await new Promise((r) => setTimeout(r, 20));
+      await T.sheet(workbook.SheetNames[0]);
       await swbFormulaWhenIdle(15000);
     };
     // zapis → { arkusz: { A1: { v, t, f, ref, cm, xml } } }; DOMParser pilnuje przy okazji poprawności XML
@@ -101,7 +101,7 @@ setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroc
       }
       return out;
     };
-    T.sheet = async (name) => { sheetSelect.value = name; loadBtn.click(); for (let i = 0; i < 200 && currentSheetName !== name; i++) await new Promise((r) => setTimeout(r, 20)); };
+    T.sheet = async (name) => { currentSheetName = ""; sheetSelect.value = name; loadBtn.click(); for (let i = 0; i < 200 && currentSheetName !== name; i++) await new Promise((r) => setTimeout(r, 20)); };
     T.num = (r1, c, v) => updateSheetCell(r1 - 1, c, { type: "number", value: v });
     T.v = (sh, ref) => { const c = workbook.Sheets[sh][ref]; return c ? c.v : undefined; };
     T.rowOp = (kind, at, sheet = currentSheetName) => swbSheetOpsUi.apply(async (zip) => {
@@ -273,6 +273,157 @@ setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroc
     }, [{ Dane: DANE, Raport: RAPORT, Lista: LISTA }, CALC_OK]);
     ok("7. po przywróceniu wersji roboczej wyniki są aktualne", dr.restored && dr.sum === 1500 && dr.rep === 3001, { ...dr, saved: 0 });
     ok("7. … w pliku też, razem z listą", vals(dr.saved.Dane, ["A5", "C2", "E2"]) === "1500|1006|777" && vals(dr.saved.Lista, ["D2", "D3", "D4"]) === "Dom|Auto|Sport & gry", [dr.saved.Dane.A5, dr.saved.Lista.D2, dr.saved.Lista.D3]);
+
+    // 8. godziny ponad dobę i daty z początku 1900 r.: liczba w pliku = liczba, z której liczą formuły zależne
+    const CZAS = [
+      row(2, f("A2", "0.5+C2-C2", 0.5, ' s="2"'), n("C2", 1)), row(3, '<c r="A3" s="2"><v>0.5</v></c>'), row(4, '<c r="A4" s="2"><v>0.5</v></c>', '<c r="C4" s="2"><v>2</v></c>', f("D4", "C4*24*C2", 48)),
+      row(5, f("A5", "SUM(A2:A4)*C2", 1.5, ' s="2"'), f("B5", "A5*24", 36), '<c r="C5" s="2"><v>60.25</v></c>', f("D5", "C5*24*C2", 1446)),
+      row(6, f("A6", "DATE(1900,1,15)+C2", 16, ' s="3"'), f("B6", "A6+0", 16)),
+      row(7, f("A7", "60.5*C2", 60.5, ' s="2"'), f("B7", "A7*24", 1452)),
+      row(8, f("A8", "C2/7", 0.142857142857143, ' s="2"'), f("B8", "A8*24", 3.42857142857143)),
+    ].join("");
+    const cz = await run(async ([dane, calcs]) => {
+      const T = window.__t;
+      const out = {};
+      for (const [k, wbPr] of [["y1900", ""], ["y1904", '<workbookPr date1904="1"/>']]) {
+        await T.open(await T.make({ Czas: dane }, calcs, { wbPr }));
+        T.num(2, 2, 2);
+        const shown = T.v("Czas", "A5");
+        const a = await T.save();
+        updateSheetCell(8, 0, { type: "date", value: new Date(workbook.Sheets.Czas.C4.v.getTime()) }); // wklejone 48:00:00 → A9
+        cfmtRecord("Czas", "A9", { numFmt: "[h]:mm:ss" });
+        updateSheetCell(9, 0, { type: "date", value: new Date(1900, 0, 15) }); // wpisana data → A10
+        swbFormulaCommitAt(8, 1, "=A9*24", { silent: true });
+        out[k] = { a: a.Czas, w: workbook.Sheets.Czas.A5.w, shown, b: (await T.save()).Czas };
+      }
+      return out;
+    }, [CZAS, CALC_OK]);
+    for (const [k, name] of [["y1900", "1900"], ["y1904", "1904"]]) {
+      const m = cz[k].a;
+      ok(`8. (${name}) suma godzin ponad dobę i godziny z niej`, vals(m, ["A5", "B5"]) === "3|72" && cz[k].w === "72:00:00", [m.A5.v, m.B5.v, cz[k].w]);
+      ok(`8. (${name}) stała 48:00:00 czytana przez formułę`, vals(m, ["D4"]) === "96", m.D4);
+      ok(`8. (${name}) godziny 1440–1464 (60. dzień)`, vals(m, ["A7", "B7", "D5"]) === "121|2904|2892", vals(m, ["A7", "B7", "D5"]));
+      ok(`8. (${name}) wynik z ułamkami sekund`, Math.abs(Number(m.B8.v) - 48 / 7) < 1e-6, m.B8.v);
+    }
+    ok("8. data ze stycznia 1900", vals(cz.y1900.a, ["A6", "B6"]) === "17|17", vals(cz.y1900.a, ["A6", "B6"]));
+    ok("8. wklejone 48:00:00 i formuła, która je czyta", vals(cz.y1900.b, ["A9", "B9"]) === "2|48", vals(cz.y1900.b, ["A9", "B9"]));
+    ok("8. wpisana data 15.01.1900", cz.y1900.b.A10.v === "15", cz.y1900.b.A10);
+
+    // 9. workbook.xml z przedrostkiem przestrzeni nazw: znacznik przeliczenia w istniejącym <x:calcPr>
+    const px = await run(async (lista) => {
+      const T = window.__t;
+      const out = [];
+      for (const calc of ['<x:calcPr calcId="1"/>', ""]) {
+        await T.open(await T.make({ Lista: lista }, calc, { x: "x:" }));
+        T.num(2, 1, 5);
+        out.push((await T.save()).__wb);
+      }
+      return out;
+    }, LISTA);
+    ok("9. jeden <x:calcPr> z fullCalcOnLoad", px.every((x) => (x.match(/calcPr\b/g) || []).length === 1 && /<x:calcPr[^>]* fullCalcOnLoad="1"/.test(x)), px.map((x) => x.slice(-120)));
+
+    // 10. Cofnij po usunięciu / nadpisaniu listy: pozycje wracają na ekran i do pliku
+    const SPILL = LISTA
+      .replace(/(<row r="2">.*?)(<\/row>)/, `$1${f("D2", "_xlfn.UNIQUE(A2:A5)", "Dom", ' t="str"', ' t="array" ref="D2:D4"')}$2`)
+      .replace(/(<row r="3">.*?)(<\/row>)/, '$1<c r="D3" t="str"><v>Auto</v></c>$2').replace(/(<row r="4">.*?)(<\/row>)/, '$1<c r="D4" t="str"><v>Sport &amp; gry</v></c>$2');
+    const un = await run(async ([lista, calcs]) => {
+      const T = window.__t;
+      const mem = () => ["D2", "D3", "D4"].map((r) => T.v("Lista", r) ?? "-").join("|");
+      const file = async () => { const m = (await T.save()).Lista; return ["D2", "D3", "D4"].map((r) => m[r]?.v ?? "-").join("|"); };
+      const out = [];
+      for (const calc of calcs) {
+        for (const kill of [() => updateSheetCell(1, 3, { value: null }), () => updateSheetCell(1, 3, { type: "string", value: "x" }), () => swbFormulaCommitAt(1, 3, "=SUMA(B2:B3)", { silent: true }), () => swbFormulaCommitAt(1, 3, "=UNIKATOWE(A2:A4)", { silent: true })]) {
+          await T.open(await T.make({ Lista: lista }, calc));
+          await T.sheet("Lista");
+          const r = {};
+          kill(); await swbFormulaWhenIdle(15000);
+          r.killed = [mem(), await file()];
+          undoLast(); await swbFormulaWhenIdle(15000);
+          r.undo = [mem(), await file()];
+          r.shown = [...document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="3"]')].slice(0, 3).map((x) => x.textContent.trim()).join("|");
+          redoLast(); await swbFormulaWhenIdle(15000);
+          r.redo = [mem(), await file()];
+          undoLast(); T.num(2, 1, 5); await swbFormulaWhenIdle(15000);
+          r.again = [mem(), await file()];
+          out.push(r);
+        }
+      }
+      return out;
+    }, [SPILL, [CALC_FULL, CALC_OK]]);
+    const FULL = "Dom|Auto|Sport & gry";
+    un.forEach((r, i) => {
+      const nm = `${["usunięta", "nadpisana tekstem", "nadpisana zwykłą formułą", "zamieniona na krótszą"][i % 4]}, ${i < 4 ? "zapis aplikacji" : "plik z Excela"}`;
+      const want = ["-|-|-", "x|-|-", "40|-|-", "Dom|Auto|-"][i % 4];
+      ok(`10. lista ${nm}: bez starych pozycji`, r.killed.concat(r.redo).every((x) => x === want), [r.killed, r.redo]);
+      ok(`10. … Cofnij oddaje wszystkie pozycje`, r.undo.concat(r.again, r.shown).every((x) => x === FULL), [r.undo, r.again, r.shown]);
+    });
+
+    // 11. nieobliczalne formuły przy silniku w tle i bez niego: zostaje wynik z Excela, także błąd
+    const G = [f("G1", 'TEXT(NieznanaNazwa,"0.00")', "12,34", ' t="str"'), f("H1", "AGGREGATE(9,5,NieznanaNazwa)", 99), f("J1", "NieznanaNazwa*A2", "#N/A", ' t="e"'), f("K1", "IFERROR(J1,5)", 5)].join("");
+    const nf = await run(async ([dane, extra, calcs]) => {
+      const T = window.__t;
+      const out = [];
+      for (const tail of ["", extra]) for (const calc of calcs) {
+        await T.open(await T.make({ Dane: dane + tail }, calc));
+        T.num(2, 0, 1000);
+        const a = await T.save();
+        swbFormulaCommitAt(9, 0, "=InnaNieznana*2", { silent: true });
+        await swbFormulaWhenIdle(15000);
+        out.push({ a: a.Dane, typed: T.v("Dane", "A10") });
+      }
+      return out;
+    }, [DANE.replace("</row>", `${G}</row>`), row(8, f("A8", "_xlfn.LET(_xlpm.x,A5,_xlpm.x*2)", 1200), f("B8", "_xlfn.LET(_xlpm.x,1,IFERROR(NieznanaNazwa+_xlpm.x,0))", 88)), [CALC_OK, CALC_FULL]]);
+    nf.forEach((r, i) => {
+      const nm = `${i < 2 ? "bez silnika w tle" : "z silnikiem w tle"}, ${i % 2 ? "zapis aplikacji" : "plik z Excela"}`;
+      ok(`11. (${nm}) zapisane wyniki zostają`, vals(r.a, ["G1", "H1", "J1", "K1", "A5"]) === "12,34|99|#N/A|5|1500" && (i < 2 || r.a.B8.v === "88"), vals(r.a, ["G1", "H1", "J1", "K1", "A5", "B8"]));
+      ok(`11. (${nm}) wpisana formuła z nieznaną nazwą pokazuje błąd`, r.typed === "#NAME?", r.typed);
+    });
+    ok("11. LET ze zmienną liczy się dalej", nf[2].a.A8.v === "3000", nf[2].a.A8);
+
+    // 12. lista się skraca, a zwolniona komórka ma w tej sesji notatkę albo nowy format
+    const nt = await run(async ([lista, calcs]) => {
+      const T = window.__t;
+      const out = [];
+      for (const calc of calcs) for (const kind of ["note", "fmt"]) {
+        await T.open(await T.make({ Lista: lista }, calc));
+        await T.sheet("Lista");
+        if (kind === "note") pendingSheetEdits("Lista").D4 = { note: "uwaga" };
+        else cfmtRecord("Lista", "D4", { numFmt: "0.00" });
+        updateSheetCell(4, 0, { type: "string", value: "Dom" });
+        const m = await T.save();
+        out.push({ d4: m.Lista.D4 || null, ref: m.Lista.D2.ref });
+      }
+      return out;
+    }, [SPILL, [CALC_FULL, CALC_OK]]);
+    ok("12. zwolniona komórka z notatką lub formatem nie trzyma starej pozycji", nt.every((x) => x.ref === "D2:D3" && (!x.d4 || x.d4.v === null)), nt);
+    ok("12. … a nowy format zostaje", nt[1].d4 && nt[1].d4.s, nt[1]);
+
+    // 13. zmiana w obszarze listy, zanim skończy się indeksowanie formuł w tle
+    const rc = await run(async (lista) => {
+      const T = window.__t;
+      const ric = window.requestIdleCallback;
+      window.requestIdleCallback = () => 0;
+      try {
+        const bytes = await T.make({ Lista: lista }, '<calcPr calcId="191029"/>');
+        await T.open(bytes);
+        updateSheetCell(2, 3, { type: "string", value: "blokada" });
+        updateSheetCell(2, 0, { type: "string", value: "Kino" });
+        const a = await T.save();
+        const anchor = T.v("Lista", "D2");
+        await T.open(bytes);
+        updateSheetCell(1, 3, { value: null });
+        const b = await T.save();
+        const mem = ["D2", "D3", "D4"].map((r) => T.v("Lista", r) ?? "-").join("|");
+        await T.open(await T.make({ Lista: lista.replace("<v>Dom</v></c>", "<v/></c>").replace("<v>Auto</v>", "<v>wpis</v>") }, '<calcPr calcId="191029"/>'));
+        updateSheetCell(2, 3, { type: "string", value: "blokada" });
+        await swbFormulaWhenIdle(15000);
+        const e = (await T.save()).Lista.D2;
+        return { empty: [e.t, e.v], anchor, a: a.Lista, b: b.Lista, mem };
+      } finally { window.requestIdleCallback = ric; }
+    }, SPILL);
+    ok("13. wpis w środku listy zostaje, lista zgłasza #ROZLANIE!", rc.a.D3.v === "blokada" && rc.anchor === "#SPILL!" && !(rc.a.D4 && rc.a.D4.v), [rc.a.D2, rc.a.D3, rc.a.D4, rc.anchor]);
+    ok("13. #ROZLANIE! nie zostawia w pliku pustego <v/> ani typu tekstowego", rc.empty.join() === ",", rc.empty);
+    ok("13. usunięta lista znika w całości", rc.mem === "-|-|-" && ["D2", "D3", "D4"].every((r) => !rc.b[r] || rc.b[r].v === null), [rc.mem, rc.b.D3, rc.b.D4]);
 
     const used = await run(() => { const x = window.__t.wasm; window.__t.wasm = 0; return x; });
     ok(path === "wasm" ? "zapis naprawdę szedł torem Rust/WASM" : "zapis naprawdę szedł torem JS", path === "wasm" ? used > 10 : used === 0, used);

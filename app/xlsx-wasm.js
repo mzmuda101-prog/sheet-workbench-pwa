@@ -51,7 +51,8 @@
       date.getFullYear(), date.getMonth(), date.getDate(),
       date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds()
     );
-    return (utc - epoch) / 86400000;
+    const s = (utc - epoch) / 86400000;
+    return s >= 1 && s < 61 ? s - 1 : s; // fikcyjny 29.02.1900 (opis w xlsx-patch.js)
   }
 
   /**
@@ -806,7 +807,9 @@
         } else if (btype === 2) {
           const serial = dv.getFloat64(pos, true);
           pos += 8;
-          if (decodeExcelSerialCivil(serial, date1904)) {
+          // 60 = 29.02.1900, dnia nie ma w Date (wyszedłby 28.02 = 59) — [h]:mm 1440–1464 zostaje liczbą
+          const day60 = !date1904 && serial > 59.9 && serial < 61 && Math.round(serial * 86400000) >= 60 * 86400000;
+          if (!day60 && decodeExcelSerialCivil(serial, date1904)) {
             const dt = localDates
               ? new Date(_civilOut.y, _civilOut.m - 1, _civilOut.d, _civilOut.H, _civilOut.M, _civilOut.S, _civilOut.ms)
               : new Date(_civilOut.unixMs);
@@ -882,7 +885,7 @@
           const fmt = xfFmt[xf];
           if (fmt !== undefined) {
             cell.z = fmt;
-            if (btype === 1 && fmt !== "General" && fmt !== "@" && ssf) {
+            if (cell.t === "n" && fmt !== "General" && fmt !== "@" && ssf) {
               const fastFn = xfNumFast[xf];
               const w = fastFn ? (fastFn(cell.v) ?? formatWithSafeSsf(xf, fmt, cell.v)) : formatWithSafeSsf(xf, fmt, cell.v);
               if (w != null && w !== "") cell.w = w;
