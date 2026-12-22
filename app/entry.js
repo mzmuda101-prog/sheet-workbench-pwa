@@ -370,7 +370,7 @@ const swbEntry = (() => {
       const hs = currentDisplayModel.headers;
       const probe = m.rows.slice(0, 20);
       const info = hs.map((_, c) => ({
-        type: SwbEntryCore.profileColumn(m.rows.map((r) => r.values[c])).type,
+        type: SwbEntryCore.columnType(m.rows.map((r) => r.values[c])),
         formula: probe.some((r) => { const x = sheetCell(r.rowIndex0, c); return !!(x && x.f); }),
       }));
       m.cycles.set(key, SwbEntryCore.detectCycleColumns(hs, info, { roles }));

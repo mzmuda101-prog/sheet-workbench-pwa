@@ -53,12 +53,19 @@ const SwbEntryCore = (() => {
     return /^-?\d+([.,]\d+)?$/.test(s) ? "number" : "text";
   }
 
-  function profileColumn(values) {
+  // Sam typ kolumny, bez słownika wartości (ten przy 10 000 wierszy kosztuje 10 razy więcej)
+  function columnType(values) {
     const ne = (values || []).filter((v) => !isEmpty(v));
     const counts = {};
     ne.forEach((v) => { const k = kindOf(v); counts[k] = (counts[k] || 0) + 1; });
     let type = "mixed";
     for (const k of ["date", "number", "text"]) if (ne.length && (counts[k] || 0) / ne.length >= TYPE_SHARE) type = k;
+    return type;
+  }
+
+  function profileColumn(values) {
+    const ne = (values || []).filter((v) => !isEmpty(v));
+    const type = columnType(values);
     const seen = new Map();
     ne.forEach((v) => { const f = fold(asText(v)); if (!seen.has(f)) seen.set(f, asText(v)); });
     const dictionary = type === "text" && ne.length >= DICT_MIN && seen.size / ne.length < DICT_SHARE;
@@ -368,7 +375,7 @@ const SwbEntryCore = (() => {
 
   const todayText = (d = new Date()) => `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
 
-  return { fold, pickKeyColumn, findTargets, distinguishingCols, profileColumn, typoSuggest, isDuplicateRisk, looksLikeQuery, trimQuery, parseTargetList, resolveList, within1,
+  return { fold, pickKeyColumn, findTargets, distinguishingCols, columnType, profileColumn, typoSuggest, isDuplicateRisk, looksLikeQuery, trimQuery, parseTargetList, resolveList, within1,
     detectCycleColumns, cyclesOfRow, cycleState, planCycleAction, todayText };
 })();
 
