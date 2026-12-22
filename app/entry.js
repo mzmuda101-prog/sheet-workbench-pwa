@@ -570,6 +570,15 @@ const swbEntry = (() => {
     ui.target = null; ui.fields = ui.queue ? {} : pinnedFields(); ui.notes = {};
     ui.overwrite = new Set(); ui.overwriteNotes = new Set(); ui.smartLast = null;
   }
+  // „Inny wiersz”: zaczęta kartka czeka nad wyborem wiersza („Wróć do niej” / „Odrzuć”), jak po odświeżeniu
+  function changeTarget() {
+    const d = takeDraft();
+    // nowy wiersz z samym kluczem przepisanym z pola wyboru: nic nie ginie, tekst w tym polu zostaje
+    const onlyKey = d && d.target.newRow && ownCount(d) === 1 && d.fields[ui.keyCol] === C.trimQuery(ui.query);
+    if (d && !onlyKey) ui.drafts.unshift(d);
+    clearCard();
+    ui.step = 1; render(); persistNow();
+  }
   function startRebind(d) { ui.rebind = d; ui.query = d.key || d.query || ""; ui.rebindAsk = true; }
 
   function syncQueue(q, place, at) {
@@ -1187,9 +1196,7 @@ const swbEntry = (() => {
     stage.querySelector("#enQFixBack")?.addEventListener("click", endQueueFix);
     bar.innerHTML = `<span class="en-keys">${esc(t("entryKeysHint"))}</span>
       <button class="btn" id="enReviewBtn" type="button">${esc(ui.options.confirmStep ? t("entryReview") : (walking ? t("entryQCommitNext") : t("entryCommit")))}</button>`;
-    stage.querySelector("#enChangeTarget")?.addEventListener("click", () => {
-      ui.target = null; ui.fields = pinnedFields(); ui.notes = {}; ui.overwriteNotes = new Set(); ui.step = 1; render(); persistNow();
-    });
+    stage.querySelector("#enChangeTarget")?.addEventListener("click", changeTarget);
     if (walking) wireQueueWalk(stage);
     bar.querySelector("#enReviewBtn").addEventListener("click", toReview);
     stage.querySelectorAll(".en-field").forEach((f) => {
@@ -1283,9 +1290,7 @@ const swbEntry = (() => {
     </div>`;
     bar.innerHTML = `<span class="en-keys">${esc(t("entryKeysHint"))}</span>
       <button class="btn" id="enReviewBtn" type="button">${esc(walking && !ui.options.confirmStep ? t("entryQCommitNext") : (ui.options.confirmStep ? t("entryReview") : t("entryCommit")))}</button>`;
-    stage.querySelector("#enChangeTarget")?.addEventListener("click", () => {
-      ui.target = null; ui.fields = pinnedFields(); ui.notes = {}; ui.overwriteNotes = new Set(); ui.step = 1; render(); persistNow();
-    });
+    stage.querySelector("#enChangeTarget")?.addEventListener("click", changeTarget);
     if (walking) wireQueueWalk(stage);
     bar.querySelector("#enReviewBtn").addEventListener("click", toReview);
     stage.querySelectorAll("[data-en-action]").forEach((b) => b.addEventListener("click", () => {

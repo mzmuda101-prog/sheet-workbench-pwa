@@ -299,6 +299,11 @@ async function run() {
   for (const o of ["fuzzyTarget", "typeHints", "typoHints", "duplicateGuard", "confirmStep"]) await page.check(`#enSettings [data-en-opt="${o}"]`);
   await toggleSettings();
 
+  // kartka „Olga Wrona” z punktu 8 porzucona przez „Inny wiersz” czeka teraz na decyzję (dawniej ginęła bez śladu)
+  const d12 = await page.$$eval("[data-en-discard]", (l) => l.map((b) => b.closest(".tr-notice").textContent));
+  ok("12. porzucona kartka czeka, a nie ginie", d12.length === 1 && /Olga Wrona/.test(d12[0]), d12);
+  await page.click("#enDraftDiscard");
+
   // 13. niedokończona kartka
   await typeTarget("Piotr Zając"); await page.press("#enTargetInput", "Enter"); await sleep(200);
   await page.fill(field(2), "wzięta");

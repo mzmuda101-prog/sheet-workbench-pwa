@@ -333,6 +333,26 @@ async function run() {
       await pickRow("001"); await step(2); await closeEntry(); await load("Obieg", { keep: true }); await openEntry();
       ok("H. nietknięta karta nie zostawia szkicu", !(await page.$("#enDraft")), null);
     },
+
+    // I. „Inny wiersz” nie kasuje wpisanych pól: kartka czeka i wraca, także gdy wybrać ten sam wiersz.
+    async I() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF3", "Kielce"); await page.click("#enChangeTarget"); await step(1);
+      ok("I. widać, że kartka czeka", /ola maj/i.test(await page.$eval("#enDraft", (e) => e.textContent).catch(() => "")), await page.textContent("#enStage"));
+      await pickRow("iza kos"); await step(2); await page.fill("#enF3", "Lublin"); await commitCard(); await step(1);
+      await pickRow("ola maj"); await step(2);
+      ok("I. ten sam wiersz: pola wracają", (await st()).fields[3] === "Kielce", await st());
+      await page.click("#enChangeTarget"); await step(1); await page.click("#enDraftDiscard", { timeout: 1500 }).catch(() => {});
+      ok("I. Odrzuć: znika", !(await page.$("#enDraft")), null);
+      await pickRow("ola maj"); await step(2);
+      ok("I. po Odrzuć czysta karta", !(await st()).fields[3], await st());
+      await page.click("#enChangeTarget"); await step(1);
+      ok("I. pusta karta nic nie zostawia", !(await page.$("#enDraft")), null);
+      await load("Obieg"); await openEntry();
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]'); await page.fill("#enSD0", "Zenon"); await page.click("#enChangeTarget"); await step(1);
+      await page.click("#enDraftResume", { timeout: 1500 }).catch(() => {});
+      ok("I. Wydaj też wraca", (await page.$eval("#enSD0", (e) => e.value).catch(() => "")) === "Zenon", null);
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
