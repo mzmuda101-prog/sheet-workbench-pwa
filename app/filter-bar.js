@@ -410,7 +410,7 @@ function applyCellFilter(exclude) {
 // skopiowane gdzie indziej wkleja Ctrl/⌘+V albo „Wklej" w pasku akcji.
 function cellMenuPasteItem(target) {
   const clip = typeof internalClipboard !== "undefined" ? internalClipboard : null;
-  if (!clip || !clip.tsv || !workbook || currentDisplayModel?.mode !== "wide") return null;
+  if (!clip || !workbook || currentDisplayModel?.mode !== "wide") return null;
   const cells = target.multi ? target.rect.rowCount * target.rect.colCount : 1;
   let label;
   if (clip.rows === 1 && clip.cols === 1) {

@@ -1217,6 +1217,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     multiSortState = [];
     sortState = { col: "", dir: "asc" };
     currentFileName = file.name;
+    if (!opts.reopen) swbFileId += 1;
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;
@@ -5143,18 +5144,18 @@ function createEmptyCellPaste(input) {
       if (!got) { toast(t("clipboardUnavailable"), "warning"); return; }
       if (!input.value && swbPasteIsCells(got.text) && activeCellEditor && activeCellEditor.input === input) {
         activeCellEditor.close();
-        await pasteClipboardToSelection({ text: got.text });
+        await pasteClipboardToSelection({ got });
         return;
       }
       // Do POLA wkleja się jedna wartość, nie siatka — z wielokomórkowego schowka
       // bierzemy pierwszą komórkę, zamiast wsypywać do jednej komórki tabulatory.
-      const text = String(got.text).split(/\r?\n/)[0].split("\t")[0];
+      const text = swbPasteFieldText(String(got.text).split(/\r?\n/)[0].split("\t")[0]);
       if (!text) return;
       input.value = text;
       input.setSelectionRange(text.length, text.length);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     } finally {
-      input.focus();
+      if (input.isConnected) input.focus();
       endInteract();
     }
   };
@@ -5547,7 +5548,15 @@ function openCellEditor(td, options = {}) {
   // siatki (jak w Excelu), nie jednym napisem do tej komórki.
   input.addEventListener("paste", (e) => {
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-    if (baseValue !== "" || input.value || !swbPasteIsCells(text)) return;
+    if (baseValue !== "" || input.value) return;
+    if (!swbPasteIsCells(text)) {
+      const own = swbPasteFieldText(text);
+      if (own === text) return;
+      e.preventDefault();
+      input.value = own;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
     e.preventDefault();
     close();
     pasteClipboardToSelection({ text });

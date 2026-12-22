@@ -254,7 +254,7 @@ function budgetFile() {
     const a = await start(file);
     await a.click("D2");
     await a.key(`${MOD}+c`);
-    await a.page.evaluate(() => { currentFileName = "inny.xlsx"; });
+    await a.page.evaluate(() => { swbFileId += 1; });
     await a.toasts();
     await a.click("D3");
     await a.paste();
@@ -281,7 +281,246 @@ function budgetFile() {
     ok("H. wklejona ponownie po Cofnij: wynik widać", (await a.shown("D6")) === "0" && eq(await a.get("D6"), ["=C6*2*$E$2+Inny!A6→0"]), [await a.shown("D6"), await a.get("D6")]);
   });
 
-  await Promise.all(parts.map((run) => run())); // osobne strony, więc mogą iść razem
+  // ── Uwagi z recenzji PR #58 ─────────────────────────────────────────────────
+  const goTo = async (a, name) => {
+    await a.page.evaluate((n) => { sheetSelect.value = n; loadBtn.click(); }, name);
+    await a.page.waitForFunction((n) => currentSheetName === n && document.body.getAttribute("aria-busy") !== "true", name);
+    await a.page.waitForTimeout(600);
+  };
+  const range = (a, r1, c1, r2, c2) => a.page.evaluate(([r1, c1, r2, c2]) => {
+    const key = (r) => getRowSelectionKey(baseRows.find((x) => x.rowIndex0 === r));
+    setSelectionKind("cell", { repaint: false });
+    setFocusedCell(key(r1), c1, { scroll: false });
+    setSelectedCell(key(r2), c2, { scroll: false });
+    giveGridDomFocus();
+  }, [r1, c1, r2, c2]);
+  const ribbonPaste = async (a) => { await a.page.locator('[data-rb-act="paste"]').first().click(); await a.page.waitForTimeout(450); };
+  // osobne pliki: listy, formaty i puste wyniki
+  const sheetFile = (fill, name = "plik.xlsx") => {
+    const ws = XLSX.utils.aoa_to_sheet([["Opis", "Typ", "Kwota", "Lista", "Dalej"], ["a", "x", 1, null, null], ["b", "y", 2, null, null], ["c", "x", 3, null, null], ["d", "z", 4, null, null]]);
+    fill(ws);
+    ws["!ref"] = "A1:E5";
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Dane");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["X"], [10]]), "Inny");
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "paste-")), name);
+    fs.writeFileSync(f, XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+    return f;
+  };
+
+  // I. cel wklejania = to, co widać zaznaczone
+  parts.push(async () => {
+    const a = await start();
+    await a.click("A2");
+    await a.page.keyboard.press("Escape");
+    await a.click("A1");
+    await a.page.keyboard.type("Nazwa");
+    await a.key("Enter");
+    await a.clip("w1\tw2");
+    await a.paste();
+    ok("I. zatwierdzony nagłówek zostaje, wklejenie w zaznaczoną komórkę", eq(await a.get("A1", "A2", "B2"), ["Nazwa", "w1", "w2"]), await a.get("A1", "B1", "A2", "B2"));
+    // pusty nagłówek opuszczony bez wpisu: jedno widoczne zaznaczenie i „Wklej” trafia w nie
+    await a.click("D1");
+    await a.clip("n1\tn2\tn3");
+    if (!MOBILE) {
+      await ribbonPaste(a);
+      ok("I. „Wklej” na wstążce po kliknięciu pustego nagłówka", eq(await a.get("D1", "F1"), ["n1", "n3"]), await a.get("D1", "F1", "A2"));
+      await a.clip("drugi");
+      await ribbonPaste(a);
+      ok("I. drugie wklejenie nie nadpisuje nagłówka", eq(await a.get("D1"), ["n1"]), await a.get("D1"));
+    }
+    if (!MOBILE) {
+      // nazwa wpisana, ale niezatwierdzona, a potem przycisk na wstążce
+      await a.click("G1");
+      await a.page.keyboard.type("Wpisany");
+      await a.clip("x1");
+      await ribbonPaste(a);
+      ok("I. „Wklej” na wstążce przy wpisanej nazwie: nazwa zostaje", eq(await a.get("G1"), ["Wpisany"]), await a.get("G1", "A2"));
+    }
+    await a.click("H1");
+    await a.page.evaluate(() => document.activeElement.blur());
+    await a.page.waitForTimeout(200);
+    const marks = await a.page.evaluate(() => [document.querySelectorAll("#dataTable tbody .cell-focused, #dataTable tbody .row-focused").length, !!document.querySelector('#dataTable tr.header-row th[data-col-index="7"].hdr-sel')]);
+    ok("I. pusty nagłówek jest wtedy jedynym zaznaczeniem", eq(marks, [0, true]), marks);
+  });
+
+  // J. kolumny po Cofnij i Ponów: ekran = plik
+  const colsMatch = async (a, name, want, ref) => {
+    const state = [await a.cols(), await a.shown(ref), (await a.get(ref))[0], (await a.saved()).Sheets.Dane[ref]?.v ?? null];
+    ok(name, eq(state, want), state);
+  };
+  parts.push(async () => {
+    const a = await start(file);
+    await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
+    await a.page.waitForTimeout(500);
+    await a.clip("e1\tf1\tg1");
+    await a.click("E2");
+    await a.paste();
+    await colsMatch(a, "J. filtr: kolumny dołożone", [7, "g1", "g1", "g1"], "G2");
+    await a.key(`${MOD}+z`);
+    await colsMatch(a, "J. filtr: Cofnij", [5, null, null, null], "G2");
+    await a.key(`${MOD}+Shift+z`);
+    await colsMatch(a, "J. filtr: Ponów przywraca kolumny", [7, "g1", "g1", "g1"], "G2");
+    await a.page.evaluate(() => { searchQueryEl.value = ""; applyFilterBtn.click(); });
+    await a.page.waitForTimeout(500);
+    await colsMatch(a, "J. po zdjęciu filtra kolumny zostają", [7, "g1", "g1", "g1"], "G2");
+  });
+  parts.push(async () => {
+    const a = await start(file);
+    await a.clip("e1\tf1\tg1\ne2\tf2\tg2\ne3\tf3\tg3");
+    await a.click("E4");
+    await a.paste();
+    await goTo(a, "Inny");
+    await a.key(`${MOD}+z`);
+    await goTo(a, "Dane");
+    await colsMatch(a, "J. Cofnij z innego arkusza", [5, null, null, null], "G4");
+    await a.key(`${MOD}+Shift+z`);
+    await colsMatch(a, "J. Ponów po powrocie", [7, "g1", "g1", "g1"], "G4");
+    ok("J. Ponów po powrocie: dołożony wiersz widać", (await a.shown("G6")) === "g3", await a.shown("G6"));
+    await goTo(a, "Inny");
+    await goTo(a, "Dane");
+    await a.key(`${MOD}+z`);
+    await colsMatch(a, "J. drugie Cofnij po zmianie arkusza", [5, null, null, null], "G4");
+    // Ponów przy filtrze włączonym dopiero po Cofnij (kolumny i wiersze naraz)
+    await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
+    await a.page.waitForTimeout(500);
+    await a.key(`${MOD}+Shift+z`);
+    await a.page.evaluate(() => { searchQueryEl.value = ""; applyFilterBtn.click(); });
+    await a.page.waitForTimeout(500);
+    await colsMatch(a, "J. Ponów przy filtrze, potem bez filtra", [7, "g3", "g3", "g3"], "G6");
+  });
+
+  parts.push(async () => {
+    const a = await start(file);
+    await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
+    await a.page.waitForTimeout(500);
+    await range(a, 1, 0, 1, 1);
+    await a.key(`${MOD}+x`);
+    await a.click("E2");
+    await a.paste();
+    ok("J. filtr: wycięte za ostatnią kolumnę nie ginie", eq(await a.get("A2", "B2", "E2", "F2"), [null, null, "Czynsz", "stały"]), await a.get("A2", "B2", "E2", "F2"));
+    await a.key(`${MOD}+z`);
+    ok("J. filtr: Cofnij wycięcia", eq(await a.get("A2", "B2", "E2", "F2"), ["Czynsz", "stały", 2, null]) && (await a.cols()) === 5, [await a.get("A2", "B2", "E2", "F2"), await a.cols()]);
+  });
+
+  // K. wycięta lista rozlana działa w nowym miejscu
+  parts.push(async () => {
+    const list = (ws) => { ws.D2 = { t: "s", v: "x", f: "_xlfn.UNIQUE(B2:B5)", F: "D2:D4", D: true }; ws.D3 = { t: "s", v: "y" }; ws.D4 = { t: "s", v: "z" }; };
+    const a = await start(sheetFile(list));
+    const raw = (...refs) => a.page.evaluate((l) => l.map((r) => { const x = workbook.Sheets[currentSheetName][r]; return !x || x.v == null || x.v === "" ? null : `${x.v}${x.F ? " " + x.F : ""}`; }), refs);
+    await range(a, 1, 3, 3, 3);
+    await a.key(`${MOD}+x`);
+    await a.click("E2");
+    await a.paste();
+    ok("K. lista wycięta do E2", eq(await raw("D2", "D3", "D4", "E2", "E3", "E4"), [null, null, null, "x E2:E4", "y", "z"]) && (await a.shown("E4")) === "z", await raw("D2", "D3", "D4", "E2", "E3", "E4"));
+    await a.key(`${MOD}+z`);
+    ok("K. jedno Cofnij", eq(await raw("D2", "D3", "D4", "E2", "E3", "E4"), ["x D2:D4", "y", "z", null, null, null]), await raw("D2", "D3", "D4", "E2", "E3", "E4"));
+    await range(a, 1, 3, 3, 3);
+    await a.key(`${MOD}+x`);
+    await a.click("D3");
+    await a.paste();
+    ok("K. lista przesunięta na zachodzące miejsce", eq(await raw("D2", "D3", "D4", "D5"), [null, "x D3:D5", "y", "z"]), await raw("D2", "D3", "D4", "D5"));
+    await a.click("B2");
+    await a.page.evaluate(() => writeCellFromInput(swbSelView(), baseRows.find((r) => r.rowIndex0 === 1), 1, "nowy"));
+    await a.page.waitForTimeout(400);
+    ok("K. lista dalej się przelicza", eq(await raw("D3"), ["nowy D3:D6"]), await raw("D3", "D4", "D5", "D6"));
+  });
+
+  // L. formuła w formacie Tekst, formuła z pustym wynikiem, tekst zaczynający się od „=”
+  parts.push(async () => {
+    const a = await start(sheetFile((ws) => {
+      ws.D2 = { t: "n", v: 2, f: "C2*2", z: "@" };
+      ws.E2 = { t: "s", v: "", f: 'IF(C2>2,"duzo","")' };
+      ws.A3 = { t: "s", v: "=1+1" };
+      ws.A4 = { t: "s", v: "1-2" };
+    }));
+    await a.click("D2");
+    await a.key(`${MOD}+c`);
+    await a.click("D3");
+    await a.paste();
+    ok("L. format Tekst: formuła zostaje formułą", eq(await a.get("D3"), ["=C3*2→4"]), await a.get("D3"));
+    const f = (ref) => a.page.evaluate((r) => workbook.Sheets[currentSheetName][r]?.f || null, ref);
+    await a.click("E2");
+    await a.key(`${MOD}+c`);
+    await a.click("E4");
+    await a.paste();
+    ok("L. pusty wynik: kopiuj i wklej", eq(await a.get("E4"), ['=IF(C4>2,"duzo","")→duzo']), await a.get("E4"));
+    await a.click("E2");
+    await a.key(`${MOD}+c`);
+    await a.click("E6"); // pole pod danymi
+    await a.paste();
+    ok("L. pusty wynik: do pustego wiersza pod danymi", (await f("E6")) === 'IF(C6>2,"duzo","")', await f("E6"));
+    await a.click("E2");
+    await a.key(`${MOD}+x`);
+    await a.click("E3");
+    await a.paste();
+    ok("L. pusty wynik: wytnij i wklej", (await f("E3")) === 'IF(C2>2,"duzo","")' && !(await f("E2")), [await f("E2"), await f("E3")]);
+    for (const [from, to, want] of [["A3", "A8", "=1+1"], ["A4", "A9", "1-2"]]) {
+      await a.click(from);
+      await a.key(`${MOD}+c`);
+      await a.click(to);
+      await a.paste();
+      if (await a.page.locator("input.cell-editor").count()) await a.key("Enter");
+      ok(`L. tekst „${want}” zostaje tekstem`, eq(await a.get(to), [want]) && !(await f(to)), [await a.get(to), await f(to)]);
+    }
+  });
+
+  // M. drobiazgi, które mogły zmienić dane
+  parts.push(async () => {
+    const a = await start(sheetFile((ws) => { for (const c of "ABCDE") for (const r of [2, 3, 4, 5]) { const x = ws[c + r] || (ws[c + r] = { t: "n", v: 9 }); x.z = "0.00"; } }));
+    await a.click("C2");
+    await a.key(`${MOD}+x`);
+    await a.click("C6");
+    await a.paste();
+    ok("M. wycięte pod ostylowane dane", eq(await a.get("C2", "C6"), [null, 1]), await a.get("C2", "C6"));
+    await a.key(`${MOD}+z`);
+    ok("M. jedno Cofnij wraca wszystko", eq(await a.get("C2", "C6"), [1, null]), await a.get("C2", "C6"));
+    // kolumna wyliczana
+    await a.page.evaluate(() => { derivedColumns.push({ name: "Wyl", expr: "[Kwota]*2" }); applyDerivedColumns({ silent: true }); renderActiveTable(); });
+    await a.page.waitForTimeout(300);
+    const heads = await a.page.evaluate(() => currentHeaders.slice());
+    await a.toasts();
+    await a.clip("obce");
+    await a.page.evaluate(() => { setFocusedCell(getRowSelectionKey(baseRows[1]), currentHeaders.length - 1); giveGridDomFocus(); });
+    await a.key(`${MOD}+v`);
+    const tM = await a.toasts();
+    ok("M. kolumna wyliczana: odmowa z powodem", /wyliczan/i.test(tM) && eq(await a.page.evaluate(() => currentHeaders.slice()), heads) && eq(await a.get("F3"), [null]), [heads, tM, await a.get("F3")]);
+    await a.click("C3");
+    await a.key(`${MOD}+x`);
+    await a.page.evaluate(() => { setFocusedCell(getRowSelectionKey(baseRows[1]), currentHeaders.length - 1); giveGridDomFocus(); });
+    await a.key(`${MOD}+v`);
+    ok("M. kolumna wyliczana: wycięte zostaje na miejscu", eq(await a.get("C3", "F3"), [2, null]), await a.get("C3", "F3"));
+  });
+  parts.push(async () => {
+    const refInny = (ws) => { ws.D2 = { t: "n", v: 10, f: "Inny!A2" }; };
+    const a = await start(sheetFile(refInny, "raport.xlsx"));
+    await a.click("D2");
+    await a.key(`${MOD}+c`);
+    await a.page.setInputFiles("#fileInput", sheetFile((ws) => { ws.A2 = { t: "s", v: "drugi" }; }, "raport.xlsx"));
+    await a.page.waitForFunction(() => workbook.Sheets.Dane?.A2?.v === "drugi" && document.body.getAttribute("aria-busy") !== "true" && baseRows.length === 4);
+    await a.page.waitForTimeout(700);
+    await a.toasts();
+    await a.click("D3");
+    await a.paste();
+    const tN = await a.toasts();
+    ok("M. drugi plik o tej samej nazwie to inny plik", eq(await a.get("D3"), [10]) && /innego pliku/i.test(tN), [await a.get("D3"), tN]);
+    // schowek systemu opróżniony (skopiowany obrazek): nie wracamy do starej kopii
+    await a.click("A2");
+    await a.key(`${MOD}+c`);
+    await a.clip("");
+    await a.click("A3");
+    await a.key(`${MOD}+v`);
+    const tE = await a.toasts();
+    ok("M. pusty schowek nie wkleja starej kopii", eq(await a.get("A3"), ["b"]) && /schowk/i.test(tE), [await a.get("A3"), tE]);
+    await a.page.evaluate(() => { window.__deny = true; });
+    await a.key(`${MOD}+v`);
+    ok("M. bez zgody na schowek wkleja kopię z aplikacji", eq(await a.get("A3"), ["drugi"]), await a.get("A3"));
+    ok("M. adres za ostatnią kolumną i wierszem = #ADR!", eq(await a.page.evaluate(() => [swbFormulaShiftText("B1", 0, 16383), swbFormulaShiftText("A2", 1048575, 0), swbFormulaShiftText("SUM(A:A)", 5, 1), swbFormulaShiftText("SUM(1:1)", 1, 5), swbFormulaShiftText("SUM(B1:C1)", 0, 16382)]), ["=#ADR!", "=#ADR!", "=SUMA(B:B)", "=SUMA(2:2)", "=SUMA(#ADR!)"]), await a.page.evaluate(() => [swbFormulaShiftText("B1", 0, 16383), swbFormulaShiftText("SUM(A:A)", 5, 1), swbFormulaShiftText("SUM(1:1)", 1, 5)]));
+  });
+
+  // osobne strony, po cztery naraz (słabszy komputer CI)
+  const queue = parts.slice();
+  await Promise.all([1, 2, 3, 4].map(async () => { while (queue.length) await queue.shift()().catch((e) => fails.push(String(e.message).split("\n")[0])); })); // osobne strony, więc mogą iść razem
   if (errors.length) fails.push("błędy strony: " + errors.join(" | "));
   await browser.close();
   const tag = `${ENGINE}${MOBILE ? " 390" : ""}`;

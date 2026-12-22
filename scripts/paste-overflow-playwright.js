@@ -77,9 +77,28 @@ function fixture() {
   await page.evaluate(() => pasteClipboardToSelection({ source: "app" }));
   await page.waitForTimeout(300);
   const cols1 = await page.evaluate(() => currentHeaders.length);
-  ok("1. wklejone od B2", (await cell("Raport", "B2")) === "a", await cell("Raport", "B2"));
-  const got1 = [await cell("Raport", "C2"), await cell("Raport", "D2"), await cell("Raport", "D3")];
-  ok("1. dołożone kolumny z resztą danych (C2, D2, D3)", cols1 === 4 && got1.join() === "1,10,20", [cols1, got1]);
+  const REFS = ["B2", "C2", "D2", "B3", "C3", "D3"];
+  const got1 = await page.evaluate((refs) => refs.map((r) => workbook.Sheets.Raport[r]?.v ?? null), REFS);
+  ok("1. dołożone kolumny, wszystkie 6 komórek", cols1 === 4 && got1.join() === "a,1,10,b,2,20", [cols1, got1]);
+
+  // zapis i ponowne otwarcie w drugiej karcie: to samo w pliku i na ekranie
+  const saved = path.join(path.dirname(file), "zapisany.xlsx");
+  fs.writeFileSync(saved, Buffer.from(await page.evaluate(async () => Array.from(new Uint8Array(await buildOutputBytes("xlsx"))))));
+  const page2 = await ctx.newPage();
+  page2.on("pageerror", (e) => errors.push(e.message));
+  await page2.goto(APP_URL);
+  await page2.evaluate(() => document.getElementById("heroSplash")?.remove());
+  await page2.setInputFiles("#fileInput", saved);
+  await page2.waitForFunction(() => Array.isArray(baseRows) && baseRows.length > 0 && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 30000 });
+  await page2.evaluate(() => { sheetSelect.value = "Raport"; loadBtn.click(); });
+  await page2.waitForFunction(() => currentSheetName === "Raport" && document.body.getAttribute("aria-busy") !== "true" && document.querySelectorAll("#dataTable tbody tr[data-row-key]").length >= 2, null, { timeout: 15000 });
+  await page2.waitForTimeout(500);
+  const back = await page2.evaluate((refs) => refs.map((ref) => {
+    const { r, c } = XLSX.utils.decode_cell(ref);
+    return document.querySelector(`#dataTable tr[data-row-key$=":${r}"] td[data-col-index="${c}"]`)?.textContent.trim();
+  }), REFS);
+  ok("1. po zapisie i ponownym otwarciu to samo", back.join() === "a,1,10,b,2,20", back);
+  await page2.close();
 
   // 2. wytnij Dane!A4:B4 → wklej w Raport!A3
   await toSheet("Dane");

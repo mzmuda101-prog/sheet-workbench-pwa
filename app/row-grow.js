@@ -177,9 +177,10 @@ const swbRowGrow = (() => {
     return k;
   }
   // Siatka co najmniej do wiersza lastRow (arkusza) i kolumny lastCol (widoku), od razu i bez rysowania —
-  // wklejanie i przenoszenie bloku poza dane. Nie wołać przy filtrze (filtered()).
+  // wklejanie, przenoszenie bloku poza dane i Ponów. Przy filtrze tylko kolumny: nowy wiersz stanąłby pod ukrytymi.
   function growGrid(lastRow, lastCol) {
     if (lastCol >= realCount()) { undoNoteCols(realCount()); setRealCols(lastCol + 1); }
+    if (filtered()) return;
     const model = currentDisplayModel;
     const n = currentHeaders.length;
     let tail = null;
