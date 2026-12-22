@@ -1841,7 +1841,7 @@ function exportXlsxCell(row, ci) {
   const shown = String(getDisplayValue(row, ci) ?? "");
   // format komórki źródłowej (kwoty, procenty, kody „0000”, daty); widok „long” i kolumny wyliczane go nie mają
   const own = row && !row.isLongViewRow && Number.isFinite(row.rowIndex0) && cfmtIsRealCol(ci) ? cfmtNumFmtAt(row.rowIndex0, ci) : "General";
-  const z = own === "General" ? null : own;
+  const z = own === "General" || (own === "@" && raw instanceof Date) ? null : own; // data w formacie Tekst byłaby gołą liczbą
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: swbSerialFromDate(raw) - fcDurationShift(z), z: z || "m/d/yy", w: shown };
   if (typeof raw === "number" && Number.isFinite(raw)) {
     if (z) return { t: "n", v: raw, z, w: shown };

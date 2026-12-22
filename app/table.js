@@ -490,6 +490,12 @@ let swbTabRun = null; // { rowKey, start, at }
 function swbMoveAfterEntry(rowKey, col, move) {
   const run = swbTabRun && swbTabRun.rowKey === rowKey && swbTabRun.at === col ? swbTabRun : null;
   const grow = (move.row || 0) === 1;
+  // Tab po wpisie w ostatniej kolumnie: następna kolumna, jak w Excelu (inaczej dalsze pisanie nadpisałoby świeży wpis)
+  if (move.tab && move.col === 1 && !move.skip && col === currentDisplayModel.headers.length - 1 && swbRowGrow.canAdd() && !swbDerivedAt(col)
+    && swbInSheet(0, col + 1)) {
+    swbRowGrow.growGrid(-1, col + 1);
+    renderActiveTable();
+  }
   setFocusedCell(rowKey, run && grow ? run.start : col, { scroll: false });
   const moved = moveFocusedCell(move.row || 0, move.col || 0, { grow });
   swbTabRun = move.tab && focusedCellState ? { rowKey, start: run ? run.start : col, at: focusedCellState.colIndex0 } : null;
@@ -732,6 +738,8 @@ function clipCellOf(row, col) {
   let val = null;
   if (cell && cell.t !== "z" && cell.v != null && cell.v !== "") {
     if (cell.t === "e") val = { type: "error", value: String(cell.w || cell.v) };
+    // godzina i czas trwania jako liczba: Date zależy od systemu dat pliku (1900 / 1904), a kopia może iść do innego
+    else if (cell.v instanceof Date && swbFillIsTimeFmt(cell.z)) val = { type: "number", value: Math.round(fcDateSerial(cell) * 86400000) / 86400000 };
     else if (cell.v instanceof Date) val = { type: "date", value: new Date(cell.v.getTime()) };
     else if (cell.t === "n") val = { type: "number", value: Number(cell.v) };
     else if (cell.t === "b") val = { type: "boolean", value: !!cell.v };
@@ -1228,6 +1236,8 @@ async function pasteClipboardToSelection(opts = {}) {
     else if (res === "formula") skippedFormula += 1;
   };
   const withFormat = opts.mode !== "values";
+  // Obcy tekst: kolumna z „2.500,00” ma kropkę tysięcy, więc „1.234” obok nie może stać się ułamkiem — zostaje tekstem
+  const dotIsThousands = clip ? [] : Array.from({ length: w }, (_, c) => grid.some((g) => /^\d{1,3}(\.\d{3})+(,\d+|\.\d{3})$/.test(swbCsvBody(g[c] || ""))));
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.whilePasting(() => {
     if (missing || at.col + w > swbRealHeaderCount()) swbRowGrow.growGrid(last + missing, at.col + w - 1);
@@ -1239,8 +1249,9 @@ async function pasteClipboardToSelection(opts = {}) {
       for (let cOff = 0; cOff < w; cOff++) {
         const gr = rOff % grid.length;
         const gc = repeats ? cOff % grid[gr].length : cOff;
-        const raw = grid[gr][gc];
+        let raw = grid[gr][gc];
         if (raw === undefined) continue; // krótszy wiersz w schowku nie czyści komórek
+        if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {

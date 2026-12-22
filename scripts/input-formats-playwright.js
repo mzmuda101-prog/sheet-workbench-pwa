@@ -34,9 +34,12 @@ for name in ("1904", "1900"):
     wb = Workbook()
     if name == "1904": wb.epoch = CALENDAR_MAC_1904
     ws = wb.active; ws.title = "Dane"
-    ws.append(["Data", "Opis", "Druga"])
+    ws.append(["Data", "Opis", "Druga", "Pusta", "Godzina", "Trwa", "Inne"])
     for i in range(1, 7): ws.append([datetime.datetime(2026, 12, i), "x", None])
-    for r in range(2, 8): ws.cell(r, 1).number_format = "dd.mm.yyyy"
+    for r in range(2, 8):
+        ws.cell(r, 1).number_format = "dd.mm.yyyy"
+        for c, (v, f) in enumerate([(None, "dd.mm.yyyy"), (datetime.time(8, 30), "h:mm"), (datetime.timedelta(hours=36), "[h]:mm")], 4):
+            ws.cell(r, c).value = v; ws.cell(r, c).number_format = f
     wb.save(sys.argv[1] + "/" + name + ".xlsx")
 wb = Workbook(); ws = wb.active; ws.title = "Dane"
 ws.append(["Kwota", "Udzial", "Kod", "Data", "Tekst", "Zwykla"])
@@ -46,14 +49,14 @@ for r in range(2, 5):
 wb.save(sys.argv[1] + "/formaty.xlsx")
 `, tmp);
 // openpyxl: wartość i format wskazanych komórek pierwszego arkusza
-const read = (bytes, refs) => {
+const read = (bytes, refs, values = false) => {
   const file = path.join(tmp, "zapis.xlsx");
   fs.writeFileSync(file, Buffer.from(bytes));
   return JSON.parse(py(`
 import sys, json, openpyxl
-ws = openpyxl.load_workbook(sys.argv[1]).worksheets[0]
+ws = openpyxl.load_workbook(sys.argv[1], data_only=sys.argv[3] == "1").worksheets[0]
 print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].split(",")]))
-`, file, refs.join(",")));
+`, file, refs.join(","), values ? "1" : "0"));
 };
 
 (async () => {
@@ -63,7 +66,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   const ready = (page) => page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 20000 });
-  const open = async (file) => {
+  const blank = async () => {
     const page = await ctx.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(APP_URL);
@@ -79,11 +82,34 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
       window.__find = (q) => { quickSearchEl.value = q; commitQuickSearch(); return viewRows.length; };
       window.__save = async () => Array.from(new Uint8Array(await buildOutputBytes("xlsx")));
     });
+    return page;
+  };
+  const open = async (file) => {
+    const page = await blank();
     if (file) await page.setInputFiles("#fileInput", file);
     else await page.locator("#emptyNewBtn").click();
     await ready(page);
     return page;
   };
+  // karta zamknięta bez zapisu → nowa karta → „Przywróć”
+  const restoreDraft = async (page) => {
+    await page.evaluate(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await swbDrafts._flush();
+    });
+    await page.close({ runBeforeUnload: false });
+    page = await blank();
+    await page.click("#draftRecovery .btn.primary");
+    await page.waitForFunction(() => currentDisplayModel && baseRows.length >= 3 && document.body.getAttribute("aria-busy") !== "true");
+    return page;
+  };
+  const exported = (page) => page.evaluate(async () => {
+    let blob;
+    window.rpDeliverFile = async (b) => { blob = b; return "saved"; };
+    await runXlsxExport();
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
   const see = (page, ...refs) => page.evaluate((r) => window.__see(...r), refs);
   const save = (page) => page.evaluate(() => window.__save());
   const reopen = async (bytes) => {
@@ -107,6 +133,23 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   same("B1. zajęta nazwa: pole zostaje z wpisem", [(await head(page))[1], await page.inputValue("input.hdr-editor")], ["2", "Opis"]);
   await keys(page, "Kategoria", "Tab", "Kwota", "Enter");
   same("B1. Enter po serii: pierwszy wiersz danych pod pierwszą nazwą", [await head(page), await cursor(page)], [[["Data", "Opis", "Kategoria", "Kwota"], null], "A2"]);
+
+  // ── polskie litery z klawiatury Maca (Option + litera) zaczynają wpis ───────
+  // keyboard.type dla „Ł” wysyła sam tekst, bez keydown — prawdziwa klawiatura wysyła keydown z Option
+  const letters = { Ł: ["KeyL", 76], Ó: ["KeyO", 79], Ż: ["KeyZ", 90], ś: ["KeyS", 83] };
+  const cdp = (process.env.ENGINE || "chromium") === "chromium" ? await ctx.newCDPSession(page) : null;
+  const firsts = [];
+  for (const [key, [code, vk]] of Object.entries(letters)) {
+    await page.evaluate(() => { const [row] = window.__ref("D2"); setFocusedCell(getRowSelectionKey(row), 3, { focusDom: true }); });
+    const shift = key !== key.toLowerCase();
+    if (cdp) for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers: 1 + (shift ? 8 : 0), ...(type === "keyDown" ? { text: key, unmodifiedText: key } : {}) });
+    else await page.evaluate(([k, c, s]) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: c, altKey: true, shiftKey: s, bubbles: true, cancelable: true })), [key, code, shift]);
+    await page.keyboard.type("dz");
+    firsts.push(await page.evaluate(() => document.querySelector("input.cell-editor")?.value ?? null));
+    await keys(page, "Escape");
+  }
+  same("pierwsza litera Ł, Ó, Ż, ś (Option) otwiera edytor i nie ginie", firsts, ["Łdz", "Ódz", "Żdz", "śdz"]);
+  await page.evaluate(() => { const [row] = window.__ref("A2"); setFocusedCell(getRowSelectionKey(row), 0, { focusDom: true }); });
 
   // ── B2: Enter po serii Tab ─────────────────────────────────────────────────
   await keys(page, "3.12.2026", "Tab", "Zakupy", "Tab", "Tab", "1 234,56 zł", "Enter");
@@ -136,21 +179,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   await page.evaluate(() => { while (redoStack.length) redoLast(); });
   await page.evaluate(() => rebuildCurrentSheetData());
   await dates("B12. daty po Cofnij i Ponów wszystkiego wyglądają jak przedtem i da się je znaleźć");
-  await page.evaluate(async () => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-    await swbDrafts._flush();
-  });
-  await page.close({ runBeforeUnload: false });
-  page = await ctx.newPage();
-  await page.goto(APP_URL);
-  await page.evaluate(() => {
-    document.getElementById("heroSplash")?.remove();
-    window.__see = (...refs) => refs.map((ref) => { const { r, c } = XLSX.utils.decode_cell(ref); const row = baseRows.find((x) => x.rowIndex0 === r); return row ? String(getDisplayValue(row, c)).replace(/[\u00a0\u202f]/g, " ") : null; });
-    window.__find = (q) => { quickSearchEl.value = q; commitQuickSearch(); return viewRows.length; };
-  });
-  await page.click("#draftRecovery .btn.primary");
-  await page.waitForFunction(() => currentDisplayModel && baseRows.length >= 3 && document.body.getAttribute("aria-busy") !== "true");
+  page = await restoreDraft(page);
   await dates("B12. po „Przywróć” tak samo");
   await page.close();
 
@@ -180,12 +209,7 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
   // ── B19: eksport do Excela ─────────────────────────────────────────────────
   page = await open(path.join(tmp, "formaty.xlsx"));
   await page.evaluate(() => { window.__type("F2", "7.12.2026"); window.__type("F3", "12,50 €"); });
-  bytes = await page.evaluate(async () => {
-    let blob;
-    window.rpDeliverFile = async (b) => { blob = b; return "saved"; };
-    await runXlsxExport();
-    return Array.from(new Uint8Array(await blob.arrayBuffer()));
-  });
+  bytes = await exported(page);
   same("B19. eksport zachowuje formaty", read(bytes, ["A2", "B2", "C2", "D2", "E2", "F2", "F3", "F4"]), [
     ["1850.5", '#,##0.00 "zł"'], ["0.4987", "0.00%"], ["7", "0000"], ["2026-12-05 00:00:00", "dd.mm.yyyy"], ["0007", "@"],
     ["2026-12-07 00:00:00", "mm-dd-yy"], ["12.5", '#,##0.00 "€"'], ["12.5", "General"]]);
@@ -248,6 +272,67 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
     return [sh.C2.v, sh.C3.v, sh.C4.v];
   });
   same("eksport do CSV i ponowne otwarcie: nadal kwoty", again, [12.5, -5, -12.5]);
+
+
+  // ── recenzja PR 62: 1904 z formułą po „Przywróć”; godziny między plikami ────
+  page = await open(path.join(tmp, "1904.xlsx"));
+  await page.evaluate(() => { window.__type("C2", "24.12.2026"); window.__formula("C3", "=C2+1"); window.__formula("D2", "=C2+2"); window.__formula("C4", "=DATA(2026;12;31)"); window.__formula("G2", "=ROK(C3)"); window.__type("D4", "45000"); setDirtyState(true); });
+  const after = ["C3", "D2", "C4", "G2", "D4"];
+  const norm2 = (list) => list.map((x) => x.replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3.$2.$1"));
+  const dates1904 = ["25.12.2026", "26.12.2026", "31.12.2026", "2026", "16.03.2027"];
+  same("1904. formuły i liczba w komórce daty na ekranie", norm2(await see(page, ...after)), dates1904);
+  page = await restoreDraft(page);
+  same("1904. po „Przywróć” daty z formuł i wyniki zależne", norm2(await see(page, ...after)), dates1904);
+  const iso = ["2026-12-25 00:00:00", "2026-12-26 00:00:00", "2026-12-31 00:00:00", "2026", "2027-03-16 00:00:00"];
+  bytes = await save(page);
+  same("1904. po „Przywróć”: wyniki w zapisanym pliku", read(bytes, after, true).map((x) => x[0]), iso);
+  same("1904. po „Przywróć”: eksport do Excela", read(await exported(page), after).map((x) => x[0]), iso);
+  await page.close();
+  for (const [from, to] of [["1900", "1904"], ["1904", "1900"]]) {
+    page = await open(path.join(tmp, `${from}.xlsx`));
+    await page.evaluate(async () => {
+      setFocusedCell(getRowSelectionKey(window.__ref("E2")[0]), 4);
+      setSelectedCell(getRowSelectionKey(window.__ref("F2")[0]), 5);
+      await copySelectionToClipboard({ quiet: true });
+    });
+    await page.setInputFiles("#fileInput", path.join(tmp, `${to}.xlsx`));
+    await page.waitForFunction((n) => currentFileName === n && document.body.getAttribute("aria-busy") !== "true" && baseRows.length >= 6, `${to}.xlsx`);
+    await page.evaluate(async () => {
+      setFocusedCell(getRowSelectionKey(window.__ref("C4")[0]), 2);
+      await pasteClipboardToSelection({ source: "app" });
+      window.__formula("G2", "=SUMA(C4:D4)*24");
+    });
+    const shownT = await see(page, "C4", "D4", "G2");
+    bytes = await save(page);
+    same(`${from} → ${to}. skopiowana godzina i czas trwania zachowują wartość`, [shownT, read(bytes, ["C4", "D4"]).map((x) => x[0])], [["8:30", "36:00", "44,5"], ["08:30:00", "1 day, 12:00:00"]]);
+    await page.close();
+  }
+
+  // ── recenzja PR 62: kropka tysięcy, inna waluta, funkcje, ostatnia kolumna ──
+  page = await open(path.join(tmp, "formaty.xlsx"));
+  const put = (ref, ...list) => page.evaluate(([r, l]) => l.map((x) => { window.__type(r, x); const c = workbook.Sheets.Dane[r]; const out = [c.t, window.__see(r)[0]]; undoCloseStep(); undoLast(); return out; }), [ref, list]);
+  same("„1.234 €” to nie 1,23 €: zostaje tekstem", await put("F2", "1.234 €", "1.234 PLN", "1.234 zł", "-€ 1.234", "1.234,50 €", "1,234 €"),
+    [["s", "1.234 €"], ["s", "1.234 PLN"], ["s", "1.234 zł"], ["s", "-€ 1.234"], ["n", "1 234,50 €"], ["n", "1,23 €"]]);
+  same("inna waluta niż w formacie komórki: wygrywa wpisana", [await put("A2", "12,50 €", "€ 100", "12,50 zł", "12,50 PLN", "7"), await put("D2", "5 €", "5 zł"), await put("B2", "5 PLN"), await put("A2", "1 1/2 €")],
+    [[["n", "12,50 €"], ["n", "€ 100"], ["n", "12,50 zł"], ["n", "12,50 zł"], ["n", "7,00 zł"]], [["n", "5 €"], ["n", "5 zł"]], [["n", "5 PLN"]], [["n", "1 1/2 €"]]]);
+  await page.evaluate(async () => { window.__type("A2", "12,50 €"); window.__type("A3", "9 €"); window.__type("A3", "8 zł"); });
+  same("inna waluta: tak samo w pliku", read(await save(page), ["A2", "A3", "A4"]), [["12.5", '#,##0.00 "€"'], ["8", '#,##0 "zł"'], ["1852.5", '#,##0.00 "zł"']]);
+  await page.evaluate(async () => { setFocusedCell(getRowSelectionKey(window.__ref("F2")[0]), 5); await pasteClipboardToSelection({ text: "1.234 €\t1.234\n2.500,00 €\t2.500,00\n12.50 €\t12.50" }); });
+  same("wklejony blok czyta kropkę w kolumnie jednakowo", await see(page, "F2", "F3", "F4", "G2", "G3", "G4"), ["1.234 €", "2 500,00 €", "12.50 €", "1.234", "2 500,00", "12.50"]);
+  same("funkcja Excela, której nie znamy, wchodzi; literówka nie", await page.evaluate(() => ['=FIELDVALUE(A4;"Price")', "=THAIDAYOFWEEK(D2)", "=_xlfn.NOWAFUNKCJA(A4)", "=JEŻELI.BŁĄD(DODATEK(A4);0)", "=SUMMA(A4)"].map((f) => window.__formula("E2", f))), ["ok", "ok", "ok", "ok", "error"]);
+  same("nieznana funkcja nie udaje błędu ani zera", [await see(page, "E2"), await page.evaluate(() => workbook.Sheets.Dane.E2.f)], [["(policzy Excel)"], "IFERROR(DODATEK(A4),0)"]);
+  await page.evaluate(() => cfmtApplyAt(window.__ref("D3")[0], 3, { numFmt: "@" }));
+  same("eksport: data w formacie Tekst zostaje datą", read(await exported(page), ["D3"])[0][0], "2026-12-05 00:00:00");
+  await page.close();
+  page = await open(path.join(tmp, "1900.xlsx"));
+  await page.evaluate(() => setFocusedCell(getRowSelectionKey(window.__ref("G3")[0]), 6, { scroll: true, focusDom: true }));
+  await keys(page, "ost", "Tab", "dalej", "Tab", "jeszcze", "Enter");
+  same("Tab w ostatniej kolumnie idzie do następnej, wpis zostaje", [await see(page, "G3", "H3", "I3"), await cursor(page)], [["ost", "dalej", "jeszcze"], "G4"]);
+  bytes = await save(page);
+  same("Tab w ostatniej kolumnie: w pliku", read(bytes, ["G3", "H3", "I3"]).map((x) => x[0]), ["ost", "dalej", "jeszcze"]);
+  for (let i = 0; i < 3; i++) await page.evaluate(() => undoLast());
+  same("Tab w ostatniej kolumnie: Cofnij zdejmuje wpisy i dołożone kolumny", await page.evaluate(() => [currentHeaders.length, workbook.Sheets.Dane.G3?.v ?? null]), [7, null]);
+  await page.close();
 
   ok("bez błędów strony", !errors.length, errors);
   await browser.close();

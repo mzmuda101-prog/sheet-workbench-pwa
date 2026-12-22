@@ -147,6 +147,9 @@
     EUROCONVERT: "EUROCONVERT", FILTERXML: "FILTERXML", GETPIVOTDATA: "WEŹDANETABELI", GROUPBY: "GRUPUJ.WEDŁUG", IMAGE: "OBRAZ",
     IMPORTCSV: "IMPORTCSV", IMPORTTEXT: "IMPORTTEXT", JIS: "JIS", PHONETIC: "PHONETIC", PIVOTBY: "PRZESTAWIAJ.WEDŁUG",
     "REGISTER.ID": "REJESTR.KOD", RTD: "DANE.CZASU.RZECZ", STOCKHISTORY: "HISTORIA.AKCJI", TRANSLATE: "TŁUMACZ",
+    FIELDVALUE: "FIELDVALUE", ISTHAIDIGIT: "ISTHAIDIGIT", ROUNDBAHTDOWN: "ROUNDBAHTDOWN", ROUNDBAHTUP: "ROUNDBAHTUP",
+    "SQL.REQUEST": "SQL.REQUEST", THAIDAYOFWEEK: "THAIDAYOFWEEK", THAIDIGIT: "THAIDIGIT", THAIMONTHOFYEAR: "THAIMONTHOFYEAR",
+    THAINUMSOUND: "THAINUMSOUND", THAINUMSTRING: "THAINUMSTRING", THAISTRINGLENGTH: "THAISTRINGLENGTH", THAIYEAR: "THAIYEAR",
     USDOLLAR: "DOLAR.AMER", WEBSERVICE: "WEBSERVICE", YEN: "YEN",
   };
   const EN_FROM_PL = {};
@@ -360,6 +363,25 @@
   function isExcelFunction(name) {
     const c = canonicalFn(name);
     return Object.prototype.hasOwnProperty.call(PL_NAMES, c) || Object.prototype.hasOwnProperty.call(EXCEL_ONLY_NAMES, c);
+  }
+
+  // Literówka = nieznana nazwa tuż obok znanej (SUMMA → SUMA). Inna nieznana to może być nowa funkcja Excela albo
+  // dodatku: lista zawsze będzie niepełna, więc takiej nie odrzucamy.
+  function isLikelyTypo(name) {
+    const a = String(name).toUpperCase();
+    if (isExcelFunction(a)) return false;
+    const max = a.length > 4 ? 2 : 1;
+    return [...Object.keys(EN_FROM_PL), ...Object.keys(PL_NAMES), ...Object.keys(EXCEL_ONLY_NAMES)]
+      .some((b) => b[0] === a[0] && Math.abs(b.length - a.length) <= max && editDistance(a, b) <= max);
+  }
+  function editDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
   }
 
   function canonicalFn(name) {
@@ -2866,7 +2888,7 @@
     makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow, plTextFormatToEn,
     parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, isEngineSupported, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, isLikelyTypo, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;

@@ -9,14 +9,14 @@
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
   { v: "v1.16.17", pl: [
-    "Nazwy kolumn wpiszesz jedna po drugiej: Tab zapisuje nazwę i otwiera następną, Shift+Tab poprzednią. W danych Enter po serii Tab wraca do kolumny, w której zaczęto wiersz, jeden wiersz niżej, jak w Excelu.",
+    "Nazwy kolumn wpiszesz jedna po drugiej: Tab zapisuje nazwę i otwiera następną, Shift+Tab poprzednią. W danych Enter po serii Tab wraca do kolumny, w której zaczęto wiersz, jeden wiersz niżej, jak w Excelu. Tab w ostatniej kolumnie przechodzi do następnej, więc wpis nie zostanie nadpisany.",
     "Daty zostają takie same po „Przywróć” oraz po wielu Cofnij i Ponów, a szukanie dalej je znajduje. W plikach z systemem dat 1904 (starszy Excel na Maca) daty pokazują się i zapisują poprawnie.",
-    "Kwoty z „PLN” i „€” (np. 1 234,56 PLN, € 12,50) są liczbami z walutą, więc wchodzą do sum. Dotyczy to wpisywania i plików CSV.",
+    "Kwoty z „PLN” i „€” (np. 1 234,56 PLN, € 12,50) są liczbami z walutą, więc wchodzą do sum. Dotyczy to wpisywania i plików CSV. Inna waluta niż w formacie komórki nie znika: „12,50 €” w kolumnie ze złotówkami zostaje w euro.",
     "Literówka w nazwie funkcji (np. =SUMMA) daje jasny komunikat i pozwala od razu poprawić wpis. Eksport do Excela zachowuje formaty kwot, procentów, kodów i dat.",
   ], en: [
-    "Type column names one after another: Tab saves a name and opens the next one, Shift+Tab the previous one. In the data, Enter after a series of Tabs returns to the column where the row was started, one row down, as in Excel.",
+    "Type column names one after another: Tab saves a name and opens the next one, Shift+Tab the previous one. In the data, Enter after a series of Tabs returns to the column where the row was started, one row down, as in Excel. Tab in the last column moves on to the next one, so your entry is not overwritten.",
     "Dates stay the same after “Restore” and after many Undo and Redo steps, and search still finds them. In files with the 1904 date system (older Excel for Mac) dates are shown and saved correctly.",
-    "Amounts with “PLN” and “€” (e.g. 1 234,56 PLN, € 12,50) are numbers with a currency, so they count in sums. This applies to typing and to CSV files.",
+    "Amounts with “PLN” and “€” (e.g. 1 234,56 PLN, € 12,50) are numbers with a currency, so they count in sums. This applies to typing and to CSV files. A currency other than the cell’s format is kept: “12,50 €” in a złoty column stays in euros.",
     "A typo in a function name (e.g. =SUMMA) gives a clear message and lets you correct the entry right away. Export to Excel keeps the formats of amounts, percentages, codes and dates.",
   ] },
   { v: "v1.16.16", pl: [

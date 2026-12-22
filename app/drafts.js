@@ -190,6 +190,8 @@ const swbDrafts = (() => {
         if (prev && prev.z) cell.z = prev.z;
         if (prev && prev.c) cell.c = prev.c;
         if (p.fmt && "numFmt" in p.fmt) cell.z = p.fmt.numFmt;
+        // wynik formuły leży w szkicu jako liczba w systemie dat pliku; w komórce daty ma znów być datą
+        if (p.f && typeof p.v === "number" && fcIsDateFormat(cell.z)) fcStore(cell, p.v + (fcIs1904() && !fcDurationShift(cell.z) ? 1462 : 0));
         sheet[ref] = cell;
       };
       Object.entries(cells || {}).forEach(([ref, p]) => {

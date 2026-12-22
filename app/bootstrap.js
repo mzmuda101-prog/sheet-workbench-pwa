@@ -816,7 +816,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "Tab" && swbTabRun && (gridHasDomFocus() || document.activeElement === document.body)) {
       // w środku serii Tab: pominięcie komórki bez wpisu; w ostatniej kolumnie Tab wychodzi z siatki jak zwykle
       const { rowKey, colIndex0 } = focusedCellState;
-      swbMoveAfterEntry(rowKey, colIndex0, { col: e.shiftKey ? -1 : 1, tab: true });
+      swbMoveAfterEntry(rowKey, colIndex0, { col: e.shiftKey ? -1 : 1, tab: true, skip: true });
       if (focusedCellState && focusedCellState.colIndex0 !== colIndex0) { e.preventDefault(); return; }
       swbTabRun = null;
     } else if (e.key === "Escape") swbTabRun = null; // Tab znów wychodzi z siatki

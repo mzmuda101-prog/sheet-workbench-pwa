@@ -169,7 +169,7 @@ function swbCsvCell(raw, ctx) {
   if ((en || SWB_CSV_DOT_RE.test(body)) && !swbCsvDotOk(ctx)) return asText();
   if (comma && !swbCsvCommaOk(ctx, SWB_CSV_AMBIGUOUS_RE.test(body))) return asText();
 
-  const p = parseInputValue(en ? s.replace(/,/g, "") : s);
+  const p = parseInputValue(en ? s.replace(/,/g, "") : s, { dot: true });
   if (!p || p.type !== "number") return asText();
   // format pokazuje tyle miejsc, ile jest w pliku — inaczej eksport i ponowne otwarcie gubią cyfry
   const decimals = comma || en || body.includes(".") ? (/[.,](\d*)$/.exec(body)?.[1].length ?? 0) : 0;

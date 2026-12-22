@@ -672,8 +672,8 @@ function fcAutoDate(sheet, ref, cell, ast, value) {
   const isDateRef = (n) => {
     const ws = workbook.Sheets[n.sheet == null ? sheet : fcSheetFor(n.sheet)];
     const src = ws && ws[XLSX.utils.encode_cell({ r: n.r, c: n.c })];
-    if (!src || !fcIsDateFormat(src.z)) return false;
-    z = src.z;
+    if (!src || !(src.v instanceof Date || fcIsDateFormat(src.z))) return false;
+    z = fcIsDateFormat(src.z) ? src.z : "m/d/yy"; // data świeżo wpisana w komórkę Ogólną nie ma jeszcze formatu
     return true;
   };
   if (!FC.resultLooksLikeDate(ast, isDateRef)) return;
@@ -1548,7 +1548,7 @@ function fcMarkUncomputed(/** @type {any} */ cell, /** @type {string} */ ref) {
   const at = XLSX.utils.decode_cell(ref);
   const p = fcParseFile(cell.f, at.r, at.c);
   if (!p.hasUnknown) return;
-  if (fcMissingFns([...FC.unboundFunctionsOf(p.ast)].filter((n) => !FC.isEngineSupported(n))).length) fcStore(cell, FC.ERR["#NAME?"]);
+  if (!FC_CATCHES_ERRORS.test(cell.f) && fcMissingFns([...FC.unboundFunctionsOf(p.ast)].filter((n) => !FC.isEngineSupported(n)), cell.f).length) fcStore(cell, FC.ERR["#NAME?"]);
   else Object.assign(cell, { t: "s", v: "", w: t("formulaExcelWillCalc") });
 }
 let fcFileSpills = null; // { wb, list: [{ sheet, ref, F }] } — zakresy tablic zapisane w pliku
@@ -1937,8 +1937,11 @@ let fcLastUnknown = false;
 
 // Nazwy z listy, których Excel nie ma (literówki). Nie zgadujemy przy pliku z makrami, nazwach zdefiniowanych
 // (LAMBDA) i funkcjach dodatków, których wynik już jest w pliku — te zostają „policzy Excel”.
-function fcMissingFns(names) {
-  const bad = names.filter((n) => !FC.isExcelFunction(n) && !n.startsWith("_XL"));
+// text: formuła; nazwa z przedrostkiem _xlfn. / _xll. to nowsza funkcja albo dodatek, nie literówka.
+const FC_CATCHES_ERRORS = /\b(IFERROR|IFNA|ISERROR|ISERR|ISNA|ERROR\.TYPE)\(/i; // wynik zależy od Excela, nie zawsze #NAZWA?
+function fcMissingFns(names, text) {
+  const up = String(text).toUpperCase();
+  const bad = names.filter((n) => FC.isLikelyTypo(n) && !n.startsWith("_XL") && !up.includes(`_XLFN.${n}(`) && !up.includes(`_XLWS.${n}(`));
   if (!bad.length || /\.xlsm$/i.test(currentFileName || "")) return [];
   const defined = new Set(((workbook.Workbook && workbook.Workbook.Names) || []).map((/** @type {any} */ x) => String(x.Name).toUpperCase()));
   const inFile = (/** @type {string} */ n) => workbook.SheetNames.some((/** @type {string} */ sn) => {
@@ -1977,7 +1980,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   const isEng = FC.isEngineSupported || FC.isKnownFunction;
   const unknownJs = fns.filter((n) => !FC.isSupported(n));
   const trulyUnknown = unknownJs.filter((n) => !isEng(n));
-  const missing = fcMissingFns(trulyUnknown);
+  const missing = fcMissingFns(trulyUnknown, text);
   if (missing.length && !silent) {
     toast(t("formulaNoSuchFn", { fns: missing.join(", ") }), "warning");
     return "error";
@@ -2003,7 +2006,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   if (!unknown.length) {
     try { value = FC.evaluate(ast, fcContext(currentSheetName, r, c)); } catch { value = null; }
     if (value === FC.UNSUPPORTED) value = null;
-  } else if (missing.length) value = FC.ERR["#NAME?"]; // wklejona / wypełniona z literówką: jak w Excelu #NAZWA?
+  } else if (missing.length && !FC_CATCHES_ERRORS.test(fileF)) value = FC.ERR["#NAME?"]; // wklejona / wypełniona z literówką: jak w Excelu #NAZWA?
   updateSheetFormulaCell(r, col, fileF, value);
   // Excel przy formacie Ogólnym sam daje formatu daty wynikom DZIŚ(), DATA()…
   const cell = workbook.Sheets[currentSheetName][ref];

@@ -392,7 +392,12 @@ function cfmtNumFmtAt(rowIndex0, col) {
 
 // Wpis użytkownika → wartość, z uwzględnieniem formatu komórki (patrz parseInputValue).
 function parseCellInput(raw, rowIndex0, col) {
-  const p = parseInputValue(raw, { numFmt: cfmtNumFmtAt(rowIndex0, col) });
+  const z = cfmtNumFmtAt(rowIndex0, col);
+  const p = parseInputValue(raw, { numFmt: z });
+  // liczba w komórce daty to numer dnia w systemie TEGO pliku: 45000 w pliku 1904 = 16.03.2027, nie 15.03.2023
+  if (p && p.type === "number" && fcIs1904() && p.value >= 0 && fcIsDateFormat(z) && !swbFillIsTimeFmt(z) && !swbMoneyOf(p.moneyFmt || p.numFmt)) {
+    return { value: fcSerialToDate(p.value + 1462), type: "date" };
+  }
   // plik z systemem dat 1904 nie ma dat sprzed 1904 — jak w Excelu zostają tekstem
   return p && p.type === "date" && fcIs1904() && p.value.getFullYear() < 1904 ? { value: String(raw).trim(), type: "string" } : p;
 }

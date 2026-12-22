@@ -908,13 +908,17 @@ function parseInputValue(raw, opts = {}) {
   else if ((m = /^(.+?)\s?(zł|PLN|€)$/i.exec(body))) { kind = "money"; unit = m[2]; body = m[1]; }
   // „€ 12,50”, „-€12,50”, „€ -12,50” (wyrocznia Excela 2026-12-22); przed kwotą tylko €, „PLN 2026” to nie kwota
   else if ((m = /^([+-]?)€(\s?)(.+)$/.exec(body)) && !(m[1] && /^[+-]/.test(m[3]))) { kind = "money"; lead = `"€"${m[2] && " "}`; body = m[1] + m[3]; }
+  const money = (/** @type {string} */ f) => lead + f + (unit && ` "${/^zł$/i.test(unit) ? "zł" : unit}"`);
+  // „1.234 €”: ułamek czy tysiąc? Zostaje tekstem, jak w CSV (tam o kropce decyduje cała kolumna — opts.dot)
+  if (kind === "money" && !opts.dot && /^[+-]?\d{1,3}\.\d{3}$/.test(body)) return { value: text, type: "string" };
   if ((kind || paren) && !(paren && /^[-+]/.test(body))) {
-    // „1 1/2%” → 0,015 (0,00%), „1 1/2 zł” → 1,5 w formacie ułamka — tak robi Excel
+    // „1 1/2%” → 0,015 (0,00%); „1 1/2 zł” → 1,5 w formacie ułamka — tak robi Excel (bez „zł”; moneyFmt = gdy
+    // komórka ma już inną walutę, updateSheetCell). Przy PLN i € waluta zostaje w formacie.
     const fr = kind && !paren ? parseTypedFraction(body) : null;
     if (fr) {
       return kind === "percent"
         ? withInputFmt(Number((fr.n / 100).toPrecision(15)), "number", "0.00%")
-        : withInputFmt(fr.n, "number", fr.fmt);
+        : { ...withInputFmt(fr.n, "number", /^zł$/i.test(unit) ? fr.fmt : money(fr.fmt)), moneyFmt: money(fr.fmt) };
     }
     // przy walucie „1 000 000” to na pewno kwota (bez niej trójki cyfr bywają numerem telefonu)
     const info = parseTypedNumberInfo(body) || (kind === "money" && /^-?\d{1,3}(?:\s\d{3})+$/.test(body)
@@ -922,7 +926,7 @@ function parseInputValue(raw, opts = {}) {
     if (info) {
       const n = paren ? -info.n : info.n;
       if (kind === "percent") return withInputFmt(Number((n / 100).toPrecision(15)), "number", info.frac ? "0.00%" : "0%");
-      if (kind === "money") return withInputFmt(n, "number", lead + (info.frac ? "#,##0.00" : "#,##0") + (unit && ` "${/^zł$/i.test(unit) ? "zł" : unit}"`));
+      if (kind === "money") return withInputFmt(n, "number", money(info.frac ? "#,##0.00" : "#,##0"));
       return withInputFmt(n, "number", info.grouped ? (info.frac ? "#,##0.00" : "#,##0") : null);
     }
   }
@@ -1053,6 +1057,13 @@ function parseTypedNumberInfo(text) {
   return Number.isFinite(n) ? { n, grouped, frac: /[.,]\d/.test(s) } : null;
 }
 
+// Waluta w kodzie formatu: zł i PLN to jedno, € i EUR też. null = format bez waluty.
+function swbMoneyOf(/** @type {string | null | undefined} */ code) {
+  const bare = String(code || "").replace(/["\\]/g, "");
+  if (/zł|PLN/i.test(bare)) return "PLN";
+  return /€|EUR/.test(bare) ? "EUR" : null;
+}
+
 function updateSheetCell(rowIndex0, colIndex0, parsed) {
   if (!workbook || !currentSheetName) return;
   const sheet = workbook.Sheets[currentSheetName];
@@ -1106,8 +1117,11 @@ function updateSheetCell(rowIndex0, colIndex0, parsed) {
   if (prev && prev.c) cell.c = prev.c; // notatka komórki (cell-notes.js)
   // Format jak w Excelu: „12%” w komórce Ogólny dostaje 0%, „8:30” — h:mm, „1 234” — #,##0.
   // Komórka z własnym formatem go zachowuje (Excel też: „12%” w formacie 0.00 daje 0,12).
-  const autoFmt = parsed.numFmt && typeof cfmtNumFmtAt === "function"
-    && cfmtNumFmtAt(rowIndex0, colIndex0) === "General" ? parsed.numFmt : null;
+  // Wyjątek: inna waluta niż w formacie („12,50 €” w kolumnie zł, w dacie) — inaczej euro po cichu stałoby się złotymi.
+  const curFmt = parsed.numFmt && typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(rowIndex0, colIndex0) : null;
+  const moneyFmt = curFmt && (parsed.moneyFmt || parsed.numFmt);
+  const typedMoney = swbMoneyOf(moneyFmt);
+  const autoFmt = curFmt === "General" ? parsed.numFmt : typedMoney && typedMoney !== swbMoneyOf(curFmt) ? moneyFmt : null;
   if (autoFmt) cell.z = autoFmt;
   if (parsed.type === "date") {
     cell.v = parsed.value;
