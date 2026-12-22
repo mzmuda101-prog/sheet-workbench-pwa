@@ -2345,8 +2345,10 @@ function collectColumnProfiles() {
   // wynik jest jak dawniej.)
   if (!currentHeaders.length || !viewRows.length) return [];
   const totalRows = viewRows.length;
+  const realCols = swbRealHeaderCount();
   const profiles = currentHeaders.map((header, colIdx) => {
     const stats = {
+      totals: 0, // komórki podsumowań („Razem”) — poza profilem: nie są danymi kolumny
       nonEmpty: 0,
       numericCount: 0,
       dateCount: 0,
@@ -2358,7 +2360,6 @@ function collectColumnProfiles() {
       minDate: null,
       maxDate: null,
       sum: 0,
-      sumCount: 0, // liczby w sumie: bez wierszy podsumowań
       unique: new Map(),
     };
 
@@ -2367,6 +2368,9 @@ function collectColumnProfiles() {
       const displayValue = getDisplayValue(row, colIdx);
       const text = String(displayValue ?? "").trim();
       if (text === "") return;
+      if (typeof value === "number" && (colIdx < realCols
+        ? swbIsTotalCell(currentSheetName, row.rowIndex0, currentStartCol + colIdx)
+        : swbIsTotalRow(row))) { stats.totals += 1; return; }
 
       stats.nonEmpty += 1;
       stats.unique.set(text, (stats.unique.get(text) || 0) + 1);
@@ -2375,10 +2379,7 @@ function collectColumnProfiles() {
       if (typeof value === "string" && value.startsWith("=")) stats.formulaCount += 1;
       if (typeof value === "number") {
         stats.numericCount += 1;
-        if (!swbIsTotalCell(currentSheetName, row.rowIndex0, currentStartCol + colIdx)) {
-          stats.sum += value;
-          stats.sumCount += 1;
-        }
+        stats.sum += value;
         stats.minValue = stats.minValue == null ? value : Math.min(stats.minValue, value);
         stats.maxValue = stats.maxValue == null ? value : Math.max(stats.maxValue, value);
       }
@@ -2397,7 +2398,7 @@ function collectColumnProfiles() {
       }
     });
 
-    const emptyCount = totalRows - stats.nonEmpty;
+    const emptyCount = totalRows - stats.totals - stats.nonEmpty;
     const uniqueCount = stats.unique.size;
     const topValues = Array.from(stats.unique.entries())
       .sort((a, b) => b[1] - a[1])
@@ -2442,7 +2443,6 @@ function collectColumnProfiles() {
       uniqueCount,
       numericCount: stats.numericCount,
       sum: stats.sum,
-      sumCount: stats.sumCount,
       type,
       topValues,
       rangeLabel: formatColumnProfileRange({

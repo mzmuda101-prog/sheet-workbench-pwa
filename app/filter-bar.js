@@ -976,6 +976,7 @@ function applyViewState(vs, { order = null, render = true } = {}) {
     };
   }
   if (typeof swbSetNotesOnly === "function") swbSetNotesOnly(!!(f && f.notes), { rerun: false });
+  if (typeof swbSetChangedOnly === "function") swbSetChangedOnly((f && f.changed) || "", { rerun: false });
   if (f && f.validation) {
     validationState.showOnly = true;
     const cb = /** @type {HTMLInputElement | null} */ (document.getElementById("validationShowOnly"));
@@ -1144,7 +1145,8 @@ function swbRestoreView(v, /** @type {SwbShift[]} */ ops = [], /** @type {{ row:
     else order = null; // nie wiadomo, gdzie je postawić — zwykłe sortowanie
   }
   if (!filter && !sort.length) return [...lost];
-  applyViewState({ ...v.vs, filter, sort }, { order, render: false });
+  const res = applyViewState({ ...v.vs, filter, sort }, { order, render: false });
+  if (!res.ok) { toast(res.problems.join(" "), "warning"); return [...lost]; }
   const pinned = [...v.pinned.map(rowOf).filter((r) => r >= 0), ...fresh];
   if (filter && pinned.length) {
     swbPinnedRows = { wb: workbook, sheet: currentSheetName, key: JSON.stringify(vsFilterPart()), rows: new Set(pinned) };
@@ -1154,3 +1156,43 @@ function swbRestoreView(v, /** @type {SwbShift[]} */ ops = [], /** @type {{ row:
   updateFilterBadge();
   return [...lost];
 }
+
+// ── Właściciel widoku: szukanie, filtry i sortowanie należą do ARKUSZA (jak w Excelu) ──────────
+// Kontrolki są jedne na całą aplikację, więc każde wczytanie arkusza (loadBtn) idzie przez load(): najpierw
+// czyste kontrolki, potem widok TEGO arkusza. Przełączenie zakładki, operacja na pliku i Cofnij różnią się
+// tylko tym, co przedtem wpiszą przez set(). Nowe miejsce, które filtruje, nie musi o tym nic wiedzieć.
+const swbViews = (() => {
+  /** @type {Map<string, { view: any, ops: SwbShift[], anchor: { row: number, after: boolean } | null }>} */
+  const kept = new Map();
+  /** @type {{ wb: any, sheet: string } | null} czyj widok stoi teraz w kontrolkach */
+  let shown = null;
+  /** @type {string[]} kolumny, z którymi przy ostatnim wczytaniu zniknął filtr */
+  let lost = [];
+  const isShown = (/** @type {string} */ sheet) => !!shown && shown.wb === workbook && shown.sheet === sheet && currentSheetName === sheet;
+  return {
+    /** Odłóż widok arkusza, który jest na ekranie. */
+    save() { if (shown && isShown(shown.sheet)) kept.set(shown.sheet, { view: swbGrabView(), ops: [], anchor: null }); },
+    /** Widok arkusza: z ekranu albo odłożony; null = arkusz nie był jeszcze otwarty. */
+    get(/** @type {string} */ sheet) { return isShown(sheet) ? swbGrabView() : (kept.get(sheet) || { view: null }).view; },
+    set(/** @type {string} */ sheet, /** @type {any} */ view, /** @type {SwbShift[]} */ ops = [], /** @type {any} */ anchor = null) { kept.set(sheet, { view, ops, anchor }); },
+    /** Arkusz właśnie wczytany (przed rysowaniem). */
+    load(/** @type {string} */ sheet) {
+      resetFilterInputs();
+      const k = kept.get(sheet);
+      kept.delete(sheet);
+      for (const name of [...kept.keys()]) if (!workbook.Sheets[name]) kept.delete(name); // usunięty arkusz
+      shown = { wb: workbook, sheet };
+      lost = [];
+      try { if (k) lost = swbRestoreView(k.view, k.ops, k.anchor); } catch (err) {
+        resetFilterInputs(); // widok bez filtra zamiast pół filtra
+        viewRows = baseRows.slice();
+        log(`Widok arkusza nie wrócił: ${(err && err.message) || err}`, "error");
+      }
+    },
+    rename(/** @type {string} */ from, /** @type {string} */ to) { const k = kept.get(from); if (k) { kept.delete(from); kept.set(to, k); } },
+    clear() { kept.clear(); shown = null; },
+    get lost() { return lost; },
+    /** „kolumna „X” zniknęła, więc filtr też” albo "". */
+    lostText() { return lost.length ? t("viewFilterGone", { names: lost.map((n) => `„${n}”`).join(", ") }) : ""; },
+  };
+})();

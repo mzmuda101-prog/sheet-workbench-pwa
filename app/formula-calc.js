@@ -662,6 +662,24 @@ function fcStore(cell, v) {
   return changed;
 }
 
+// Formuła wpisana w tej sesji, której wynik jest datą: format daty jak w Excelu (z komórki źródłowej, gdy jest) i wynik
+// zapisany od nowa JAKO DATA — goła liczba z formatem daty nie istniała dla filtra, sortowania i profili.
+function fcAutoDate(sheet, ref, cell, ast, value) {
+  if (typeof value !== "number" || !ast || (cell.z && cell.z !== "General") || typeof cfmtRecord !== "function") return;
+  let z = "yyyy-mm-dd";
+  const isDateRef = (n) => {
+    const ws = workbook.Sheets[n.sheet == null ? sheet : fcSheetFor(n.sheet)];
+    const src = ws && ws[XLSX.utils.encode_cell({ r: n.r, c: n.c })];
+    if (!src || !fcIsDateFormat(src.z)) return false;
+    z = src.z;
+    return true;
+  };
+  if (!FC.resultLooksLikeDate(ast, isDateRef)) return;
+  cfmtRecord(sheet, ref, { numFmt: z });
+  cell.z = z;
+  fcStore(cell, value);
+}
+
 // Formuła z pliku ma zapisany wynik (błąd to też wynik) — nie wolno go zgubić, gdy nie umiemy jej policzyć.
 // Wpisana w tej sesji takiego wyniku nie ma: pokazuje błąd, jak w Excelu.
 function fcHasSavedResult(cell, e) {
@@ -1269,12 +1287,7 @@ function fcApplyWasmResults(wb, idx, results, t0) {
       cell.F = `${ref}:${ref}`;
       if (idx.spills) idx.spills.add(key); else idx.spills = new Set([key]);
     }
-    if (fcWasmAutoDate.delete(key) && typeof val === "number" && entry && entry.ast && FC.resultLooksLikeDate(entry.ast)
-      && (!cell.z || cell.z === "General") && typeof cfmtRecord === "function") {
-      cfmtRecord(sn, ref, { numFmt: "yyyy-mm-dd" });
-      cell.z = "yyyy-mm-dd";
-      cell.w = fcFormatted(cell, val);
-    }
+    if (fcWasmAutoDate.delete(key) && entry) fcAutoDate(sn, ref, cell, entry.ast, val);
     fcSyncPendingFormulaResult(sn, ref, cell);
     if (changed || hadEmptyDisplay) {
       changedCount++;
@@ -1959,12 +1972,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   updateSheetFormulaCell(r, col, fileF, value);
   // Excel przy formacie Ogólnym sam daje formatu daty wynikom DZIŚ(), DATA()…
   const cell = workbook.Sheets[currentSheetName][ref];
-  if (value != null && typeof value === "number" && FC.resultLooksLikeDate(ast) && (!cell.z || cell.z === "General")
-    && typeof cfmtRecord === "function") {
-    cfmtRecord(currentSheetName, ref, { numFmt: "yyyy-mm-dd" });
-    cell.z = "yyyy-mm-dd";
-    cell.w = fcFormatted(cell, value);
-  }
+  fcAutoDate(currentSheetName, ref, cell, ast, value);
   fcRefreshRow(currentSheetName, r, c);
   // formuła rozlewana (UNIKATOWE, FILTRUJ, SORTUJ…): kotwica + wynik w sąsiednich komórkach od razu
   if (!unknown.length && FC.isSpillFormula(ast)) {
@@ -2050,40 +2058,112 @@ function swbAutoSumFormula(fnName, rowIndex0, absCol) {
 
 // ── Wiersze podsumowań (pasek sum pod tabelą, grupowanie) ─────────────────────
 // Podsumowanie = formuła, która zbiera SWOJĄ kolumnę z innych wierszy (=SUMA(C2:C9) pod kwotami, SUMY.CZĘŚCIOWE,
-// SUMA.JEŻELI…) albo liczy wyłącznie z takich komórek (=SUMA(C10:D10) w wierszu „Razem”, =C10*23%).
-// =SUMA(C2:D2) w wierszu z danymi zbiera swój wiersz, nie kolumnę — to zwykła dana.
-const SWB_TOTAL_FN_RE = /\b(?:SUM|SUMIFS?|SUBTOTAL|AGGREGATE|SUMPRODUCT)\(|^(?:AVERAGE|AVERAGEA|AVERAGEIFS?|COUNT|COUNTA|COUNTIFS?|MIN|MINIFS|MAX|MAXIFS|MEDIAN|PRODUCT)\(/i;
+// SUMA.JEŻELI…, także w ZAOKR albo JEŻELI.BŁĄD) albo liczy wyłącznie z takich komórek w swoim wierszu lub kolumnie
+// (=SUMA(C10:D10) w wierszu „Razem”, =C10*23%). Zasada: tylko gdy pewne. Doliczone podsumowanie widać, a po cichu
+// zgubionych danych nie, więc suma narastająca (=SUMA(C$2:C5)+B6) i wszystko niejasne to zwykłe dane.
+const SWB_TOTAL_WRAP = new Set(["ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "TRUNC", "ABS", "MROUND", "IFERROR", "IFNA"]);
+const SWB_TOTAL_PLAIN = new Set(["SUM", "AVERAGE", "AVERAGEA", "COUNT", "COUNTA", "MIN", "MAX", "MEDIAN", "PRODUCT"]);
+const SWB_TOTAL_COND = new Set(["SUBTOTAL", "AGGREGATE", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "COUNTIF", "COUNTIFS", "MINIFS", "MAXIFS", "SUMPRODUCT"]);
+const SWB_TOTAL_ANY_RE = /(?:SUM|AVERAGE|COUNT|MIN|MAX|MEDIAN|PRODUCT|SUBTOTAL|AGGREGATE)[A-Z]*\(/i;
+const SWB_REF_RE = /(^|[^A-Za-z0-9_.$\\])\$?([A-Za-z]{1,3})\$?(\d{1,7})(?![A-Za-z0-9_.(])/g;
+const fcIsNum = (/** @type {any} */ s) => !!s && (typeof s.v === "number" || s.v instanceof Date) && s.t !== "e";
+
+let fcTotalMemo = { ws: null, stamp: -1, map: new Map() };
 function swbIsTotalCell(sheetName, r, c, depth = 0) {
   const ws = workbook && workbook.Sheets[sheetName];
   const cell = ws && ws[XLSX.utils.encode_cell({ r, c })];
-  if (!FC || !cell || !cell.f || depth > 4) return false;
-  const deps = fcDepsOf(fcParseFile(cell.f, r, c).ast, sheetName, r, c);
-  if (SWB_TOTAL_FN_RE.test(cell.f) && deps.some((d) => d.sheet === sheetName && d.c1 <= c && d.c2 >= c && (d.r1 !== r || d.r2 !== r))) return true;
-  // z samych podsumowań: najpierw tanie pytanie, czy wśród źródeł jest zwykła liczba
-  const src = [];
-  for (const d of deps) {
-    if (d.sheet !== sheetName || (d.r2 - d.r1 + 1) * (d.c2 - d.c1 + 1) > 50) return false;
-    for (let y = d.r1; y <= d.r2; y++) for (let x = d.c1; x <= d.c2; x++) {
-      const s = ws[XLSX.utils.encode_cell({ r: y, c: x })];
-      if (!s || (typeof s.v !== "number" && !(s.v instanceof Date))) continue;
-      if (!s.f) return false;
-      src.push([y, x]);
-    }
+  if (!cell || !cell.f || !FC || depth > 4) return false;
+  if (fcTotalMemo.ws !== ws || fcTotalMemo.stamp !== sheetDataStamp) fcTotalMemo = { ws, stamp: sheetDataStamp, map: new Map() };
+  const key = r * 16384 + c;
+  let res = fcTotalMemo.map.get(key);
+  if (res === undefined) {
+    res = fcMaybeTotal(ws, String(cell.f), r) && fcTotalNode(fcParseFile(cell.f, r, c).ast, sheetName, r, c, depth);
+    if (res || depth === 0) fcTotalMemo.map.set(key, res); // „nie” z głębi może znaczyć tylko koniec limitu
   }
-  return src.length > 0 && src.every(([y, x]) => swbIsTotalCell(sheetName, y, x, depth + 1));
+  return res;
 }
-// Cały wiersz: ma podsumowanie i żadnej wpisanej liczby ani daty (te znaczą, że to też wiersz z danymi,
-// obok którego stoi druga, mniejsza tabela).
+// Tanie „na pewno nie” po samym tekście (60 tys. wierszy =C2*0,23): bez funkcji zbierającej, albo gdy sięga tylko
+// do swojego wiersza, jedna wpisana liczba w źródłach rozstrzyga.
+function fcMaybeTotal(ws, f, r) {
+  if (/[!["'{#]/.test(f)) return true;
+  const agg = SWB_TOTAL_ANY_RE.test(f);
+  let typed = false;
+  let ownRow = true;
+  SWB_REF_RE.lastIndex = 0;
+  for (let m = SWB_REF_RE.exec(f); m; m = SWB_REF_RE.exec(f)) {
+    if (Number(m[3]) !== r + 1) ownRow = false;
+    const s = ws[m[2].toUpperCase() + m[3]];
+    if (fcIsNum(s) && !s.f) typed = true;
+    if (typed && !agg) return false;
+  }
+  return !(typed && ownRow);
+}
+function fcTotalNode(n, sheet, r, c, depth) {
+  if (!n) return false;
+  const go = (x) => fcTotalNode(x, sheet, r, c, depth);
+  if (n.t === "paren" || n.t === "un" || n.t === "pct") return go(n.a);
+  if (n.t === "ref") return (n.sheet == null || fcSheetFor(n.sheet) === sheet) && (n.r === r || n.c === c) && swbIsTotalCell(sheet, n.r, n.c, depth + 1);
+  if (n.t === "bin") {
+    const num = (x) => x.t === "num" || (x.t === "pct" && x.a.t === "num");
+    if ((n.op === "*" || n.op === "/") && (num(n.a) || num(n.b))) return go(num(n.a) ? n.b : n.a);
+    return "+-*/".includes(n.op) && go(n.a) && go(n.b);
+  }
+  if (n.t !== "call") return false;
+  if (SWB_TOTAL_WRAP.has(n.name)) return go(n.args[0]);
+  const plain = SWB_TOTAL_PLAIN.has(n.name);
+  if (!plain && !SWB_TOTAL_COND.has(n.name)) return false;
+  const ws = workbook.Sheets[sheet];
+  const deps = fcDepsOf(n, sheet, r, c);
+  const own = fcOwnColumnDeps(deps, sheet, r, c);
+  // liczby spoza podsumowań w podanym zakresie: → null, gdy zakres za duży, żeby to stwierdzić
+  const others = (d, r1, r2) => {
+    if ((r2 - r1 + 1) * (d.c2 - d.c1 + 1) > 50) return null;
+    let nums = 0;
+    for (let y = r1; y <= r2; y++) for (let x = d.c1; x <= d.c2; x++) {
+      if ((y === r && x === c) || !fcIsNum(ws[XLSX.utils.encode_cell({ r: y, c: x })])) continue;
+      if (!swbIsTotalCell(sheet, y, x, depth + 1)) return null;
+      nums++;
+    }
+    return nums;
+  };
+  if (own.length) {
+    // =SUMA(C2;B3) w kolumnie salda dokłada liczbę ze swojego wiersza — to dane (w …JEŻELI swój wiersz to kryterium)
+    if (plain && deps.some((d) => d.sheet === sheet && d.r1 <= r && d.r2 >= r && others(d, r, r) == null)) return false;
+    if (plain && own.reduce((k, d) => k + d.r2 - d.r1 + 1, 0) < 2) return false;
+    // ta sama formuła w wierszu obok, ale z innym zakresem = kolumna narastająca, a nie podsumowanie
+    const at = (y) => (y >= 0 && ws[XLSX.utils.encode_cell({ r: y, c })]) || {};
+    const span = (y) => JSON.stringify(fcOwnColumnDeps(fcDepsOf(fcParseFile(at(y).f, y, c).ast, sheet, y, c), sheet, y, c).map((d) => [d.r1, d.r2]));
+    const shape = fcShapeOf(at(r).f, r, c);
+    return ![r - 1, r + 1].some((y) => {
+      const near = at(y).f && shape && fcShapeOf(at(y).f, y, c);
+      return !!near && near.key === shape.key && span(y) !== span(r);
+    });
+  }
+  if (!plain || !deps.length) return false;
+  let nums = 0;
+  for (const d of deps) {
+    const k = d.sheet === sheet && ((d.r1 === r && d.r2 === r) || (d.c1 === c && d.c2 === c)) ? others(d, d.r1, d.r2) : null;
+    if (k == null) return false;
+    nums += k;
+  }
+  return nums > 0;
+}
+const fcOwnColumnDeps = (deps, sheet, r, c) => deps.filter((d) => d.sheet === sheet && d.c1 <= c && d.c2 >= c && (d.r1 !== r || d.r2 !== r));
+
+// Cały wiersz: same podsumowania. Wpisana liczba albo data, albo formuła, która podsumowaniem nie jest, znaczy, że to
+// wiersz z danymi. Kolumn wyliczanych (nie ma ich w arkuszu) i dat z formuł (DZIŚ) nie pytamy.
 function swbIsTotalRow(row, startCol = currentStartCol) {
   if (!row || !Array.isArray(row.values) || !Number.isFinite(row.rowIndex0)) return false;
   const ws = workbook && workbook.Sheets[currentSheetName];
-  const nums = [];
+  let totals = 0;
   for (let i = 0; i < row.values.length; i++) {
     const v = row.values[i];
     if (typeof v !== "number" && !(v instanceof Date)) continue;
     const cell = ws && ws[XLSX.utils.encode_cell({ r: row.rowIndex0, c: startCol + i })];
-    if (!cell || !cell.f) return false;
-    nums.push(startCol + i);
+    if (!cell) continue;
+    if (!cell.f) return false;
+    if (swbIsTotalCell(currentSheetName, row.rowIndex0, startCol + i)) totals++;
+    else if (typeof v === "number") return false;
   }
-  return nums.some((c) => swbIsTotalCell(currentSheetName, row.rowIndex0, c));
+  return totals > 0;
 }

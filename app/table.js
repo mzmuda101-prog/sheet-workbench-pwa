@@ -1261,7 +1261,7 @@ function computeViewTotals() {
     .filter(
       (p) =>
         p &&
-        p.sumCount > 0 &&
+        p.numericCount > 0 &&
         p.nonEmpty > 0 &&
         p.numericCount / p.nonEmpty >= 0.8 &&
         !isNonSummableHeader(p.header)

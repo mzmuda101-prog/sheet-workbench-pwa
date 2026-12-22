@@ -2601,12 +2601,22 @@
   };
   // Funkcje „datowe” — Excel przy formacie Ogólnym sam ustawia komórce format daty.
   const DATE_RESULT_FNS = new Set(["TODAY", "NOW", "DATE", "EDATE", "EOMONTH", "WORKDAY", "DATEVALUE"]);
-  function resultLooksLikeDate(ast) {
+  // isDateRef(odwołanie): czy komórka ma format daty. Wyrocznia Excela (2026-12-22, A2 i A3 = daty): =A2+1, =1+A2,
+  // =A2, =MAX(A2:A3) dostają format daty; =A2-A3, =A2+A3, =A2*2, =JEŻELI.BŁĄD(A2+1;0) — Ogólny.
+  function resultLooksLikeDate(ast, isDateRef = null) {
     let n = ast;
     while (n && n.t === "paren") n = n.a;
     if (!n) return false;
-    if (n.t === "call") return DATE_RESULT_FNS.has(n.name);
-    if (n.t === "bin" && (n.op === "+" || n.op === "-")) return resultLooksLikeDate(n.a) && !resultLooksLikeDate(n.b);
+    if (n.t === "ref") return !!isDateRef && isDateRef(n);
+    if (n.t === "call") {
+      if (isDateRef && (n.name === "MAX" || n.name === "MIN")) return refsOf(n).some((d) => !d.table && !d.name && isDateRef({ sheet: d.sheet, r: d.r1, c: d.c1 }));
+      return DATE_RESULT_FNS.has(n.name);
+    }
+    if (n.t === "bin" && (n.op === "+" || n.op === "-")) {
+      const a = resultLooksLikeDate(n.a, isDateRef);
+      const b = resultLooksLikeDate(n.b, isDateRef);
+      return n.op === "+" ? a !== b : a && !b;
+    }
     return false;
   }
 

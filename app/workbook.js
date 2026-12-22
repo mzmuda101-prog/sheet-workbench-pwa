@@ -1207,6 +1207,7 @@ function getDateRange() {
   }
   const from = parseDateFlexible(dateFromEl.value);
   const to = parseDateFlexible(dateToEl.value);
+  if (to) to.setHours(23, 59, 59, 999); // „do 5.12” to cały 5.12, także 14:30
   if (mode === "before") return { from: null, to };
   if (mode === "after") return { from, to: null };
   return { from, to };
@@ -1702,7 +1703,13 @@ function rowMatchesTextFilter(row, criteria, onlyNonEmpty) {
 // Data z komórki dla filtra dat albo null. Liczba (kwota 96) to nie 5.04.1900, a sama godzina to nie 1899 rok.
 // shortcut: czas trwania dłuższy niż rok ([h]:mm ponad 8784 h) wygląda tu jak data z 1901; poprawić, gdy ktoś takie ma.
 function swbCellDate(row, idx) {
-  const raw = (row.rawValues || row.values)[idx];
+  let raw = (row.rawValues || row.values)[idx];
+  if (typeof raw === "number") { // liczba, której dopiero w tej sesji nadano format daty
+    const ws = workbook && workbook.Sheets[currentSheetName];
+    const cell = ws && ws[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + idx })];
+    if (!cell || !cell.z || cell.z === "General" || !isDateFormatCode(cell.z)) return null;
+    raw = excelSerialToLocalDate(raw);
+  }
   if (typeof raw === "string" ? /^\s*\d+(\.\d+)?\s*$/.test(raw) : !(raw instanceof Date)) return null;
   const d = parseDateFlexible(raw);
   return d && d.getFullYear() > 1900 ? d : null;
@@ -2153,10 +2160,12 @@ function applyFilters() {
     // Tryb „filtruj": tylko pasujące wiersze (po kliknięciu Filtruj lub równoważnej akcji)
     matchedRowIndexes = new Set();
     const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
+    if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
     viewRows = baseRows.filter((row) => rowPasses(row) || (pinned && pinned.has(row.rowIndex0)));
     viewRows.forEach(collectCells);
   } else {
     // Podgląd / zaznacz: wszystkie wiersze widoczne; opcjonalnie podświetl trafienia
+    swbPinnedRows = null;
     viewRows = baseRows.slice();
     matchedRowIndexes = new Set();
     baseRows.forEach((row) => {

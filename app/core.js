@@ -1384,6 +1384,7 @@ function setDirtyState(isDirty) {
 function markSavedAfterBuild() {
   if (dirtyEpoch === savedBuildEpoch) swbStructureDirty = false;
   setDirtyState(dirtyEpoch !== savedBuildEpoch);
+  if (typeof swbChangedSavedNow === "function") swbChangedSavedNow();
 }
 // Zmiana arkuszy (dodaj / zmień nazwę / usuń, sheet-ops-ui.js) jest już w pliku w pamięci, więc nie ma
 // jej w pendingEdits — ta flaga trzyma „niezapisane” do zapisu albo otwarcia innego pliku.

@@ -50,16 +50,21 @@ setTimeout(() => { console.error(`BŁĄD filter-truth (${ENGINE}): przekroczony 
       for (let i = 0; i < 200 && !drawn(); i++) await wait(25);
     };
     // cells: { A1: wartość | { f, v } | { d: numer dnia } }
-    T.open = async (cells, name = "Wydatki") => {
+    const sheetOf = (cells) => {
       const ws = {};
       const box = { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
       for (const [ref, x] of Object.entries(cells)) {
         const p = XLSX.utils.decode_cell(ref);
         box.e.r = Math.max(box.e.r, p.r); box.e.c = Math.max(box.e.c, p.c);
-        ws[ref] = x && x.f ? { t: "n", f: x.f, v: x.v } : x && x.d != null ? { t: "n", v: x.d, z: x.z || "dd.mm.yyyy" } : { t: typeof x === "number" ? "n" : "s", v: x };
+        ws[ref] = x && x.f ? { t: "n", f: x.f, v: x.v, ...(x.z ? { z: x.z } : {}) } : x && x.d != null ? { t: "n", v: x.d, z: x.z || "dd.mm.yyyy" } : { t: typeof x === "number" ? "n" : "s", v: x };
       }
       ws["!ref"] = XLSX.utils.encode_range(box);
-      const bytes = XLSX.write({ SheetNames: [name], Sheets: { [name]: ws } }, { type: "array", bookType: "xlsx" });
+      return ws;
+    };
+    // others: kolejne arkusze { nazwa: komórki }
+    T.open = async (cells, name = "Wydatki", others = {}) => {
+      const all = { [name]: cells, ...others };
+      const bytes = XLSX.write({ SheetNames: Object.keys(all), Sheets: Object.fromEntries(Object.entries(all).map(([n, c]) => [n, sheetOf(c)])) }, { type: "array", bookType: "xlsx" });
       setDirtyState(false);
       await handleFile(new File([bytes], `test-${++files}.xlsx`));
       sheetSelect.value = name;
@@ -87,6 +92,11 @@ setTimeout(() => { console.error(`BŁĄD filter-truth (${ENGINE}): przekroczony 
     T.col = (c) => currentDisplayModel.rows.map((r) => String(getDisplayValue(r, c)));
     T.focus = (r1, c) => setFocusedCell(`wide:${r1 - 1}`, c, { scroll: true });
     T.op = async (kind, axis, side) => { const done = await swbRowOpsUi.run(kind, axis, side); await T.idle(); return done; };
+    T.sheet = async (name) => { sheetSelect.value = name; loadBtn.click(); await T.idle(); };
+    T.calc = async (r1, c, text) => { const res = swbFormulaCommitAt(r1 - 1, c, text, { silent: true }); await swbFormulaWhenIdle(15000); await T.idle(); return res; };
+    T.type = async (r1, c, value) => { updateSheetCell(r1 - 1, c, { type: typeof value === "number" ? "number" : "string", value }); swbRefreshRows(); renderActiveTable(); await T.idle(); };
+    T.changed = async (mode) => { swbSetChangedOnly(mode); await T.idle(); };
+    T.save = async () => { await downloadWorkbook("zapis.xlsx", "xlsx"); await T.idle(); };
     T.undo = async () => { undoLast(); await T.idle(); };
     T.redo = async () => { redoLast(); await T.idle(); };
     T.state = () => ({ q: searchQueryEl.value, box: quickSearchEl.value, sort: multiSortState.map((r) => `${r.col} ${r.dir}`), chips: [...document.querySelectorAll("#activeFilters:not(.hidden) .af-chip")].map((e) => e.dataset.filter) });
@@ -282,6 +292,149 @@ setTimeout(() => { console.error(`BŁĄD filter-truth (${ENGINE}): przekroczony 
     eq("F1 podgląd na żywo: trafienie z podświetleniem", await page.evaluate(() => qsContexts.flatMap((c) => [...(c.liveEl?.querySelectorAll(".cell-suggest-typed") || [])].map((e) => e.textContent))), ["Łódź", "Lodz"]);
   }
 
+  };
+
+  // ── Filtr należy do arkusza ───────────────────────────────────────────────────
+  parts.arkusze = async ({ page, t }) => {
+    const income = { A1: "Data", B1: "Źródło", C1: "Kwota", A2: { d: 46357 }, B2: "Pensja", C2: 5000, A3: { d: 46365 }, B3: "Premia", C3: 1000, A4: { d: 46366 }, B4: "Odsetki", C4: 200 };
+    const open = () => page.evaluate((p) => window.__t.open(window.__t.BUDGET, "Wydatki", { Przychody: p }), income);
+    const empty = { q: "", box: "", sort: [], chips: [] };
+    await open();
+    await t("search", "Mieszkanie");
+    await t("sort", "Kwota", "desc");
+    const mine = await t("state");
+    await t("sheet", "Przychody");
+    eq("arkusze: drugi arkusz bez filtra i pigułek pierwszego", [await t("state"), await t("rows")], [empty, [2, 3, 4]]);
+    await t("focus", 2, 0);
+    await t("op", "ins", "row", "after");
+    eq("arkusze: wstawienie wiersza nie włącza obcego filtra", [await t("state"), await t("rows")], [empty, [2, 3, 4, 5]]);
+    await t("search", "Pre");
+    await t("sheet", "Wydatki");
+    eq("arkusze: powrót = własny filtr i sortowanie", [await t("state"), await t("rows")], [mine, [9, 2, 6, 4]]);
+    await t("undo"); // krok z „Przychody”, gdy na ekranie są „Wydatki”
+    eq("arkusze: Cofnij z innego arkusza zostawia filtr jego arkusza", [await page.evaluate(() => currentSheetName), (await t("state")).q, await t("rows")], ["Przychody", "Pre", [3]]);
+    await t("sheet", "Wydatki");
+    eq("arkusze: a pierwszy arkusz dalej ma swój", [await t("state"), await t("rows")], [mine, [9, 2, 6, 4]]);
+    await open();
+    await t("search", "Mieszkanie");
+    await t("sheet", "Przychody");
+    await page.evaluate(() => swbSheetOpsUi.formatAsTable());
+    await t("idle");
+    eq("arkusze: Formatuj jako tabelę nie włącza obcego filtra", [await t("state"), (await t("rows")).length], [empty, 3]);
+    await t("dates", "after", "09.12.2026", "");
+    await t("sheet", "Wydatki");
+    eq("arkusze: filtr dat też nie przechodzi", [(await t("state")).q, await page.evaluate(() => dateFromEl.value), await t("rows")], ["Mieszkanie", "", [2, 4, 6, 9]]);
+    // szukanie, które samo przechodzi do innego arkusza, niesie swój tryb
+    await page.evaluate(() => { filterModeEl.value = "equals"; qsApplyOnSheet("Przychody", "premia"); });
+    await page.waitForTimeout(400);
+    await t("idle");
+    eq("arkusze: szukanie we wszystkich zachowuje tryb", [await page.evaluate(() => [currentSheetName, filterModeEl.value]), (await t("state")).q], [["Przychody", "equals"], "premia"]);
+    await open();
+    ok("arkusze: nowy plik zaczyna bez filtrów", JSON.stringify(await t("state")) === JSON.stringify(empty), await t("state"));
+  };
+
+  // ── Formuły z datą, cały dzień w „do” ─────────────────────────────────────────
+  parts.formuly = async ({ page, t }) => {
+    const base = { A1: "Kiedy", B1: "Kwota", C1: "Termin", A2: { d: 46361 }, B2: 96, C2: "", A3: { d: 46361.604166667, z: "dd.mm.yyyy hh:mm" }, B3: 120, C3: "", A4: { d: 46370 }, B4: 5, C4: "", A5: { d: 46380 }, B5: 5, C5: "", A6: { d: 46390 }, B6: 5, C6: "" };
+    for (const [engine, extra] of [["JS", {}], ["WASM", { E1: "x", E2: { f: "NORM.S.INV(0.975)", v: 1.96 } }]]) {
+      await page.evaluate((c) => window.__t.open(c), { ...base, ...extra });
+      await t("calc", 2, 2, "=A2+1"); // 6.12.2026
+      await t("calc", 3, 2, "=DATA(2026;12;5)");
+      await t("calc", 4, 2, "=A4-A2"); // 9 dni, nie data
+      await t("calc", 5, 2, "=DZIŚ()");
+      await page.evaluate(() => { columnSelections.date.clear(); columnSelections.date.add("Termin"); });
+      await t("dates", "between", "05.12.2026", "06.12.2026");
+      eq(`formuły (${engine}): DATA i A2+1 w filtrze dat`, await t("rows"), [2, 3]);
+      const today = await page.evaluate(() => new Date().toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit", year: "numeric" }));
+      await t("dates", "between", today, today);
+      ok(`formuły (${engine}): DZIŚ w filtrze dat`, (await t("rows")).includes(5), await t("rows"));
+      await t("dates", "before", "", "31.12.1950");
+      eq(`formuły (${engine}): różnica dat to nie data`, await t("rows"), []);
+      await page.evaluate(() => { columnSelections.date.clear(); columnSelections.date.add("Kiedy"); });
+      await t("dates", "before", "", "05.12.2026");
+      eq(`daty (${engine}): „do 5.12” z godziną 14:30`, await t("rows"), [2, 3]);
+      await t("dates", "between", "05.12.2026", "05.12.2026");
+      eq(`daty (${engine}): „między” to cały dzień`, await t("rows"), [2, 3]);
+    }
+    ok("formuły: A2+1 bierze format daty z A2", await page.evaluate(() => workbook.Sheets[currentSheetName].C2.z) === "dd.mm.yyyy", await page.evaluate(() => workbook.Sheets[currentSheetName].C2));
+  };
+
+  // ── Co jest podsumowaniem, a co danymi ────────────────────────────────────────
+  parts.podsumowania = async ({ page }) => {
+    const totals = (cells) => page.evaluate(async (c) => {
+      await window.__t.open(c);
+      return Object.fromEntries(computeViewTotals().columns.map((x) => [x.header, Math.round(x.sum * 100) / 100]));
+    }, cells);
+    const f = (formula, v) => ({ f: formula, v });
+    const running = (b) => ({ A1: "Osoba", B1: "Wpłata", C1: "Saldo", A2: "Ala", B2: b(100), C2: f("B2", 100), A3: "Ola", B3: b(50), C3: f("SUM($C$2:C2)+B3", 150), A4: "Ela", B4: b(20), C4: f("SUM(C3,B4)", 170), A5: "Iza", B5: b(30), C5: f("C4+B5", 200) });
+    eq("podsumowania: saldo narastające liczy się całe", await totals(running((x) => x)), { "Wpłata": 200, Saldo: 620 });
+    eq("podsumowania: także gdy wpłaty są z formuł", await totals(running((x) => f(`ABS(-${x})`, x))), { "Wpłata": 200, Saldo: 620 });
+    eq("podsumowania: suma narastająca w dół kolumny (ten sam wzór w każdym wierszu)", await totals({ A1: "Dzień", B1: "Suma do dziś", A2: "a", B2: 1, A3: "b", B3: f("SUM(B$2:B2)", 1), A4: "c", B4: f("SUM(B$2:B3)", 2), A5: "d", B5: f("SUM(B$2:B4)", 4) }), { "Suma do dziś": 8 });
+    const rowsKept = await page.evaluate(async (c) => { await window.__t.open(c); return viewRows.filter((row) => swbIsTotalRow(row)).length; }, running((x) => f(`ABS(-${x})`, x)));
+    eq("podsumowania: grupowanie nie gubi wierszy z saldem", rowsKept, 0);
+    const data = { A1: "Kto", B1: "Kwota", C1: "VAT", A2: "Ala", B2: 100, C2: 10, A3: "Ola", B3: 200, C3: 20, A4: "Ela", B4: 60, C4: 6, A5: "Iza", B5: 40, C5: 4 };
+    const row = (n, name, b, c) => ({ [`A${n}`]: name, [`B${n}`]: b, [`C${n}`]: c });
+    const all = { ...data,
+      ...row(6, "Suma", f("SUM(B2:B5)", 400), f("SUM(C2:C5)", 40)),
+      ...row(7, "Średnia", f("ROUND(AVERAGE(B2:B5),2)", 100), f("IFERROR(AVERAGE(C2:C5),0)", 10)),
+      ...row(8, "Maks", f('_xlfn.MAXIFS(B2:B5,A2:A5,"<>x")', 200), f('_xlfn.MINIFS(C2:C5,A2:A5,"<>x")', 4)),
+      ...row(9, "Brutto", f("B6*1.23", 492), f("ROUND(C6*23%,2)", 9.2)),
+      ...row(10, "Ala", f("SUMIF(A$2:A$5,A10,B$2:B$5)", 100), f("SUMIF(A$2:A$5,A10,C$2:C$5)", 10)),
+      ...row(11, "Ola", f("SUMIF(A$2:A$5,A11,B$2:B$5)", 200), f("SUMIF(A$2:A$5,A11,C$2:C$5)", 20)) };
+    eq("podsumowania: ZAOKR, JEŻELI.BŁĄD, _xlfn. i SUMA.JEŻELI pominięte", await totals(all), { Kwota: 400, VAT: 40 });
+    eq("podsumowania: profil kolumny w całości bez nich", await page.evaluate(() => { const p = currentColumnProfiles.find((x) => x.header === "Kwota"); return [p.numericCount, p.nonEmpty, p.emptyCount, p.uniqueCount]; }), [4, 4, 0, 4]);
+    const derived = await page.evaluate(async (c) => {
+      await window.__t.open(c);
+      derivedColumns.push({ id: "d1", name: "Brutto", expr: "[Kwota]+[VAT]" });
+      applyDerivedColumns({ silent: true });
+      swbRefreshRows();
+      await window.__t.idle();
+      const i = currentHeaders.indexOf("Brutto");
+      return { value: viewRows[0].values[i], total: viewRows.filter((r) => swbIsTotalRow(r)).map((r) => r.rowIndex0 + 1), sum: computeViewTotals().columns.find((x) => x.header === "Brutto")?.sum };
+    }, all);
+    eq("podsumowania: z kolumną wyliczaną", derived, { value: 110, total: [6, 7, 8, 9, 10, 11], sum: 440 });
+  };
+
+  // ── „Zmienione wiersze” ───────────────────────────────────────────────────────
+  parts.zmienione = async ({ page, t, budget }) => {
+    await budget();
+    await t("type", 3, 5, "Bazar");
+    await t("focus", 4, 1);
+    await t("op", "ins", "row", "after"); // zmiana trafia do pliku w pamięci
+    await t("type", 7, 5, "Woda zimna");
+    await t("changed", "unsaved");
+    eq("zmienione: niezapisane przed zapisem", await t("rows"), [3, 7]);
+    await t("save");
+    eq("zmienione: po zapisie „Niezapisane” puste", [await page.evaluate(() => hasUnsavedChanges), await page.evaluate(() => viewRows.length)], [false, 0]);
+    await t("changed", "all");
+    eq("zmienione: „od otwarcia” dalej je pamięta", await t("rows"), [3, 7]);
+    await t("changed", "unsaved");
+    await t("type", 3, 5, "Targ rybny");
+    eq("zmienione: po zapisie liczy się tylko nowa zmiana", await t("rows"), [3]);
+    await t("changed", "");
+    await budget();
+    await t("type", 3, 5, "Bazar");
+    await t("changed", "unsaved");
+    await t("focus", 3, 1);
+    await t("op", "ins", "row", "after");
+    eq("zmienione: filtr zostaje po wstawieniu, nowy wiersz widać", [await page.evaluate(() => swbChangedOnly), await t("rows")], ["unsaved", [3, 4]]);
+    await t("changed", "");
+    await t("undo");
+    eq("zmienione: Cofnij przywraca filtr", [await page.evaluate(() => [swbChangedOnly, document.getElementById("changedOnly").value]), await t("rows")], [["unsaved", "unsaved"], [3]]);
+    await page.evaluate(() => { window.__prompt = appPrompt; appPrompt = async () => "Koszty"; });
+    await page.evaluate(() => swbSheetOpsUi.renameSheet("Wydatki"));
+    await t("idle");
+    await page.evaluate(() => { appPrompt = window.__prompt; });
+    eq("zmienione: filtr i wiersze po zmianie nazwy arkusza", [await page.evaluate(() => [currentSheetName, swbChangedOnly]), await t("rows")], [["Koszty", "unsaved"], [3]]);
+    // wstawiony wiersz nie wraca, gdy filtr zmienił się i wrócił
+    await budget();
+    await t("search", "Mieszkanie");
+    await t("focus", 2, 1);
+    await t("op", "ins", "row", "after");
+    eq("wstawiony wiersz widać", await t("rows"), [2, 3, 5, 7, 10]);
+    await page.evaluate(() => { swbSetNotesOnly(true); swbSetNotesOnly(false); });
+    await t("idle");
+    eq("wstawiony wiersz nie ożywa po zmianie filtra", await t("rows"), [2, 5, 7, 10]);
   };
 
   const run = Object.keys(parts).filter((p) => !process.env.PART || p === process.env.PART);
