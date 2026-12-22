@@ -332,7 +332,9 @@ async function run() {
     // 4. Regresja #dataTable:has(> colgroup > col.ghost-col) w Blink:
     // Połączenie w tych samych wierszach wylewania tekstu (cell-spill) + wąskich dat (###) + kolumn ghost (.has-ghost-cols)
     // nie może powodować powrotu selektora :has() na #dataTable ani blokady przeliczania stylów podczas scrolla.
-    const ghostSpillRes = await page.evaluate(async () => {
+    // Krok 0 i 1 zakładają tabelę od zera: zdrowo na Linuksie z sąsiednim testem do ok. 400 ms, dalsze kroki do ok. 315 ms.
+    const STOOD_LIMIT_MS = [600, 600, 400, 400, 400, 400, 400, 400, 400];
+    const ghostSpillRes = await page.evaluate(async (limit) => {
       // Upewnij się, że jesteśmy w trybie Edycji z aktywnymi ghost-col
       document.documentElement.classList.remove("swb-view-mode");
       manualColumnWidths[2] = 48; // wąska kolumna dat -> ###
@@ -367,20 +369,52 @@ async function run() {
       const hasGhostClass = tableEl.classList.contains("has-ghost-cols");
       const ghostColCount = document.querySelectorAll("#dataTable > colgroup > col.ghost-col").length;
 
-      // 8 szybkich skoków scrolla przez 563 wiersze z jednoczesnym cell-spill + ### + ghost-col
-      let maxStepMs = 0;
-      let totalMs = 0;
-      for (let step = 1; step <= 8; step++) {
-        const t0 = performance.now();
-        tableWrapEl.scrollTop = step * 1100;
-        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-        const dt = performance.now() - t0;
-        totalMs += dt;
-        if (dt > maxStepMs) maxStepMs = dt;
+      // Świeżo narysowana tabela i 8 szybkich skoków scrolla przez 563 wiersze z jednoczesnym cell-spill + ### + ghost-col.
+      // Mierzymy, ile w każdym kroku STAŁ wątek strony (suma przerw > 50 ms w zegarze co 4 ms), bo to jest zacięcie;
+      // czas do klatki zależał od obciążenia serwera. Krok 0 = pierwsza klatka po narysowaniu, 1 = pierwsze przewinięcie.
+      // Wada z kodu wraca w tym samym kroku w większości podejść, chwilowy brak procesora nie: liczy się mediana podejść.
+      // Trzy podejścia, a gdy mediana jest za wysoka, zbieramy dalej (do 15, najwyżej 40 s) i liczymy ją ze wszystkich: fala tłoku trwa kilka podejść.
+      let last = performance.now();
+      let stood = 0;
+      let onTick = () => {};
+      const tick = setInterval(() => {
+        const now = performance.now();
+        if (now - last > 50) stood += now - last;
+        last = now;
+        onTick();
+      }, 4);
+      const nextTick = () => new Promise((/** @type {(v?: unknown) => void} */ res) => { onTick = res; });
+      const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const rounds = [];
+      const medians = () => rounds[0].map((_, i) => rounds.map((r) => r[i]).sort((x, y) => x - y)[rounds.length >> 1]);
+      let spillCount = Infinity;
+      let hashCount = Infinity;
+      const start = performance.now();
+      for (const upTo of [3, 9, 15]) {
+        while (rounds.length < upTo && (rounds.length < 3 || performance.now() - start < 40000)) {
+          const steps = [];
+          tableWrapEl.scrollTop = 0;
+          swbVirt.unmount(); // tabela zakładana od zera, inaczej pierwsze przewinięcie byłoby pierwsze tylko raz
+          renderActiveTable();
+          swbSpill.invalidate();
+          last = performance.now(); // liczymy od razu: pierwsza klatka bywa przed najbliższym tyknięciem
+          stood = 0;
+          for (let step = 0; step <= 8; step++) {
+            if (step) tableWrapEl.scrollTop = step * 1100;
+            await frames();
+            if (step === 8) { // wylany tekst i ### mają być od razu, nie „za chwilę”
+              spillCount = Math.min(spillCount, document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="17"].cell-spill > span.spill-t').length);
+              hashCount = Math.min(hashCount, document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="2"].cell-hash').length);
+            }
+            await nextTick(); // zatrzymanie w ostatniej klatce kroku też ma zostać policzone
+            steps.push(Math.round(stood));
+            stood = 0;
+          }
+          rounds.push(steps);
+        }
+        if (medians().every((ms, i) => ms < limit[i])) break;
       }
-
-      const spillCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="17"].cell-spill > span.spill-t').length;
-      const hashCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="2"].cell-hash').length;
+      clearInterval(tick);
 
       // Włączenie filtra ukrywa duchy-kolumny -> klasa has-ghost-cols musi zniknąć razem z col.ghost-col
       const prevView = viewRows;
@@ -400,10 +434,10 @@ async function run() {
         hashCount,
         filteredHasGhost,
         filteredGhostCols,
-        maxStepMs: Math.round(maxStepMs),
-        totalMs: Math.round(totalMs),
+        rounds: rounds.map((r) => r.join(" ")),
+        stoodMs: medians(),
       };
-    });
+    }, STOOD_LIMIT_MS);
 
     check(
       "4a. brak selektora #dataTable:has(...) w CSS",
@@ -420,7 +454,7 @@ async function run() {
     );
     check(
       "4c. jednoczesny cell-spill + ### + ghost-col działa podczas przewijania bez blokady",
-      ghostSpillRes.spillCount > 10 && ghostSpillRes.hashCount > 10 && ghostSpillRes.maxStepMs < 600,
+      ghostSpillRes.spillCount > 10 && ghostSpillRes.hashCount > 10 && ghostSpillRes.stoodMs.every((ms, i) => ms < STOOD_LIMIT_MS[i]),
       ghostSpillRes,
     );
 
@@ -431,7 +465,7 @@ async function run() {
   }
 
   if (failures.length) {
-    console.log(`\n❌ virt-scroll-blank-safari (${ENGINE_NAME}): ${failures.length} błędów`);
+    console.log(`\n❌ virt-scroll-blank-safari (${ENGINE_NAME}): ${failures.length} błędów\n  ✗ ${failures.join("\n  ✗ ")}`);
     process.exit(1);
   }
   console.log(`\n✅ virt-scroll-blank-safari (${ENGINE_NAME}): wszystko przeszło`);

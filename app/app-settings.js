@@ -17,6 +17,11 @@ const SWB_WHATS_NEW = [
     "iPad: the bottom bar shows the name of the current sheet (tap it to switch), and the top bar buttons are larger. The “Deselect” and “To top” buttons no longer cover the bar below the table.",
     "Shift+Space followed by ⌘+ or ⌘− (Ctrl on Windows) inserts or deletes the selected row right away. A new workbook is saved under its own name, without the “_edited” suffix.",
   ] },
+  { v: "v1.16.15", pl: [
+    "Szukanie z klawiatury: strzałka w dół wchodzi na pierwszy wynik, także od razu po wpisaniu słowa, a kolejne strzałki idą po liście po jednym wyniku.",
+  ], en: [
+    "Keyboard search: the down arrow goes to the first result, even right after typing a word, and each further press moves by one result.",
+  ] },
   { v: "v1.16.14", pl: [
     "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać. Każdy arkusz pamięta własny filtr i sortowanie, gdy przełączasz zakładki.",
     "Szukanie działa bez polskich znaków: „prad” znajduje „Prąd”, a „lodz” znajduje „Łódź”.",

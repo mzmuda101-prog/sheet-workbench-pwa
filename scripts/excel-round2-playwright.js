@@ -13,6 +13,7 @@
 //   6. Cofnij zdejmuje całe wypełnienie jednym krokiem.
 
 const pw = require("playwright");
+const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");
@@ -182,7 +183,7 @@ async function run() {
   // 5. uchwyt i skróty — arkusz Fill
   await page.evaluate(() => { const s = document.getElementById("sheetSelect"); s.value = "Fill"; s.dispatchEvent(new Event("change", { bubbles: true })); loadBtn.click(); });
   await page.waitForFunction(() => currentSheetName === "Fill" && !!document.querySelector('#dataTable tbody tr[data-row-key="wide:1"]'), null, { timeout: 15000 });
-  await sleep(300);
+  await tableSettled(page);
   const td = (r, c) => `#dataTable tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`;
   const text = (r, c) => page.evaluate((sel) => (document.querySelector(sel)?.textContent ?? "").replace(/ /g, " "), td(r, c));
   const col = async (c, from, to) => { const out = []; for (let r = from; r <= to; r++) out.push(await text(r, c)); return out; };
@@ -198,9 +199,10 @@ async function run() {
     if (alt) await page.keyboard.down("Alt");
     await page.mouse.up();
     if (alt) await page.keyboard.up("Alt");
-    await sleep(250);
+    await tableSettled(page);
   };
-  const pick = async (r, c) => { await page.click(td(r, c)); await sleep(120); };
+  // uchwyt przeskakuje do nowej komórki dopiero w następnej klatce
+  const pick = async (r, c) => { await page.click(td(r, c)); await tableSettled(page); };
 
   await pick(1, 1);
   // uchwyt leży w #tableWrap (nie w komórce — td go przycinało); róg wskazuje td.has-fill-handle
@@ -229,31 +231,31 @@ async function run() {
 
   await pick(1, 4);
   await page.click(td(2, 4), { modifiers: ["Shift"] });
-  await sleep(120);
+  await tableSettled(page);
   await dragHandle(5, 4);
   ok("5. dwie liczby 2, 4 → trend 6, 8, 10", JSON.stringify(await col(4, 3, 5)) === JSON.stringify(["6", "8", "10"]), await col(4, 3, 5));
 
   await pick(1, 10);
   await page.waitForSelector("#tableWrap .fill-handle", { timeout: 3000 });
   await page.dblclick("#tableWrap .fill-handle");
-  await sleep(300);
+  await tableSettled(page);
   ok("5. dwuklik uchwytu: „Kw1” w dół do końca kolumny Nr (kwartały wracają do 1)",
     JSON.stringify(await col(10, 2, 10)) === JSON.stringify(["Kw2", "Kw3", "Kw4", "Kw1", "Kw2", "Kw3", "Kw4", "Kw1", "Kw2"]), await col(10, 2, 10));
 
   // Ctrl+D na pojedynczej komórce = kopia z komórki NAD nią (tekst zostaje tekstem)
   await pick(2, 5);
   await page.keyboard.press("ControlOrMeta+d");
-  await sleep(200);
+  await tableSettled(page);
   const f3 = await page.evaluate(() => workbook.Sheets.Fill.F3 && { t: workbook.Sheets.Fill.F3.t, v: workbook.Sheets.Fill.F3.v });
   ok("5. Ctrl+D: „007” skopiowane jako tekst „007” (nie liczba 7)", f3 && f3.t === "s" && f3.v === "007" && (await text(2, 5)) === "007", f3);
   await pick(2, 6);
   await page.keyboard.press("ControlOrMeta+d");
-  await sleep(200);
+  await tableSettled(page);
   const g3 = await page.evaluate(() => workbook.Sheets.Fill.G3?.f || null);
   ok("5. Ctrl+D: formuła z przesuniętym odwołaniem (=A3*2)", g3 === "A3*2", g3);
   await pick(1, 8);
   await page.keyboard.press("ControlOrMeta+r");
-  await sleep(200);
+  await tableSettled(page);
   ok("5. Ctrl+R: kopia z komórki po lewej", (await text(1, 8)) === "x", await text(1, 8));
 
   // 2. ułamek wpisany w komórkę: widok jak w Excelu („1 1/2”, „ 3/4”)
@@ -263,7 +265,7 @@ async function run() {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(s);
     await page.keyboard.press("Enter");
-    await sleep(200);
+    await tableSettled(page);
   };
   await typeIn(3, 8, "1 1/2");
   await typeIn(4, 8, "0 3/4");
@@ -271,16 +273,16 @@ async function run() {
   ok("2. „1 1/2” w komórce → 1,5 [# ?/?], widać „1 1/2”; „0 3/4” → widać „ 3/4”",
     frCells[0] === "1.5|# ?/?" && frCells[1] === "0.75|# ?/?" && (await text(3, 8)) === "1 1/2" && (await text(4, 8)) === " 3/4", { frCells, i4: await text(3, 8), i5: await text(4, 8) });
   await page.evaluate(() => { undoLast(); undoLast(); });
-  await sleep(200);
+  await tableSettled(page);
 
   // 6. Cofnij — całe wypełnienie dwuklikiem to jeden krok? (ostatnie: Ctrl+R; cofamy trzy razy)
   await page.keyboard.press("Escape");
   await page.evaluate(() => { undoLast(); undoLast(); undoLast(); });
-  await sleep(250);
+  await tableSettled(page);
   const undone = await page.evaluate(() => ({ i2: workbook.Sheets.Fill.I2?.v ?? null, g3: workbook.Sheets.Fill.G3?.f ?? null, f3: workbook.Sheets.Fill.F3?.v ?? null, k3: workbook.Sheets.Fill.K3?.v ?? null }));
   ok("6. Cofnij ×3 zdejmuje Ctrl+R, oba Ctrl+D, a seria z dwukliku zostaje", undone.i2 === null && undone.g3 === null && undone.f3 === null && undone.k3 === "Kw2", undone);
   await page.evaluate(() => undoLast());
-  await sleep(250);
+  await tableSettled(page);
   const undoneSeries = await page.evaluate(() => [3, 4, 5, 6, 7, 8, 9, 10, 11].map((r) => workbook.Sheets.Fill[`K${r}`]?.v ?? null));
   ok("6. jedno Cofnij zdejmuje całą serię z dwukliku", undoneSeries.every((v) => v == null), undoneSeries);
 
