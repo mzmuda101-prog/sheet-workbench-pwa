@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.25", pl: [
+    "Formuły, które korzystają z wyniku AGREGUJ albo TEKST, przeliczają się od razu także w plikach z rzadszymi funkcjami, takimi jak LET czy XIRR. Wcześniej mogły zostać ze starą liczbą, również w zapisanym pliku.",
+    "Zamrożone kolumny i nagłówek tabeli są białe jak reszta arkusza, w jasnym i ciemnym motywie. Kolory z pliku zostają bez zmian.",
+  ], en: [
+    "Formulas that use the result of AGGREGATE or TEXT now update right away, also in files with less common functions such as LET or XIRR. Before, they could keep an old number, even in the saved file.",
+    "Frozen columns and the table header are white like the rest of the sheet, in both the light and dark theme. Colors from the file stay as they are.",
+  ] },
   { v: "v1.16.23", pl: [
     "Dymki z informacjami słuchają palca: szybki ruch do krawędzi ekranu wyrzuca dymek, a pociągnięcie w przeciwną stronę pokazuje cały tekst i szczegóły. Kilka dymków rozkłada się wtedy w listę.",
     "Dymek nie zniknie, póki go trzymasz albo masz rozwinięty. Wyrzucenie dymka z „Cofnij” niczego nie cofa.",
