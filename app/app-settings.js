@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.26", pl: [
+    "Wpisywanie pamięta, dla którego wpisu jest karta. Wstawisz lub usuniesz wiersz, posortujesz, cofniesz zmianę albo otworzysz nowszą wersję pliku, a karta i kolejka zostają przy tym samym wpisie. Gdy nie wiadomo na pewno, aplikacja prosi o wybór i nic nie wpisuje.",
+    "Data wpisana jako „5.12” dostaje ostrzeżenie i przycisk, który poprawia ją na pełną, także przy Zdaj, Wydaj i w kolejce. Ostrzeżenie zobaczysz też, gdy zdanie jest wcześniej niż wydanie albo rok wygląda na pomyłkę.",
+    "Zaczęta karta Zdaj lub Wydaj wraca po odświeżeniu strony, a „Inny wiersz” odkłada wpisane pola na później, zamiast je kasować.",
+    "Z klawiatury: spacja zgadza się na nadpisanie, a Enter idzie dalej. W Spisywaniu po odznaczeniu wiersza Enter znowu przechodzi do następnego.",
+  ], en: [
+    "Data entry remembers which record your card is for. Insert or delete a row, sort, undo, or open a newer version of the file, and the card and the queue stay with the same record. When it is not certain, the app asks you to pick the row and enters nothing.",
+    "A date typed as “5.12” gets a warning and a button that changes it to the full date, also in return, issue and the queue. You will also see a warning when the return is earlier than the issue or the year looks like a mistake.",
+    "An unfinished return or issue card comes back after you refresh the page, and “Other row” keeps the filled fields for later instead of clearing them.",
+    "With the keyboard, Space allows overwriting and Enter moves on. In Transcribe, after you untick a row, Enter goes to the next one again.",
+  ] },
   { v: "v1.16.23", pl: [
     "Dymki z informacjami słuchają palca: szybki ruch do krawędzi ekranu wyrzuca dymek, a pociągnięcie w przeciwną stronę pokazuje cały tekst i szczegóły. Kilka dymków rozkłada się wtedy w listę.",
     "Dymek nie zniknie, póki go trzymasz albo masz rozwinięty. Wyrzucenie dymka z „Cofnij” niczego nie cofa.",
