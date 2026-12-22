@@ -5,6 +5,7 @@
 // napisem w jednej komórce nowego arkusza, a pod danymi wklejał się tylko pierwszy wiersz.
 
 const pw = require("playwright");
+const tableSettled = require("./table-settled");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -60,17 +61,7 @@ function budgetFile() {
     await page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 30000 });
     // Sygnał „tabela stoi narysowana”, a nie sztywna przerwa: na zajętym komputerze klatka przychodzi i po sekundzie, choć dane
     // są już w tabeli („Ponów przy filtrze” padało tak w CI). Spokój = nic nie czeka na wczytanie ani rysowanie przez 3 klatki i 60 ms.
-    const settled = () => page.evaluate(async () => {
-      const busy = () => document.body.getAttribute("aria-busy") === "true" || document.documentElement.classList.contains("vt-scene") || !!_viewRefreshRaf || swbSheetOpsUi.isBusy();
-      const end = performance.now() + 25000;
-      let calm = 0, since = performance.now();
-      while (calm < 3 || performance.now() - since < 60) {
-        if (performance.now() > end) throw new Error("tabela nie uspokoiła się w 25 s");
-        await new Promise((r) => requestAnimationFrame(r));
-        if (busy()) { calm = 0; since = performance.now(); } else calm++;
-      }
-      await swbFormulaWhenIdle();
-    });
+    const settled = () => tableSettled(page);
     await settled();
     const td = (ref) => { const { r, c } = XLSX.utils.decode_cell(ref); return page.locator(`#dataTable tr[data-row-key$=":${r}"] td[data-col-index="${c}"]`).first(); };
     const h = {
