@@ -16,6 +16,7 @@ const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const FILE = path.join(__dirname, "stress-test-workbench.xlsx");
 const ENGINE_NAME = process.env.ENGINE === "webkit" ? "webkit" : "chromium";
 const ENGINE = ENGINE_NAME === "webkit" ? webkit : chromium;
+const settled = require("./table-settled");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail });
@@ -210,7 +211,19 @@ async function run() {
   page = await openPage(context);
   await loadFile(page);
   await editCell(page, 1, "FILTR");
-  await sleep(2200); // szkic po samym wpisie już zapisany, filtr przychodzi później
+  const editAt = Date.now();
+  // czekamy na szkic zapisany po `after` (baza, nie zegar: na zajętym serwerze zapis przychodzi później)
+  const draftAfter = async (after) => {
+    for (const end = Date.now() + 15000; Date.now() < end; await sleep(250)) {
+      const last = await page.evaluate(() => new Promise((resolve) => {
+        const r = indexedDB.open("swb-drafts", 1);
+        r.onsuccess = () => { const q = r.result.transaction("drafts").objectStore("drafts").getAll(); q.onsuccess = () => { r.result.close(); resolve(Math.max(0, ...q.result.map((d) => d.savedAt))); }; };
+      }));
+      if (last > after) return true;
+    }
+    return false;
+  };
+  await draftAfter(editAt); // szkic po samym wpisie już jest, filtr przychodzi później
   const viewNow = () => page.evaluate(() => ({ values: [...columnValueFilters].map(([n, c]) => [n, c.neg, [...c.vals.keys()].sort()]), sort: multiSortState.map((r) => [r.col, r.dir]), rows: currentDisplayModel.rows.map((r) => r.rowIndex0) }));
   const filtered = await page.evaluate(() => {
     const name = currentHeaders[2];
@@ -219,20 +232,17 @@ async function run() {
     swbSetValueFilter(name, { neg: false, vals: new Map(list.filter((e) => e.key).slice(0, 2).map((e) => [e.key, e.label])) }, searchQueryEl.value);
     return { all: baseRows.length, at: Date.now() };
   });
-  await sleep(2500);
-  const viewBefore = await viewNow();
   // przy nagłym padzie przeglądarki nie ma „ukryto stronę”, więc szkic z filtrem musi już leżeć w bazie
-  const savedAt = await page.evaluate(() => new Promise((resolve) => {
-    const r = indexedDB.open("swb-drafts", 1);
-    r.onsuccess = () => { const q = r.result.transaction("drafts").objectStore("drafts").getAll(); q.onsuccess = () => { r.result.close(); resolve(Math.max(0, ...q.result.map((d) => d.savedAt))); }; };
-  }));
-  check("filtr bez nowych wpisów: szkic zapisuje się ponownie", savedAt > filtered.at, JSON.stringify({ savedAt, filterAt: filtered.at }));
+  await page.waitForFunction((n) => currentDisplayModel.rows.length < n, filtered.all);
+  check("filtr bez nowych wpisów: szkic zapisuje się ponownie", await draftAfter(filtered.at));
+  await settled(page);
+  const viewBefore = await viewNow();
   await page.close({ runBeforeUnload: false });
   page = await openPage(context);
   await cards(page);
   await page.click("#draftRecovery .btn.primary");
   await page.waitForFunction(() => currentDisplayModel && document.querySelector("tbody tr[data-row-key]") && document.body.getAttribute("aria-busy") !== "true");
-  await sleep(500);
+  await settled(page);
   const viewAfter = await viewNow();
   check("„Przywróć”: filtr wartości, sortowanie i te same wiersze", viewBefore.values.length === 1 && viewBefore.rows.length > 0 && viewBefore.rows.length < filtered.all && JSON.stringify(viewAfter) === JSON.stringify(viewBefore), JSON.stringify([viewBefore, viewAfter].map((v) => ({ ...v, n: v.rows.length, rows: v.rows.slice(0, 8) }))));
   await page.close({ runBeforeUnload: false });

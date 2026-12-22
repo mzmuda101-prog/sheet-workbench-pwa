@@ -29,7 +29,10 @@ const pw = require("playwright");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
+const settled = require("./table-settled");
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));
+// przerwa + „tabela narysowana”: na zajętym serwerze sama przerwa bywa za krótka
+const rest = async (page, ms) => { await sleep(ms); await settled(page); };
 const STATUS = 2;
 const N = 6;
 
@@ -45,7 +48,7 @@ async function open(browser, rows = 300) {
   await page.evaluate(() => document.getElementById("loadSampleBtn")?.click());
   await page.waitForFunction(() => document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
   await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); document.querySelectorAll(".toast").forEach((t) => t.remove()); });
-  await sleep(400);
+  await rest(page, 400);
   return { context, page, errors };
 }
 
@@ -78,7 +81,7 @@ async function selectAndClear(page, via) {
   } else {
     await page.keyboard.press("Delete");
   }
-  await sleep(700); // przeliczenie formuł (KPI nad nagłówkiem liczy Statusy) i jego render
+  await rest(page, 700); // przeliczenie formuł (KPI nad nagłówkiem liczy Statusy) i jego render
   return before;
 }
 
@@ -96,7 +99,7 @@ async function scenario(page, name, via, failures) {
   const keys = await selKeys(page);
   ok("3. zaznaczenie obejmuje te same wiersze", JSON.stringify(keys) === JSON.stringify(before.map((r) => r.key)), { keys });
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(500);
+  await rest(page, 500);
   const snap2 = await sheetSnap(page);
   const notBack = Object.keys(snap0).filter((k) => snap0[k] !== snap2[k]);
   ok("4. Cofnij przywraca wszystkie wartości", !notBack.length, notBack.slice(0, 8));
@@ -118,7 +121,7 @@ async function heldEdits(browser, failures, allErrors) {
   const { context, page, errors } = await open(browser);
   const ok = (what, cond, got) => { if (!cond) failures.push(`pamięć kolejności: ${what} — dostałem: ${JSON.stringify(got)}`); };
   await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-  await sleep(600);
+  await rest(page, 600);
   const top = (await domRows(page, 10)).map((r) => r.key);
 
   // 6a. edytor komórki: górny wiersz dostaje „W trakcie” (w sortowaniu powinien zjechać niżej)
@@ -128,34 +131,34 @@ async function heldEdits(browser, failures, allErrors) {
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("W trakcie");
   await page.keyboard.press("Enter");
-  await sleep(700);
+  await rest(page, 700);
   ok("6. edytor komórki: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
   ok("6. edytor komórki: wartość wpisana", same(await statusOf(page, [top[0]]), ["W trakcie"]), await statusOf(page, [top[0]]));
 
   // 6b. Wypełnij w dół (Ctrl+D) na 6 górnych: wszystkie „W trakcie”, wiersze na miejscach
   await selectRange(page, top[0], top[5]);
   await page.keyboard.press("ControlOrMeta+d");
-  await sleep(700);
+  await rest(page, 700);
   ok("6. Wypełnij w dół: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
   ok("6. Wypełnij w dół: wartości", (await statusOf(page, top.slice(0, 6))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(0, 6)));
 
   // 6c. Cofnij i Ponów
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(600);
+  await rest(page, 600);
   ok("6. Cofnij: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
   ok("6. Cofnij: wartości wróciły", same(await statusOf(page, top.slice(1, 6)), Array(5).fill("Nie zaczęte")), await statusOf(page, top.slice(0, 6)));
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await sleep(600);
+  await rest(page, 600);
   ok("6. Ponów: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
   ok("6. Ponów: wartości", (await statusOf(page, top.slice(0, 6))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(0, 6)));
 
   // 6d. wklejenie: kopia górnej komórki („W trakcie”) na wiersze 7–9
   await page.click(td(top[0]));
   await page.keyboard.press("ControlOrMeta+c");
-  await sleep(200);
+  await rest(page, 200);
   await selectRange(page, top[6], top[8]);
   await page.keyboard.press("ControlOrMeta+v");
-  await sleep(900);
+  await rest(page, 900);
   ok("6. wklejenie: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 10));
   ok("6. wklejenie: wartości", (await statusOf(page, top.slice(6, 9))).every((v) => v === "W trakcie"), await statusOf(page, top.slice(6, 9)));
 
@@ -163,27 +166,27 @@ async function heldEdits(browser, failures, allErrors) {
   await page.click(`#dataTable thead tr.header-row th[data-col-index="${STATUS}"]`, { button: "right" });
   await page.waitForSelector("#cellMenu .cmi-hdr-rename", { timeout: 5000 });
   await page.click("#cellMenu .cmi-hdr-rename");
-  await sleep(200);
+  await rest(page, 200);
   await page.keyboard.type("Stan");
   await page.keyboard.press("Enter");
-  await sleep(700);
+  await rest(page, 700);
   const ren = await page.evaluate(() => ({ h: currentHeaders[2], sort: multiSortState.map((r) => r.col) }));
   ok("7. nazwa kolumny zmieniona, sort idzie za nią", ren.h === "Stan" && same(ren.sort, ["Stan"]), ren);
   ok("7. zmiana nazwy kolumny: wiersze na miejscach", same(await modelOrder(page), order0), (await modelOrder(page)).slice(0, 8));
 
   // 8. „Nowy wiersz”: zapamiętane wiersze na miejscach, nowy na końcu; Cofnij wpisu też nie przestawia
   await page.click("#addRowBtn");
-  await sleep(400);
+  await rest(page, 400);
   await page.keyboard.type("999");
   await page.keyboard.press("Enter");
-  await sleep(800);
+  await rest(page, 800);
   const grown = await modelOrder(page);
   // Enter w nowym wierszu dokłada kolejny pusty szkic (row-grow.js) — oba są nowe i leżą na końcu
   const added = grown.slice(order0.length);
   ok("8. nowy wiersz: dawne wiersze na miejscach, nowe na końcu", same(grown.slice(0, order0.length), order0) && added.length >= 1 && added.every((k) => !order0.includes(k)), { len: grown.length, tail: grown.slice(-3) });
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(800);
+  await rest(page, 800);
   const undone = await modelOrder(page);
   ok("8. Cofnij nowego wiersza: dawne wiersze na miejscach", same(undone.slice(0, order0.length), order0), { len: undone.length, head: undone.slice(0, 6) });
 
@@ -191,9 +194,9 @@ async function heldEdits(browser, failures, allErrors) {
   const left = await modelOrder(page);
   const tabs = page.locator("#sheetTabs [role=tab], #sheetTabs button");
   await tabs.filter({ hasText: "Podsumowanie" }).first().click();
-  await sleep(800);
+  await rest(page, 800);
   await tabs.filter({ hasText: "Obieg zadań" }).first().click();
-  await sleep(1200);
+  await rest(page, 1200);
   const back = await page.evaluate(() => ({ sort: multiSortState.map((r) => r.col), sheet: currentSheetName }));
   ok("9. zmiana arkusza i powrót: sortowanie i kolejność wierszy bez zmian", back.sheet === "Obieg zadań" && same(back.sort, ["Stan"]) && same(await modelOrder(page), left), back);
 
@@ -206,12 +209,12 @@ async function scrolledWindow(browser, failures, allErrors) {
   const { context, page, errors } = await open(browser, 3000);
   const ok = (what, cond, got) => { if (!cond) failures.push(`przewinięte okno: ${what} — dostałem: ${JSON.stringify(got)}`); };
   await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-  await sleep(600);
+  await rest(page, 600);
   const info = await page.evaluate(() => ({ n: currentDisplayModel.rows.length, virt: typeof swbVirt !== "undefined" && swbVirt.isActive() }));
   ok("arkusz ma ponad 1000 wierszy i działa nowy silnik", info.n > 1000 && info.virt, info);
   // przewiń do połowy listy (granica „Nie zaczęte” / „W trakcie” leży wcześniej — tu same „W trakcie”/„Zamknięte”)
   await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; });
-  await sleep(700);
+  await rest(page, 700);
   const order0 = await modelOrder(page);
   const vis = await page.evaluate((col) => {
     const wrap = tableWrapEl.getBoundingClientRect();
@@ -225,7 +228,7 @@ async function scrolledWindow(browser, failures, allErrors) {
   await selectRange(page, pick[0].key, pick[N - 1].key);
   const y0 = await page.evaluate((k) => Math.round(document.querySelector(`#dataTable tbody tr[data-row-key="${k}"]`).getBoundingClientRect().top), pick[0].key);
   await page.keyboard.press("Delete");
-  await sleep(800);
+  await rest(page, 800);
   const snap1 = await sheetSnap(page);
   const changed = Object.keys(snap0).filter((k) => snap0[k] !== snap1[k]).sort();
   const want = pick.map((r) => refOf(r.key)).sort();
@@ -237,7 +240,7 @@ async function scrolledWindow(browser, failures, allErrors) {
   // do pół wiersza: silnik po edycji mierzy wysokości od nowa (różnice kilku px), dawniej widok skakał na górę listy
   ok("widok nie przeskoczył (zaznaczony wiersz w tym samym miejscu ekranu)", Math.abs(y1 - y0) <= 12, { y0, y1 });
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(600);
+  await rest(page, 600);
   const snap2 = await sheetSnap(page);
   ok("Cofnij przywraca wszystko", Object.keys(snap0).every((k) => snap0[k] === snap2[k]), null);
 
@@ -246,11 +249,11 @@ async function scrolledWindow(browser, failures, allErrors) {
     const first = document.querySelector("#dataTable tbody tr[data-row-key]");
     return { top: Math.round(tableWrapEl.scrollTop), first: first && first.dataset.rowKey, want: getRowSelectionKey(currentDisplayModel.rows[0]) };
   });
-  const scrollMid = async () => { await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; }); await sleep(700); };
+  const scrollMid = async () => { await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; }); await rest(page, 700); };
   // Z aktywną komórką, bo tak wygląda zwykłe użycie: do v1.16.18 widok zostawał wtedy w środku albo na końcu listy.
   await scrollMid();
   await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-  await sleep(900);
+  await rest(page, 900);
   const sortTop = await atTop();
   ok("11. sortowanie w przewiniętym arkuszu wraca na górę", sortTop.top < 50 && sortTop.first === sortTop.want, sortTop);
   await scrollMid();
@@ -258,12 +261,12 @@ async function scrolledWindow(browser, failures, allErrors) {
   await page.click(td(midKey), { button: "right" });
   await page.waitForSelector("#cellMenu .cmi-hide", { timeout: 5000 });
   await page.click("#cellMenu .cmi-hide");
-  await sleep(900);
+  await rest(page, 900);
   const filterTop = await atTop();
   ok("11. filtr (Ukryj takie) w przewiniętym arkuszu wraca na górę", filterTop.top < 50 && filterTop.first === filterTop.want, filterTop);
   await scrollMid();
   await page.evaluate(() => { quickSearchEl.value = "Nowak"; commitQuickSearch(); });
-  await sleep(900);
+  await rest(page, 900);
   const searchTop = await atTop();
   ok("11. szukanie w przewiniętym arkuszu wraca na górę", searchTop.top < 50 && searchTop.first === searchTop.want, searchTop);
   allErrors.push(...errors);
@@ -279,7 +282,7 @@ async function run() {
   {
     const { context, page, errors } = await open(browser);
     await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-    await sleep(600);
+    await rest(page, 600);
     const top = await domRows(page, N);
     if (!top.every((r) => r.text === "Nie zaczęte")) failures.push("sort: na górze nie ma samych „Nie zaczęte” — " + JSON.stringify(top));
     await scenario(page, "sort + menu komórki", "menu", failures);
@@ -287,9 +290,9 @@ async function run() {
     // 5. po wyczyszczeniu ponowne sortowanie (klik = odwrotny kierunek, drugi klik = rosnąco) układa od nowa
     await selectAndClear(page, "delete");
     await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-    await sleep(400);
+    await rest(page, 400);
     await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
-    await sleep(600);
+    await rest(page, 600);
     const resorted = await page.evaluate((col) => currentDisplayModel.rows.slice(0, 40).map((r) => String(r.values[col] ?? "")), STATUS);
     const firstEmpty = resorted.indexOf("");
     ok5(failures, firstEmpty === -1 || resorted.slice(firstEmpty).every((v) => v === ""), resorted);
@@ -304,10 +307,10 @@ async function run() {
     await page.click(td(key), { button: "right" });
     await page.waitForSelector(`#cellMenu .cmi-${hide ? "hide" : "show"}`, { timeout: 5000 });
     await page.click(`#cellMenu .cmi-${hide ? "hide" : "show"}`);
-    await sleep(600);
+    await rest(page, 600);
     await page.click('#dataTable thead th[data-sort-header][data-col-index="1"]');
     await page.click('#dataTable thead th[data-sort-header][data-col-index="1"]');
-    await sleep(600);
+    await rest(page, 600);
     await scenario(page, label, "menu", failures);
     allErrors.push(...errors);
     await context.close();
