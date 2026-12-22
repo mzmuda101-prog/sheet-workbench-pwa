@@ -13,7 +13,7 @@
 //   4. zakres 3×3: obwódka tylko na brzegach (12 krawędzi brzegowych, środek bez krawędzi),
 //      kotwica .range-anchor niezabarwiona, 3 numery wierszy + 3 litery kolumn;
 //   5. zamrożona 1. kolumna: róg w niej → uchwyt zostaje w komórce (is-inset);
-//   6. ciemny motyw: ramka w kolorze --accent motywu.
+//   6. ciemny motyw: ramka jak w jasnym (arkusz zostaje biały).
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
@@ -190,11 +190,12 @@ async function run() {
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
 
-  // 7. ciemny motyw — ramka w akcencie ciemnego motywu
+  // 7. ciemny motyw — arkusz jest biały jak w jasnym (2026-12-22), więc i ramka w akcencie jasnego motywu
+  const lightAccent = p.accentRgb;
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await settle();
   p = await probe(td(4, 2));
-  check("7. ciemny motyw: ramka w kolorze akcentu, radius 0", p.shadow.includes(p.accentRgb) && p.radius === "0px", { shadow: p.shadow, accent: p.accentRgb });
+  check("7. ciemny motyw: ramka jak w jasnym, radius 0", p.shadow.includes(lightAccent) && p.radius === "0px", { shadow: p.shadow, accent: lightAccent });
 
   check("brak błędów strony", errors.length === 0, errors);
   await browser.close();
