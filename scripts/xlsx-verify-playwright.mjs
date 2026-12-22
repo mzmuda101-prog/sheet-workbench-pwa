@@ -28,7 +28,10 @@ if (spawnSync(PY, ["-c", "import openpyxl"]).status !== 0) {
   process.exit(1);
 }
 
-const fixture = execFileSync(PY, [path.join(ROOT, "scripts/py/gen_fixtures.py")], { encoding: "utf8" }).trim();
+// Własny katalog: scripts/fixtures czytają naraz inne kroki bramki, więc nie wolno go nadpisywać.
+const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "xlsx-verify-fx-"));
+process.on("exit", () => fs.rmSync(fixtureDir, { recursive: true, force: true }));
+const fixture = execFileSync(PY, [path.join(ROOT, "scripts/py/gen_fixtures.py"), fixtureDir], { encoding: "utf8" }).trim();
 const files = process.env.FILES
   ? process.env.FILES.split(",").map((f) => path.resolve(ROOT, f.trim()))
   : [fixture, ...["stress-test-workbench.xlsx", "Kosztorys Renault Laguna 3 .xlsx", "RODO Obieg terenów 2026 V5.xlsx"]
