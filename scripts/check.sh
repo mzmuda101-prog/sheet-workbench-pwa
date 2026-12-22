@@ -30,6 +30,7 @@ trap cleanup EXIT
 
 export APP_URL="http://127.0.0.1:$PORT/"
 export SLEEP_SCALE="${SLEEP_SCALE:-0.5}"
+export WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 # Linux w CI: WebKit maluje procesorem, bez udawanej karty; na Macu bez wpływu
 
 # --- przygotowanie: dane testowe, których nie ma w gicie (*.xlsx jest w .gitignore) ---------------
 if [ ! -x .venv/bin/python ]; then
@@ -79,7 +80,7 @@ run_one() { # nazwa polecenie...
 }
 step() { # nazwa polecenie... — odpala w tle, max JOBS naraz
   NAMES+=("$1")
-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done
+  while [ "$(jobs -rp | grep -vxc "${SERVER_PID:-}")" -ge "$JOBS" ]; do sleep 0.2; done # serwer testów nie zajmuje miejsca
   run_one "$@" &
   PIDS+=($!)
 }
