@@ -5787,19 +5787,14 @@ html.low-power .loading-overlay.is-file {
 /* ===================================================
    TOASTS
    =================================================== */
-/* stos dymków jak Sonner (core.js layoutToasts): dymki leżą absolutnie od dołu kontenera
-   (.is-top — od góry), kontener ma wysokość przedniego dymka albo całej rozłożonej listy;
-   rozłożony łapie wskaźnik także w szczelinach, żeby nie składał się między dymkami */
+/* tu wygląd i miejsce na ekranie; układ stosu, gest i rozwijanie: toast-stack.css */
 .toast-container {
   position: fixed;
   bottom: max(20px, env(safe-area-inset-bottom));
   right: max(20px, env(safe-area-inset-right));
   width: min(320px, calc(100vw - 40px));
   z-index: 300;
-  pointer-events: none;
-  transition: height 300ms var(--ease-out);
 }
-.toast-container.is-open { pointer-events: auto; }
 
 /* „Wklej" przy PUSTEJ komórce (tylko dotyk). Pozycję ustawia JS z prostokąta pola —
    `position: fixed` na iOS trzyma się layout viewportu, a klawiatura rusza visual viewport.
@@ -5842,7 +5837,6 @@ html.low-power .loading-overlay.is-file {
 }
 
 .toast {
-  pointer-events: auto;
   padding: 10px 14px;
   border-radius: var(--r);
   /* Glass „strong" — toast leży wprost na treści, więc mniej przezroczystości */
@@ -5851,38 +5845,9 @@ html.low-power .loading-overlay.is-file {
   backdrop-filter: var(--glass);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-lg);
-  display: flex;
-  align-items: center;
-  gap: 10px;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
-  animation: toastIn 230ms cubic-bezier(.34,1.56,.64,1);
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  box-sizing: border-box;
-  transform-origin: 50% 100%;
-  transform: translateY(var(--ty, 0px)) scale(var(--ts, 1));
-  transition: opacity var(--t-fast), transform 300ms var(--ease-out);
-}
-.toast-container.is-top .toast { top: 0; bottom: auto; transform-origin: 50% 0; }
-/* schowany w stosie: widać tylko jego brzeg — treść znika, nie da się w nią trafić */
-.toast > * { transition: opacity 200ms var(--ease-out); }
-.toast.is-behind { overflow: hidden; }
-.toast.is-behind > * { opacity: 0; pointer-events: none; }
-.toast.is-hidden { opacity: 0; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) {
-  .toast, .toast > * { transition-property: opacity; }
-  .toast-container { transition: none; }
-}
-
-.toast.out { opacity: 0; pointer-events: none; transform: translateY(var(--ty, 0px)) translateX(12px) scale(var(--ts, 1)); }
-
-@keyframes toastIn {
-  from { opacity: 0; transform: translateX(16px) scale(.95); }
-  to   { opacity: 1; transform: translateX(0) scale(1); }
 }
 
 .toast-icon {
@@ -5909,16 +5874,8 @@ html.low-power .loading-overlay.is-file {
 .toast.warning .toast-icon { background: var(--warning-bg); color: var(--warning); }
 
 /* Akcja („Cofnij”, „Pokaż”…) i ✕ w dymku — kontrakt UX wspólny z Documents Workbench. */
-.toast-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-/* toast(…, { stack: true }): długi tekst w pierwszym rzędzie z ikoną i krzyżykiem, przyciski w drugim,
-   pod tekstem — inaczej długi komunikat z dwoma przyciskami ściskał się do kolumny szerokości litery
-   (Formatuj jako tabelę, 2026-11-20). Px jak w reszcie dymka (app.css nie ma skali odstępów). */
-.toast.toast-stack { flex-wrap: wrap; row-gap: 8px; }
-.toast.toast-stack .toast-body { flex: 1 1 calc(100% - 90px); }
-.toast.toast-stack .toast-close { order: 1; }
-.toast.toast-stack .toast-action { order: 2; }
-.toast.toast-stack .toast-action:not(.toast-action-2) { margin-inline-start: 32px; } /* ikona 22 px + odstęp 10 px */
-.toast.has-action, .toast:has(.toast-close) { padding-right: 8px; }
+.toast.has-action, .toast:has(.toast-close:not(.is-quiet)) { padding-right: 8px; }
+@media (any-pointer: fine) { .toast { padding-right: 8px; } }
 .toast-action {
   flex: none;
   min-height: 30px;
@@ -5934,30 +5891,13 @@ html.low-power .loading-overlay.is-file {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.toast-close {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  margin-left: -2px;
-  border: 0;
-  border-radius: var(--r-full);
-  background: none;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.toast-action:focus-visible,
-.toast-close:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent); }
+.toast-action:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent); }
 @media (hover: hover) {
   .toast-action:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .toast-close:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
 }
 @media (pointer: coarse) {
   /* palec: większe pole trafienia bez powiększania samego dymka */
   .toast-action { min-height: 36px; }
-  .toast-close { width: 36px; height: 36px; }
 }
 
 .cursor-hint {

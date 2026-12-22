@@ -320,7 +320,7 @@ const swbDrafts = (() => {
       const ok = Object.assign(document.createElement("button"), { type: "button", className: "btn primary", textContent: t("draftRestore") });
       ok.addEventListener("click", async () => {
         ok.disabled = true;
-        try { await restore(r.id); } catch (e) { log(String(e?.message || e), "error"); toast(t("draftRestoreFailed"), "error"); ok.disabled = false; }
+        try { await restore(r.id); } catch (e) { log(String(e?.message || e), "error"); toast(t("draftRestoreFailed"), "error", { details: e?.message }); ok.disabled = false; }
       });
       const no = Object.assign(document.createElement("button"), { type: "button", className: "btn ghost", textContent: t("draftDiscard") }); // w Sheet „btn” jest wypełniony
       no.addEventListener("click", () => discard(r.id, r.fileName));

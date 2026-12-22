@@ -199,7 +199,7 @@ const swbRecent = (() => {
       );
       btn.addEventListener("click", async () => {
         btn.disabled = true;
-        try { await open(r); } catch (e) { log(String(e?.message || e), "error"); toast(t("recentOpenFailed"), "error"); }
+        try { await open(r); } catch (e) { log(String(e?.message || e), "error"); toast(t("recentOpenFailed"), "error", { details: e?.message }); }
         btn.disabled = false;
       });
       const del = Object.assign(document.createElement("button"), { type: "button", className: "recent-remove", textContent: "✕" });

@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.22";
+const CACHE_VERSION = "v1.16.23";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -17,12 +17,14 @@ const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
+  `./styles/toast-stack.css?v=${ASSET_V}`,
   `./styles/app.css?v=${ASSET_V}`,
   `./styles/ribbon.css?v=${ASSET_V}`,
   `./styles/quick-wheel.css?v=${ASSET_V}`,
   `./styles/command-palette.css?v=${ASSET_V}`,
   "./assets/fonts/space-grotesk-latin.woff2",
   "./assets/fonts/space-grotesk-latin-ext.woff2",
+  `./app/toast-stack.js?v=${ASSET_V}`,
   `./app/core.js?v=${ASSET_V}`,
   `./app/nf-engine.js?v=${ASSET_V}`,
   `./app/nf-bridge.js?v=${ASSET_V}`,

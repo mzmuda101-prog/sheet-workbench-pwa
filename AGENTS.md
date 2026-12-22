@@ -78,6 +78,12 @@ przycisku do wstążki zwykle nie trzeba nic robić: sam pojawia się w edytorze
 przycisku) dodajesz tylko po to, by nadać opis, skrót, miejsca albo uznać polecenie za bezpieczne (bez `auto`), oraz dla poleceń
 spoza wstążki; polecenie niszczące dostaje `danger: true`.
 
+## Dymki
+
+Stos, gest palcem, rozwijanie i czas znikania dymków to wspólny moduł `app/toast-stack.js` (+ `styles/toast-stack.css`,
+test `scripts/toast-gesture-playwright.js`), IDENTYCZNY w obu aplikacjach, na tych samych zasadach co koło. Treść dymka buduje
+`toast()` w `core.js`; szczegóły błędu podaje się w `details`, a nie dopisuje do komunikatu.
+
 ## Sprawdzanie kodu
 
 `npm run check` uruchamia TypeScript na całym `app/` i `sw.js` (`checkJs` w `jsconfig.json`, bez wpływu

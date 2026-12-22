@@ -74,12 +74,12 @@ async function run() {
     const i = toast("Info testowe", "info");
     let hit = 0;
     const a = toast("Z akcją", "success", { action: "Cofnij", onAction: () => { hit++; } });
-    const r = { eRole: e.el.getAttribute("role"), eClose: !!e.el.querySelector(".toast-close"), iRole: i.el.getAttribute("role"), iClose: !!i.el.querySelector(".toast-close"), aBtn: a.el.querySelector(".toast-action")?.textContent, aClose: !!a.el.querySelector(".toast-close") };
+    const r = { eRole: e.el.getAttribute("role"), eClose: !!e.el.querySelector(".toast-close"), iRole: i.el.getAttribute("role"), iClose: !!i.el.querySelector(".toast-close:not(.is-quiet)"), aBtn: a.el.querySelector(".toast-action")?.textContent, aClose: !!a.el.querySelector(".toast-close") };
     a.el.querySelector(".toast-action").click();
     r.hit = hit;
     return r;
   });
-  check("2. błąd: role=alert + ✕; info: role=status bez ✕; akcja działa", ts.eRole === "alert" && ts.eClose && ts.iRole === "status" && !ts.iClose && ts.aBtn === "Cofnij" && ts.aClose && ts.hit === 1, ts);
+  check("2. błąd: role=alert + ✕; info: role=status, ✕ tylko dla myszy i klawiatury; akcja działa", ts.eRole === "alert" && ts.eClose && ts.iRole === "status" && !ts.iClose && ts.aBtn === "Cofnij" && ts.aClose && ts.hit === 1, ts);
 
   // 2b. stos dymków (jak Sonner, to samo co Documents Workbench): złożony — przedni na wierzchu,
   // starsze wystają; najechanie rozkłada bez nakładania i wstrzymuje znikanie; zjechanie składa
@@ -239,10 +239,12 @@ async function run() {
     localStorage.removeItem("swb-saved-views-v1");
     const file = new File([JSON.stringify({ app: "sheet-workbench", kind: "settings", version: "v1.00.00", exportedAt: new Date().toISOString(), data: { "swb-saved-views-v1": "[]", "evil-key": "x", "swb-render-cost-v1": "y" } })], "kopia.json", { type: "application/json" });
     const p = swbImportSettings(file);
-    await new Promise((r) => setTimeout(r, 50));
+    // okno wychodzi dopiero po odczycie pliku; stałe 50 ms bywało za krótkie i test czekał na kliknięcie bez końca (CI, 30 minut)
+    for (let i = 0; i < 100 && !document.querySelector(".app-dialog"); i++) await new Promise((r) => setTimeout(r, 50));
     const d = document.querySelector(".app-dialog");
-    out.preview = d ? d.querySelector(".app-dialog-msg").textContent : "";
-    d?.querySelector(".app-dialog-actions .btn:not(.ghost)")?.click();
+    if (!d) return out;
+    out.preview = d.querySelector(".app-dialog-msg").textContent;
+    d.querySelector(".app-dialog-actions .btn:not(.ghost)").click();
     out.ok = await p;
     out.views = localStorage.getItem("swb-saved-views-v1");
     out.evil = localStorage.getItem("evil-key");
