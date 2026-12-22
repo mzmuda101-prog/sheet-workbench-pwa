@@ -48,6 +48,16 @@
   margin-top: 6px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: pre-line;
 }
 .toast.is-scroll .toast-body { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+/* mgła: rozpływa się sam tekst przy krawędzi, za którą jest dalszy ciąg. Maska, a nie nakładka: pasuje do obu motywów,
+   nie łapie dotyku i nie sięga przycisków */
+@property --fog-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fog-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.toast.is-long .toast-body {
+  mask-image: linear-gradient(transparent, #000 var(--fog-top), #000 calc(100% - var(--fog-bottom)), transparent);
+  transition: opacity 200ms var(--ease-out), --fog-top 200ms var(--ease-out), --fog-bottom 200ms var(--ease-out);
+}
+.toast.fog-top .toast-body { --fog-top: 36px; }
+.toast.fog-bottom .toast-body { --fog-bottom: 36px; }
 
 .toast-more, .toast-close {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0; padding: 0;
@@ -76,5 +86,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .toast { transition-property: opacity; }
-  .toast-more svg { transition: none; }
+  .toast-more svg, .toast.is-long .toast-body { transition: none; }
 }

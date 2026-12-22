@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.24", pl: [
+    "Długi dymek pokazuje miękką mgłą przy brzegu, że jest w nim jeszcze coś do przewinięcia. Po dojechaniu do końca mgła znika.",
+    "Na komputerze ucięty komunikat sam się rozwija, gdy na chwilę zatrzymasz kursor na jego tekście, i zwija się, gdy zjedziesz. Przyciski zostają wtedy na swoim miejscu.",
+    "Kółko myszy nad dymkiem przewija tylko jego treść, a nie arkusz pod spodem.",
+  ], en: [
+    "A long notification shows a soft fog at the edge when there is more to scroll. The fog disappears at the end of the text.",
+    "On a computer, a cut-off message opens by itself when you rest the pointer on its text for a moment, and closes when you move away. The buttons stay where they were.",
+    "The mouse wheel over a notification scrolls only its text, not the sheet underneath.",
+  ] },
   { v: "v1.16.23", pl: [
     "Dymki z informacjami słuchają palca: szybki ruch do krawędzi ekranu wyrzuca dymek, a pociągnięcie w przeciwną stronę pokazuje cały tekst i szczegóły. Kilka dymków rozkłada się wtedy w listę.",
     "Dymek nie zniknie, póki go trzymasz albo masz rozwinięty. Wyrzucenie dymka z „Cofnij” niczego nie cofa.",

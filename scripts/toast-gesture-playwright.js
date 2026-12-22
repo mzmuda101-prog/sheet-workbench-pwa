@@ -86,6 +86,13 @@ const live = (page) => page.evaluate(() => liveToasts().length);
 const box = (page, n = 0) => page.evaluate((n) => { const r = liveToasts()[n]?.getBoundingClientRect(); return r && { x: r.left + 60, y: r.top + r.height / 2, top: r.top, bottom: r.bottom, h: r.height }; }, n);
 const show = async (page, msg, type, opts) => { await page.evaluate(([m, t, o]) => { window.undone = 0; toast(m, t, { duration: 60000, ...o, onAction: () => { window.undone++; } }); }, [msg, type, opts || {}]); await still(page); };
 const gone = (page, n = 0) => page.waitForFunction((n) => document.querySelectorAll(".toast").length === n, n, { timeout: 4000 }).then(() => true, () => false);
+/** Mgła: przy której krawędzi ją widać, gdy już się ustali (góra, dół). `at` = najpierw przewiń treść (1 = koniec). */
+const fog = async (page, at) => {
+  if (at !== undefined) await page.evaluate((at) => { const b = document.querySelector(".toast-body"); b.scrollTop = at * (b.scrollHeight - b.clientHeight); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, at);
+  await still(page);
+  return page.evaluate(() => { const c = getComputedStyle(document.querySelector(".toast-body")); return c.maskImage === "none" ? "brak" : ["--fog-top", "--fog-bottom"].map((k) => (parseFloat(c.getPropertyValue(k)) > 10 ? 1 : 0)).join(""); });
+};
+const opened = (page, yes = true) => page.waitForFunction((yes) => document.querySelector(".toast-more")?.getAttribute("aria-expanded") === String(yes) && !toastRaf, yes, { timeout: 4000 }).then(() => true, () => false);
 
 async function touchPart(browser) {
   const ctx = await browser.newContext({ ...PHONE, locale: "pl-PL", serviceWorkers: "block" });
@@ -167,6 +174,7 @@ async function touchPart(browser) {
 
     // długi tekst + szczegóły
     await show(page, LONG, "warning", { action: "Cofnij", details: "Wiersze 14–25" });
+    check(n("zwinięty nie ma mgły"), await fog(page) === "brak", await fog(page));
     a = await box(page);
     const cut = () => page.evaluate(() => { const m = document.querySelector(".toast-msg"), d = document.querySelector(".toast-details"); return { cut: m.scrollHeight > m.clientHeight + 2, details: d.getBoundingClientRect().height > 10, open: document.querySelector(".toast-more").getAttribute("aria-expanded") }; });
     const c0 = await cut();
@@ -176,6 +184,7 @@ async function touchPart(browser) {
     check(n("rozwijany brzeg idzie za palcem 1:1"), Math.abs(far(g2) - far(g1) + 15 * up) < 0.6 && Math.abs(far(g1) - far(a) + 20 * up) < 0.6, { a, g1, g2 });
     await f.by(-15 * up); await f.up(); await still(page);
     const c1 = await cut();
+    check(n("rozwinięty w całości nie ma mgły"), await fog(page) === "brak", await fog(page));
     check(n("pociągnięcie pokazuje pełny tekst i szczegóły"), c0.cut && !c0.details && c0.open === "false" && !c1.cut && c1.details && c1.open === "true", { c0, c1 });
     const e = await page.evaluate(() => { const r = document.querySelector(".toast-icon").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     await f.flick(e.x, e.y, 36 * up);
@@ -185,6 +194,8 @@ async function touchPart(browser) {
     await show(page, LONG.repeat(12), "error"); await page.evaluate(() => document.querySelector(".toast-more").click()); await still(page);
     const huge = await page.evaluate(() => { const r = document.querySelector(".toast").getBoundingClientRect(), b = document.querySelector(".toast-body"); return { in: r.top >= 0 && r.bottom <= innerHeight, part: r.height / innerHeight, scroll: b.scrollHeight > b.clientHeight && getComputedStyle(b).overflowY === "auto" }; });
     check(n("bardzo długi dymek przewija się w środku i nie zajmuje całego ekranu"), huge.in && huge.scroll && huge.part < 0.7, huge);
+    const fogs = [await fog(page), await fog(page, 0.5), await fog(page, 1), await fog(page, 0)];
+    check(n("mgła tylko przy krawędzi, za którą jest jeszcze treść"), fogs.join() === "01,11,10,01", fogs);
     await show(page, "Następny", "warning");
     const next = await page.evaluate(() => ({ lift: toastLift, all: liveToasts().map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; }) }));
     check(n("następny staje przy tej samej krawędzi, oba na ekranie"), next.lift === -up && next.all.length === 2 && next.all.every((x) => x[0] >= 0 && x[1] <= PHONE.viewport.height) && (up < 0 ? next.all[1][0] >= next.all[0][1] : next.all[1][1] <= next.all[0][0]), next);
@@ -255,6 +266,15 @@ async function touchPart(browser) {
   check("14 dymków naraz mieści się na ekranie", fit, null);
   await clear(page);
 
+  // stojący palec to nie kursor: nic się samo nie rozwija
+  await show(page, LONG, "warning");
+  check("dotyk: najechanie nie działa", await page.evaluate(() => {
+    const b = document.querySelector(".toast-body"), r = b.getBoundingClientRect();
+    b.dispatchEvent(new PointerEvent("pointermove", { pointerId: 9, pointerType: "touch", bubbles: true, clientX: r.left + 20, clientY: r.top + 20 }));
+    return typeof toastDwell === "number" && !toastDwell;
+  }), null);
+  await clear(page);
+
   // ogranicz ruch: samo przenikanie
   await page.emulateMedia({ reducedMotion: "reduce" });
   await show(page, "Spokojnie", "success");
@@ -293,6 +313,57 @@ async function mousePart(browser) {
   check("mysz: rozwinięty nie zatrzymuje następnych", await gone(page, 1) && await page.evaluate(() => liveToasts()[0]._t.open), await live(page));
   await startRegion(page); await still(page);
   check("mysz: kliknięcie obok zwija, potem dymek sam znika", await page.evaluate(() => !document.querySelector(".toast.is-expanded")) && await gone(page), await live(page));
+  await clear(page);
+
+  // kursor, który stanął na uciętym tekście
+  const at = (sel, dx = 0.5) => page.evaluate(([sel, dx]) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left + r.width * dx, r.top + r.height / 2]; }, [sel, dx]);
+  const armed = () => page.evaluate(() => typeof toastDwell !== "number" || !!toastDwell);
+  await show(page, LONG, "warning", { action: "Cofnij", details: "Wiersze 14–25" });
+  check("mysz: przejechanie przez tekst i przeciąganie nic nie robią", await page.evaluate(() => {
+    const b = document.querySelector(".toast-body"), r = b.getBoundingClientRect();
+    const move = (to, x, buttons = 0) => { to.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true, clientX: x, clientY: r.top + 20, buttons })); return typeof toastDwell === "number" && !!toastDwell; };
+    const over = move(b, r.left + 10); move(b, r.left + 90);
+    const off = move(document.body, 10), drag = move(b, r.left + 10, 1);
+    move(document.body, 10);
+    return over && !off && !drag && !toastBox.querySelector(".is-expanded");
+  }), null);
+  for (const sel of [".toast-more", ".toast-close", ".toast-action", ".toast-icon"]) {
+    await page.mouse.move(...await at(sel));
+    check(`mysz: ${sel} nie rozwija`, !(await armed()), null);
+  }
+  await page.evaluate(() => {
+    const all = [...document.querySelectorAll(".toast button")], y = () => all.map((b) => b.getBoundingClientRect().top), from = y();
+    window.__run = 0; window.__on = true;
+    const look = () => { y().forEach((v, i) => { window.__run = Math.max(window.__run, Math.abs(v - from[i])); }); if (window.__on) requestAnimationFrame(look); };
+    look();
+  });
+  await page.mouse.move(...await at(".toast-body", 0.3));
+  check("mysz: kursor na tekście rozwija go razem ze szczegółami", await opened(page) && await page.evaluate(() => { const m = document.querySelector(".toast-msg"); return m.scrollHeight <= m.clientHeight + 2 && document.querySelector(".toast-details").offsetHeight > 10; }), null);
+  await page.mouse.move(...await at(".toast-action"));
+  check("mysz: na przycisku zostaje rozwinięty, a przyciski stoją w miejscu", await opened(page) && await page.evaluate(() => { window.__on = false; return window.__run < 1; }), await page.evaluate(() => window.__run));
+  await page.mouse.move(300, 500);
+  check("mysz: po zjechaniu się zwija", await opened(page, false), null);
+  await clear(page);
+
+  // kółko: tylko wnętrze długiego dymka, także na jego końcu
+  const under = () => page.evaluate(() => [scrollX, scrollY, ...[...document.querySelectorAll(".table-wrap, .doc-viewport")].map((e) => e.scrollTop)].join());
+  await show(page, LONG.repeat(12), "error");
+  await page.mouse.move(...await at(".toast-body", 0.3));
+  await opened(page);
+  const still0 = await under();
+  for (const dy of [120, 9000, 400]) await page.mouse.wheel(0, dy);
+  await page.waitForFunction(() => { const b = document.querySelector(".toast-body"); return b.scrollTop >= b.scrollHeight - b.clientHeight - 1; }, null, { timeout: 4000 }).catch(() => {});
+  check("mysz: kółko dojeżdża do końca, mgła zostaje tylko u góry, pod spodem nic się nie rusza", await fog(page) === "10" && await under() === still0, [await fog(page), still0, await under()]);
+  check("mysz: kółko poza treścią długiego dymka nic nie przewija", await page.evaluate(() => [".toast-icon", ".toast-close"].every((s) => !document.querySelector(s).dispatchEvent(new WheelEvent("wheel", { deltaY: 50, bubbles: true, cancelable: true })))), null);
+  await page.mouse.move(300, 500);
+  check("mysz: zwinięty znów pokazuje początek, bez mgły", await opened(page, false) && await fog(page) === "brak" && await page.evaluate(() => document.querySelector(".toast-body").scrollTop) === 0, await fog(page));
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => { new MutationObserver(() => { window.__steps = (window.__steps || 0) + (document.querySelector(".toast-body").style.height ? 1 : 0); }).observe(document.querySelector(".toast-body"), { attributes: true }); });
+  await page.mouse.move(...await at(".toast-body", 0.3));
+  check("ogranicz ruch: kursor rozwija od razu, bez animacji", await opened(page) && await page.evaluate(() => !window.__steps && getComputedStyle(document.querySelector(".toast-body")).transitionDuration === "0s"), await page.evaluate(() => window.__steps));
+  await page.emulateMedia({ reducedMotion: null });
+  await page.mouse.move(300, 500);
   await clear(page);
 
   await startRegion(page);

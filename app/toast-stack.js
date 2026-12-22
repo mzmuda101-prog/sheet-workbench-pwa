@@ -19,6 +19,7 @@ const TOAST_GAP = 8, TOAST_PEEK = 10, TOAST_VISIBLE = 3;
 const TOAST_SLOP = 6; // px: mniej = stuknięcie
 const TOAST_DIST = 40; // px: tyle wystarczy pociągnąć powoli
 const TOAST_FLICK = 0.3; // px/ms: szybki ruch wystarczy krótki
+const TOAST_DWELL_MS = 300, TOAST_JITTER = 4; // tyle ms kursor stoi na tekście (drży najwyżej o tyle px), zanim dymek się rozwinie
 const TOAST_REST_MS = 1600; // po puszczeniu / zjechaniu myszą dymek wisi jeszcze co najmniej tyle
 
 const toastBox = /** @type {HTMLElement} */ (document.getElementById("toastContainer"));
@@ -31,6 +32,7 @@ let toastShift = 0; // przesunięcie całego stosu do widocznego kawałka strony
 let toastNudge = false, toastNudged = false; // jednorazowa podpowiedź „to stos, da się rozłożyć”
 let toastMouse = false; // mysz RUSZYŁA się nad dymkami
 let toastPointer = "mouse";
+let toastDwell = 0, toastDwellX = 0, toastDwellY = 0;
 /** @type {any} */ let toastDrag = null;
 let toastDragEnd = -1e9;
 let toastRaf = 0, toastFrameAt = 0;
@@ -104,6 +106,7 @@ function layoutToasts() {
     T.y0 = i * TOAST_PEEK * (toastNudge ? 2 : 1);
     T.y1 = T.over ? last + Math.min(T.over, TOAST_VISIBLE - 1) * TOAST_PEEK : y;
     T.extra = Math.max(0, Math.min(T.full, avail - y, most) - T.h);
+    T.range = -1;
     T.cap = T.extra < T.full - T.h ? T.bodyFull - (T.full - T.h - T.extra) : 0; // za długi: treść się przewija
     if (T.open) { if (!T.extra) T.open = false; if (!T.moving && toastDrag?.el !== el) T.x = T.extra; }
     if (!T.over) { last = y; y += T.h + (T.open ? T.extra : 0) + TOAST_GAP; }
@@ -137,9 +140,12 @@ function toastPlace(glide = false) {
     const between = grow > 0 && grow < T.extra;
     el.classList.toggle("is-expanded", grow > 0);
     el.classList.toggle("is-scroll", grow > 0 && !between && T.cap > 0);
+    // rosnący do góry: przyciski z pierwszego rzędu stoją tam, gdzie były, kursor ich nie goni
+    for (const b of el.querySelectorAll(el.matches(".is-wide, .toast-stack") ? ".toast-more, .toast-close" : "button")) b.style.translate = grow > 0 && toastLift < 0 ? `0 ${grow.toFixed(2)}px` : "";
     T.body.style.height = between ? `${T.bodyFull - (T.full - T.h - grow)}px` : "";
     T.body.style.maxHeight = grow > 0 && T.cap ? `${T.cap}px` : "";
     T.more.setAttribute("aria-expanded", String(T.open));
+    toastFog(el, grow > 0 && T.cap > 0);
     edge = Math.max(edge, T.at + T.h + grow);
   });
   for (const el of toastAll()) {
@@ -155,6 +161,15 @@ function toastPlace(glide = false) {
   toastBox.style.setProperty("--toast-reach", `${Math.max(edge, h0)}px`);
   toastBox.classList.toggle("is-open", toastStackOpen);
   if (glide) toastRun();
+}
+
+/** Mgła przy krawędzi, za którą jest jeszcze treść (za długi dymek). Zakres przewijania mierzy raz po zmianie układu. */
+function toastFog(el, long = true) {
+  const T = el._t;
+  if (long && T.range < 0 && el.classList.contains("is-scroll")) { T.range = T.body.scrollHeight - T.body.clientHeight; T.top = T.body.scrollTop; }
+  el.classList.toggle("is-long", long);
+  el.classList.toggle("fog-top", long && T.top > 1);
+  el.classList.toggle("fog-bottom", long && (T.range < 0 || T.top < T.range - 1));
 }
 
 // ── ruch ─────────────────────────────────────────────────────────────────────────────────────
@@ -187,7 +202,7 @@ function toastFrame(now) {
       busy = true;
     } else if (T.moving) {
       const to = T.open ? T.extra : 0;
-      [T.x, T.v] = toastSpring(T.x, T.v, to, dt, 0.8);
+      [T.x, T.v] = toastSpring(T.x, T.v, to, dt, T.peek ? 1 : 0.8);
       if (Math.abs(T.x - to) < 0.3 && Math.abs(T.v) < 10) { T.x = to; T.v = 0; T.moving = false; } else busy = true;
     }
     if (T.c && toastDrag?.el !== el) {
@@ -206,6 +221,7 @@ function toastFrame(now) {
 /** Dojedź do stanu spoczynku (T.open); `v` w px/ms. */
 function toastSettle(el, v = 0) {
   const T = el._t;
+  if (!T.open && T.top) T.body.scrollTop = T.top = 0; // zwija się do początku tekstu, nie do środka
   T.moving = !toastCalm.matches;
   T.v = v * 1000;
   if (!T.moving) T.x = T.open ? T.extra : 0;
@@ -225,8 +241,9 @@ function setToastStack(open, v = 0) {
   if (!same || toastQ !== (open ? 1 : 0)) toastSettleStack(v);
   layoutToasts();
 }
-function toastExpand(el, open, v = 0) {
+function toastExpand(el, open, v = 0, peek = false) {
   el._t.open = open && el._t.extra > 0;
+  el._t.peek = peek; // sam kursor nie pcha dymka, więc bez odbicia: przyciski pod nim nie drgną
   toastSettle(el, v);
   layoutToasts();
 }
@@ -323,7 +340,9 @@ document.addEventListener("pointermove", (e) => {
     // RUCH myszy nad dymkiem, nie samo wejście: dymek, który wyskoczył pod nieruchomym kursorem, też dostaje
     // „enter” i wisiałby bez końca nad przyciskami pod spodem
     const over = toastBox.childElementCount > 0 && toastBox.contains(/** @type {Node} */ (e.target));
+    if (!over && toastMouse && e.buttons && liveToasts().some(toastPeeked)) return; // zaznaczanie tekstu wyjechało za brzeg
     if (over !== toastMouse || (over && !toastStackOpen)) toastHover(over);
+    toastRest(e, over);
     return;
   }
   const D = toastDrag;
@@ -395,9 +414,40 @@ toastBox.addEventListener("mousedown", (e) => {
 function toastHover(over) {
   toastMouse = over;
   if (over) setToastStack(true);
-  else if (!liveToasts().some((el) => el._t.open)) setToastStack(false);
+  else {
+    toastRest(null, false);
+    const peeked = liveToasts().filter(toastPeeked);
+    if (liveToasts().every((el) => !el._t.open || el._t.peek)) setToastStack(false);
+    else peeked.forEach((el) => toastExpand(el, false, 0, true));
+  }
   toastSync();
 }
+/** Rozwinięty samym kursorem: zwija się, gdy mysz zjedzie z dymków (ten otwarty strzałką zostaje). */
+const toastPeeked = (el) => el._t.open && el._t.peek;
+/** Kursor stanął na tekście: rozwiń. Ruch tylko przestawia zegar; w co trafia kursor, sprawdza się raz, na końcu. */
+function toastRest(e, over) {
+  const text = over && !e.buttons && e.target.closest(".toast-body");
+  if (text && toastDwell && Math.hypot(e.clientX - toastDwellX, e.clientY - toastDwellY) <= TOAST_JITTER) return;
+  clearTimeout(toastDwell);
+  toastDwell = 0;
+  if (!text) return;
+  toastDwellX = e.clientX;
+  toastDwellY = e.clientY;
+  const wait = () => {
+    toastDwell = setTimeout(() => {
+      if (toastQMoving) { wait(); return; } // stos się jeszcze rozkłada
+      const el = /** @type {any} */ (document.elementFromPoint(toastDwellX, toastDwellY)?.closest(".toast-body")?.closest(".toast"));
+      if (!el?._t || el._t.open || !el._t.extra || el.classList.contains("out")) return;
+      toastExpand(el, true, 0, true);
+    }, TOAST_DWELL_MS);
+  };
+  wait();
+}
+document.addEventListener("pointerdown", () => toastRest(null, false), true);
+// kółko nad dymkiem przewija najwyżej jego wnętrze (na końcu treści zatrzymuje je overscroll-behavior)
+toastBox.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey && !/** @type {HTMLElement} */ (e.target).closest(".toast.is-scroll .toast-body")) e.preventDefault();
+}, { passive: false });
 document.documentElement.addEventListener("pointerleave", () => { if (toastMouse) toastHover(false); });
 toastBox.addEventListener("focusin", (e) => {
   const from = /** @type {Node | null} */ (e.relatedTarget);
@@ -454,7 +504,8 @@ function toastAdd(el, ms, { details = "", plain = false } = {}) {
   el.append(close);
   more.addEventListener("click", (e) => { e.stopPropagation(); toastExpand(el, !el._t.open); });
   close.addEventListener("click", (e) => { e.stopPropagation(); toastClose(el); });
-  el._t = { body, details: det, more, close, x: 0, v: 0, c: 0, cv: 0, y: null, at: 0, open: false, moving: false, fly: false, fade: false, enter: true, dirty: true, extra: 0, h: 0, full: 0, bodyFull: 0, timer: 0, left: ms, end: 0 };
+  body.addEventListener("scroll", () => { el._t.top = body.scrollTop; toastFog(el, el.classList.contains("is-long")); }, { passive: true });
+  el._t = { body, details: det, more, close, x: 0, v: 0, c: 0, cv: 0, y: null, at: 0, open: false, peek: false, top: 0, range: -1, moving: false, fly: false, fade: false, enter: true, dirty: true, extra: 0, h: 0, full: 0, bodyFull: 0, timer: 0, left: ms, end: 0 };
   // ktoś czyta rozwinięty dymek: nowy staje obok, nie na nim
   const reading = liveToasts().some((x) => x._t.open);
   toastDetails(el, details);
