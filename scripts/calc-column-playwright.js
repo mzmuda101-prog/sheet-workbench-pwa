@@ -11,6 +11,7 @@
 //   7. „Nie uzupełniaj automatycznie” wyłącza przełącznik (zapamiętany): nowa kolumna i nowy wiersz bez automatu.
 
 const pw = require("playwright");
+const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");
@@ -24,8 +25,6 @@ const PY = fs.existsSync(VENV_PY) ? VENV_PY : "python3";
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
-const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
-const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));
 
 function makeFixture(file) {
   const py = spawnSync(PY, ["-I", "-c", `
@@ -69,7 +68,7 @@ async function run() {
   await page.setInputFiles("#fileInput", FILE);
   await page.waitForFunction(() => currentHeaderRow === 1 && !!document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 20000 });
   await page.evaluate(() => { sheetEditUi.setMode("edit"); autoFillFormulasEl.checked = true; syncCellStyleFlags(); });
-  await sleep(300);
+  await tableSettled(page);
 
   const td = (r, c) => `#dataTable tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`;
   const col = (L) => page.evaluate((L) => [2, 3, 4, 5, 6].map((r) => { const x = workbook.Sheets[currentSheetName][L + r]; return x ? (x.f ? "f:" + x.f + "=" + x.v : x.v) : null; }), L);
@@ -82,9 +81,9 @@ async function run() {
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(text);
     await page.keyboard.press("Tab");
-    await sleep(400);
+    await tableSettled(page);
     await page.keyboard.press("Escape");
-    await sleep(150);
+    await tableSettled(page);
   };
 
   // 1.
@@ -115,15 +114,15 @@ async function run() {
   } else console.warn("⚠️  schemat Office pominięty — brak .NET");
 
   // 2.
-  await page.evaluate(() => undoLast()); await sleep(300);
+  await page.evaluate(() => undoLast()); await tableSettled(page);
   const c2a = await col("C");
   ok("2. 1. Cofnij: zostaje tylko formuła wpisana ręcznie", c2a[0] && c2a[0].startsWith("f:B2*2") && c2a.slice(1).every((x) => x == null), c2a);
-  await page.evaluate(() => undoLast()); await sleep(300);
+  await page.evaluate(() => undoLast()); await tableSettled(page);
   const c2b = await col("C");
   ok("2. 2. Cofnij: kolumna pusta", c2b.every((x) => x == null), c2b);
   const s2 = await saveTable("po-cofnij.xlsx");
   ok("2. zapis po Cofnij: „Wynik” już nie jest kolumną obliczeniową", !/name="Wynik"[^>]*><calculatedColumnFormula>/.test(s2.xml), s2.xml.slice(s2.xml.indexOf("<tableColumns"), s2.xml.indexOf("</tableColumns>")));
-  await page.evaluate(() => { redoLast(); redoLast(); }); await sleep(300);
+  await page.evaluate(() => { redoLast(); redoLast(); }); await tableSettled(page);
   const c2c = await col("C");
   ok("2. Ponów ×2: znów cała kolumna", c2c.every((x) => x && x.startsWith("f:")), c2c);
 
@@ -145,22 +144,22 @@ async function run() {
   await type(2, 2, "=B3*4");
   const before5 = await col("C");
   await page.click(".toast .toast-action:not(.toast-action-2)");
-  await sleep(300);
+  await tableSettled(page);
   const c5 = await col("C");
   ok("5. „Cofnij uzupełnienie” w dymku cofa tylko wypełnienie", before5.every((x) => x && x.includes("*4")) && c5[1] && c5[1].includes("B3*4") && c5[0].includes("*3") && c5[4].includes("*3"), { before5, c5 });
 
   // 6. nowy wiersz: formuły z góry (kolumny E i C) + dymek raz
   await clearToasts();
-  await page.click("#addRowBtn"); await sleep(300);
-  await page.keyboard.type("Franek"); await page.keyboard.press("Tab"); await sleep(400); await page.keyboard.press("Escape"); await sleep(150);
+  await page.click("#addRowBtn"); await tableSettled(page);
+  await page.keyboard.type("Franek"); await page.keyboard.press("Tab"); await tableSettled(page); await page.keyboard.press("Escape"); await tableSettled(page);
   const r7 = await page.evaluate(() => ["E7", "C7", "F7"].map((k) => { const x = workbook.Sheets[currentSheetName][k]; return x && x.f ? x.f : null; }));
   const t6 = await toasts();
   ok("6. nowy wiersz dostaje formuły z wierszy wyżej", r7[0] === "B7+1", r7);
   ok("6. nowy wiersz w tabeli dostaje formułę kolumny obliczeniowej z pliku (choć 3 z 5 by jej nie dała)", r7[2] === "B7*10", r7);
   ok("6. dymek o nowym wierszu (za pierwszym razem) z 2 przyciskami", t6.some((x) => /Nowy wiersz dostał formuły/.test(x.msg) && x.btns.length === 2), t6);
   await clearToasts();
-  await page.click("#addRowBtn"); await sleep(300);
-  await page.keyboard.type("Gosia"); await page.keyboard.press("Tab"); await sleep(400); await page.keyboard.press("Escape"); await sleep(150);
+  await page.click("#addRowBtn"); await tableSettled(page);
+  await page.keyboard.type("Gosia"); await page.keyboard.press("Tab"); await tableSettled(page); await page.keyboard.press("Escape"); await tableSettled(page);
   ok("6. przy kolejnym nowym wierszu dymka już nie ma", !(await toasts()).some((x) => /Nowy wiersz dostał/.test(x.msg)));
 
   // 7. „Nie uzupełniaj automatycznie”
@@ -168,15 +167,15 @@ async function run() {
   await clearToasts();
   await type(1, 2, "=B2*5");
   await page.click(".toast .toast-action-2");
-  await sleep(300);
+  await tableSettled(page);
   const st7 = await page.evaluate(() => ({ on: swbAutoFillOn, box: autoFillFormulasEl.checked, saved: JSON.parse(localStorage.getItem(CELL_STYLE_PREFS_KEY) || "{}").autoFill }));
   ok("7. „Nie uzupełniaj automatycznie” wyłącza przełącznik i go zapamiętuje", !st7.on && !st7.box && st7.saved === false, st7);
   await page.evaluate(() => { const ws = workbook.Sheets[currentSheetName]; ["C3", "C4", "C5", "C6", "C7", "C8"].forEach((k) => { if (ws[k] && ws[k].f) delete ws[k]; }); });
   await type(2, 2, "=B3*6");
   const c7 = await col("C");
   ok("7. przy wyłączonym automacie formuła zostaje w jednej komórce", c7[1] && c7[1].includes("B3*6") && c7[2] == null && c7[3] == null, c7);
-  await page.click("#addRowBtn"); await sleep(300);
-  await page.keyboard.type("Hania"); await page.keyboard.press("Tab"); await sleep(400); await page.keyboard.press("Escape"); await sleep(150);
+  await page.click("#addRowBtn"); await tableSettled(page);
+  await page.keyboard.type("Hania"); await page.keyboard.press("Tab"); await tableSettled(page); await page.keyboard.press("Escape"); await tableSettled(page);
   const r9 = await page.evaluate(() => { const x = workbook.Sheets[currentSheetName].E9; return x && x.f ? x.f : null; });
   ok("7. przy wyłączonym automacie nowy wiersz bez formuł z góry", r9 === null, r9);
   await page.evaluate(() => { autoFillFormulasEl.checked = true; syncCellStyleFlags(); saveCellStylePreferences(); });

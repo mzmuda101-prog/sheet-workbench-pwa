@@ -10,11 +10,16 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const XLSX = require(path.join(__dirname, "..", "lib", "xlsx.full.min.js"));
+const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const fails = [];
 const ok = (name, cond, got) => { console.log(`${cond ? "ok  " : "BŁĄD"} ${name}`); if (!cond) fails.push(`${name} — ${JSON.stringify(got)}`); };
+
+// Przejścia CSS w mierzonych elementach skończone: przycisk albo okno w pół ruchu ma inny rozmiar i miejsce.
+const still = (page, sels) => page.waitForFunction((q) => !document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime))
+  && [.../** @type {NodeListOf<Element>} */ (document.querySelectorAll(q))].some((el) => el.contains(/** @type {any} */ (a.effect).target) || /** @type {any} */ (a.effect).target?.contains(el))), sels.join(","), { timeout: 15000 });
 
 const NAMES = ["Czynsz", "Zakupy", "Prąd", "Kino", "Gaz", "Woda", "Auto", "Dom", "Pies", "Kot"];
 const MIXED = Array.from({ length: 12 }, (_, i) => [`R${i + 1}`, (i + 1) % 3 ? "a" : "b", ((i + 1) * 37) % 101]);
@@ -48,15 +53,19 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     await page.evaluate(() => document.getElementById("heroSplash")?.remove());
     if (withFile) await page.setInputFiles("#fileInput", withFile === true ? file : withFile);
     else await page.locator("#emptyNewBtn").click();
-    const ready = () => page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 30000 });
+    // Po wczytaniu pliku i po operacji na wierszach strona robi przejście (vt-scene): przeglądarka pokazuje wtedy obraz strony,
+    // więc stuknięcie i elementFromPoint nie trafiają w tabelę. Na serwerze CI trwało dłużej niż stała przerwa.
+    const ready = async () => {
+      await page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 30000 });
+      await settled(page);
+    };
     await ready();
-    await page.waitForTimeout(500);
     const box = (sel) => page.locator(sel).first().boundingBox();
     const td = (row, col) => `#dataTable tr[data-row-key$=":${row - 1}"] td[data-col-index="${col}"]`;
     return {
       ctx, page, box, td, ready,
       // dwa stuknięcia w tę samą komórkę w 420 ms to edycja — stąd odstęp
-      tap: async (sel, fx = 0.5) => { const b = await box(sel); await page.touchscreen.tap(b.x + b.width * fx, b.y + b.height / 2); await page.waitForTimeout(450); },
+      tap: async (sel, fx = 0.5) => { const b = await box(sel); await page.touchscreen.tap(b.x + b.width * fx, b.y + b.height / 2); await page.waitForTimeout(450); await settled(page); },
       state: () => page.evaluate(() => ({ cell: focusedCellState && `${+focusedCellState.rowKey.split(":")[1] + 1}:${focusedCellState.colIndex0}`, menu: document.querySelector("#cellMenu:not(.hidden) .cell-menu-head")?.textContent || null })),
       names: () => page.evaluate(() => baseRows.map((r) => String(r.values[0] ?? "")).filter(Boolean)),
       select: (row, col) => page.evaluate(([r, c]) => { setSelectionKind("cell"); setFocusedCell(`wide:${r - 1}`, c, { scroll: false }); }, [row, col]),
@@ -64,9 +73,9 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
         await page.waitForFunction((k) => baseRows.filter((r) => String(r.values[0] ?? "")).length === k, n, { timeout: 8000 }).catch(() => {});
         await ready(); // operacja na wierszach wczytuje plik od nowa — tabela stoi w miejscu dopiero po niej
       },
-      small: (sels) => page.evaluate((list) => list.flatMap((s) => [...document.querySelectorAll(s)]).filter((e) => e.getClientRects().length)
+      small: async (sels) => (await still(page, sels), page.evaluate((list) => list.flatMap((s) => [...document.querySelectorAll(s)]).filter((e) => e.getClientRects().length)
         .map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.className, w: Math.round(r.width), h: Math.round(r.height), out: r.left < 0 || r.right > innerWidth + 0.5 }; })
-        .filter((r) => r.w < 36 || r.h < 36 || r.out), sels),
+        .filter((r) => r.w < 36 || r.h < 36 || r.out), sels)),
     };
   }
   const without = (...gone) => NAMES.filter((n) => !gone.includes(n));
@@ -99,9 +108,9 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     ok(`${at}: „Usuń wiersz” usuwa wiersz z tytułu menu`, /Zakupy/.test(title || "") && eq(await T.names(), without("Zakupy")), [title, await T.names()]);
 
     // ── uchwyt dalej daje się złapać palcem i rozciąga zaznaczenie ──
-    await page.waitForTimeout(400);
+    await settled(page);
     await T.select(3, 0);
-    await page.waitForTimeout(100);
+    await settled(page);
     const range = await page.evaluate(() => {
       const el = document.querySelector(".fill-handle:not(.sel-start)");
       const b = el.getBoundingClientRect();
@@ -118,6 +127,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     await T.select(4, 0);
     await T.tap(td(5, 1), 0.3);
     await page.evaluate(() => document.getElementById("scrollTopFab").classList.add("is-visible"));
+    await still(page, ["#scrollTopFab", "#clearSelectionFab"]);
     const over = await page.evaluate(() => {
       const r = (id) => document.getElementById(id).getBoundingClientRect();
       const foot = r("tableFoot");
@@ -137,7 +147,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
       await page.locator("#heroSheetBtn").tap();
       await page.locator(".sheet-menu [role=option], .sheet-menu .sheet-menu-item").filter({ hasText: "Inny" }).first().tap();
       await page.waitForFunction(() => currentSheetName === "Inny", null, { timeout: 8000 }).catch(() => {});
-      await page.waitForTimeout(300);
+      await T.ready();
       ok(`${at}: widać nazwę bieżącego arkusza i da się przejść do innego`, before === "Budżet" && (await label()) === "Inny", [before, await label()]);
     }
     await T.ctx.close();
@@ -164,18 +174,18 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     await page.locator("#rowOpsMenu .ro-del-row").click();
     await D.waitRows(9);
     ok("komputer: menu numeru wiersza usuwa ten wiersz mimo zmiany zaznaczenia", eq(await D.names(), without("Prąd")), await D.names());
-    await page.waitForTimeout(400);
+    await settled(page);
     await page.locator("#dataTable thead tr.guide-row th.guide-cell").nth(1).click({ button: "right" });
     await D.select(3, 0);
     await page.locator("#rowOpsMenu .ro-del-col").click();
     await page.waitForFunction(() => !currentHeaders.includes("Typ"), null, { timeout: 8000 }).catch(() => {});
     const heads = await page.evaluate(() => currentHeaders.slice(0, 2));
     ok("komputer: menu litery kolumny usuwa tę kolumnę", eq(heads, ["Opis", "Kwota"]), heads);
-    await page.waitForTimeout(400);
+    await settled(page);
     await page.locator('#dataTable tr.header-row th[data-col-index="1"]').click({ button: "right" });
     await D.select(3, 0);
     await page.locator("#cellMenu .cmi-hdr-sort-desc").click();
-    await page.waitForTimeout(400);
+    await settled(page);
     const first = await page.locator("#dataTable tbody tr[data-row-key] td[data-col-index='0']").first().innerText();
     ok("komputer: menu nagłówka sortuje swoją kolumnę", first.trim() === "Kot", first);
     await D.ctx.close();
@@ -187,7 +197,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     await S.page.keyboard.press("ControlOrMeta+-");
     await S.waitRows(9);
     ok("Shift+Spacja, ⌘−: od razu usuwa zaznaczony wiersz", eq(await S.names(), without("Prąd")), await S.names());
-    await S.page.waitForTimeout(400);
+    await settled(S.page);
     await S.page.locator(S.td(4, 0)).click();
     await S.page.keyboard.press("Shift+Space");
     await S.page.keyboard.press("ControlOrMeta+Shift+=");
@@ -204,7 +214,8 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     const askOn = async (page) => {
       await page.evaluate(() => { saveWorkbookAs(); });
       await page.waitForSelector("#saveAsModal:not(.hidden)");
-      await page.waitForTimeout(300);
+      await settled(page);
+      await still(page, ["#saveAsModal .modal-content"]);
       return page.evaluate(() => {
         const m = document.querySelector("#saveAsModal .modal-content").getBoundingClientRect(), i = document.getElementById("saveAsNameInput").getBoundingClientRect();
         return { name: saveAsNameInputEl.value, left: Math.round(i.left - m.left), right: Math.round(m.right - i.right) };
@@ -248,7 +259,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     const menu = () => page.locator("#cellMenu:not(.hidden), #rowOpsMenu:not([hidden])").count();
     const byFilter = { set: async () => { await filter('Typ:="b"'); await rows(4); }, reset: async () => { await page.keyboard.press("ControlOrMeta+Shift+x"); await rows(12); } };
     const bySort = {
-      set: async () => { await page.evaluate(() => swbHeaderSort("Kwota", "desc")); await page.waitForTimeout(150); },
+      set: async () => { await page.evaluate(() => swbHeaderSort("Kwota", "desc")); await settled(page); },
       reset: async () => { await page.keyboard.press("ControlOrMeta+Alt+r"); await page.waitForFunction(() => currentDisplayModel.rows[0].values[0] === "R1", null, { timeout: 5000 }).catch(() => {}); },
     };
     for (const [what, how] of /** @type {[string, typeof byFilter][]} */ ([["filtr", byFilter], ["sortowanie", bySort]])) {
@@ -282,7 +293,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
       if (key.endsWith("-")) await page.evaluate(() => swbSelectWholeRows(focusedCellState.rowKey, selectedCellState.rowKey));
       await byFilter.reset();
       await page.keyboard.press(key);
-      await page.waitForTimeout(300);
+      await settled(page);
       if (key.endsWith("-") && await menu()) await page.locator("#rowOpsMenu .ro-del-row").click();
       if (key === "ControlOrMeta+x") await page.waitForFunction(() => swbCutSource, null, { timeout: 5000 }).catch(() => {});
       else await page.waitForFunction(() => baseRows.filter((r) => String(r.values[0] ?? "")).length < 12, null, { timeout: 8000 }).catch(() => {});
@@ -298,12 +309,12 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
     await page.locator("#dataTable thead tr.guide-row th.guide-cell").nth(1).click({ button: "right" });
     await page.locator("#rowOpsMenu .ro-ins-col-left").click();
     await page.waitForFunction(() => currentHeaders[2] === "Typ", null, { timeout: 5000 });
-    await page.waitForTimeout(300);
+    await V.ready();
     await page.locator('#dataTable tr.header-row th[data-col-index="2"]').click({ button: "right" });
     const opened = await menu();
     await page.keyboard.press("ControlOrMeta+z");
     await page.waitForFunction(() => currentHeaders[1] === "Typ", null, { timeout: 5000 });
-    await page.waitForTimeout(200);
+    await V.ready();
     ok("Cofnij zamyka menu nagłówka, którego kolumna się przesunęła", opened === 1 && (await menu()) === 0, [opened, await menu()]);
     await V.ctx.close();
   }
@@ -312,7 +323,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
   async function besideEditor() {
     const T = await open(820, 1180, true);
     const { page, td } = T;
-    const edit = async (text) => { await page.evaluate(() => { if (!swbIsEditMode()) sheetEditUi.setMode("edit"); }); await T.select(4, 1); await page.evaluate(() => openCellEditor(findCellElement(focusedCellState))); await page.waitForTimeout(150); await page.keyboard.type(text); };
+    const edit = async (text) => { await page.evaluate(() => { if (!swbIsEditMode()) sheetEditUi.setMode("edit"); }); await T.select(4, 1); await page.evaluate(() => openCellEditor(findCellElement(focusedCellState))); await settled(page); await page.keyboard.type(text); };
     await edit("NOWE");
     await T.tap(td(5, 1), 0.4);
     const s = await page.evaluate(() => [focusedCellState?.rowKey, !!activeCellEditor, workbook.Sheets[currentSheetName].B4?.v]);
@@ -346,7 +357,8 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
       await page.evaluate((l) => applyLanguage(l), lang);
       for (const [w, h] of [[769, 1024], [820, 1180], [834, 1112], [844, 390], [1024, 768]]) {
         await page.setViewportSize({ width: w, height: h });
-        await page.waitForTimeout(250);
+        await settled(page);
+        await still(page, ["#tableFoot", "#zoomOutBtn", "#zoomInBtn"]);
         const r = await page.evaluate(() => {
           const edge = Math.min(...["#tableFoot", ".table-panel"].map((s) => document.querySelector(s).getBoundingClientRect().right));
           const name = document.getElementById("heroSheetBtn").getBoundingClientRect();
@@ -369,6 +381,6 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
   await run("paski", "zapis", "pole", "nazwa");
   ok("bez błędów JS", !errors.length, errors);
   await browser.close();
-  if (fails.length) { console.error(`\nFAIL (${ENGINE}) ${fails.length}:\n${fails.join("\n")}`); process.exit(1); }
+  if (fails.length) { console.error(`\nFAIL (${ENGINE}) ${fails.length}:\n${fails.map((f) => `✗ (${ENGINE}) ${f}`).join("\n")}`); process.exit(1); }
   console.log(`OK (${ENGINE})`);
 })().catch((e) => { console.error(e); process.exit(1); });

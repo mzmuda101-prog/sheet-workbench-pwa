@@ -4,10 +4,12 @@
 // Przewijanie nie zamyka koła, nie zmienia wycinka i nie wybiera polecenia; strona pod kołem stoi.
 // ENGINE=chromium|webkit; REDUCED=1 — „ogranicz ruch” (przewijanie od razu). APP_URL jak w innych testach koła.
 const playwright = require("playwright");
+const { hold, step } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let cur = null; // strona, na której trwa test: sleep() przesuwa JEJ zegar (page-clock.js)
+const sleep = (ms) => step(cur, ms, ".qw");
 const LONG = Array.from({ length: 14 }, (_, i) => `Zdanie numer ${i + 1} długiego opisu, które nie mieści się w środku koła.`).join(" ");
 
 (async () => {
@@ -23,7 +25,9 @@ const LONG = Array.from({ length: 14 }, (_, i) => `Zdanie numer ${i + 1} długie
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(APP_URL + "?sample=300", { waitUntil: "load" });
     await page.evaluate(() => document.getElementById("heroSplash")?.remove());
-    await sleep(300);
+    await page.waitForTimeout(300);
+    await hold(page);
+    cur = page;
 
     await page.evaluate((long) => {
       window.__picked = [];

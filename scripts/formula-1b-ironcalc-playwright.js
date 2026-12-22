@@ -104,12 +104,14 @@ async function runCore() {
   await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); });
   await page.waitForFunction(() => typeof XLSX !== "undefined" && typeof SwbFormulaBackend !== "undefined");
 
+  // Plik sam otwiera swój pierwszy arkusz (wszystkie testowe mają go pierwszego), więc czekamy na TEN plik narysowany do końca.
+  // Dawniej test czekał na listę arkuszy, która była pełna jeszcze z poprzedniego pliku, i wczytywał arkusz drugi raz w trakcie pierwszego.
   async function openFile(file, sheetName) {
+    const before = await page.evaluate(() => swbFileId);
     await page.setInputFiles("#fileInput", file);
-    await page.waitForFunction(() => document.getElementById("sheetSelect")?.options?.length > 0, null, { timeout: 20000 });
-    await sleep(200);
-    await page.evaluate((sn) => { sheetSelect.value = sn; loadBtn.click(); }, sheetName);
-    await page.waitForFunction((sn) => currentSheetName === sn && !!document.querySelector("#dataTable tbody tr[data-row-key]"), sheetName, { timeout: 20000 });
+    await page.waitForFunction(([id, sn]) => swbFileId !== id && currentSheetName === sn && sheetLoadedName === sn && !!currentDisplayModel && !_viewRefreshRaf
+      && document.body.getAttribute("aria-busy") !== "true" && !document.documentElement.classList.contains("vt-scene")
+      && !!document.querySelector("#dataTable tbody tr[data-row-key]"), [before, sheetName], { timeout: 20000 });
     await sleep(300);
     await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); });
   }
@@ -470,7 +472,7 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as zout:
   fs.rmSync(tmp, { recursive: true, force: true });
   if (errors.length) failures.push("błędy strony/CSP: " + errors.join(" | "));
   if (failures.length) {
-    console.error(`❌ formula-1b-ironcalc (${ENGINE_NAME}):\n  - ` + failures.join("\n  - "));
+    console.error(`❌ formula-1b-ironcalc (${ENGINE_NAME}):\n  ✗ ` + failures.join("\n  ✗ "));
     process.exit(1);
   }
   console.log(`✅ formula-1b-ironcalc (${ENGINE_NAME}): pure-JS bez Workera, XIRR/IRR/NPV/RATE/LET/LAMBDA/BYROW/VSTACK/INDIRECT/OFFSET/REGEXEXTRACT/NORM.S.INV, spill 2D, zapis .xlsx, terminate()`);
@@ -556,7 +558,7 @@ async function runOffline() {
   server.close();
   if (errors.length) failures.push("błędy strony/CSP: " + errors.join(" | "));
   if (failures.length) {
-    console.error("❌ formula-1b-offline:\n  - " + failures.join("\n  - "));
+    console.error("❌ formula-1b-offline:\n  ✗ " + failures.join("\n  ✗ "));
     process.exit(1);
   }
   console.log("✅ formula-1b-offline: Service Worker serwuje sheet-formula.wasm bez sieci, brak błędów CSP");

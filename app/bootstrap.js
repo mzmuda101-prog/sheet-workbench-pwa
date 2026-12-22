@@ -674,25 +674,10 @@ document.addEventListener("keydown", (e) => {
     ? isQuickSearchPopupOpen()
     : !!(quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden"));
 
-  // Popup szybkiego szukania ma priorytet: Enter = Szukaj (niezależnie od fokusu),
-  // strzałki ↓/↑ = live wyniki, Esc obsługiwane niżej. Bez tego Enter na „luźnym"
+  // Popup szybkiego szukania ma priorytet: Enter = Szukaj (niezależnie od fokusu), Esc obsługiwane
+  // niżej, a strzałki ↓/↑ po wynikach w wireQuickSearchScope (ui-controls.js). Bez tego Enter na „luźnym"
   // fokusie otwierał edytor komórki zamiast szukać.
   if (popupOpen && !anyMod && !e.altKey) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      // Tylko z pola szukania albo z samej listy trafień. Wcześniej ten warunek łapał
-      // KAŻDY cel przy otwartej liście — więc ↓/↑ na <select> „Tryb"/„Akcja" nie
-      // zmieniało opcji, tylko uciekało do wyników. Na klawiaturze bez myszy te dwa
-      // selecty były przez to praktycznie nie do przestawienia.
-      const target = e.target;
-      const fromQsInput = target === quickSearchPopupInput || target === quickSearchEl;
-      const fromLiveItem = !!(target && typeof /** @type {HTMLElement} */ (target).closest === "function" && /** @type {HTMLElement} */ (target).closest(".qs-live-item"));
-      if ((fromQsInput || fromLiveItem)
-        && typeof navigateQsLiveResults === "function"
-        && navigateQsLiveResults(e.key === "ArrowDown" ? 1 : -1)) {
-        e.preventDefault();
-        return;
-      }
-    }
     if (e.key === "Enter") {
       // Checkbox/przycisk/live-hit: własna aktywacja (tablet + klawiatura bez myszy).
       if (typeof qsEnterShouldActivateControl === "function" && qsEnterShouldActivateControl(e.target)) {

@@ -3577,7 +3577,6 @@ function navigateQsLiveResults(dir, preferredCtx) {
 function wireQuickSearchScope(ctx) {
   if (!ctx.inputEl && !ctx.toggleEl) return;
   qsContexts.push(ctx);
-  let timer = null;
   if (ctx.toggleEl) {
     ctx.toggleEl.addEventListener("click", () => {
       qsAllSheetsScope = !qsAllSheetsScope;
@@ -3588,9 +3587,8 @@ function wireQuickSearchScope(ctx) {
   }
   if (ctx.inputEl) {
     ctx.inputEl.addEventListener("input", () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => renderQsLive(ctx), 180);
-      ctx.liveTimer = timer; // hideQsLive kasuje — Enter tuż po pisaniu nie otwiera listy ponownie
+      window.clearTimeout(ctx.liveTimer);
+      ctx.liveTimer = window.setTimeout(() => { ctx.liveTimer = 0; renderQsLive(ctx); }, 180); // hideQsLive kasuje — Enter tuż po pisaniu nie otwiera listy ponownie
     });
     ctx.inputEl.addEventListener("focus", () => {
       const len = (ctx.inputEl.value || "").trim().length;
@@ -3609,14 +3607,16 @@ function wireQuickSearchScope(ctx) {
         }
       }
       if (e.key === "Escape") hideQsLive(ctx);
-      // Strzałki ↓/↑ z pola → nawigacja po live-podglądzie (Enter na pozycji = wybór).
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        if (navigateQsLiveResults(e.key === "ArrowDown" ? 1 : -1, ctx)) {
-          e.preventDefault();
-        }
-      }
     });
   }
+  // Strzałki ↓/↑ z pola i z listy → chodzenie po live-podglądzie (Enter na pozycji = wybór). JEDYNE miejsce tej
+  // obsługi, dla paska i okienka; inne strzałki w okienku (np. na <select> „Tryb”) działają po swojemu.
+  [ctx.inputEl, ctx.liveEl].forEach((el) => el && el.addEventListener("keydown", (/** @type {KeyboardEvent} */ e) => {
+    if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    // Tuż po pisaniu lista jest jeszcze stara, a odświeżenie za chwilę podmieniłoby pozycję z fokusem
+    if (ctx.liveTimer) { window.clearTimeout(ctx.liveTimer); ctx.liveTimer = 0; renderQsLive(ctx); }
+    if (navigateQsLiveResults(e.key === "ArrowDown" ? 1 : -1, ctx)) e.preventDefault();
+  }));
   // Przełączenie „Operatory wyszukiwania" → przelicz live-podgląd tym samym trybem.
   if (ctx.operatorsEl) ctx.operatorsEl.addEventListener("change", () => renderQsLive(ctx));
   document.addEventListener("click", (e) => {

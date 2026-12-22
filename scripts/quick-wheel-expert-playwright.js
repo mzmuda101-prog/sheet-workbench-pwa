@@ -6,10 +6,12 @@
 // ENGINE=webkit — Safari. Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
+const { hold, step } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let cur = null; // strona, na której trwa test: sleep() przesuwa JEJ zegar (page-clock.js)
+const sleep = (ms) => step(cur, ms, ".qw, .qw-flash");
 const KEY = "swb-quick-wheel-expert-v1";
 
 async function open(browser, { expert = false, reduced = false, file = true } = {}) {
@@ -38,7 +40,9 @@ async function open(browser, { expert = false, reduced = false, file = true } = 
     document.addEventListener("quickwheel:open", () => window.__opens++);
     document.addEventListener("quickwheel:pick", (e) => window.__picks.push({ id: e.detail.item.id, expert: !!e.detail.expert }));
   });
-  await sleep(400);
+  await page.waitForTimeout(400);
+  await hold(page);
+  cur = page;
   return { context, page, errors };
 }
 
@@ -58,11 +62,13 @@ async function run() {
   const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
   const mid = (page, type) => page.mouse[type]({ button: "middle" });
   const closeAll = async (page) => { await page.keyboard.press("Escape"); await sleep(150); await page.keyboard.press("Escape"); await sleep(250); };
-  /** Szybki ruch: wciśnij, od razu odjedź (kilka kroków, bez pauzy), puść. */
+  /** Szybki ruch: wciśnij, od razu odjedź (kilka kroków, bez pauzy), puść. Dla aplikacji zawsze 60 ms (próg 220 ms). */
   const flick = async (page, x, y, dx, dy) => {
     await page.mouse.move(x, y);
     await mid(page, "down");
+    await page.clock.runFor(30);
     await page.mouse.move(x + dx, y + dy, { steps: 3 });
+    await page.clock.runFor(30);
     await mid(page, "up");
     await sleep(120);
   };

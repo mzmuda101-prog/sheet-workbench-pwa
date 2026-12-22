@@ -10,6 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const VENV_PY = path.join(__dirname, "..", ".venv/bin/python");
@@ -61,11 +62,18 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
 
 (async () => {
   const browser = await pw[process.env.ENGINE || "chromium"].launch();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw" });
-  ctx.setDefaultTimeout(20000);
-  await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  const profile = async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw" });
+    ctx.setDefaultTimeout(20000);
+    await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+    return ctx;
+  };
+  let ctx = await profile();
   const errors = [];
-  const ready = (page) => page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 20000 });
+  const ready = async (page) => {
+    await page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 20000 });
+    await settled(page);
+  };
   const blank = async () => {
     const page = await ctx.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
@@ -101,7 +109,8 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
     await page.close({ runBeforeUnload: false });
     page = await blank();
     await page.click("#draftRecovery .btn.primary");
-    await page.waitForFunction(() => currentDisplayModel && baseRows.length >= 3 && document.body.getAttribute("aria-busy") !== "true");
+    await page.waitForFunction(() => currentDisplayModel && baseRows.length >= 3);
+    await ready(page);
     return page;
   };
   const exported = (page) => page.evaluate(async () => {
@@ -273,8 +282,9 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
   });
   same("eksport do CSV i ponowne otwarcie: nadal kwoty", again, [12.5, -5, -12.5]);
 
-
   // ── recenzja PR 62: 1904 z formułą po „Przywróć”; godziny między plikami ────
+  await ctx.close();
+  ctx = await profile(); // bez szkiców po poprzednich częściach: „Przywróć” ma dotyczyć tego pliku
   page = await open(path.join(tmp, "1904.xlsx"));
   await page.evaluate(() => { window.__type("C2", "24.12.2026"); window.__formula("C3", "=C2+1"); window.__formula("D2", "=C2+2"); window.__formula("C4", "=DATA(2026;12;31)"); window.__formula("G2", "=ROK(C3)"); window.__type("D4", "45000"); setDirtyState(true); });
   const after = ["C3", "D2", "C4", "G2", "D4"];
@@ -298,7 +308,8 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
     await page.evaluate(() => { window.__old = currentDisplayModel; });
     await page.setInputFiles("#fileInput", path.join(tmp, `${to}.xlsx`));
     // Dane są gotowe, zanim tabela się narysuje; do tego czasu wklejanie odmawia (wolny komputer w CI).
-    await page.waitForFunction((name) => currentFileName === name && currentDisplayModel && currentDisplayModel !== window.__old && currentDisplayModel.mode === "wide" && document.body.getAttribute("aria-busy") !== "true", `${to}.xlsx`);
+    await page.waitForFunction((name) => currentFileName === name && currentDisplayModel && currentDisplayModel !== window.__old && currentDisplayModel.mode === "wide", `${to}.xlsx`);
+    await ready(page);
     await page.evaluate(async () => {
       setFocusedCell(getRowSelectionKey(window.__ref("C4")[0]), 2);
       await pasteClipboardToSelection({ source: "app" });
@@ -338,6 +349,6 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
 
   ok("bez błędów strony", !errors.length, errors);
   await browser.close();
-  if (fails.length) { console.error(`\n❌ input-formats: ${fails.length}\n  ${fails.join("\n  ")}`); process.exit(1); }
+  if (fails.length) { console.error(`\n❌ input-formats: ${fails.length}\n  ✗ ${fails.join("\n  ✗ ")}`); process.exit(1); }
   console.log("\n✅ input-formats");
 })().catch((e) => { console.error("❌ input-formats:", e, fails); process.exit(1); });

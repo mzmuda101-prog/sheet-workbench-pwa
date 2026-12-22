@@ -15,6 +15,7 @@
 //   9. komentarz wątkowy (Excel 365): tylko do odczytu, polskie znaki (SheetJS gubi UTF-8).
 
 const pw = require("playwright");
+const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");
@@ -271,8 +272,8 @@ print(json.dumps({ws.title: {c.coordinate: [c.comment.text, c.comment.author] fo
   // 9. komentarz WĄTKOWY (Excel 365): tylko do odczytu, polskie znaki poprawne, zapis go nie rusza
   await page2.evaluate(() => { pendingEdits = {}; setDirtyState(false); });
   await page2.setInputFiles("#fileInput", path.join(__dirname, "fixtures", "threaded-comments.xlsx"));
-  await page2.waitForFunction(() => currentFileName === "threaded-comments.xlsx" && !!document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 20000 });
-  await sleep(400);
+  await page2.waitForFunction(() => currentFileName === "threaded-comments.xlsx" && !!currentDisplayModel, null, { timeout: 20000 });
+  await tableSettled(page2);
   const t9 = await page2.evaluate(() => {
     const n = swbNoteOf(currentSheetName, "A2");
     const r = XLSX.utils.decode_cell("A2").r;
