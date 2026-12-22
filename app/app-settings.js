@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.22", pl: [
+    "Ciemny motyw przyciemnia tylko aplikację, a arkusz zostaje biały i ma dokładnie te kolory co w pliku, jak w Excelu. Znika mocna zebra, a czarne ramki są znowu czarne.",
+    "Data w wąskiej kolumnie pokazuje się cała, gdy mieści się w Excelu. Wcześniej część takich dat zamieniała się w #######.",
+    "Podpowiedzi z listy pod edytowaną komórką są czytelne także w ciemnym motywie.",
+  ], en: [
+    "Dark theme now darkens only the app. The sheet stays white with exactly the colors from the file, as in Excel. The heavy striping is gone and black borders are black again.",
+    "A date in a narrow column is shown in full whenever it fits in Excel. Before, some of these dates turned into #######.",
+    "List suggestions under the cell you are editing are readable in the dark theme too.",
+  ] },
   { v: "v1.16.21", pl: [
     "Pasek zaznaczenia dobrze liczy godziny i czas trwania: 23:30 i 8:15 dają razem 31:45. To samo dotyczy sum nad tabelą, analiz i raportu. Wcześniej 23:30 liczyło się jako 2330.",
     "SUMY.CZĘŚCIOWE i AGREGUJ po filtrowaniu liczą tylko widoczne wiersze, jak w Excelu, a po zdjęciu filtra znowu wszystkie. Filtr niczego nie zmienia w zapisywanym pliku.",

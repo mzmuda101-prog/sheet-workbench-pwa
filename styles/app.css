@@ -28,7 +28,11 @@
 /* ===================================================
    DESIGN TOKENS
    =================================================== */
-:root {
+/* Arkusz (.table-wrap) jest jasny także w ciemnym motywie, jak w Excelu: białe komórki i kolory z pliku.
+   Dostaje tu jasne tokeny, więc reguły komórek nie mają wariantów ciemnych. Litery kolumn i numery
+   wierszy wracają do ciemnych w bloku niżej. */
+:root,
+[data-theme="dark"] .table-wrap {
   --bg: #edeae0;
   --surface: #f4f2ec;
   --panel: rgba(255, 255, 255, 0.62);
@@ -121,7 +125,8 @@
   --t-slow: 250ms ease;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-theme="dark"] .table-wrap :is(.guide-row th, .row-head, .ghost-head, thead th:first-child) {
   --bg: #0e1511;
   --qs-exact: #6cb6ec;
   --qs-exact-bg: rgba(108, 182, 236, 0.13);
@@ -990,8 +995,7 @@ body.splashing {
 [data-theme="dark"] .scroll-top-fab,
 [data-theme="dark"] .clear-sel-fab {
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--panel) 80%, transparent) 0%, color-mix(in srgb, var(--panel) 90%, transparent) 100%);
+  background: linear-gradient(var(--panel), var(--panel)), var(--surface); /* kryjące: przycisk leży na białym arkuszu */
 }
 
 /* Przycisk „Odznacz" (dotykowy zamiennik Esc, gdy aktywne zaznaczenie/fokus).
@@ -1186,8 +1190,7 @@ body.splashing {
   .table-actions,
   .quick-search { transition: none; }
   .guide-attention { animation: none; }
-  tbody tr.row-matched.search-match-pulse td,
-  tbody tr.row-matched.search-match-pulse .row-head { animation: none; }
+  tbody tr.row-matched.search-match-pulse td:not(.row-head) { animation: none; }
   /* Animacje dekoracyjne overlay'ów — spinner zostaje (informuje o trwającym wczytywaniu) */
   .modal,
   .modal-content,
@@ -3725,6 +3728,8 @@ html.low-power .sk-bone::after {
   border-radius: var(--r);
   margin-top: 2px;
   scrollbar-width: none;
+  background: var(--sel-base); /* kryjące: pod arkuszem nie prześwituje ciemny panel */
+  color: var(--ink);
 }
 
 .table-wrap::-webkit-scrollbar {
@@ -3985,9 +3990,6 @@ thead th {
   opacity: 0;
   box-shadow: 0 6px 16px rgba(20, 30, 20, 0.14), 0 1px 3px rgba(20, 30, 20, 0.10);
 }
-[data-theme="dark"] .flip-ghost-shadow {
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
-}
 tbody tr.flip-hidden { opacity: 0 !important; }
 
 thead tr.header-row th {
@@ -4001,12 +4003,11 @@ thead tr.header-row th {
   transition: background var(--t-fast);
   position: relative;
 }
+/* numer wiersza nagłówka zostaje po lewej jak pozostałe numery (reguła wyżej go odklejała) */
+thead tr.header-row th:first-child { position: sticky; }
 
 @media (hover: hover) {
   thead th:hover { background: rgba(47,111,92,.06); }
-}
-@media (hover: hover) {
-  [data-theme="dark"] thead th:hover { background: rgba(77,184,143,.07); }
 }
 
 thead .guide-row th {
@@ -4109,7 +4110,7 @@ tbody tr.row-fixed-height td {
 }
 
 tbody .row-head {
-  background: var(--panel);
+  background: var(--sel-base);
 }
 
 thead th .sort-arrow {
@@ -4162,9 +4163,6 @@ tbody td.cell-recalced::after {
   border-width: 0 7px 7px 0;
   border-color: transparent color-mix(in srgb, var(--accent) 58%, transparent) transparent transparent;
   pointer-events: none;
-}
-[data-theme="dark"] tbody td.cell-recalced::after {
-  border-right-color: color-mix(in srgb, var(--accent) 78%, transparent);
 }
 
 /* Notatka komórki (cell-notes.js) — czerwony trójkącik w prawym górnym rogu, jak w Excelu.
@@ -4269,9 +4267,6 @@ tbody td.cell-merged {
 }
 tbody td.cell-has-fill:not([style*="background"]) {
   background: rgba(47,111,92,.08);
-}
-[data-theme="dark"] tbody td.cell-has-fill:not([style*="background"]) {
-  background: rgba(77,184,143,.12);
 }
 /*#########################################################################################################################*/
 /* [EN] Inline cell editor – input overlays the cell while editing */
@@ -4383,14 +4378,14 @@ input.cell-editor.input-shake {
 /* Dokładne trafienie z listy Data Validation — potwierdzenie „wpisane poprawnie
    i kompletnie" (te same tony co toast.success, nie nowe znaczenie koloru). */
 .cell-suggest-item-exact {
-  background: var(--success-bg);
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
   display: flex;
   align-items: center;
   gap: 6px;
 }
 @media (hover: hover) {
   .cell-suggest-item-exact:hover {
-    background: color-mix(in srgb, var(--success) 22%, var(--success-bg));
+    background: color-mix(in srgb, var(--success) 24%, var(--surface));
   }
 }
 .cell-suggest-check {
@@ -4471,7 +4466,7 @@ tbody tr.row-focused td {
 }
 
 /* Pod zaznaczeniem wiersza tło fill jest zakryte zielenią zaznaczenia — wtedy jasny/biały
-   tekst komórki zamieniamy na czytelny var(--ink) (ciemny w jasnym motywie, jasny w ciemnym),
+   tekst komórki zamieniamy na czytelny var(--ink),
    żeby zaznaczony wiersz pozostał widoczny ORAZ tekst nie znikał. */
 /* (komórki Z wypełnieniem pomijamy: ich kolor zostaje pod półprzezroczystym zaznaczeniem,
    więc tekst z pliku dalej jest czytelny — zob. „Wypełnienia z pliku pod zaznaczeniem”) */
@@ -4479,11 +4474,6 @@ tbody tr.row-focused td.cell-light-text:not(.cell-has-fill),
 tbody td.cell-in-range.cell-light-text:not(.cell-has-fill),
 tbody td.cell-selected.cell-light-text:not(.cell-has-fill),
 tbody td.cell-active.cell-light-text:not(.cell-has-fill) { color: var(--ink) !important; }
-/* DARK theme: tło zaznaczenia jest ciemne → czarny/czarniawy tekst zamieniamy na jasny var(--ink). */
-[data-theme="dark"] tbody tr.row-focused td.cell-dark-text:not(.cell-has-fill),
-[data-theme="dark"] tbody td.cell-in-range.cell-dark-text:not(.cell-has-fill),
-[data-theme="dark"] tbody td.cell-selected.cell-dark-text:not(.cell-has-fill),
-[data-theme="dark"] tbody td.cell-active.cell-dark-text:not(.cell-has-fill) { color: var(--ink) !important; }
 
 /* Uchwyt wypełniania (autofill.js) — kwadracik na prawym dolnym narożniku ramki
    zaznaczenia, wystający lekko na zewnątrz jak w Excelu. Leży w #tableWrap (nie w <td>,
@@ -4585,9 +4575,8 @@ tbody td.has-fill-handle { position: relative; }
 .swb-filling #dataTable { user-select: none; -webkit-user-select: none; }
 
 /* Kolor z formatu liczbowego ([Red]/[Czerwony], [Blue]…) — wygrywa z kolorem czcionki,
-   jak w Excelu. Jasny motyw = kolory Excela, poza zielonym/żółtym/turkusowym (czyste
-   #00FF00 / #FFFF00 na białym są nieczytelne — przyciemnione); ciemny = te same odcienie
-   rozjaśnione (czysty #0000FF na grafitowym znika). */
+   jak w Excelu. Kolory Excela, poza zielonym/żółtym/turkusowym (czyste #00FF00 / #FFFF00
+   na białym są nieczytelne — przyciemnione). */
 tbody td.nf-red { color: #FF0000 !important; }
 tbody td.nf-blue { color: #0000FF !important; }
 tbody td.nf-green { color: #00A000 !important; }
@@ -4597,13 +4586,6 @@ tbody td.nf-yellow { color: #B8A000 !important; }
 tbody td.nf-black { color: #000000 !important; }
 tbody td.nf-white { color: #FFFFFF !important; }
 tbody td.nf-color { color: var(--nf-color) !important; }
-[data-theme="dark"] tbody td.nf-red { color: #FF6B6B !important; }
-[data-theme="dark"] tbody td.nf-blue { color: #7FA8FF !important; }
-[data-theme="dark"] tbody td.nf-green { color: #5BE37D !important; }
-[data-theme="dark"] tbody td.nf-magenta { color: #FF7BFF !important; }
-[data-theme="dark"] tbody td.nf-cyan { color: #5CE1E6 !important; }
-[data-theme="dark"] tbody td.nf-yellow { color: #FFE45C !important; }
-[data-theme="dark"] tbody td.nf-black { color: var(--ink) !important; }
 
 tbody tr.row-focused td:first-child {
   box-shadow:
@@ -4623,25 +4605,10 @@ border-top-right-radius: 8px;
 border-bottom-right-radius: 8px;
 }
 
-[data-theme="dark"] tbody tr.row-focused td {
-  background: color-mix(in srgb, var(--accent-light) 74%, var(--panel)) !important;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--accent) 28%, transparent);}
-
-[data-theme="dark"] tbody tr.row-focused td:first-child {
-  box-shadow:
-  inset 1px 0 0 color-mix(in srgb, var(--accent) 46%, transparent),
-  inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent),
-  inset 0 -1px 0 color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-
-[data-theme="dark"] tbody tr.row-focused td:last-child {
-  box-shadow:
-    inset -1px 0 0 color-mix(in srgb, var(--accent) 46%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--accent) 28%, transparent);
+/* numer wiersza: pełne tło bez zaokrąglenia (pod spodem biały arkusz, prześwitywałby w ciemnym motywie) */
+tbody tr.row-focused td.row-head {
+  background: var(--sel-head-fill) !important;
+  border-radius: 0;
 }
 
 /* Wygląd zaznaczonej komórki i zakresu — patrz blok „Zaznaczenie jak w Excelu” niżej
@@ -4715,7 +4682,7 @@ border-bottom-right-radius: 8px;
 
 /* Gdy jest aktywny zakres, stłum pas wiersza fokusu POZA prostokątem zaznaczenia,
    żeby poziome podświetlenie wiersza nie kolidowało z obwódką zakresu (jak w Arkuszach). */
-tbody.has-cell-range tr.row-focused td:not(.cell-in-range) {
+tbody.has-cell-range tr.row-focused td:not(.cell-in-range, .row-head) {
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -5121,8 +5088,8 @@ tbody tr.row-focused td{
    tła na KAŻDYM wierszu to dodatkowa praca malowania przy przewijaniu. */
 @media (hover: hover) {
   tbody tr { transition: background var(--t-fast); }
-  tbody tr:hover td { background: rgba(47,111,92,.04); }
-  [data-theme="dark"] tbody tr:hover td { background: rgba(77,184,143,.05); }
+  tbody tr:hover td:where(:not(.row-head, .ghost-head)) { background: rgba(47,111,92,.04); }
+  tbody tr:hover td:where(.row-head, .ghost-head) { background: color-mix(in srgb, var(--accent) 5%, var(--sel-base)); }
 }
 /* Podnagłówki = neutralny „pasek sekcji" z górnym separatorem i pogrubieniem.
    Celowo NIE zielony (to kolor zaznaczenia wiersza) ani bursztynowy (podświetlenie filtra),
@@ -5137,10 +5104,6 @@ tbody tr.row-subheader td {
 @media (hover: hover) {
   tbody tr.row-subheader:hover td { background: color-mix(in srgb, var(--ink) 10%, var(--surface)); }
 }
-[data-theme="dark"] tbody tr.row-subheader td { background: color-mix(in srgb, var(--ink) 12%, var(--surface)); }
-@media (hover: hover) {
-  [data-theme="dark"] tbody tr.row-subheader:hover td { background: color-mix(in srgb, var(--ink) 16%, var(--surface)); }
-}
 tbody tr:last-child td { border-bottom: none; }
 
 /* ######################################################################################################################### */
@@ -5150,22 +5113,19 @@ tbody tr.row-matched td {
   background: color-mix(in srgb, var(--accent-light) 90%, transparent) !important;
 }
 tbody tr.row-matched .row-head {
-  background: color-mix(in srgb, var(--accent-light) 75%, transparent) !important;
+  background: color-mix(in srgb, var(--accent) 12%, var(--sel-base)) !important;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--ink);
 }
-tbody tr.row-unmatched td,
-tbody tr.row-unmatched .row-head {
-  opacity: 0.35;
-}
+tbody tr.row-unmatched td:not(.row-head) { opacity: 0.35; }
+tbody tr.row-unmatched .row-head { color: color-mix(in srgb, var(--table-num) 45%, var(--sel-base)); }
 /* Feedback przeliczenia (tryb „zaznacz"): trafione wiersze raz łagodnie się
    rozświetlają. Czyste opacity (tani dla kompozytora), jednorazowo przy szukaniu. */
 @keyframes searchMatchPulse {
   from { opacity: 0.3; }
   to   { opacity: 1; }
 }
-tbody tr.row-matched.search-match-pulse td,
-tbody tr.row-matched.search-match-pulse .row-head {
+tbody tr.row-matched.search-match-pulse td:not(.row-head) {
   animation: searchMatchPulse 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -5190,14 +5150,6 @@ html.low-power tbody td.cell-saved-pulse { animation-duration: 200ms; }
 @media (prefers-reduced-motion: reduce) {
   tbody td.cell-saved-pulse { animation: none; }
 }
-[data-theme="dark"] tbody tr.row-matched td {
-  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
-}
-[data-theme="dark"] tbody tr.row-matched .row-head {
-  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
-  font-weight: 600;
-}
-
 /* Subtelne podświetlenie komórek powodujących trafienie filtra
    (opcja „Podświetl pasujące komórki"). Ciepły akcent odróżnia je od
    zielonego podświetlenia całych wierszy z trybu „zaznacz". */
@@ -5208,14 +5160,6 @@ tbody td.cell-filter-match {
     inset 0 0 6px color-mix(in srgb, var(--warning) 14%, transparent);
   border-radius: 6px;
   transition: box-shadow 0.12s ease, background 0.12s ease;
-}
-
-/* Tryb ciemny */
-[data-theme="dark"] tbody td.cell-filter-match {
-  background: color-mix(in srgb, var(--warning) 24%, transparent);
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 52%, transparent),
-    inset 0 0 6px color-mix(in srgb, var(--warning) 20%, transparent);
 }
 
 /* ── Zaznaczenie jak w Excelu ──
@@ -5270,13 +5214,6 @@ tbody tr.row-focused td.cell-filter-match:not(.cell-selected):not(.cell-in-range
     inset 0 0 6px color-mix(in srgb, var(--warning) 15%, transparent) !important;
   border-radius: 6px;
 }
-[data-theme="dark"] tbody tr.row-focused td.cell-filter-match:not(.cell-selected):not(.cell-in-range) {
-  background: color-mix(in srgb, var(--accent-light) 65%, transparent) !important;
-  box-shadow:
-    inset 0 0 0 1.6px color-mix(in srgb, var(--warning) 56%, transparent),
-    inset 0 0 6px color-mix(in srgb, var(--warning) 22%, transparent) !important;
-}
-
 /* Gdy cell-filter-match i cell-selected naraz, cell-selected ma pierwszeństwo (patrz wyżej), więc tu już nie trzeba !important */
 
 .resizing {
@@ -8966,6 +8903,8 @@ body.rp-active { overflow: hidden; }
 /* za wąska liczba / data / PRAWDA → ### jak w Excelu (cell-spill.js); sam tekst komórki zostaje w DOM */
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash { font-size: 0 !important; text-overflow: clip; }
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash::before { content: attr(data-hash); font-size: var(--hash-fs); }
+/* data mieści się tylko bez odstępów po bokach (cell-spill.js) — cała, jak w Excelu, zamiast ### */
+:is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-fit { padding-left: calc(1px * var(--table-zoom)); padding-right: calc(1px * var(--table-zoom)); text-overflow: clip; }
 
 /* wyskakujące: kolory i obramowania */
 .fmt-pop { width: 248px; padding: 6px; }
@@ -9041,15 +8980,15 @@ body.rp-active { overflow: hidden; }
 /* puste pole za ostatnią komórką wiersza danych = obszar duchów-kolumn (klik → nowa kolumna) */
 :root:not(.swb-view-mode) #dataTable tbody tr[data-row-key] { cursor: cell; }
 :root.swb-view-mode #dataTable .ghost-col-cell { display: none; }
-@media (hover: hover) { #dataTable thead .ghost-col-cell:hover { background: var(--accent-light); color: var(--accent); } }
+@media (hover: hover) { #dataTable thead .ghost-col-cell:hover { background: color-mix(in srgb, var(--accent) 12%, var(--sel-base)); color: var(--accent); } }
 /* zablokowane kolumny: duchy stoją w miejscu jak komórki danych (kolejne kolumny: core.js frozenColsCss) */
 .table-wrap.freeze-first-col #dataTable tbody.ghost-body td.ghost-head { position: sticky; left: 0; z-index: 4; background: var(--surface); }
 .table-wrap.freeze-first-col #dataTable tbody.ghost-body td[data-ghost-col="0"] { position: sticky; left: var(--row-head-w, 44px); z-index: 4; background: var(--surface); }
 /* numer ducha spokojniejszy niż numery danych, ale czytelny (kontrast ≥ 4,5:1 — test contrast) */
-#dataTable tbody.ghost-body td.ghost-head { color: var(--muted); font-weight: 400; cursor: pointer; }
+#dataTable tbody.ghost-body td.ghost-head { background: var(--sel-base); color: var(--muted); font-weight: 400; cursor: pointer; }
 :root.swb-view-mode #dataTable tbody.ghost-body { display: none; }
 @media (hover: hover) {
-  #dataTable tbody.ghost-body tr:hover td { background: color-mix(in srgb, var(--accent-light) 70%, transparent); }
+  #dataTable tbody.ghost-body tr:hover td:not(.ghost-head) { background: color-mix(in srgb, var(--accent-light) 70%, transparent); }
 }
 @media (max-width: 560px) { .add-row-btn .lbl-long { display: none; } .add-row-btn .lbl-short { display: inline; } }
 .add-row-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
@@ -9488,7 +9427,7 @@ thead tr.pre-row > td {
   text-overflow: ellipsis;
 }
 thead tr.pre-row > td.row-head {
-  background: var(--panel);
+  background: var(--sel-base);
   text-align: center;
   font-weight: 600;
   color: var(--table-num);
@@ -9783,8 +9722,6 @@ thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; }
     padding: 2px 0 0 8px;
   }
   :root.no-panel-handle .table-panel.panel { padding-left: 0; }
-  /* tło, które dawał panel — pusty obszar pod krótką tabelą nie jest „dziurą” w stronie */
-  .table-panel .table-wrap { background: var(--panel); }
   .table-panel .table-toolbar { padding-bottom: 2px; }
 
   /* 2. Pasek szukania tej samej wysokości co przyciski obok (było 56 px przy 44 px
@@ -9806,6 +9743,7 @@ thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; }
 /* 4. Ciemny motyw: natywne pola (checkbox, radio, select, przewijanie) w ciemnej
    wersji — wcześniej niezaznaczone pola wyboru świeciły na biało w panelu. */
 :root[data-theme="dark"] { color-scheme: dark; }
+[data-theme="dark"] .table-wrap { color-scheme: light; border-color: rgba(60, 80, 65, 0.55); background-clip: padding-box; } /* ramka jak wokół ciemnych paneli */
 
 /* 6. Panel boczny spokojniejszy: sekcje to płaskie bloki z cienką ramką zamiast
    szklanych kart z rozmytym cieniem wewnątrz szklanej karty panelu. */
@@ -9912,17 +9850,6 @@ tbody tr.row-matched td.cell-has-fill {
 }
 tbody.has-cell-range tr.row-focused td.cell-has-fill:not(.cell-in-range) {
   background: var(--cell-fill, transparent) !important;
-}
-
-/* Kolory czcionek z pliku w CIEMNYM motywie (2026-10-31). Plik zakłada białe tło arkusza —
-   granat, ciemna zieleń czy bordo na naszym ciemnym tle były prawie niewidoczne. Na komórkach
-   BEZ wypełnienia podnosimy jasność koloru (OKLCH: ten sam odcień i nasycenie, L ≥ 0,74), jak
-   tryb ciemny w Office. Komórki z wypełnieniem zostają wierne (para tło+tekst z pliku), jasny
-   motyw też — tam tło jest jasne jak w Excelu. Bez obsługi względnych kolorów — oryginał. */
-@supports (color: oklch(from red l c h)) {
-  [data-theme="dark"] :is(tbody, thead tr.pre-row) td.cell-fc:not(.cell-has-fill):not([class*="nf-"]) { /* kolor z formatu liczby ([Czerwony]) ma własny wariant ciemny */
-    color: oklch(from var(--fc) max(l, 0.74) c h) !important;
-  }
 }
 
 /* ===================================================

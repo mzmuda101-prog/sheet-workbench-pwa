@@ -899,7 +899,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.21";
+const APP_BUILD_VERSION = "v1.16.22";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1559,7 +1559,7 @@ function syncFrozenColOffsets() {
     eff = 1;
     for (let c = 1; c <= want + 1 && c <= hr.cells.length; c++) {
       lefts[c] = x;
-      x += hr.cells[c - 1].offsetWidth;
+      x += hr.cells[c - 1].getBoundingClientRect().width; // nie offsetWidth: zaokrąglenie robiło szparę między kolumnami
       if (c >= 3 && (x <= limit || !limit)) eff = c - 1;
     }
   }

@@ -28,6 +28,12 @@ const swbSpill = (() => {
   }
   const NO_SPILL_ALIGN = new Set(["fill", "justify", "distributed"]);
   const ERROR_RE = /^#(?:N\/[AD]|DZIEL\/0!|DIV\/0!|ARG!|VALUE!|ADR!|REF!|NAZWA\?|NAME\?|LICZBA!|NUM!|ZERO!|NULL!|SPILL!|CALC!|ROZLANIE!|OBL!)$/;
+  // Wyrocznia Excela 2026-12-22 (Arial 10 pogrubiony, 5 dat, kolumna zwężana co 1 px): „29 paź 26” (44,5 px)
+  // mieści się w 49 px, w 48 px jest już ###; próg wypada między 3,5 a 4,0 px ponad szerokość tekstu.
+  const HASH_SPARE_PX = 3.75;
+  // Tylko data: dwie liczby z tak małym odstępem („123 456” obok „789 012”) czyta się jak jedną, bo nie mamy
+  // domyślnej siatki Excela. To samo dotyczy daty wyglądającej jak liczba („2026”, „13”, „9,2026”).
+  const NUMBER_LIKE_RE = /^\d+(?:[.,]\d+)?$/;
   const MAX_REACH = 4000; // px — dalej i tak nikt nie czyta jednej linii
   let widths = null; // szerokości kolumn widoku (px), indeks = data-col-index
   let fontPx = 13;
@@ -113,7 +119,9 @@ const swbSpill = (() => {
     const sub = tr && tr.classList.contains("row-subheader") ? "1" : "0";
     const st = td.style;
     const fontScale = st.getPropertyValue("--cell-font-scale").trim();
-    const savedFs = td._swbHash ? td._swbHash.split("|")[1] : "";
+    const savedFs = td._swbHash ? td._swbHash.split("|")[1] || "" : "";
+    const fit = td.classList.contains("cell-fit"); // mierzymy odstępy zwykłej komórki, nie tej już ściśniętej
+    if (fit) td.classList.remove("cell-fit");
     const key = `${padCls}|${pre}|${sub}|${fontScale}|${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${savedFs}`;
     let m = hashStyleCache.get(key);
     if (!m) {
@@ -126,6 +134,7 @@ const swbSpill = (() => {
       m = { font, fs, padX, hashW };
       hashStyleCache.set(key, m);
     }
+    if (fit) td.classList.add("cell-fit");
     return m;
   }
   function hashFor(td, row, i, sheet) {
@@ -146,13 +155,17 @@ const swbSpill = (() => {
     const m = hashMetricsOf(td);
     ctx2d.font = m.font;
     const inner = w - m.padX;
-    if (ctx2d.measureText(text).width <= inner) return "";
+    const textW = ctx2d.measureText(text).width;
+    if (textW <= inner) return "";
+    // Excel zostawia tylko ~4 px zapasu: data mieści się bez naszych odstępów → pokaż ją całą
+    if (v instanceof Date && !NUMBER_LIKE_RE.test(text.replace(/\s/g, "")) && textW <= w - HASH_SPARE_PX * (parseFloat(getComputedStyleZoom()) || 1)) return "fit";
     return "#".repeat(Math.max(1, Math.floor(inner / m.hashW))) + "|" + m.fs;
   }
   function setHash(td, h) {
     if ((td._swbHash || "") === h) return;
     td._swbHash = h;
-    if (!h) { td.classList.remove("cell-hash"); td.removeAttribute("data-hash"); td.style.removeProperty("--hash-fs"); return; }
+    td.classList.toggle("cell-fit", h === "fit");
+    if (!h || h === "fit") { td.classList.remove("cell-hash"); td.removeAttribute("data-hash"); td.style.removeProperty("--hash-fs"); return; }
     const [marks, fs] = h.split("|");
     td.dataset.hash = marks;
     td.style.setProperty("--hash-fs", `${fs}px`);
