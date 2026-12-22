@@ -404,7 +404,7 @@ const swbEntry = (() => {
   const ui = {
     open: false, step: /** @type {number | string} */ (1), keyCol: 0, query: "", targets: [], active: -1,
     target: null, fields: {}, overwrite: new Set(), pinned: new Set(), font: 2,
-    options: { ...DEFAULT_OPTIONS }, profiles: new Map(), lastPlan: null, sessionLog: [], returnFocus: null,
+    options: { ...DEFAULT_OPTIONS }, profiles: new Map(), lastPlan: null, sessionLog: [], logCards: new Map(), returnFocus: null,
     fieldOrder: [], selected: new Set(), panel: null, reminded: false,
     drafts: [], rebind: null, // niedokończone kartki do wznowienia; rebind = ta, dla której człowiek właśnie wybiera wiersz
     sheet: "", wb: null, heads: null, ops: [], // arkusz, plik, kolumny i przesunięcia, do których odnoszą się zapamiętane numery
@@ -747,7 +747,7 @@ const swbEntry = (() => {
           <div class="tr-source">${src}</div>
         </div>
         <div class="tr-head-tools">
-          <button class="btn btn-sm ghost" id="enLogBtn" type="button" aria-expanded="false" aria-controls="enLog">${esc(t("entryLog", { n: ui.sessionLog.length }))}</button>
+          <button class="btn btn-sm ghost" id="enLogBtn" type="button" aria-expanded="false" aria-controls="enLog">${esc(t("entryLog", { n: logged().length }))}</button>
           <button class="btn btn-sm ghost" id="enSettingsBtn" type="button" aria-expanded="false" aria-controls="enSettings">${esc(t("entrySettings"))}</button>
           <button class="btn btn-sm ghost" id="enFontBtn" type="button" aria-label="${esc(t("entryFont"))}" data-hint="${esc(t("entryFontHint"))}">Aa</button>
           <button class="modal-close" id="enCloseBtn" type="button" aria-label="${esc(t("entryClose"))}">${ICON_X}</button>
@@ -770,13 +770,20 @@ const swbEntry = (() => {
     if (!ui.panel) render();
   }
 
+  // „Ostatnie wpisy” bez kartek cofniętych (dymek, ⌘Z, przycisk) — ponowione wracają na listę
+  const logged = () => ui.sessionLog.filter((x) => !(ui.logCards.get(x.g) || {}).off);
+  function trackCard(card, flip) {
+    ui.logCards.set(ui.logGroup, card);
+    if (card) card.onFlip = (off) => { refreshIds(); if (flip) flip(off); if (ui.open) drawPanel(); };
+  }
+
   function drawPanel() {
     const slot = overlay.querySelector("#enPanelSlot");
     if (!slot) return;
     overlay.querySelector("#enSettingsBtn")?.setAttribute("aria-expanded", String(ui.panel === "settings"));
     overlay.querySelector("#enLogBtn")?.setAttribute("aria-expanded", String(ui.panel === "log"));
     const logBtn = overlay.querySelector("#enLogBtn");
-    if (logBtn) logBtn.textContent = t("entryLog", { n: ui.sessionLog.length });
+    if (logBtn) logBtn.textContent = t("entryLog", { n: logged().length });
     if (ui.panel === "settings") {
       const opts = [["fuzzyTarget", "entryOptFuzzy"], ["typoHints", "entryOptTypo"], ["typeHints", "entryOptType"], ["suggestions", "entryOptSuggest"], ["duplicateGuard", "entryOptDup"], ["confirmStep", "entryOptConfirm"], ["queryOperators", "entryOptQuery"]];
       const textCols = realCols();
@@ -822,20 +829,18 @@ const swbEntry = (() => {
     } else if (ui.panel === "log") {
       const fmt = (ms) => new Date(ms).toLocaleTimeString(currentLang === "en" ? "en-GB" : "pl-PL", { hour: "2-digit", minute: "2-digit" });
       // ostatni zapis (kartka albo „naraz”) — ile wierszy cofnie (testerzy AI 2026-12-11: Cofnij był tylko w znikającym dymku)
-      const top = ui.sessionLog[0];
-      const lastN = top ? ui.sessionLog.filter((x) => top.g != null && x.g === top.g).length || 1 : 0;
+      const log = logged(), top = log[0];
+      const lastN = top ? log.filter((x) => top.g != null && x.g === top.g).length || 1 : 0;
       slot.innerHTML = `<section class="tr-card en-card en-panel" id="enLog" aria-label="${esc(t("entryLogTitle"))}">
         <h2 class="en-panel-title">${esc(t("entryLogTitle"))}</h2>
         ${top ? `<button class="btn btn-sm ghost" type="button" id="enLogUndo">${esc(t("entryLogUndo", { n: lastN }))}</button>` : ""}
-        ${ui.sessionLog.length ? `<ul class="en-fieldlist">${ui.sessionLog.map((x) => `<li class="en-fieldrow">
+        ${log.length ? `<ul class="en-fieldlist">${log.map((x) => `<li class="en-fieldrow">
           <span class="en-log-key">${esc(x.key)} · ${esc(t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
           <button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button></li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
       slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
       slot.querySelector("#enLogUndo")?.addEventListener("click", () => {
-        if (!swbEntry.undoCard()) { toast(t("entryUndoGone"), "info"); return; }
-        const g = ui.sessionLog[0] && ui.sessionLog[0].g;
-        ui.sessionLog = g != null ? ui.sessionLog.filter((x) => x.g !== g) : ui.sessionLog.slice(1);
+        if (!swbEntry.undoCard(ui.logCards.get(top.g) || null)) { toast(t("entryUndoGone"), "info"); return; }
         toast(t("entryUndone"), "info");
         render();
       });
@@ -1622,7 +1627,7 @@ const swbEntry = (() => {
       <h2 class="en-review-title">${esc(t("entryReviewTitle"))}</h2>
       ${p.changes.length || blocked.length ? `<ul class="en-changes">${items}${extra}</ul>` : `<p class="en-nothing">${esc(t("entryNothing"))}</p>`}
     </div>`;
-    bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button>
+    bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button><span class="en-keys"></span>
       <button class="btn" id="enCommitBtn" type="button" ${p.ok && p.changes.length ? "" : "disabled"}>${esc(ui.queue && ui.queue.mode === "walk" ? t("entryQCommitNext") : t("entryCommit"))}</button>`;
     bar.querySelector("#enBackBtn").addEventListener("click", () => { ui.step = 2; render(); });
     bar.querySelector("#enCommitBtn").addEventListener("click", doCommit);
@@ -1639,7 +1644,8 @@ const swbEntry = (() => {
     }));
     stage.querySelectorAll("[data-en-fix]").forEach((b) => b.addEventListener("click", () => fixInReview(Number(b.dataset.enFix), b.dataset.v)));
     // zła data: Enter poprawia ją jednym ruchem, dopiero następny zapisuje
-    (stage.querySelector("[data-en-fix]") || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
+    wireConsent(stage, bar);
+    (stage.querySelector("[data-en-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
     live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).map((n) => n.text).join(" "));
   }
 
@@ -1659,6 +1665,21 @@ const swbEntry = (() => {
       ui.fields = { ...sl.writes };
     }
     render(); persistSoon();
+  }
+
+  // Zgoda z klawiatury: fokus stoi na pierwszej potrzebnej zgodzie, spacja ją zaznacza, a Enter bez zgody
+  // tylko przypomina, co zrobić — nigdy nie zgadza się sam. Po zgodzie Enter idzie do następnej, potem do „Wpisz”.
+  const consentBox = (root) => /** @type {HTMLInputElement | null} */ (root.querySelector(".en-ow input:not(:checked)"));
+  function wireConsent(stage, bar) {
+    stage.querySelectorAll(".en-ow input").forEach((cb) => cb.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || swbMod(e)) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!cb.checked) { live(t("entryOverwriteKeys")); return; }
+      (consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
+    }));
+    const keys = bar.querySelector(".en-keys");
+    if (keys && stage.querySelector(".en-ow input")) keys.textContent = t("entryOverwriteKeys");
   }
 
   // Zgoda na nadpisanie dotyczyła konkretnych wartości w konkretnym wierszu — po zmianie arkusza pytamy od nowa.
@@ -1699,7 +1720,7 @@ const swbEntry = (() => {
     ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now(), g: ui.logGroup });
     ui.profiles.clear();
     const card = swbEntry.lastCard();
-    if (card) card.onFlip = refreshIds;
+    trackCard(card);
     toast(t("entryDone", { n: excelRow(res.rowIndex0) }), "success", {
       action: t("entryDoneUndo"),
       onAction: () => { if (swbEntry.undoCard(card)) toast(t("entryUndone"), "info"); else toast(t("entryUndoGone"), "info"); },
@@ -1711,11 +1732,11 @@ const swbEntry = (() => {
       const it = ui.queue.items[ui.queue.pos];
       const q = ui.queue, was = it && it.choice;
       // cofnięta kartka z kolejki wraca do niewpisanych — inaczej kolejka mówiłaby „wpisana” o pustym wierszu
-      if (it && card) card.onFlip = (off) => {
+      if (it) trackCard(card, (off) => {
         it.state = off ? "pending" : "done"; it.choice = off ? was : res.rowIndex0; q.done += off ? -1 : 1;
         refreshIds();
         if (ui.open && ui.queue === q && ui.step === "queue") render();
-      };
+      });
       if (it) { it.state = "done"; it.choice = it.rowIndex0 = res.rowIndex0; delete it.card; }
       refreshIds();
       ui.queue.done = (ui.queue.done || 0) + 1;
@@ -2276,7 +2297,7 @@ const swbEntry = (() => {
       ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc(t("entryTypeWarnDate"))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
       <ul class="en-changes">${rowsHtml}</ul>
     </div>`;
-    bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button>
+    bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button><span class="en-keys"></span>
       <button class="btn" id="enCommitBtn" type="button" ${p.ok ? "" : "disabled"}>${esc(t("entryCommit"))}</button>`;
     bar.querySelector("#enBackBtn").addEventListener("click", () => { ui.step = "queue"; render(); });
     bar.querySelector("#enCommitBtn").addEventListener("click", doCommitQueue);
@@ -2299,7 +2320,8 @@ const swbEntry = (() => {
       render(); persistSoon();
     }));
     live([...heard].join(" "));
-    (stage.querySelector("[data-en-q-fix]") || bar.querySelector("#enCommitBtn:not([disabled])") || stage.querySelector("#enQOverwrite") || bar.querySelector("#enBackBtn")).focus();
+    wireConsent(stage, bar);
+    (stage.querySelector("[data-en-q-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
   }
 
   // Po „Wpisz wszystkim naraz”: zakończyć (domyślnie, Enter) albo uzupełnić resztę po kolei.
@@ -2353,13 +2375,12 @@ const swbEntry = (() => {
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
       const card = swbEntry.lastCard();
       // cofnięta runda: kolejka jak przed nią (znaczki „wpisano”, pominięte wracają)
-      if (card) card.onFlip = (off) => {
-        refreshIds();
+      trackCard(card, (off) => {
         if (!off || ui.queue !== q) return;
         q.items.forEach((it, i) => { it.got = prevGot[i]; if (it.state === "skipped" && prevState[i] === "pending") it.state = "pending"; it.pick = it.state === "pending" && !it.got; });
         if (ui.step === "queueAfter") ui.step = "queue";
         if (ui.open && !ui.target) render();
-      };
+      });
       toast(same > 0 ? tn("entryQDoneAllSame", res.rows.length, { same }) : tn("entryQDoneAll", res.rows.length), "success", {
         action: t("entryDoneUndo"),
         onAction: () => {
@@ -2457,14 +2478,15 @@ const swbEntry = (() => {
     else if (document.body.classList.contains("rb-on")) document.getElementById("rbModeBtn")?.focus(); // wstążka: Wpisywanie w menu trybu
     else document.getElementById("moreMenuBtn")?.focus();
     // raz na sesję: kartki są w aplikacji, plik trzeba jeszcze zapisać
-    if (!ui.reminded && ui.sessionLog.length && typeof hasUnsavedChanges !== "undefined" && hasUnsavedChanges) {
+    const count = logged().length;
+    if (!ui.reminded && count && typeof hasUnsavedChanges !== "undefined" && hasUnsavedChanges) {
       ui.reminded = true;
       toast(t("entryUnsaved"), "info", typeof swbSetChangedOnly === "function" ? { action: t("changedShowAction"), onAction: () => swbSetChangedOnly("all") } : undefined);
-    } else if (ui.sessionLog.length && typeof swbSetChangedOnly === "function" && ui.sessionLog.length !== ui.announcedLog) {
+    } else if (count && typeof swbSetChangedOnly === "function" && count !== ui.announcedLog) {
       // kolejne wyjście z wpisanymi kartkami: sam skrót do zmienionych wierszy (Mateusz 2026-11-20)
       toast(t("changedAfterEntry"), "info", { action: t("changedShowAction"), onAction: () => swbSetChangedOnly("all") });
     }
-    ui.announcedLog = ui.sessionLog.length;
+    ui.announcedLog = count;
   }
 
   // Plik wczytany od nowa po operacji na arkuszu (sheet-ops-ui.js reopen): ops = przesunięcia wierszy i kolumn.
@@ -2501,6 +2523,10 @@ const swbEntry = (() => {
     }
   }, true);
   overlay.addEventListener("keydown", (e) => e.stopPropagation());
+  // Stuknięcie obok zamyka listę podpowiedzi — na dotyku pole nie traci wtedy fokusu i lista zasłaniała kartę
+  overlay.addEventListener("pointerdown", (e) => {
+    if (e.target !== document.activeElement) document.querySelectorAll(".cell-suggest:not(.hidden)").forEach((b) => b.classList.add("hidden"));
+  }, true);
   document.addEventListener("visibilitychange", () => {
     if (!ui.open) return;
     if (document.visibilityState === "hidden") persistNow(); // iOS potrafi zamknąć aplikację w tle bez ostrzeżenia

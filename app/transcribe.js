@@ -2596,7 +2596,11 @@ if (trMarkBtn) {
   window.addEventListener("pointerup", endPointerHold);
 }
 if (trUndoBtn) trUndoBtn.addEventListener("click", trUndoBurst);
-if (trMarkChipEl) trMarkChipEl.addEventListener("click", trToggleDone);
+if (trMarkChipEl) trMarkChipEl.addEventListener("click", () => {
+  trToggleDone();
+  // odznaczona pomyłka: fokus wraca na „Spisane i dalej”, inaczej kolejny Enter odhaczyłby ten wiersz z powrotem
+  if (trMarkBtn && trMarkChipEl.getAttribute("aria-pressed") === "false") trMarkBtn.focus();
+});
 if (trPrevBtn) trPrevBtn.addEventListener("click", () => trGo(-1));
 if (trNextBtn) trNextBtn.addEventListener("click", () => trGo(1));
 if (trHideDoneEl) trHideDoneEl.addEventListener("change", () => trSetHideDone(trHideDoneEl.checked));

@@ -85,7 +85,10 @@ async function run() {
   };
   const st = () => page.evaluate(() => { const s = window.__entry.state(); return { step: s.step, row: s.target ? (s.target.newRow ? "new" : s.target.rowIndex0 + 1) : null, fields: s.fields, queue: s.queue }; });
   const step = (s) => page.waitForFunction((x) => window.__entry.state().step === x, s);
+  // na wąskim telefonie dymek potrafi zasłonić dolne przyciski — człowiek go odrzuca, test też
+  const noToasts = () => page.evaluate((m) => { if (m) document.querySelectorAll(".toast").forEach((x) => x.remove()); }, MOBILE);
   const openEntry = async (keyCol) => {
+    await noToasts();
     await page.evaluate(() => window.__entry.open());
     await page.waitForSelector("#entryOverlay:not(.hidden) #enStage > *");
     if (keyCol !== undefined && (await page.evaluate(() => window.__entry.ui.keyCol)) !== keyCol) {
@@ -97,6 +100,7 @@ async function run() {
   const closeEntry = () => page.evaluate(() => window.__entry.close());
   // wybór wiersza po numerze Excela (gdy klucz się powtarza albo jest pusty)
   const pickRow = async (q, row) => {
+    await noToasts();
     await page.fill("#enTargetInput", q);
     if (row) await page.click(`#enCandidates [data-en-row="${row - 1}"]`); else await page.press("#enTargetInput", "Enter");
   };
@@ -353,11 +357,71 @@ async function run() {
       await page.click("#enDraftResume", { timeout: 1500 }).catch(() => {});
       ok("I. Wydaj też wraca", (await page.$eval("#enSD0", (e) => e.value).catch(() => "")) === "Zenon", null);
     },
+
+    // J. Drobne: „Ostatnie wpisy” po Cofnij i Ponów, zgoda na nadpisanie z klawiatury.
+    async J() {
+      const log = () => page.$eval("#enLogBtn", (b) => Number(/\d+/.exec(b.textContent)[0]));
+      const waitLog = (n) => page.waitForFunction((x) => Number(/\d+/.exec(document.getElementById("enLogBtn").textContent)[0]) === x, n, { timeout: 1500 }).catch(() => {});
+      await load("Lista"); await openEntry(0);
+      for (const [q, v] of [["jan kowalski", "11"], ["anna nowak", "55"]]) { await pickRow(q); await step(2); await page.fill("#enF1", v); await commitCard(); await step(1); }
+      ok("J. dwa wpisy na liście", (await log()) === 2, await log());
+      await page.locator(".toast button", { hasText: "Cofnij" }).last().click(); await waitLog(1);
+      ok("J. Cofnij z dymka zdejmuje wpis z listy", (await log()) === 1, await log());
+      await page.evaluate(() => redoLast()); await waitLog(2);
+      ok("J. Ponów przywraca go na listę", (await log()) === 2, await log());
+      await page.click("#enLogBtn");
+      for (const n of [1, 0]) { await page.click("#enLogUndo", { timeout: 1500 }).catch(() => {}); await waitLog(n); }
+      const b = await colOf("B");
+      ok("J. „Cofnij ostatni” dwa razy cofa oba wpisy", (await log()) === 0 && b[2] === 1 && b[6] === 5, { n: await log(), b });
+      await page.click("#enLogBtn");
+
+      await pickRow("ola maj"); await step(2); await page.fill("#enF1", "70"); await page.fill("#enF3", "Kielce");
+      await page.click("#enReviewBtn"); await step(3);
+      const at = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.dataset.enOverwrite || a.tagName; });
+      ok("J. fokus na pierwszej zgodzie", (await at()) === "1", await at());
+      for (let k = 0; k < 3; k++) await page.keyboard.press("Enter");
+      ok("J. sam Enter nie zgadza się i nie cofa", (await st()).step === 3 && !(await page.$("[data-en-overwrite]:checked")) && (await colOf("B"))[8] === 7, await st());
+      if ((await at()) === "1") for (const key of ["Space", "Enter", "Space", "Enter"]) await page.keyboard.press(key);
+      ok("J. po obu zgodach fokus na „Wpisz”", (await at()) === "enCommitBtn", await at());
+      if ((await at()) === "enCommitBtn") { await page.keyboard.press("Enter"); await step(1); }
+      ok("J. nadpisane z klawiatury", (await colOf("B"))[8] === "70" || (await colOf("B"))[8] === 70, await colOf("B"));
+      // „naraz”: ta sama zasada
+      await pickRow("piotr zając, iza kos"); await step("queue"); await page.fill("#enQF1", "9"); await page.click("#enQAll"); await step("queueReview");
+      const first = await at(); await page.keyboard.press("Enter");
+      ok("J. kolejka: Enter bez zgody nic nie robi", first === "enQOverwrite" && (await st()).step === "queueReview" && !(await page.isChecked("#enQOverwrite")), [first, await st()]);
+      await page.keyboard.press("Space"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+      await step("queueAfter");
+    },
+
+    // K. Spisywanie: po odznaczeniu Enter idzie dalej, zamiast odhaczyć ten sam wiersz z powrotem.
+    async K() {
+      await load("Lista");
+      await page.evaluate(() => openTranscribe()); await page.waitForSelector("#trMarkChip", { state: "visible" });
+      const chip = () => page.$eval("#trMarkChip", (b) => b.getAttribute("aria-pressed"));
+      await page.click("#trMarkChip"); await page.focus("#trMarkChip"); await page.keyboard.press("Enter");
+      ok("K. odznaczone, fokus na „Spisane i dalej”", (await chip()) === "false" && await page.evaluate(() => document.activeElement.id) === "trMarkBtn", await page.evaluate(() => document.activeElement.id));
+      await page.evaluate(() => closeTranscribe());
+    },
+
+    // L. Wydaj: stuknięcie obok pola zamyka listę nazwisk, a wybór z listy działa jak dotąd.
+    async L() {
+      const tap = (sel, o) => (MOBILE ? page.tap(sel, o) : page.click(sel, o));
+      await load("Obieg"); await openEntry();
+      await page.evaluate(() => { for (let i = 1; i < 7; i++) rememberColumnValue(1, `Osoba 0${i}`); }); // nazwiska z tej sesji
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]');
+      const list = page.locator(".cell-suggest:not(.hidden)");
+      await tap("#enSD0"); await page.type("#enSD0", "Osoba"); await list.waitFor();
+      await tap(".en-target-name"); await page.waitForTimeout(0);
+      ok("L. stuknięcie obok zamyka listę", (await list.count()) === 0, null);
+      await tap("#enSD0"); await page.type("#enSD0", " 0"); await list.waitFor();
+      await tap(".cell-suggest:not(.hidden) > :first-child");
+      ok("L. wybór z listy", /^Osoba 0\d$/.test(await page.inputValue("#enSD0")), await page.inputValue("#enSD0"));
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
     const t0 = Date.now();
-    try { await fn(); } catch (e) { failures.push(`${name}. przerwane: ${String(e.message).split("\n")[0]} · ${await toasts().catch(() => "")}`); }
+    try { await fn(); } catch (e) { failures.push(`${name}. przerwane: ${String(e.message).split("\n").slice(0, process.env.DEBUG ? 12 : 3).join(" ")} · ${await toasts().catch(() => "")}`); }
     if (process.env.DEBUG) console.log(name, Date.now() - t0, "ms");
   }
   ok("bez błędów JS", !errors.length, errors);
