@@ -447,6 +447,23 @@ function swbLocalizeFileDates(wb) {
   return fixed;
 }
 
+// Przed XLSX.write (zapis, gdy nie ma xlsx do załatania, np. otwarty CSV): biblioteka liczy numer
+// dnia z czasu UTC, więc lokalna północ 1.12 szła do pliku jako 30.11 23:00. Kopia z numerami dni.
+function swbDatesAsSerials(wb) {
+  const Sheets = {};
+  for (const name of wb.SheetNames) {
+    const ws = { ...wb.Sheets[name] };
+    for (const ref in ws) {
+      const c = ws[ref];
+      const d = ref[0] !== "!" && c ? c.v : null;
+      if (!(d instanceof Date)) continue;
+      ws[ref] = { ...c, t: "n", v: swbSerialFromDate(d), z: c.z || "dd.mm.yyyy" };
+    }
+    Sheets[name] = ws;
+  }
+  return { ...wb, Sheets };
+}
+
 // Po XLSX.read: uzupełnij tekst komórek, których SheetJS nie umiał sformatować.
 function swbFillMissingCellText(wb) {
   if (!wb || !wb.Sheets) return 0;

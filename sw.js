@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.11";
+const CACHE_VERSION = "v1.16.12";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -93,6 +93,7 @@ const SHELL_ASSETS = [
   `./app/sheet-ops-ui.js?v=${ASSET_V}`,
   `./app/row-ops-ui.js?v=${ASSET_V}`,
   `./app/move-cells.js?v=${ASSET_V}`,
+  `./app/csv-import.js?v=${ASSET_V}`,
   `./app/ui-controls.js?v=${ASSET_V}`,
   `./app/offline-status.js?v=${ASSET_V}`,
   `./app/transcribe.js?v=${ASSET_V}`,
