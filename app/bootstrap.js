@@ -763,7 +763,7 @@ document.addEventListener("keydown", (e) => {
   // Ctrl/⌘+C / Ctrl/⌘+V — kopiuj/wklej zaznaczony zakres komórek (TSV, kompatybilne
   // z Excelem/Arkuszami). Tylko gdy komórka ma fokus i nie jesteśmy w polu tekstowym
   // (inaczej normalne kopiowanie/wklejanie tekstu przestałoby działać wszędzie indziej).
-  if (meta && !e.altKey && !e.shiftKey && focusedCellState && !shouldIgnoreTableArrowNavigation()) {
+  if (meta && !e.altKey && !e.shiftKey && (focusedCellState || swbBlankHeader) && !shouldIgnoreTableArrowNavigation()) {
     if (e.key.toLowerCase() === "c") {
       e.preventDefault();
       copySelectionToClipboard();
@@ -782,7 +782,7 @@ document.addEventListener("keydown", (e) => {
   }
   // Ctrl/⌘+Shift+V — wklej same wartości (wygląd komórki docelowej zostaje), jak „Wklej jako
   // zwykły tekst” w innych programach. Format niesie tylko kopia z tej aplikacji.
-  if (meta && !e.altKey && e.shiftKey && e.key.toLowerCase() === "v" && focusedCellState && !shouldIgnoreTableArrowNavigation()) {
+  if (meta && !e.altKey && e.shiftKey && e.key.toLowerCase() === "v" && (focusedCellState || swbBlankHeader) && !shouldIgnoreTableArrowNavigation()) {
     e.preventDefault();
     pasteClipboardToSelection({ mode: "values" });
     return;

@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.13", pl: [
+    "Kopiuj i wklej działa jak w Excelu: skopiowana formuła wkleja się jako formuła z dopasowanymi adresami (te z $ zostają). Sam wynik wklejasz poleceniem „Wklej same wartości” (⌘⇧V / Ctrl+Shift+V).",
+    "Tabela z Excela, banku lub strony internetowej wklejona do nowego arkusza albo pod danymi trafia do osobnych komórek, a brakujące wiersze i kolumny dokładają się same. Jedno Cofnij zdejmuje całość.",
+    "Kody z zerami na początku (np. 007) i długie numery kont nie tracą cyfr przy wklejaniu. Przy włączonym filtrze wklejanie nie rusza ukrytych wierszy.",
+  ], en: [
+    "Copy and paste now works like Excel: a copied formula is pasted as a formula with adjusted addresses (those with $ stay). To paste only the result, use “Paste values only” (⌘⇧V / Ctrl+Shift+V).",
+    "A table from Excel, a bank or a web page pasted into a new sheet or below your data goes into separate cells, and missing rows and columns are added automatically. One Undo removes it all.",
+    "Codes with leading zeros (such as 007) and long account numbers keep their digits when pasted. With a filter on, pasting does not touch hidden rows.",
+  ] },
   { v: "v1.16.12", pl: [
     "Polski plik CSV i TSV (np. wyciąg z banku) otwiera się poprawnie: „-50,00” i „3 500,00” to prawdziwe kwoty, daty dd.mm.rrrr są datami z działającym filtrem, a polskie litery są czytelne także w plikach z Excela (Windows-1250).",
     "Kody pocztowe, numery z zerami na początku, numery kont i telefonów zostają dokładnie takie jak w pliku. CSV można wybrać w oknie otwierania, także na iPhonie i iPadzie, a „Zapisz” tworzy nowy plik .xlsx i nie rusza oryginału.",

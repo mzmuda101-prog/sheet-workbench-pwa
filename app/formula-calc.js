@@ -670,15 +670,17 @@ function fcHasSavedResult(cell, e) {
 }
 
 // Odświeża wiersz tabeli (bieżący arkusz) po zmianie komórki r,c.
-let fcRowMapCache = { rows: null, len: -1, map: null };
+let fcRowMapCache = { rows: null, len: -1, last: null, map: null };
 function fcRowFor(r) {
   // nowy wiersz (row-grow.js) jest DOPISYWANY do tej samej tablicy baseRows — sama tożsamość tablicy
   // nie wystarcza: pamięć bez nowych wierszy zostawiała wyniki formuł w arkuszu, a w tabeli puste
   // komórki (film 2026-11-11 22:07: drugi nowy wiersz bez „Jerzy Jodłowski” w C i E)
-  if (fcRowMapCache.rows !== baseRows || fcRowMapCache.len !== baseRows.length) {
+  // sama długość też nie: Cofnij zdejmuje nowy wiersz, a następny klik dokłada INNY obiekt w to miejsce
+  const last = baseRows[baseRows.length - 1] || null;
+  if (fcRowMapCache.rows !== baseRows || fcRowMapCache.len !== baseRows.length || fcRowMapCache.last !== last) {
     const map = new Map();
     baseRows.forEach((row) => { if (row && !row.isLongViewRow && Number.isFinite(row.rowIndex0) && !map.has(row.rowIndex0)) map.set(row.rowIndex0, row); });
-    fcRowMapCache = { rows: baseRows, len: baseRows.length, map };
+    fcRowMapCache = { rows: baseRows, len: baseRows.length, last, map };
   }
   const row = fcRowMapCache.map.get(r);
   if (row) return row;
@@ -2010,10 +2012,17 @@ function swbFormulaText(sheet, ref) {
 // Formuła przesunięta o (dr, dc) — wypełnianie w dół/w prawo. Tekst w języku aplikacji.
 function swbFormulaShifted(sheet, ref, dr, dc) {
   const cell = workbook && workbook.Sheets[sheet] && workbook.Sheets[sheet][ref];
-  if (!cell || !cell.f || !FC) return null;
+  return cell && cell.f ? swbFormulaShiftText(cell.f, dr, dc) : null;
+}
+// To samo dla treści formuły z pliku (własny schowek, table.js). ownSheet: odwołania bez arkusza dostają
+// tę nazwę — formuła wycięta w jednym arkuszu i wklejona w innym dalej czyta stare miejsce (jak Excel).
+function swbFormulaShiftText(f, dr, dc, ownSheet = null) {
+  if (!FC) return null;
   try {
     const lang = typeof currentLang === "string" ? currentLang : "pl";
-    return "=" + FC.serialize(FC.shift(FC.parse(cell.f, { lang: "en" }), dr, dc), { lang });
+    let ast = FC.shift(FC.parse(f, { lang: "en" }), dr, dc);
+    if (ownSheet) ast = JSON.parse(JSON.stringify(ast), (k, n) => (n && (n.t === "ref" || n.t === "range") && n.sheet == null ? { ...n, sheet: ownSheet } : n));
+    return "=" + FC.serialize(ast, { lang });
   } catch { return null; }
 }
 

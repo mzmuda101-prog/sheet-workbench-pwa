@@ -32,6 +32,7 @@ const redoBtnEl = /** @type {HTMLButtonElement} */ (document.getElementById("red
 
 function undoRowMap() {
   const map = new Map();
+  if (currentHeaders.length) map.set(currentHeaderRow - 1, swbHeaderRowObj());
   for (const row of baseRows) {
     if (row && !row.isLongViewRow && Number.isFinite(row.rowIndex0) && !map.has(row.rowIndex0)) map.set(row.rowIndex0, row);
   }
@@ -96,6 +97,18 @@ function undoCaptureCell(rowIndex0, colIndex0) {
   }
 }
 
+// Operacja zmienia liczbę kolumn widoku (wklejenie poza ostatnią kolumnę, row-grow.js). Krok zna OBIE liczby:
+// viewCols = do ilu wraca, viewColsBack = ile było po operacji (dla kroku odwrotnego). Liczone przy nagraniu,
+// a nie przy cofaniu — wtedy na ekranie może być inny arkusz.
+function undoNoteCols(n) {
+  if (undoApplying || !workbook || !currentSheetName) return;
+  if (!undoOpenStep) {
+    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null };
+    queueMicrotask(undoCloseStep);
+  }
+  if (!Number.isInteger(undoOpenStep.viewCols)) undoOpenStep.viewCols = n;
+}
+
 function undoCloseStep() {
   const step = undoOpenStep;
   undoOpenStep = null;
@@ -112,6 +125,7 @@ function undoCloseStep() {
     || undoPendingKey(ch.snap.pending) !== undoPendingKey(pendNow ? pendNow[ch.cellRef] : undefined));
   delete step.seen;
   delete step.rowMap;
+  if (Number.isInteger(step.viewCols)) step.viewColsBack = swbRealHeaderCount();
   if (!step.changes.length) return;
   const auto = step.changes.filter((ch) => ch.auto);
   if (auto.length && auto.length < step.changes.length) {
@@ -146,9 +160,16 @@ function undoApplyStep(step) {
   }
   const sheet = workbook?.Sheets?.[step.sheet];
   if (!sheet) return null;
+  const here = step.sheet === currentSheetName && currentDisplayModel?.mode === "wide";
+  const grown = Number.isInteger(step.viewCols); // krok zmienił liczbę kolumn widoku
+  if (grown && here) { // Ponów: kolumny i wiersze wracają przed wartościami
+    const lastRow = step.changes.reduce((m, ch) => (ch.snap.cell && ch.snap.cell.t !== "z" ? Math.max(m, ch.rowIndex0) : m), 0);
+    swbRowGrow.growGrid(lastRow, step.viewCols - 1);
+  }
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
   const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [] };
   if (step.auto) inverse.auto = true;
+  if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
   undoApplying = true;
   try {
     for (let i = step.changes.length - 1; i >= 0; i--) {
@@ -179,6 +200,7 @@ function undoApplyStep(step) {
   } finally {
     undoApplying = false;
   }
+  if (grown && here && step.viewCols < swbRealHeaderCount()) swbRowGrow.setRealCols(step.viewCols);
   bumpSheetDataStamp();
   // Cofnięta zmiana nazwy kolumny: nazwy kolumn (i sort/filtry/szukanie) wracają razem z komórką
   if (typeof swbHeaderRowTouched === "function") step.changes.forEach((ch) => swbHeaderRowTouched(step.sheet, ch.rowIndex0));

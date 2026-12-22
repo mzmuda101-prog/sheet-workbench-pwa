@@ -401,6 +401,7 @@ function syncSelectedCellInDom(options = {}) {
 }
 
 function setFocusedCell(rowKey, colIndex0, options = {}) {
+  swbBlankHeader = null;
   if (!rowKey || !Number.isFinite(colIndex0) || colIndex0 < 0) {
     focusedCellState = null;
     syncFocusedCellInDom({ clearMissing: false });
@@ -642,7 +643,7 @@ function serializeRangeToTsv(rect) {
 // jest gorszy niż brak przycisku, więc kopiowanie zapisuje treść RÓWNIEŻ u nas.
 // Kolejność przy wklejaniu: najpierw system (bo user mógł skopiować coś w innej apce),
 // dopiero potem własny bufor — i mówimy wprost, z którego źródła poszło.
-let internalClipboard = null; // { tsv, rows, cols, ts }
+let internalClipboard = null; // { tsv, rows, cols, ts, cells, file, sheet, inOs }; inOs = trafiło też do schowka systemu
 
 // Jedno miejsce zapisu komórki — używa tego i wklejanie, i wypełnianie zakresu.
 // Zwraca: "ok" | "formula" (formuł ze schowka nie wklejamy) | "skip" (poza tabelą
@@ -681,7 +682,19 @@ function clipCellOf(row, col) {
     else if (cell.t === "b") val = { type: "boolean", value: !!cell.v };
     else val = { type: "string", value: String(cell.v) };
   }
-  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col) : null };
+  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col) : null,
+    f: (cell && cell.f) || null, F: (cell && cell.F) || null, r: row.rowIndex0, c: currentStartCol + col };
+}
+
+// Lista rozlana z formuły (UNIKATOWE, FILTRUJ…) skopiowana razem ze swoją formułą: jak w Excelu wkleja się
+// sama formuła, a pozycje rozleją się w nowym miejscu. Wklejone jako wartości dawałyby #ROZLANIE!.
+function clipMarkSpill(cells) {
+  const flat = cells.flat().filter(Boolean);
+  flat.forEach((a) => {
+    if (!a.f || !a.F || !/:/.test(a.F) || !swbFormulaIsSpill(a.f)) return;
+    const g = XLSX.utils.decode_range(a.F);
+    flat.forEach((x) => { if (x !== a && !x.f && x.r >= g.s.r && x.r <= g.e.r && x.c >= g.s.c && x.c <= g.e.c) x.spilled = true; });
+  });
 }
 
 async function copySelectionToClipboard({ quiet = false } = {}) {
@@ -696,9 +709,12 @@ async function copySelectionToClipboard({ quiet = false } = {}) {
     for (let c = rect.colMin; c <= rect.colMax; c++) line.push(clipCellOf(rect.model.rows[r], c));
     cells.push(line);
   }
-  internalClipboard = { tsv, rows: rect.rowCount, cols: rect.colCount, ts: Date.now(), cells };
+  clipMarkSpill(cells);
+  internalClipboard = { tsv, rows: rect.rowCount, cols: rect.colCount, ts: Date.now(), cells, file: swbFileId, sheet: currentSheetName };
   try {
+    const clip = internalClipboard;
     await navigator.clipboard.writeText(tsv);
+    clip.inOs = true;
     if (!quiet) toast(t("cellsCopied", { count }), "success");
   } catch {
     // Zapis do schowka systemu odpadł (brak zgody / kontekst bez HTTPS), ale własny
@@ -828,20 +844,46 @@ function swbJumpToEdge(dir, extend) {
 }
 
 // Wklejenie wyciętego bloku: lewy górny róg = aktywna komórka (albo róg zaznaczenia).
-function swbPasteCut() {
+function swbPasteCut(at) {
   const s = swbCutSource;
-  const model = swbSelView();
-  const rect = getSelectionRectangle();
-  const isRange = !!(rect && (rect.rowCount > 1 || rect.colCount > 1));
-  const anchorIdx = isRange ? rect.rowStart : swbSelIndexOfKey(model, focusedCellState.rowKey);
-  const anchorRow = model.rows[anchorIdx];
-  if (!anchorRow || !Number.isFinite(anchorRow.rowIndex0) || anchorRow.isLongViewRow) return false;
-  const dr = anchorRow.rowIndex0 - s.r1;
-  const dc = (isRange ? rect.colMin : focusedCellState.colIndex0) - s.c1;
-  if (dr === 0 && dc === 0) { swbCancelCut(); return true; }
+  if (!Number.isFinite(at.row.rowIndex0) || at.row.isLongViewRow) { toast(t("cutNoRoom"), "warning"); return; }
+  const dr = at.row.rowIndex0 - s.r1;
+  const dc = at.col - s.c1;
+  if (dr === 0 && dc === 0) { swbCancelCut(); return; }
   swbCutSource = null; // przed przerysowaniem — inaczej przerywana ramka wróciłaby na źródło
-  if (!swbMoveBlock(s, dr, dc)) { swbCutSource = s; syncCutMarksInDom(); return true; }
+  if (!swbMoveBlock(s, dr, dc)) { swbCutSource = s; syncCutMarksInDom(); return; }
   internalClipboard = null; // jak w Excelu: wycięte wkleja się raz
+}
+
+// Kolumna wyliczana (istnieje tylko w widoku): nie ma dokąd wkleić, a prawdziwa kolumna by ją przesunęła.
+function swbDerivedAt(col) { return col < currentHeaders.length && col >= swbRealHeaderCount(); }
+function swbInSheet(r, c) { return r < 1048576 && currentStartCol + c < 16384; }
+
+// Wiersze arkusza r1…r2 stoją w widoku jeden pod drugim (nic między nimi nie ukrywa filtr ani nie rozrzuca
+// sortowanie). Blok przenosimy po numerach wierszy pliku, więc inaczej nadpisałby coś, czego nie widać.
+function swbBlockVisible(r1, r2) {
+  const at = new Map();
+  swbSelView().rows.forEach((row, i) => at.set(row.rowIndex0, i));
+  const known = new Set(baseRows.map((row) => row.rowIndex0));
+  let last = currentHeaderRow - 1;
+  known.forEach((r) => { if (r > last) last = r; });
+  if (r2 > last && swbRowGrow.filtered()) return false;
+  let prev = -1;
+  for (let r = r1; r <= Math.min(r2, last); r++) {
+    const i = at.get(r);
+    if (i === undefined) { if (known.has(r)) return false; continue; } // nagłówek stoi poza listą
+    if (prev >= 0 && i !== prev + 1) return false;
+    prev = i;
+  }
+  return true;
+}
+
+// Nazwy kolumn, których nie wolno zmienić (tabela Excela, formuła, scalenie), blokują całe wklejenie.
+function swbHeaderWritable(c1, c2) {
+  for (let c = c1; c <= Math.min(c2, swbRealHeaderCount() - 1); c++) {
+    const reason = swbHeaderRenameBlocker(c);
+    if (reason) { toast(reason, "info"); return false; }
+  }
   return true;
 }
 
@@ -849,13 +891,16 @@ function swbPasteCut() {
 // celu, źródło puste, formuły zależne przepięte (wyrocznia Excela — patrz Wytnij wyżej).
 // Jeden krok Cofnij. Zwraca false, gdy blok się nie mieści.
 function swbMoveBlock(s, dr, dc) {
-  const model = swbSelView();
   const h = s.r2 - s.r1 + 1;
   const w = s.c2 - s.c1 + 1;
-  for (let c = s.c1 + dc; c < s.c1 + dc + w; c++) {
-    if (c < 0 || c >= model.headers.length || (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(c))) { toast(t("cutNoRoom"), "warning"); return false; }
-  }
-  if (s.r1 + dr < 0) { toast(t("cutNoRoom"), "warning"); return false; }
+  if (s.c1 + dc < 0 || s.r1 + dr < 0 || !swbInSheet(s.r2 + dr, s.c2 + dc)) { toast(t("cutNoRoom"), "warning"); return false; }
+  if (swbDerivedAt(s.c1 + dc)) { toast(t("editDerivedCol"), "info"); return false; }
+  if (!swbBlockVisible(s.r1 + dr, s.r2 + dr)) { toast(t("pasteCutHidden"), "warning"); return false; }
+  const hdrR = currentHeaderRow - 1;
+  if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
+  undoNoteCols(swbRealHeaderCount());
+  swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
+  const model = swbSelView();
   const sheet = workbook.Sheets[currentSheetName];
   const lang = typeof currentLang === "string" ? currentLang : "pl";
   const FE = typeof FormulaEngine !== "undefined" ? FormulaEngine : null;
@@ -874,6 +919,7 @@ function swbMoveBlock(s, dr, dc) {
       snaps.push({ r, c, clip: row.isStub ? { val: null, fmt: null } : clipCellOf(row, c), f: cell && cell.f ? cell.f : null });
     }
   }
+  clipMarkSpill([snaps.map((sn) => sn.clip)]);
   // 2. formuły w tym arkuszu, które wskazują na blok (poza samym blokiem) — przepinamy po zapisie
   const deps = [];
   const farDeps = []; // inne arkusze i kolumny poza widokiem — zapis prosto do arkusza (Excel też je przepina)
@@ -898,6 +944,7 @@ function swbMoveBlock(s, dr, dc) {
       deps.push({ r, c: c - currentStartCol, text: moved });
     }
   }
+  swbRowGrow.whilePasting(() => {
   // 3. źródło: pusto i bez formatu (poza częścią, którą zaraz przykryje cel)
   for (const sn of snaps) {
     if (inDest(sn.r, sn.c)) continue;
@@ -905,21 +952,20 @@ function swbMoveBlock(s, dr, dc) {
     updateSheetCell(sn.r, sn.c, null);
     if (typeof cfmtApplyAt === "function") cfmtApplyAt(row, sn.c, { reset: true });
   }
-  // 4. cel: format, potem wartość albo przesunięta formuła
-  for (const sn of snaps) {
+  // 4. cel: format i wartości, na końcu przesunięte formuły (lista ma gdzie się rozlać)
+  for (const pass of ["values", "formulas"]) for (const sn of snaps) {
+    if ((pass === "formulas") !== !!sn.f) continue;
     const r = sn.r + dr;
     const c = sn.c + dc;
     const row = swbRowForIndex0(r);
-    if (sn.f) {
-      if (sn.clip && sn.clip.fmt && typeof cfmtApplyAt === "function") cfmtApplyAt(row, c, sn.clip.fmt);
-      const text = moveFormula(sn.f);
-      if (!text || swbFormulaCommitAt(r, c, text, { silent: true }) !== "ok") writeClipCell(model, row, c, sn.clip, "", true);
-    } else {
-      writeClipCell(model, row, c, sn.clip || { val: null, fmt: null }, "", true);
-    }
+    const clip = sn.clip || { val: null, fmt: null };
+    const text = sn.f ? moveFormula(sn.f) : null;
+    if (text && writeClipFormula(row, c, clip.fmt, text) === "ok") continue;
+    writeClipCell(model, row, c, clip.spilled ? { ...clip, val: null } : clip, "", true);
   }
   // 5. formuły zależne idą za blokiem
   deps.forEach((d) => swbFormulaCommitAt(d.r, d.c, d.text, { silent: true }));
+  });
   // 6. formuły w innych arkuszach (i w kolumnach poza widokiem) — prosto w arkuszu; razem z krokiem
   // bieżącego arkusza jedno Cofnij (krok zbiorczy jak przy anonimizacji). Lista 3.11: dawniej tylko ostrzeżenie.
   if (farDeps.length) swbMoveFarDeps(farDeps);
@@ -990,28 +1036,53 @@ function swbMoveFarDeps(list) {
   updateUndoButtons();
 }
 
+// Excel bierze w cudzysłów komórkę z tabulatorem albo złamaniem wiersza w środku („"Opis w⏎dwóch liniach"”).
 function parseTsvClipboard(text) {
-  const normalized = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   // Kopiowanie z Excela/Arkuszy zwykle dokleja jedną pustą linię na końcu —
   // bez tego cięcia wklejenie dorzucałoby dodatkowy pusty wiersz pod spodem.
-  const trimmed = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
-  return trimmed.split("\n").map((line) => line.split("\t"));
+  const s = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const quoted = /"([^"]*(?:""[^"]*)*)"(?=[\t\n]|$)/y;
+  const plain = /[^\t\n]*/y;
+  const rows = [[]];
+  for (let i = 0; ; i++) {
+    quoted.lastIndex = plain.lastIndex = i;
+    const q = s[i] === '"' ? quoted.exec(s) : null;
+    const multi = q && /[\t\n]/.test(q[1]);
+    const cell = multi ? q[1].replace(/""/g, '"') : plain.exec(s)[0];
+    rows[rows.length - 1].push(cell);
+    i += multi ? q[0].length : cell.length;
+    if (i >= s.length) return rows;
+    if (s[i] === "\n") rows.push([]);
+  }
 }
 
-// System ma pierwszeństwo (user mógł skopiować datę w notatniku), własny bufor jest
-// siatką bezpieczeństwa. `source` wraca na zewnątrz, żeby dało się to uczciwie napisać
-// w komunikacie — „wklejone", które wkleja coś innego, niż user właśnie skopiował, to
-// najgorszy rodzaj niespodzianki.
+// Kod, który jako liczba straciłby cyfry: zera na początku („007”) albo ponad 15 cyfr (nr konta).
+const SWB_CODE_RE = /^(?:0\d+|\d{16,})$/;
+
+// Czy schowek to KOMÓRKI (tabela, formuła albo liczba z tej aplikacji, kod z zerami), a nie zwykły tekst. Klik w pustą
+// komórkę od razu otwiera pole — takie nietknięte pole oddaje komórki siatce.
+function swbPasteIsCells(text) {
+  if (/[\t\n\r]/.test(text.replace(/\r?\n$/, "")) || SWB_CODE_RE.test(text.trim())) return true;
+  const own = internalClipboard && text === internalClipboard.tsv ? internalClipboard.cells[0][0] : null;
+  return !!own && (!!swbCutSource || !!own.f || own.val?.type !== "string"); // sam tekst może zostać w polu do dopisania
+}
+
+// Nasz TEKST wklejany do pola pisania: gdy pole wzięłoby go za coś innego („=1+1”, „1-2”), dostaje apostrof (jak w Excelu).
+function swbPasteFieldText(text) {
+  if (!internalClipboard || text !== internalClipboard.tsv || internalClipboard.cells[0][0]?.val?.type !== "string") return text;
+  const typed = parseInputValue(text);
+  return typed && typed.type === "string" && typed.value === text ? text : `'${text}`;
+}
+
+// Schowek systemu ma pierwszeństwo (user mógł skopiować datę w notatniku). Własna kopia zastępuje go tylko
+// wtedy, gdy nie da się go odczytać albo kopia do niego nie trafiła; pusty (skopiowany obrazek) znaczy pusty.
+// `source` mówi w komunikacie, skąd wklejono.
 async function readClipboardTsv() {
-  let osText = "";
-  try {
-    osText = await navigator.clipboard.readText();
-  } catch {
-    osText = "";
-  }
+  let osText = null;
+  try { osText = await navigator.clipboard.readText(); } catch { /* brak zgody */ }
   if (osText) return { text: osText, source: "os" };
-  if (internalClipboard?.tsv) return { text: internalClipboard.tsv, source: "app" };
-  return null;
+  const own = internalClipboard;
+  return own && (osText === null || !own.inOs || own.tsv === "") ? { text: own.tsv, source: "app" } : null;
 }
 
 // Wklejanie jak w Excelu (decyzja Mateusza 2026-10-26: wybór „z formatowaniem” albo „same wartości”):
@@ -1019,79 +1090,121 @@ async function readClipboardTsv() {
 //   opts.mode "all" (domyślnie: Ctrl/⌘+V, „Wklej”) = wartość + format źródła (liczby/daty,
 //   czcionka, wypełnienie, wyrównanie, obramowanie); "values" (Ctrl/⌘+Shift+V, „Wklej same
 //   wartości”) = prawdziwa wartość, wygląd komórki docelowej zostaje,
-// - tekst z innej aplikacji: jak dotąd przez parseInputValue (format celu zostaje).
-// Formuły źródła wklejamy jako wyniki (bez przesuwania odwołań).
+// - tekst z innej aplikacji: rozpoznawany jak wpisany (parseInputValue; format celu zostaje), tylko
+//   kody z zerami na początku zostają tekstem.
+// Formuły (2026-12-22, Mateusz: jak w Excelu; wcześniej wklejały się wyniki): „all” przenosi formułę
+// z odwołaniami przesuniętymi tak samo jak wypełnianie (swbFormulaShiftText), „values” — wynik.
+// Tabela większa niż arkusz: brakujące wiersze i kolumny dokładają się same (row-grow.js growGrid).
+// Przy filtrze i sortowaniu wklejamy w WIDOCZNE wiersze, po kolei; ukryte zostają nietknięte.
 // opts.source === "app" → tylko własny bufor (menu komórki pokazuje w etykiecie, CO
 // wklei, więc musi wkleić dokładnie to; przy okazji iOS nie pyta o zgodę na schowek).
+// opts.text → treść ze zdarzenia „paste” (pole otwarte w pustej komórce); opts.got → schowek już odczytany.
 async function pasteClipboardToSelection(opts = {}) {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
   if (!workbook || !currentDisplayModel || currentDisplayModel.mode !== "wide") {
     toast(t("editWideOnly"), "info");
     return;
   }
-  if (!focusedCellState) return;
-  const model = swbSelView(); // wklejanie działa też nad nagłówkiem
-  // Zaznaczony zakres → wklejamy od jego LEWEGO GÓRNEGO rogu (jak Excel), niezależnie
-  // od tego, z której strony user zaczął zaznaczać.
-  const rect = getSelectionRectangle();
-  const isRange = !!(rect && (rect.rowCount > 1 || rect.colCount > 1));
-  const anchorRowIdx = isRange
-    ? rect.rowStart
-    : swbSelIndexOfKey(model, focusedCellState.rowKey);
-  if (anchorRowIdx < 0) return;
-
-  const got = opts.source === "app"
-    ? (internalClipboard?.tsv ? { text: internalClipboard.tsv, source: "app" } : null)
-    : await readClipboardTsv();
-  if (!got) {
-    toast(t("clipboardUnavailable"), "warning");
+  const got = opts.got || (opts.text != null ? { text: opts.text, source: "os" } : opts.source === "app"
+    ? (internalClipboard && { text: internalClipboard.tsv, source: "app" })
+    : await readClipboardTsv());
+  // cel ustalamy TERAZ, z tego, co widać: otwarte pole (wstążka nie zabiera mu fokusu) najpierw się zamyka
+  flushCellEditor();
+  swbFlushHeaderEditor();
+  const at = pasteAnchor();
+  if (!at) {
+    toast(t("fmtPickCell"), "info");
     return;
   }
+  if (!got) {
+    toast(t("pasteNoClipboard", { keys: swbKeysText("Ctrl/⌘+V") }), "warning");
+    return;
+  }
+  if (swbDerivedAt(at.col)) {
+    toast(t("editDerivedCol"), "info");
+    return;
+  }
+  // Schowek systemu z tym samym tekstem, który właśnie skopiowaliśmy = nasza kopia.
+  const own = internalClipboard && (got.source === "app" || got.text === internalClipboard.tsv) ? internalClipboard : null;
   // Wycięty blok (i schowek dalej niesie właśnie jego) → przeniesienie, nie kopia
-  if (swbCutValid() && opts.mode !== "values" && (got.source === "app" || got.text === internalClipboard.tsv)) {
-    swbPasteCut();
+  if (own && swbCutValid() && opts.mode !== "values") {
+    swbPasteCut(at);
     return;
   }
   // Wycięte w INNYM arkuszu: przenoszenie działa w obrębie arkusza — wklejamy kopię i mówimy to wprost
   // (testerzy AI 2026-12-11: źródło zostawało bez słowa, wyglądało na zgubione „Wytnij”).
-  const cutElsewhere = swbCutSource && swbCutSource.wb === workbook && swbCutSource.sheet !== currentSheetName
-    && swbCutSource.clip === internalClipboard && (got.source === "app" || got.text === internalClipboard?.tsv) ? swbCutSource.sheet : null;
+  const cutElsewhere = own && swbCutSource && own.file === swbFileId && swbCutSource.sheet !== currentSheetName
+    && swbCutSource.clip === own ? swbCutSource.sheet : null;
   if (swbCutSource) swbCancelCut(); // w schowku jest już coś innego
-  const grid = parseTsvClipboard(got.text);
-  if (!grid.length || !grid[0].length) return;
-  // Schowek systemu z tym samym tekstem, który właśnie skopiowaliśmy = nasza kopia.
-  const clip = internalClipboard && internalClipboard.cells
-    && (got.source === "app" || got.text === internalClipboard.tsv) ? internalClipboard.cells : null;
-  const withFormat = opts.mode !== "values";
-  const cellAt = (rOff, cOff) => (clip && clip[rOff] ? clip[rOff][cOff] || null : null);
+  const grid = own ? own.tsv.split("\n").map((line) => line.split("\t")) : parseTsvClipboard(got.text);
+  const clip = own && own.cells ? own.cells : null;
 
-  const startCol = isRange ? rect.colMin : focusedCellState.colIndex0;
+  // Zaznaczenie będące wielokrotnością kopii wypełnia się powtórzeniami (Excel): jedna wartość → każda
+  // komórka, jeden wiersz → każdy zaznaczony wiersz.
+  let h = grid.length;
+  let w = grid.reduce((m, line) => Math.max(m, line.length), 0);
+  const repeats = at.rect && at.rect.rowCount % h === 0 && at.rect.colCount % w === 0;
+  if (repeats) { h = at.rect.rowCount; w = at.rect.colCount; }
+
+  // Wiersze celu z widoku; nagłówek stoi poza listą, a w arkuszu między wierszami nad nim i danymi.
+  const view = swbSelView();
+  const pre = view.preCount || 0;
+  const header = swbHeaderRowObj();
+  const line = repeats ? view.rows : [...view.rows.slice(0, pre), header, ...view.rows.slice(pre)];
+  const from = at.header ? pre : at.index + (!repeats && at.index >= pre ? 1 : 0);
+  let targets = line.slice(from, from + h);
+  const missing = h - targets.length;
+  const last = baseRows.reduce((m, row) => Math.max(m, row.rowIndex0), currentHeaderRow - 1);
+  if (missing && swbRowGrow.filtered()) {
+    toast(t("pasteFiltered", { count: missing }), "warning");
+    return;
+  }
+  if (!swbInSheet(last + missing, at.col + w - 1)) {
+    toast(t("pasteTooBig"), "warning");
+    return;
+  }
+  if (targets.includes(header) && !swbHeaderWritable(at.col, at.col + w - 1)) return;
+
   let changed = 0;
   let skippedFormula = 0;
-  let outside = 0; // poza tabelą (za ostatnią kolumną / wierszem) — dawniej ginęło po cichu
+  let asValues = 0;
   const bump = (res) => {
     if (res === "ok") changed += 1;
     else if (res === "formula") skippedFormula += 1;
   };
-
-  if (isRange && grid.length === 1 && grid[0].length === 1) {
-    // Jedna wartość w schowku + zaznaczony zakres → wartość trafia do KAŻDEJ komórki zakresu.
-    for (let r = rect.rowStart; r <= rect.rowEnd; r++) {
-      for (let c = rect.colMin; c <= rect.colMax; c++) bump(writeClipCell(model, model.rows[r], c, cellAt(0, 0), grid[0][0], withFormat));
-    }
-  } else {
-    grid.forEach((cells, rOff) => {
-      const row = model.rows[anchorRowIdx + rOff];
-      cells.forEach((raw, cOff) => {
-        if (!row || startCol + cOff >= model.headers.length) { outside += 1; return; }
-        bump(writeClipCell(model, row, startCol + cOff, cellAt(rOff, cOff), raw, withFormat));
-      });
+  const withFormat = opts.mode !== "values";
+  undoNoteCols(swbRealHeaderCount());
+  swbRowGrow.whilePasting(() => {
+    if (missing || at.col + w > swbRealHeaderCount()) swbRowGrow.growGrid(last + missing, at.col + w - 1);
+    if (missing) targets = targets.concat(baseRows.slice(-missing));
+    if (targets.includes(header)) targets[targets.indexOf(header)] = swbHeaderRowObj(); // z dołożonymi kolumnami
+    const model = swbSelView();
+    const formulas = []; // po wartościach: wynik liczy się od razu z wklejonych danych, a lista ma gdzie się rozlać
+    targets.forEach((row, rOff) => {
+      for (let cOff = 0; cOff < w; cOff++) {
+        const gr = rOff % grid.length;
+        const gc = repeats ? cOff % grid[gr].length : cOff;
+        const raw = grid[gr][gc];
+        if (raw === undefined) continue; // krótszy wiersz w schowku nie czyści komórek
+        const col = at.col + cOff;
+        const src = clip && clip[gr] ? clip[gr][gc] || null : null;
+        if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
+          const text = clipFormulaText(own, src, row.rowIndex0, currentStartCol + col, cutElsewhere);
+          if (text) { formulas.push({ row, col, src, text }); continue; }
+          asValues += 1;
+        }
+        bump(writeClipCell(model, row, col, src && src.spilled && withFormat ? { ...src, val: null } : src, raw, withFormat));
+      }
     });
-  }
+    formulas.forEach(({ row, col, src, text }) => {
+      bump(writeClipFormula(row, col, src.fmt, text));
+    });
+  });
 
   if (changed > 0) {
     setDirtyState(true);
     renderActiveTable();
+    scheduleViewRefresh({ analyses: true, filterBadge: true });
     toast(got.source === "app"
       ? t("cellsPastedApp", { count: changed })
       : t("cellsPasted", { count: changed }), "success", swbUndoToastOpts());
@@ -1099,15 +1212,50 @@ async function pasteClipboardToSelection(opts = {}) {
   } else {
     toast(t("editToolNoChange"), "info");
   }
+  // pole otwarte w pustej komórce już zamknięte — klawiatura wraca do siatki
+  if (at.header) setFocusedCell(targets[1] ? getRowSelectionKey(targets[1]) : "", at.col, { scroll: false }); // nagłówek ma już nazwę
+  if (opts.text != null || opts.got) {
+    if (typeof giveGridDomFocus === "function") giveGridDomFocus();
+  }
   if (skippedFormula > 0) toast(t("pasteSkippedFormulas", { count: skippedFormula }), "warning");
-  if (outside > 0) toast(t("pasteOutside", { count: outside }), "warning");
+  if (asValues > 0) toast(t(own.file === swbFileId ? "pasteFormulasUnread" : "pasteFormulasAsValues", { count: asValues }), "warning");
+  if (swbRowGrow.filtered() && targets.some((row, i) => i && row.rowIndex0 !== targets[i - 1].rowIndex0 + 1)) toast(t("pasteVisibleOnly"), "info");
   if (cutElsewhere && changed > 0) toast(t("cutPastedAsCopy", { sheet: cutElsewhere }), "info");
+}
+
+// Dokąd wkleić: { row, index (w swbSelView), col, rect } — LEWY GÓRNY róg zaznaczonego zakresu (jak Excel)
+// albo aktywna komórka; { row, header: true, col } — kliknięty pusty nagłówek (A1 nowego skoroszytu).
+function pasteAnchor() {
+  const b = swbBlankHeaderHere();
+  if (b) return { header: true, row: swbHeaderRowObj(), col: b.col, rect: null };
+  if (!focusedCellState) return null;
+  const view = swbSelView();
+  const rect = getSelectionRectangle();
+  const isRange = !!(rect && (rect.rowCount > 1 || rect.colCount > 1));
+  const index = isRange ? rect.rowStart : swbSelIndexOfKey(view, focusedCellState.rowKey);
+  if (index < 0) return null;
+  return { row: view.rows[index], index, col: isRange ? rect.colMin : focusedCellState.colIndex0, rect: isRange ? rect : null };
+}
+
+// Formuła z własnej kopii dla komórki arkusza (r, c). null = do innego pliku nie da się jej przenieść
+// (odwołuje się do arkusza, tabeli albo nazwy z pliku źródłowego) — wtedy wklejamy wynik.
+function clipFormulaText(clip, src, r, c, cutFrom) {
+  if (clip.file !== swbFileId) {
+    try { if (FormulaEngine.refsOf(FormulaEngine.parse(src.f, { lang: "en" })).some((d) => d.sheet != null || d.table || d.name)) return null; } catch { return null; }
+  }
+  return cutFrom ? swbFormulaShiftText(src.f, 0, 0, cutFrom) : swbFormulaShiftText(src.f, r - src.r, c - src.c);
+}
+
+// Formuła z własnej kopii: format, potem formuła wprost — przez parser wpisywania format „Tekst” zrobiłby z niej napis.
+function writeClipFormula(row, col, fmt, text) {
+  if (fmt) cfmtApplyAt(row, col, fmt);
+  return swbFormulaCommit(row, col, text, { silent: true }) === "ok" ? "ok" : "formula";
 }
 
 // Komórka z własnej kopii: najpierw format (Cofnij łapie stan „przed” przy pierwszym dotyku),
 // potem wartość wprost — bez przepuszczania tekstu z ekranu przez parser.
 function writeClipCell(model, row, col, src, raw, withFormat) {
-  if (!src) return writeCellFromInput(model, row, col, raw);
+  if (!src) return writeCellFromInput(model, row, col, SWB_CODE_RE.test(raw.trim()) ? `'${raw.trim()}` : raw);
   if (!row || row.isLongViewRow || !Number.isFinite(row.rowIndex0)) return "skip";
   if (col < 0 || col >= model.headers.length) return "skip";
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(col)) return "skip";
@@ -1195,6 +1343,9 @@ function syncRangeHighlightInDom() {
 let _hdrSelEls = new Set();
 function syncSelectionHeadersInDom(rect, rangeRows) {
   const next = new Set();
+  const blank = swbBlankHeaderHere();
+  if (blank) next.add(swbHeaderTh(blank.col));
+  next.delete(null);
   if (focusedCellState) {
     if (rangeRows) {
       for (const [, tr] of rangeRows) {
@@ -3399,7 +3550,7 @@ function buildRows(sheet, headerRow, wb) {
     const ref = colLetters[ci] + hdrRowStr;
     const cell = sheet[ref];
     const v = cell ? cell.v : null;
-    rawHeaders.push(v ? String(v).trim() : colLetters[ci]);
+    rawHeaders.push(v ? (v instanceof Date ? toDisplay(v) : String(v).trim()) : colLetters[ci]);
     if (styleIndexForSheet) {
       const sIdx = styleIndexForSheet.get(ref);
       prevRowXf[ci] = sIdx !== undefined ? sIdx : -1;
