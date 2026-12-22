@@ -456,7 +456,17 @@ const swbEntry = (() => {
     return { fields: derived ? {} : cleanFields(ui.fields), notes: derived ? {} : cleanFields(ui.notes),
       smart: s ? { off: s.off, action: s.action, date: s.date, data: { ...s.data }, note: s.note } : null };
   }
-  const ownCount = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).length + Object.keys(d.notes || {}).length;
+  // Co człowiek wpisał sam w Zdaj/Wydaj (data domyślna się nie liczy): [{ kolumna z karty, wartość }]
+  function ownSmart(d) {
+    const s = d.smart;
+    if (!s) return [];
+    const src = smartSrc(), labels = src ? src.labels.filter((_, p) => src.roles[p] === "data") : [];
+    const out = Object.keys(s.data || {}).filter((k) => String(s.data[k] ?? "").trim()).map((k) => `${labels[k] || ""}: ${s.data[k]}`);
+    if (s.date != null && s.date !== smartDefaultDate()) out.push(t("entrySmartDate", { col: s.date || "—" }));
+    if (s.note) out.push(s.note);
+    return out;
+  }
+  const ownCount = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).length + Object.keys(d.notes || {}).length + ownSmart(d).length;
   function takeDraft() {
     if (!ui.target) return null;
     /** @type {any} */
@@ -939,7 +949,7 @@ const swbEntry = (() => {
   // „Masz niedokończoną kartkę…”: wznowienie od razu albo (gdy nie wiadomo, który to teraz wiersz) po wyborze wiersza.
   function draftNotice(d, first) {
     const picking = ui.rebind === d;
-    const vals = Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).slice(0, 3).map((c) => `${headers()[c]}: ${d.fields[c]}`);
+    const vals = Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).slice(0, 3).map((c) => `${headers()[c]}: ${d.fields[c]}`).concat(ownSmart(d));
     const key = d.key || (d.target.id && d.target.id.key) || d.query || t("entryDraftNew");
     const text = !d.lost ? t("entryDraft", { key, n: ownCount(d) })
       : t(picking ? "entryDraftPicking" : "entryDraftLost", { key }) + (vals.length ? ` (${vals.join(" · ")})` : "");
@@ -1173,7 +1183,7 @@ const swbEntry = (() => {
       ${walking ? queueProgressHtml() : ""}
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span>${targetTools}</div>
       ${smartBack}${fieldsHtml}</div>`;
-    stage.querySelector("#enSmartOn")?.addEventListener("click", () => { ui.smart.off = false; render(); });
+    stage.querySelector("#enSmartOn")?.addEventListener("click", () => { ui.smart.off = false; persistSoon(); render(); });
     stage.querySelector("#enQFixBack")?.addEventListener("click", endQueueFix);
     bar.innerHTML = `<span class="en-keys">${esc(t("entryKeysHint"))}</span>
       <button class="btn" id="enReviewBtn" type="button">${esc(ui.options.confirmStep ? t("entryReview") : (walking ? t("entryQCommitNext") : t("entryCommit")))}</button>`;
@@ -1279,14 +1289,14 @@ const swbEntry = (() => {
     if (walking) wireQueueWalk(stage);
     bar.querySelector("#enReviewBtn").addEventListener("click", toReview);
     stage.querySelectorAll("[data-en-action]").forEach((b) => b.addEventListener("click", () => {
-      s.action = b.dataset.enAction; render(); /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-action="${s.action}"]`))?.focus();
+      s.action = b.dataset.enAction; persistSoon(); render(); /** @type {HTMLElement | null} */ (overlay.querySelector(`[data-en-action="${s.action}"]`))?.focus();
     }));
-    stage.querySelector("#enSmartOff").addEventListener("click", () => { s.off = true; render(); });
+    stage.querySelector("#enSmartOff").addEventListener("click", () => { s.off = true; persistSoon(); render(); });
     const inputs = [...stage.querySelectorAll("[data-en-smart-data], #enSmartDate")];
     inputs.forEach((input, i) => {
       const isDate = input.id === "enSmartDate";
       const k = isDate ? -1 : Number(input.dataset.enSmartData);
-      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
       if (!isDate) {
         let sug = null;
         input.addEventListener("focus", () => {

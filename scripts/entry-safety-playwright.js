@@ -314,6 +314,25 @@ async function run() {
       await page.click("#enQAll"); await step("queueReview"); await warn("G. kolejka: rok w podglądzie", YEAR);
       ok("G. kolejka: zapis nie jest blokowany", !(await page.$eval("#enCommitBtn", (b) => b.disabled)), null);
     },
+
+    // H. Zaczęte Zdaj/Wydaj wraca po odświeżeniu: akcja, osoba i data; sama data domyślna to jeszcze nie kartka.
+    async H() {
+      await load("Obieg"); await openEntry();
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]');
+      await page.fill("#enSD0", "Zenon Test"); await page.fill("#enSmartDate", "2.06.2026");
+      const saved = () => page.evaluate(() => { const r = Object.values(JSON.parse(localStorage.getItem("excel-workbench-entry") || "{}").scopes || {})[0]; return !!(r && r.draft && r.draft.smart?.date === "2.06.2026"); });
+      await page.waitForFunction(() => /2\.06\.2026/.test(localStorage.getItem("excel-workbench-entry") || ""), null, { timeout: 2000 }).catch(() => {});
+      ok("H. szkic zapisuje się w trakcie pisania", await saved(), null);
+      await load("Obieg", { keep: true }); await openEntry(); // odświeżenie bez zamykania trybu
+      if (await page.$("#enDraftResume")) await page.click("#enDraftResume");
+      const got = (await st()).step === 2 ? await page.evaluate(() => [document.querySelector("#enSD0")?.value, document.querySelector("#enSmartDate")?.value, document.querySelector('[data-en-action="issue"]')?.getAttribute("aria-pressed")]) : [];
+      ok("H. wracają osoba, data i Wydaj", got.join() === "Zenon Test,2.06.2026,true", got);
+      if (got.length) { await commitCard(); await step(1); }
+      const e = await colOf("E"), f = await colOf("F");
+      ok("H. wpis przy 004", e[5] === "Zenon Test" && f[5] === "2026-6-2", { e, f });
+      await pickRow("001"); await step(2); await closeEntry(); await load("Obieg", { keep: true }); await openEntry();
+      ok("H. nietknięta karta nie zostawia szkicu", !(await page.$("#enDraft")), null);
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
