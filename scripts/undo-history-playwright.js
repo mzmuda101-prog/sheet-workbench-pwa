@@ -12,13 +12,14 @@
 //   7. puste pole szukania pokazuje ostatnie zapytania (najnowsze na górze, z ikonką ≠),
 //   8. ☆ przypina (sekcja „Przypięte", trwałe w localStorage), × usuwa,
 //   9. klik we wpis stosuje zapytanie RAZEM z ≠ i operatorami (ten sam wynik co ręcznie),
-//  10. ↓ z pustego pola wchodzi na listę historii, także naciśnięte tuż po pisaniu (przed odświeżeniem listy).
+//  10. ↓ z pustego pola wchodzi na listę historii; ↓/↑ (okienko i pasek) idą po jednej pozycji, także tuż po pisaniu.
 //
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const { chromium, webkit } = require("playwright");
 const path = require("path");
 const tableSettled = require("./table-settled");
+const { hold } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const FILE = path.join(__dirname, "stress-test-workbench.xlsx");
@@ -218,23 +219,41 @@ async function run() {
   await page.keyboard.press("ArrowDown");
   const onHist = await page.evaluate(() => document.activeElement?.classList?.contains("qs-hist-item"));
   ok("10. ↓ z pustego pola wchodzi na historię", onHist, onHist);
-  // 10b. ↓ TUŻ po pisaniu: podgląd odświeża się 180 ms po ostatniej literze i podmienia listę — pozycja z kursorem nie może zniknąć
-  const quickDown = async (q) => {
-    await openEmpty();
-    await sleepFixed(250);
-    await page.evaluate((q) => {
-      const input = document.getElementById("quickSearchPopupInput");
-      input.value = q; input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    }, q);
-    await sleepFixed(300);
-    return page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, text: a?.textContent.slice(0, 40), inList: !!a?.closest("#qsLiveResultsPopup"), hist: !!a?.classList.contains("qs-hist-item") }; });
-  };
-  const downEmpty = await quickDown("");
-  ok("10b. ↓ tuż po wyczyszczeniu pola: kursor zostaje na historii", downEmpty.inList && downEmpty.hist, downEmpty);
+  // 10b–10e. Strzałki po liście, prawdziwymi klawiszami, w okienku i na pasku. Zegar strony stoi (page-clock.js), więc
+  // „tuż po pisaniu” to zawsze 0 ms, czyli przed odświeżeniem listy, które przychodzi 180 ms po ostatniej literze.
   await page.evaluate(() => { filterNegateEl.checked = false; syncQuickSearchModeControls(); }); // „≠” z zapytania wyżej
-  const downTyped = await quickDown("Alpha");
-  ok("10b. ↓ tuż po wpisaniu słowa: kursor na pierwszym wyniku tego słowa", downTyped.inList && !downTyped.hist && /Alpha/.test(downTyped.text), downTyped);
+  await hold(page);
+  const at = (list) => page.evaluate((id) => {
+    const items = [...document.querySelectorAll(`#${id} .qs-live-item`)];
+    const a = document.activeElement;
+    return { pos: items.indexOf(/** @type {HTMLElement} */ (a)), text: a?.textContent.slice(0, 40), first: items[0]?.textContent.slice(0, 40), n: items.length, input: a?.tagName === "INPUT" };
+  }, list);
+  for (const [where, input, list] of [["okienko", "#quickSearchPopupInput", "qsLiveResultsPopup"], ["pasek", "#quickSearch", "qsLiveResults"]]) {
+    await page.evaluate((popup) => { closeQuickSearchPopup(); if (popup) openQuickSearchPopup(); else document.getElementById("quickSearchWrap").classList.remove("hidden"); }, where === "okienko");
+    const write = async (q) => { await page.click(input); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace"); await page.keyboard.type(q); };
+    const press = async (key) => { await page.keyboard.press(key); await page.clock.runFor(300); return at(list); };
+    await write("");
+    const e1 = await press("ArrowDown");
+    ok(`10b. ${where}: ↓ tuż po wyczyszczeniu pola staje na pierwszej pozycji historii`, e1.pos === 0 && e1.text === "≠Beta", e1);
+    await write("Alpha");
+    const d1 = await press("ArrowDown");
+    ok(`10b. ${where}: ↓ tuż po wpisaniu słowa staje na pierwszym wyniku tego słowa`, d1.pos === 0 && d1.n > 2 && /^[A-Z]+[0-9]+Alpha/.test(d1.text), d1);
+    const d2 = await press("ArrowDown"), d3 = await press("ArrowDown"), u2 = await press("ArrowUp");
+    ok(`10c. ${where}: na liście każde naciśnięcie to jeden wynik (↓ ↓ ↑)`, d2.pos === 1 && d3.pos === 2 && u2.pos === 1, [d2.pos, d3.pos, u2.pos]);
+    await press("ArrowUp");
+    const back = await press("ArrowUp");
+    ok(`10c. ${where}: ↑ z pierwszego wyniku wraca do pola`, back.input, back);
+    await write("Alpha");
+    await page.clock.runFor(300);
+    const slow = await press("ArrowDown");
+    ok(`10d. ${where}: ↓ po chwili przerwy też staje na pierwszym wyniku`, slow.pos === 0 && slow.text === d1.text, slow);
+    await write("Alpha");
+    const up = await press("ArrowUp");
+    ok(`10e. ${where}: ↑ z pola staje na ostatnim wyniku`, up.n > 2 && up.pos === up.n - 1, up);
+    await page.keyboard.press("Escape");
+  }
+  await page.clock.resume();
+  await page.evaluate(() => { document.getElementById("quickSearchWrap").classList.add("hidden"); });
   await openEmpty();
 
   // 8. przypnij „Alpha"
