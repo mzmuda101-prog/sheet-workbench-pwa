@@ -665,6 +665,59 @@ async function run() {
       await page.evaluate(() => { redoLast(); }); await settled(page);
       ok("T. Ponów po wyjściu od razu widać", (await cell(8, 1)).text === "900", await cell(8, 1));
     },
+
+    // U. Data w Zdaj/Wydaj: „Zostaw” na następne karty, wyraźny napis i powrót do dzisiejszej jednym ruchem; kartka z wczoraj tak samo.
+    async U() {
+      const TODAY = "10.12.2026", OLD = "07.12.2026";
+      const date = (sel = "#enSmartDate") => page.inputValue(sel);
+      const note = () => page.$eval("#enDateNote", (e) => (e.hidden ? "" : e.querySelector(".tr-notice-text").textContent));
+      const kept = () => page.getAttribute("#enKeepDate", "aria-pressed");
+      const zdaj = async (q) => { await pickRow(q); await step(2); };
+      const save = async () => { await page.keyboard.press("Enter"); await step(3); await page.keyboard.press("Enter"); await step(1); };
+      await page.clock.install({ time: new Date(2026, 11, 10, 9) });
+      await load("Obieg"); await openEntry();
+      await zdaj("001"); ok("U. zwykły dzień: dzisiejsza data, bez napisu", (await date()) === TODAY && !(await note()) && (await kept()) === "false", [await date(), await note()]);
+      await page.fill("#enSmartDate", "7.12"); await page.click("#enKeepDate");
+      ok("U. „Zostaw”: napis z pełną datą", (await kept()) === "true" && (await note()).includes(OLD), await note());
+      const small = await page.$$eval("#enKeepDate, #enDateToday", (l) => l.map((b) => Math.round(b.getBoundingClientRect().height)));
+      ok("U. przyciski mają co najmniej 36 px", !MOBILE || small.every((h) => h >= 36), small);
+      ok("U. karta mieści się na szerokość", await page.evaluate(() => document.querySelector("#enStage").scrollWidth <= document.querySelector("#enStage").clientWidth), null);
+      await page.focus("#enSmartDate"); await save();
+      await zdaj("002"); ok("U. następna karta: ta sama data, nadal zostaje, napis widoczny", (await date()) === OLD && (await kept()) === "true" && (await note()).includes(OLD), [await date(), await note()]);
+      ok("U. Zdaj: fokus na przycisku, tyle samo ruchów", await page.evaluate(() => document.activeElement?.id === "enReviewBtn"), null);
+      await save(); ok("U. zapisana zostawiona data", (await colOf("D"))[3] === "2026-12-7", await colOf("D"));
+      await closeEntry(); await load("Obieg", { keep: true }); await openEntry();
+      await zdaj("003"); ok("U. po odświeżeniu strony data dalej zostaje i to widać", (await date()) === OLD && !!(await note()), [await date(), await note()]);
+      await page.click('[data-en-action="issue"]'); ok("U. Wydaj ma tę samą zostawioną datę", (await date()) === OLD && (await kept()) === "true", await date());
+      await page.click("#enDateToday"); ok("U. „Wpisz dzisiejszą”: dzisiejsza data i nic nie zostaje", (await date()) === TODAY && !(await note()) && (await kept()) === "false", [await date(), await note()]);
+      await page.click("#enChangeTarget"); await step(1); await zdaj("005"); ok("U. następna karta znów z dzisiejszą", (await date()) === TODAY, await date());
+      await page.fill("#enSmartDate", "7.12"); await page.click("#enChangeTarget"); await step(1); await zdaj("007");
+      ok("U. bez „Zostaw” data dotyczy jednej karty", (await date()) === TODAY, await date());
+
+      // kolejka po kolei: „Zostaw” na karcie obejmuje następne pozycje, zdjęcie wraca do wspólnej daty
+      await load("Obieg"); await openEntry();
+      await pickRow("001, 002, 003, 005"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enSmartDate", OLD); await page.click("#enKeepDate");
+      const next = async () => { await page.click("#enReviewBtn"); await step(3); await page.click("#enCommitBtn"); await step(2); };
+      await next(); ok("U. kolejka: następna pozycja ma zostawioną datę", (await date()) === OLD && !!(await note()), await date());
+      await page.click("#enKeepDate"); ok("U. kolejka: zdjęte „Zostaje” nie zmienia tej karty", (await date()) === OLD && (await kept()) === "false", await date());
+      await next(); ok("U. kolejka: po zdjęciu wraca wspólna data", (await date()) === TODAY, await date());
+
+      // kartka zaczęta wczoraj: swoja data, napis i jeden ruch do dzisiejszej (karta i ekran kolejki)
+      await load("Obieg"); await openEntry();
+      await zdaj("002"); await page.click('[data-en-action="issue"]'); await page.fill("#enSD0", "Ewa"); await page.evaluate(() => window.__entry.close());
+      await page.clock.setSystemTime(new Date(2026, 11, 11, 9)); await load("Obieg", { keep: true }); await openEntry();
+      await page.click("#enDraftResume"); await step(2);
+      ok("U. kartka z wczoraj: swoja data i napis", (await date()) === TODAY && (await note()).includes(TODAY) && (await note()).includes("11.12.2026"), [await date(), await note()]);
+      await page.click("#enDateToday"); ok("U. kartka z wczoraj: dzisiejsza jednym ruchem, osoba zostaje", (await date()) === "11.12.2026" && !(await note()) && (await page.inputValue("#enSD0")) === "Ewa", await date());
+      await page.click("#enChangeTarget"); await step(1); await page.click("[data-en-discard]");
+      await pickRow("001, 003"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.evaluate(() => window.__entry.close());
+      await page.clock.setSystemTime(new Date(2026, 11, 14, 9)); await load("Obieg", { keep: true }); await openEntry(); await page.click("#enQueueDraftResume"); await step("queue");
+      ok("U. kolejka z wczoraj: swoja data i napis", (await date("#enQSmartDate")) === "11.12.2026" && (await note()).includes("14.12.2026"), [await date("#enQSmartDate"), await note()]);
+      await page.click("#enDateToday"); await page.click("#enQAll"); await step("queueReview"); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("U. kolejka z wczoraj: zapis z dzisiejszą", (await colOf("D"))[2] === "2026-12-14" && (await colOf("D"))[4] === "2026-12-14", await colOf("D"));
+      await page.clock.setSystemTime(new Date());
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;

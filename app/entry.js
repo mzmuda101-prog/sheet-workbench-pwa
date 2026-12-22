@@ -436,6 +436,7 @@ const swbEntry = (() => {
     live: new Map(), // arkusze zostawione w tej sesji: { queue, wb, ops, at } — Cofnij i zmiany wierszy docierają do nich dalej
     from: "", // z której kartki są pola przeniesione do ręcznie wybranego wiersza
     smartCfg: null, smart: null, smartLast: null,
+    keepDate: /** @type {string | null} */ (null), // data Zdaj/Wydaj zostawiona na następne karty
   };
 
   // ── Pamięć (localStorage, tylko na tym urządzeniu) ──
@@ -471,6 +472,7 @@ const swbEntry = (() => {
     rec.drafts = ui.drafts; // czekające kartki zostają, dopóki człowiek ich nie wznowi albo nie odrzuci
     rec.queue = ui.queue || ui.queueDraft;
     rec.smart = { ...ui.smartCfg };
+    rec.keepDate = filledVal(ui.keepDate) ? ui.keepDate : null;
     store.scopes[ui.scope] = rec; // nie scopeKey(): w tle mógł się otworzyć inny plik
     saveStore(store);
   }
@@ -479,7 +481,7 @@ const swbEntry = (() => {
     const s = ui.smart;
     const derived = smartActive() && !!ui.smartLast; // pola wyliczone z Zdaj/Wydaj, nie wpisane
     return { fields: derived ? {} : cleanFields(ui.fields), notes: derived ? {} : cleanFields(ui.notes),
-      smart: s ? { off: s.off, action: s.action, date: s.date, data: { ...s.data }, note: s.note } : null };
+      smart: s ? { off: s.off, action: s.action, date: s.date, day: s.day, data: { ...s.data }, note: s.note } : null };
   }
   // Co wpisano na kartce, do pokazania przy zgubionym wierszu: „kolumna: wartość”
   const cardVals = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).map((c) => `${headers()[c]}: ${d.fields[c]}`)
@@ -531,6 +533,7 @@ const swbEntry = (() => {
     cols.forEach((c) => { if (rec && Array.isArray(rec.fieldOrder) && !rec.fieldOrder.includes(c)) ui.selected.add(c); }); // nowa kolumna = na karcie
     ui.keyColSaved = rec && valid(rec.keyCol) ? rec.keyCol : null;
     ui.smartCfg = { ...DEFAULT_SMART, ...((rec && rec.smart) || {}) };
+    ui.keepDate = rec && filledVal(rec.keepDate) ? String(rec.keepDate) : null;
     if (!ui.smart) ui.smart = newSmart();
     ui.pinned = new Set();
     const pinnedVals = {};
@@ -538,6 +541,9 @@ const swbEntry = (() => {
     if (!ui.target) ui.fields = { ...pinnedVals };
     ui.drafts = rec ? [rec.draft, ...(Array.isArray(rec.drafts) ? rec.drafts : [])].filter((d) => d && d.target) : [];
     ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? (live && live.queue) || rec.queue : null;
+    // szkice sprzed zapamiętywania dnia: dzień ostatniego zapisu
+    const qs = ui.queueDraft && ui.queueDraft.smart;
+    if (qs && filledVal(qs.date) && !qs.day) qs.day = C.todayText(new Date(rec.at));
     ui.heads = rec && Array.isArray(rec.heads) ? rec.heads : null;
     ui.cyc = rec && rec.cyc && Array.isArray(rec.cyc.labels) && Array.isArray(rec.cyc.roles) ? rec.cyc : null;
     ui.oldCols = !!rec && !ui.heads && Array.isArray(rec.fieldOrder) && rec.fieldOrder.length !== cols.length;
@@ -825,8 +831,80 @@ const swbEntry = (() => {
   const smartSrc = () => (cfg().on && swbEntry.ready() ? swbEntry.cycleSource(cfg().roles) : null);
   const smartName = (a) => cfg()[a === "issue" ? "issueName" : "closeName"] || t(a === "issue" ? "entrySmartIssue" : "entrySmartClose");
   const itemWord = () => cfg().item || t("entrySmartItem");
-  const smartDefaultDate = () => (cfg().dateDefault === "empty" ? "" : C.todayText());
-  function newSmart(over = {}) { return { off: false, action: null, date: null, data: {}, resolve: null, note: "", ...over }; }
+  const smartDefaultDate = () => (filledVal(ui.keepDate) ? ui.keepDate : cfg().dateDefault === "empty" ? "" : C.todayText());
+  // day = dzień, w którym data stanęła na kartce (kartka z wczoraj wraca ze swoją datą i to widać)
+  function newSmart(over = {}) { return { off: false, action: null, date: null, day: null, data: {}, resolve: null, note: "", ...over }; }
+  // ── Data zostawiona na następne karty („Zostaw”) i data z kartki sprzed dziś ──
+  // s = ui.smart (karta) albo ui.queue.smart (ekran kolejki). Zmiana zostawionej daty zmienia też to, co zostaje.
+  const dateKept = (s) => ui.keepDate !== null && s.date === ui.keepDate;
+  const inWalk = (s) => (ui.queue && s !== ui.queue.smart ? ui.queue : null);
+  function keepDateOf(s) {
+    ui.keepDate = s.date;
+    const q = inWalk(s);
+    if (q) q.keep = true; // następne pozycje kolejki biorą zostawioną datę zamiast wspólnej
+  }
+  function setSmartDate(s, v) {
+    const kept = dateKept(s);
+    s.date = v; s.day = C.todayText();
+    if (kept) keepDateOf(s);
+  }
+  // po zapisie zostaje pełna data: „28.12” zostawione w grudniu nie zmieni w styczniu roku
+  function settleKeptDate() {
+    if (!filledVal(ui.keepDate)) return;
+    const full = smartDateText(ui.keepDate), sm = ui.queue && ui.queue.smart;
+    if (sm && dateKept(sm)) sm.date = full;
+    ui.keepDate = full;
+  }
+  function toggleKeepDate(s) {
+    if (!dateKept(s)) { keepDateOf(s); return; }
+    ui.keepDate = null;
+    const q = inWalk(s);
+    if (!q) return;
+    q.keep = false;
+    if (q.smart && q.smart.kept) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), kept: false });
+  }
+  function useToday(s) {
+    const q = inWalk(s), was = s.date;
+    ui.keepDate = null;
+    [s, q && q.smart && (q.smart.date === was || q.smart.kept) ? q.smart : null].forEach((x) => { if (x) Object.assign(x, { date: C.todayText(), day: C.todayText(), kept: false }); });
+    if (q) q.keep = false;
+  }
+  function dateNoticeText(s) {
+    const date = smartDateText(s.date), today = C.todayText();
+    if (!date || date === today) return "";
+    if (dateKept(s)) return t("entryKeepDate", { date, today });
+    return s.day && s.day !== today ? t("entryOldDate", { day: s.day, date, today }) : "";
+  }
+  const dateFieldHtml = (s, label, id, attrs) => `<div class="tr-field en-field" id="enDateField">
+      <div class="en-field-head"><label class="tr-field-label" for="${id}">${esc(label)}</label>
+        <button class="btn btn-xs ghost en-pin" id="enKeepDate" type="button" aria-pressed="false">${ICON_PIN}<span></span></button></div>
+      <div class="tr-notice en-date-note" id="enDateNote" hidden><div class="tr-notice-text"></div>
+        <div class="tr-notice-actions"><button class="btn btn-xs" id="enDateToday" type="button">${esc(t("entryDateToday"))}</button></div></div>
+      <input class="en-input" id="${id}" type="text" autocomplete="off" spellcheck="false" ${attrs} value="${esc(s.date)}">
+      <div class="en-preview" id="enSmartNotes"></div>
+    </div>`;
+  function drawDateNote(s) {
+    const pin = overlay.querySelector("#enKeepDate"), note = /** @type {HTMLElement | null} */ (overlay.querySelector("#enDateNote"));
+    if (!pin || !note) return;
+    const on = dateKept(s), text = dateNoticeText(s);
+    pin.setAttribute("aria-pressed", String(on));
+    /** @type {HTMLElement} */ (pin).dataset.hint = t(on ? "entryUnpin" : "entryKeepDateHint");
+    pin.querySelector("span").textContent = t(on ? "entryPinOn" : "entryPinOff");
+    note.querySelector(".tr-notice-text").textContent = text;
+    note.hidden = !text;
+  }
+  function wireDateField(s, input) {
+    overlay.querySelector("#enKeepDate").addEventListener("click", () => { toggleKeepDate(s); drawDateNote(s); persistNow(); });
+    overlay.querySelector("#enDateToday").addEventListener("click", () => {
+      useToday(s);
+      input.value = s.date;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      persistNow();
+      (ui.step === 2 && s.action === "close" ? /** @type {HTMLElement} */ (overlay.querySelector("#enReviewBtn")) : input).focus();
+    });
+    drawDateNote(s);
+    if (dateNoticeText(s)) live(dateNoticeText(s));
+  }
   const smartActive = () => !!(ui.target && !ui.target.newRow && ui.smart && !ui.smart.off && smartSrc());
   const smartOpts = (s, resolve = s.resolve) => ({ date: s.date ?? smartDefaultDate(), data: s.data, resolve, roles: cfg().roles });
   const cellOf = (row, col) => String(getDisplayValue(row, col) ?? "");
@@ -1125,7 +1203,7 @@ const swbEntry = (() => {
     ui.notes = { ...(d.notes || {}) };
     ui.overwrite = new Set();
     ui.overwriteNotes = new Set();
-    ui.smart = newSmart(d.smart || { off: true }); // szkice bez „smart” to wpisane pola — wraca zwykła karta
+    ui.smart = newSmart(d.smart ? { ...d.smart, day: d.smart.day || C.todayText(new Date(d.savedAt || Date.now())) } : { off: true }); // szkice bez „smart” to wpisane pola — wraca zwykła karta
     ui.smartLast = null;
     ui.step = 2;
     render(); persistNow();
@@ -1404,7 +1482,7 @@ const swbEntry = (() => {
     const src = smartSrc();
     const row = swbEntry.rowAt(ui.target.rowIndex0);
     const s = ui.smart;
-    if (s.date === null) s.date = smartDefaultDate();
+    if (s.date === null) { s.date = smartDefaultDate(); s.day = C.todayText(); }
     const now = swbEntry.smartPlan(row.rowIndex0, "close", smartOpts(s, null));
     if (!s.action) s.action = now.state && now.state.open.length ? "close" : "issue";
     const walking = !!(ui.queue && ui.queue.mode === "walk");
@@ -1426,11 +1504,7 @@ const swbEntry = (() => {
         ${["close", "issue"].map((a) => `<button class="en-seg-btn" type="button" data-en-action="${a}" aria-pressed="${s.action === a}">${esc(smartName(a))}</button>`).join("")}
       </div>
       ${dataHtml}
-      <div class="tr-field en-field">
-        <label class="tr-field-label" for="enSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
-        <input class="en-input" id="enSmartDate" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" value="${esc(s.date)}">
-        <div class="en-preview" id="enSmartNotes"></div>
-      </div>
+      ${dateFieldHtml(s, t("entrySmartDate", { col: dateLabel }), "enSmartDate", 'enterkeyhint="go"')}
       <p class="en-warn" id="enSmartMsg" role="status" hidden></p>
       <button class="btn btn-xs ghost en-smart-toggle" id="enSmartOff" type="button">${esc(t("entrySmartAllFields"))}</button>
     </div>`;
@@ -1447,7 +1521,7 @@ const swbEntry = (() => {
     inputs.forEach((input, i) => {
       const isDate = input.id === "enSmartDate";
       const k = isDate ? -1 : Number(input.dataset.enSmartData);
-      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const set = (v) => { if (isDate) { setSmartDate(s, v); drawDateNote(s); } else s.data[k] = v; persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
       if (!isDate) {
         let sug = null;
         input.addEventListener("focus", () => {
@@ -1471,6 +1545,7 @@ const swbEntry = (() => {
         else focusField(inputs, i + 1);
       });
     });
+    wireDateField(s, stage.querySelector("#enSmartDate"));
     smartNotes();
     // Zdaj: data już jest (dziś) — fokus na przycisku, bez klawiatury na telefonie; Wydaj: pierwsze pole danych
     const first = s.action === "issue" ? inputs[0] : (s.date ? bar.querySelector("#enReviewBtn") : stage.querySelector("#enSmartDate"));
@@ -1851,7 +1926,7 @@ const swbEntry = (() => {
     if (!sl || sl.note) ui.fields[col] = v;
     else {
       const s = ui.smart;
-      if (dateRole(col)) s.date = v;
+      if (dateRole(col)) setSmartDate(s, v);
       else {
         const src = smartSrc(), pos = (col - src.first) % src.span;
         s.data[src.roles.slice(0, pos).filter((r) => r === "data").length] = v;
@@ -1915,6 +1990,7 @@ const swbEntry = (() => {
     ui.logGroup = (ui.logGroup || 0) + 1; // jeden zapis = jedna grupa (Cofnij w „Ostatnich wpisach” cofa całą)
     ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now(), g: ui.logGroup });
     ui.profiles.clear();
+    settleKeptDate();
     const card = swbEntry.lastCard();
     trackCard(card);
     toast(t("entryDone", { n: excelRow(res.rowIndex0) }), "success", {
@@ -2023,7 +2099,7 @@ const swbEntry = (() => {
 
   // ── Kolejka z akcją smart: każda pozycja dostaje decyzję dla SWOJEGO wiersza ──
   const qSmartOn = () => !!(ui.queue && ui.queue.action && ui.queue.action !== "fields" && smartSrc());
-  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) q.smart.date = smartDefaultDate(); return q.smart; }
+  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), kept: filledVal(ui.keepDate) }); return q.smart; }
   // { p, base, needs } dla pozycji z wierszem; needs = wymaga wyboru (poprzedni otwarty / do sprawdzenia)
   function queueDecision(it) {
     const q = ui.queue, sm = qSmart();
@@ -2268,8 +2344,7 @@ const swbEntry = (() => {
       const dateLabel = src.labels[src.roles.indexOf(q.action === "close" ? "end" : "start")];
       commonHtml = (q.action === "issue" ? dataPos.map((p, i) => perRowField(`d${i}`, src.labels[p], `enQSD${i}`,
           `<input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}">`)).join("") : "")
-        + `<div class="tr-field en-field"><label class="tr-field-label" for="enQSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
-          <input class="en-input" id="enQSmartDate" data-en-q-smart-date type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(sm.date)}"><div class="en-preview"></div></div>
+        + `${dateFieldHtml(sm, t("entrySmartDate", { col: dateLabel }), "enQSmartDate", 'data-en-q-smart-date enterkeyhint="done"')}
         <div class="tr-field en-field" id="enQNoteField" ${q.items.some((it) => it.resolve === "note") ? "" : "hidden"}><label class="tr-field-label" for="enQNote">${esc(t("entrySmartQNote"))}</label>
           <input class="en-input" id="enQNote" type="text" autocomplete="off" value="${esc(sm.note || "")}"></div>`;
     } else {
@@ -2322,13 +2397,14 @@ const swbEntry = (() => {
     stage.querySelectorAll("[data-en-q-smart-data], #enQSmartDate, #enQNote").forEach((input) => {
       input.addEventListener("input", () => {
         const sm = qSmart();
-        if (input.id === "enQSmartDate") sm.date = input.value;
+        if (input.id === "enQSmartDate") { setSmartDate(sm, input.value); drawDateNote(sm); }
         else if (input.id === "enQNote") sm.note = input.value;
         else sm.data[Number(input.dataset.enQSmartData)] = input.value;
         if (input.id !== "enQNote") drawQueueList();
         updateQueueButtons(); persistSoon();
       });
     });
+    if (smart) wireDateField(qSmart(), stage.querySelector("#enQSmartDate"));
     // uwagi do dat pod polami wspólnymi (kolejność „od”/„do” zależy od wiersza — jest przy wierszu i w podglądzie)
     stage.querySelectorAll("[data-en-qf], [data-en-q-smart-data], #enQSmartDate").forEach((input) => {
       const col = input.id === "enQSmartDate" ? src.first + src.roles.indexOf(q.action === "close" ? "end" : "start") : Number(input.dataset.enQf ?? input.dataset.col);
@@ -2438,7 +2514,7 @@ const swbEntry = (() => {
     if (it.choice === "new") ui.fields[ui.keyCol] = it.text;
     ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
     const sm = q.smart || {};
-    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, date: sm.date ?? null, data: { ...(sm.data || {}) } }) : newSmart({ off: true });
+    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, ...(q.keep && filledVal(ui.keepDate) ? { date: ui.keepDate } : { date: sm.date ?? null, day: sm.day ?? null }), data: { ...(sm.data || {}) } }) : newSmart({ off: true });
     ui.smartLast = null;
     ui.step = 2;
     openQueueCard(it);
@@ -2516,7 +2592,7 @@ const swbEntry = (() => {
       if (qSmartOn()) {
         const pos = (f.col - smartSrc().first) % smartSrc().span;
         const k = smartSrc().roles.slice(0, pos).filter((r) => r === "data").length;
-        if (dateRole(f.col)) q.smart.date = f.v;
+        if (dateRole(f.col)) setSmartDate(q.smart, f.v);
         else { swap(q.smart.data, k); q.items.forEach((it) => swap(it.vals, `d${k}`)); }
       } else { swap(q.common, f.col); q.items.forEach((it) => swap(it.vals, `f${f.col}`)); }
       q.ow = false;
@@ -2573,6 +2649,7 @@ const swbEntry = (() => {
       const g = ui.logGroup;
       res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
       ui.profiles.clear();
+      settleKeptDate();
       wrote(res.rows.map((r) => r.rowIndex0));
       const same = qi.input.items.length - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
