@@ -311,6 +311,24 @@ function scrollTableHorizontally(dir) {
 let _cellScrollTarget = null;
 let _cellScrollFrame = 0;
 let _deferCellScrollDepth = 0;
+// WebKit po wpisanym znaku dosuwa widok do kursora z opóźnieniem, więc przy szybkim Enter robił to już PO naszym
+// przewinięciu i nowa komórka (np. kolumna A po serii Tab) zostawała poza ekranem. Przez chwilę trzymamy pozycję
+// w poziomie; pierwszy gest albo klawisz oddaje przewijanie użytkownikowi.
+let _holdScrollSeq = 0;
+function holdScrollLeft() {
+  const seq = ++_holdScrollSeq;
+  const left = tableWrapEl.scrollLeft;
+  const end = performance.now() + 400;
+  const check = () => {
+    if (seq !== _holdScrollSeq || !tableWrapEl) return;
+    if (Math.abs(tableWrapEl.scrollLeft - left) > 1) tableWrapEl.scrollLeft = left;
+    if (performance.now() < end) requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}
+for (const type of ["pointerdown", "touchstart", "wheel", "keydown"]) {
+  window.addEventListener(type, () => { _holdScrollSeq += 1; }, { capture: true, passive: true });
+}
 function withDeferredCellScroll(fn) {
   _deferCellScrollDepth += 1;
   try { return fn(); } finally { _deferCellScrollDepth -= 1; }
@@ -327,6 +345,7 @@ function scrollCellIntoView(el) {
           const sl = tableWrapEl.scrollLeft;
           target.scrollIntoView({ block: "nearest", inline: "nearest" });
           keepCellClearOfFrozen(target, sl);
+          holdScrollLeft();
         }
       });
     }

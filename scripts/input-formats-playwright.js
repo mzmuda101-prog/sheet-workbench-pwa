@@ -59,7 +59,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
 (async () => {
   const browser = await pw[process.env.ENGINE || "chromium"].launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw" });
-  ctx.setDefaultTimeout(8000);
+  ctx.setDefaultTimeout(20000);
   await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   const ready = (page) => page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 20000 });
@@ -123,10 +123,11 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   await keys(page, "5.12.2026", "Tab", "Kino", "Tab", "Rozrywka", "Tab");
   const scrolled = await page.evaluate(() => tableWrapEl.scrollLeft);
   await keys(page, "1", "Enter");
-  const left = (max) => { const td = tbodyEl.querySelector("td.cell-active") || tbodyEl.querySelector('tr.row-focused td[data-col-index="0"]'); const under = Math.round(theadEl.querySelector("tr.guide-row").cells[0].getBoundingClientRect().right - td.getBoundingClientRect().left); return max === undefined ? under : under <= max; };
-  await page.waitForFunction(left, 1, { timeout: 3000 }).catch(() => {}); // przewinięcie bywa w następnej klatce
-  const under = await page.evaluate(left);
-  ok("B2. na telefonie Enter odsłania całą pierwszą kolumnę", scrolled > 0 && under <= 1 && (await cursor(page)) === "A4", [scrolled, under, await cursor(page)]);
+  // brak aktywnej komórki = tabela właśnie się przerysowuje: czekaj dalej (i nie łykaj błędu — pomiar byłby za wcześnie)
+  const shownA = await page.waitForFunction(() => { const td = tbodyEl.querySelector('td.cell-active[data-col-index="0"]'); return !!td && td.getBoundingClientRect().left >= theadEl.querySelector("tr.guide-row").cells[0].getBoundingClientRect().right - 1; }).then(() => true, (e) => e.message);
+  await page.waitForTimeout(500); // WebKit dosuwa widok do kursora z opóźnieniem — kolumna A ma zostać na miejscu
+  const stays = await page.evaluate(() => tableWrapEl.scrollLeft);
+  ok("B2. na telefonie Enter odsłania całą pierwszą kolumnę i ona zostaje", scrolled > 0 && stays === 0 && shownA === true && (await cursor(page)) === "A4", [scrolled, shownA, stays, await cursor(page)]);
   await page.setViewportSize({ width: 1280, height: 860 });
 
   // ── B12: daty po Cofnij/Ponów i po „Przywróć” ──────────────────────────────
