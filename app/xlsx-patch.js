@@ -1487,7 +1487,16 @@ async function buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, 
   return curBytes;
 }
 
+// Plik z systemem dat 1904 liczy dni od 1.01.1904: data wpisana, wklejona albo wypełniona idzie do niego o 1462 mniej
+// (bez tego Excel pokazywał ją 4 lata później). Wyniki formuł są już w systemie pliku (fcFileSerial).
+function shiftDatesTo1904(edits) {
+  return Object.fromEntries(Object.entries(edits || {}).map(([name, cells]) => [name, cells && Object.fromEntries(Object.entries(cells).map(
+    ([ref, p]) => [ref, p && p.v instanceof Date ? { ...p, v: dateToExcelSerial(p.v) - 1462 } : p],
+  ))]));
+}
+
 async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {}) {
+  if (typeof workbook !== "undefined" && workbook && fcIs1904()) edits = shiftDatesTo1904(edits);
   // Szybki tor Rust/WASM (raw-copy ZIP + bezregexowy patch <sheetData> + StyleWriter + layout).
   // W razie braku WASM lub błędu — cichy fallback na dotychczasowy JSZip poniżej.
   const wasmApi = typeof globalThis !== "undefined" ? /** @type {any} */ (globalThis).SWB_XLSX_WASM : null;

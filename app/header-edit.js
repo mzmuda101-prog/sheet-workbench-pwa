@@ -221,6 +221,27 @@ function swbSelectBlankHeader(col) {
 let swbHeaderEditorDone = null;
 function swbFlushHeaderEditor() { if (swbHeaderEditorDone) swbHeaderEditorDone(); }
 
+// Przerysowanie tabeli w trakcie pisania nazwy (np. wynik formuły policzony w tle): pole wraca z tym, co wpisano.
+// null = nikt teraz nie pisze w nagłówku.
+let swbHeaderEditorKeep = null;
+
+// Tab / Shift+Tab w nazwie kolumny: następna (poprzednia) nazwa, którą wolno zmienić. start = kolumna, w której
+// seria Tab się zaczęła — Enter wraca pod nią, do pierwszego wiersza danych (jak w Excelu).
+function swbHeaderTab(col, step, start) {
+  scheduleViewRefresh({ sync: true }); // zmiana nazwy czeka na przerysowanie — ma być PRZED otwarciem pola, inaczej je zmiecie
+  let next = col + step;
+  while (next >= 0 && next < swbRealHeaderCount() && swbHeaderRenameBlocker(next)) next += step;
+  if (next >= swbRealHeaderCount()) { swbRowGrow.addColumn(); return; } // za ostatnią: okno „Nowa kolumna” z polem na nazwę
+  if (next < 0) next = col;
+  swbOpenHeaderEditor(next, { blank: swbHeaderIsBlankColumn(next), start });
+}
+function swbHeaderEnter(start) {
+  scheduleViewRefresh({ sync: true });
+  const first = currentDisplayModel.rows[0];
+  if (first) setFocusedCell(getRowSelectionKey(first), start, { scroll: true });
+  else swbRowGrow.addDraft({ col: start });
+}
+
 // opts.blank: pole startuje puste (nie z zastępczą nazwą „A”), puste przy wyjściu = bez zmian i bez komunikatu
 function swbOpenHeaderEditor(col, opts = {}) {
   if (swbHeaderTh(col)?.querySelector("input.hdr-editor")) return;
@@ -246,14 +267,18 @@ function swbOpenHeaderEditor(col, opts = {}) {
     if (done) return;
     done = true;
     swbHeaderEditorDone = null;
+    swbHeaderEditorKeep = null;
     input.remove();
     th.classList.remove("hdr-editing");
   };
+  // true = pole zamknięte (nazwa zapisana albo pusta kolumna bez zmian)
   const commit = () => {
-    if (done) return;
-    if (opts.blank && !input.value.trim()) { close(); swbSelectBlankHeader(col); return; }
-    if (swbRenameColumn(col, input.value)) close();
-    else { input.focus(); input.select(); }
+    if (done) return false;
+    if (opts.blank && !input.value.trim()) { close(); swbSelectBlankHeader(col); return true; }
+    if (swbRenameColumn(col, input.value)) { close(); return true; }
+    input.focus();
+    input.select();
+    return false;
   };
   input.addEventListener("paste", (e) => {
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
@@ -265,7 +290,9 @@ function swbOpenHeaderEditor(col, opts = {}) {
   });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    const start = opts.start ?? col;
+    if (e.key === "Enter") { e.preventDefault(); if (commit() && opts.start != null) swbHeaderEnter(start); }
+    else if (e.key === "Tab") { e.preventDefault(); if (commit()) swbHeaderTab(col, e.shiftKey ? -1 : 1, start); }
     else if (e.key === "Escape") { e.preventDefault(); close(); }
   });
   // wyjście z pola: zapisz; gdy się nie da (pusta/zdublowana nazwa) — komunikat i bez zmian
@@ -281,6 +308,18 @@ function swbOpenHeaderEditor(col, opts = {}) {
   input.focus();
   input.select();
   swbHeaderEditorDone = leave;
+  swbHeaderEditorKeep = () => {
+    if (document.activeElement !== input) return null;
+    const { value, selectionStart, selectionEnd } = input;
+    close();
+    return () => {
+      swbOpenHeaderEditor(col, opts);
+      const again = /** @type {HTMLInputElement | null} */ (swbHeaderTh(col)?.querySelector("input.hdr-editor"));
+      if (!again) return;
+      again.value = value;
+      again.setSelectionRange(selectionStart, selectionEnd);
+    };
+  };
 }
 
 // ── Menu nagłówka (prawy klik / przytrzymanie) ───────────────────────────────────

@@ -96,13 +96,13 @@ function swbCsvSeparator(/** @type {string} */ text) {
 const SWB_CSV_DATE_RE = /^(?:\d{1,2}([./-])\d{1,2}\1\d{4}|\d{4}([./-])\d{1,2}\2\d{1,2}|\d{1,2}\.? [a-ząćęłńóśźż]+\.? \d{4})(?:(?:\s+|T)\d{1,2}:[0-5]\d(?::[0-5]\d)?)?$/i;
 const SWB_CSV_SLASH_RE = /^(\d{1,2})\/(\d{1,2})\/\d{4}/;
 const SWB_CSV_TIME_RE = /^\d{1,2}:[0-5]\d(?::[0-5]\d)?(?:\s?[ap]m)?$/i;
-// kształt liczby (po zdjęciu znaku, %, zł, nawiasów i spacji)
+// kształt liczby (po zdjęciu znaku, %, waluty, nawiasów i spacji)
 const SWB_CSV_COMMA_RE = /^\d+(?:\.\d{3})*,\d*$/; // 0,5  1.234,56
 const SWB_CSV_DOT_RE = /^\d*\.\d+$/; // 0.5
 const SWB_CSV_EN_RE = /^\d{1,3}(?:,\d{3})+\.\d+$/; // 1,234.56
 const SWB_CSV_AMBIGUOUS_RE = /^[1-9]\d{0,2}[.,]\d{3}$/; // „1.234” / „1,234”: ułamek czy tysiąc?
 
-const swbCsvBody = (/** @type {string} */ s) => s.trim().replace(/^\((.*)\)$/, "$1").replace(/\s?(%|zł)$/i, "").replace(/\s/g, "").replace(/^[+-]/, "");
+const swbCsvBody = (/** @type {string} */ s) => s.trim().replace(/^\((.*)\)$/, "$1").replace(/\s?(%|zł|PLN|€)$/i, "").replace(/^([+-]?)€/, "$1").replace(/\s/g, "").replace(/^[+-]/, "");
 
 /** @typedef {{ comma: boolean, dot: boolean, us: boolean }} SwbCsvColumn — co kolumna mówi o sobie */
 /** @typedef {{ sep: string, col: SwbCsvColumn, nComma: number, nDot: number }} SwbCsvContext */
@@ -133,7 +133,7 @@ function swbCsvCell(raw, ctx) {
   const s = raw.trim();
   if (!s) return asText();
   // szybka droga dla zwykłego tekstu: liczba i data zaczynają się od cyfry, znaku albo nawiasu
-  if (!/^[\d+\-.,(]/.test(s)) {
+  if (!/^[\d+\-.,(€]/.test(s)) {
     if (/^(prawda|true)$/i.test(s)) return { t: "b", v: true };
     return /^(fałsz|false)$/i.test(s) ? { t: "b", v: false } : asText();
   }
@@ -188,7 +188,7 @@ function swbCsvColumns(/** @type {string[][]} */ rows) {
   for (const row of rows) {
     row.forEach((f, c) => {
       const col = cols[c] || (cols[c] = { comma: false, dot: false, us: false });
-      if (!/^\s*[+\-\d(.,]/.test(f)) return;
+      if (!/^\s*[+\-\d(.,€]/.test(f)) return;
       const m = SWB_CSV_SLASH_RE.exec(f.trim());
       if (m && Number(m[2]) > 12 && Number(m[1]) <= 12) col.us = true;
       const body = swbCsvBody(f);

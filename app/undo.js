@@ -195,6 +195,7 @@ function undoApplyStep(step) {
         if (Array.isArray(row.rawValues)) row.rawValues[col] = rv ? rv.r : v;
         if (Array.isArray(row.display)) row.display[col] = rv ? rv.d : (v == null ? "" : toDisplay(v));
         if (rv && Array.isArray(row.cellStyles)) row.cellStyles[col] = rv.s;
+        if (!rv && v != null) cfmtRefreshDisplay(row, col);
       }
     }
   } finally {

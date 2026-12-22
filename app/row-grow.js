@@ -948,9 +948,11 @@ const swbRowGrow = (() => {
     if (typeof window.renderTable === "function") {
       const origTable = window.renderTable;
       window.renderTable = function renderTableRowGrow(...args) {
+        const reopenHeader = swbHeaderEditorKeep && swbHeaderEditorKeep();
         const r = origTable.apply(this, args);
         syncGhosts();
         syncGhostCols();
+        if (reopenHeader) reopenHeader();
         return r;
       };
     }

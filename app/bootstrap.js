@@ -813,11 +813,18 @@ document.addEventListener("keydown", (e) => {
   const altLetter = e.key.length === 1 && !e.metaKey && !(e.ctrlKey && e.altKey && plainKey)
     && (e.getModifierState?.("AltGraph") || (e.altKey && !e.ctrlKey) || (e.altKey && e.ctrlKey && /\p{L}/u.test(e.key)));
   if (((!anyMod && !e.altKey) || altLetter) && focusedCellState && !shouldIgnoreTableArrowNavigation()) {
-    if (e.key === "Enter") {
+    if (e.key === "Tab" && swbTabRun && (gridHasDomFocus() || document.activeElement === document.body)) {
+      // w środku serii Tab: pominięcie komórki bez wpisu; w ostatniej kolumnie Tab wychodzi z siatki jak zwykle
+      const { rowKey, colIndex0 } = focusedCellState;
+      swbMoveAfterEntry(rowKey, colIndex0, { col: e.shiftKey ? -1 : 1, tab: true });
+      if (focusedCellState && focusedCellState.colIndex0 !== colIndex0) { e.preventDefault(); return; }
+      swbTabRun = null;
+    } else if (e.key === "Escape") swbTabRun = null; // Tab znów wychodzi z siatki
+    else if (e.key === "Enter") {
       // Enter na zaznaczonej komórce = krok w dół, Shift+Enter w górę (jak w Excelu; edycja: F2, dwuklik
       // albo pisanie). Dawniej otwierał edytor — Enter + pisanie w ostatnim wierszu nadpisywało go
       // zamiast zacząć nowy (2026-11-14). W ostatnim wierszu danych: nowy wiersz roboczy.
-      if (moveFocusedCell(e.shiftKey ? -1 : 1, 0, { grow: !e.shiftKey })) {
+      if (swbMoveAfterEntry(focusedCellState.rowKey, focusedCellState.colIndex0, { row: e.shiftKey ? -1 : 1 })) {
         e.preventDefault();
         return;
       }

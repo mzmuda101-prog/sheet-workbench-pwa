@@ -410,6 +410,7 @@ function setFocusedCell(rowKey, colIndex0, options = {}) {
     updateTableStatus(currentDisplayModel);
     return;
   }
+  if (swbTabRun && (swbTabRun.rowKey !== rowKey || swbTabRun.at !== colIndex0)) swbTabRun = null;
   focusedCellState = { rowKey, colIndex0 };
   if (options.keepSelection) swbRememberRangeRows();
   // Nowa aktywna komórka (kotwica) = świeży start: wyczyść poprzedni zakres,
@@ -463,6 +464,18 @@ function swbDropWidenedRange() {
   if (known && swbRangeRowKeys(focusedCellState, selectedCellState).some((key) => !known.has(key))) selectedCellState = null;
 }
 let swbMenuGuard = null; // { same, close } otwartego menu (swbKeepSelection w filter-bar.js)
+
+// Seria Tab jak w Excelu: Enter po niej wraca do kolumny, w której seria się zaczęła, wiersz niżej.
+// Pamiętamy komórkę, na której seria stoi; wybór innej komórki (klik, strzałka) kończy serię (setFocusedCell).
+let swbTabRun = null; // { rowKey, start, at }
+function swbMoveAfterEntry(rowKey, col, move) {
+  const run = swbTabRun && swbTabRun.rowKey === rowKey && swbTabRun.at === col ? swbTabRun : null;
+  const grow = (move.row || 0) === 1;
+  setFocusedCell(rowKey, run && grow ? run.start : col, { scroll: false });
+  const moved = moveFocusedCell(move.row || 0, move.col || 0, { grow });
+  swbTabRun = move.tab && focusedCellState ? { rowKey, start: run ? run.start : col, at: focusedCellState.colIndex0 } : null;
+  return moved;
+}
 
 function moveFocusedCell(rowDelta, colDelta, opts = {}) {
   if (!focusedCellState || !currentDisplayModel?.rows?.length || !currentDisplayModel?.headers?.length) return false;
@@ -1041,7 +1054,7 @@ function swbMoveFarDeps(list) {
       payload = { f: fileF, t: "n", v: null };
     } else {
       fcStore(cell, value);
-      payload = cell.t === "e" ? { f: fileF, t: "e", err: cell.v } : { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? FE.jsDateToSerial(cell.v) : cell.v };
+      payload = cell.t === "e" ? { f: fileF, t: "e", err: cell.v } : { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? fcFileSerial(cell.v) : cell.v };
     }
     ws[d.ref] = cell;
     recordPendingEdit(d.sheet, d.ref, payload);
@@ -3159,7 +3172,7 @@ function collectPreHeaderRows(colCount) {
       const ref = XLSX.utils.encode_cell({ r, c: currentStartCol + i });
       const cell = sheet[ref];
       let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
-      let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
+      let shown = cell && cell.w ? String(cell.w) : (swbMissingCellText(cell) ?? toDisplay(v));
       shown = localizeDisplayedDate(v, shown, cell);
       shown = swbLocalizeCellText(shown, cell, currentLang);
       // jak w buildRows: „Stan na dziś: =TODAY()” pokazuje dzisiejszą wartość (tylko podgląd)
@@ -3609,7 +3622,7 @@ function buildRows(sheet, headerRow, wb) {
       const ref = colLetters[ci] + rowStr;
       const cell = sheet[ref];
       let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
-      let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
+      let shown = cell && cell.w ? String(cell.w) : (swbMissingCellText(cell) ?? toDisplay(v));
       shown = localizeDisplayedDate(v, shown, cell);
       shown = swbLocalizeCellText(shown, cell, currentLang);
       if (cell && cell.f) {
@@ -3760,6 +3773,7 @@ function getBuildRowsWorker() {
 function buildRowsViaWorker(sheet, headerRow, wb) {
   const worker = getBuildRowsWorker();
   if (!worker) return Promise.reject(new Error("worker unavailable"));
+  swbFillMissingCellText({ Sheets: { [currentSheetName]: sheet } }); // wątek roboczy nie umie sformatować komórek wpisanych w aplikacji
   const id = ++buildRowsWorkerJobId;
   return new Promise((resolve, reject) => {
     const onMessage = (event) => {

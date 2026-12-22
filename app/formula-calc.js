@@ -636,6 +636,8 @@ function fcIs1904() {
 }
 // System 1904: Date stoi 1462 dni dalej niż liczba w pliku. Daty silnik liczy w systemie 1900, ale czas
 // trwania ([h]:mm) nie ma początku kalendarza — 48:00 to zawsze 2.
+// Date → liczba w systemie dat tego pliku (tak idzie do <v>).
+function fcFileSerial(/** @type {Date} */ d) { return FC.jsDateToSerial(d) - (fcIs1904() ? 1462 : 0); }
 function fcDurationShift(z) { return fcIs1904() && swbFillIsTimeFmt(z) ? 1462 : 0; }
 function fcDateSerial(cell) { return FC.jsDateToSerial(cell.v) - fcDurationShift(cell.z); }
 function fcIsDateFormat(z) {
@@ -1164,7 +1166,7 @@ function fcSyncPendingFormulaResult(sheet, ref, cell) {
     }
   } else {
     pe.t = cell.t === "d" ? "n" : cell.t;
-    pe.v = cell.v instanceof Date ? FC.jsDateToSerial(cell.v) : cell.v;
+    pe.v = cell.v instanceof Date ? fcFileSerial(cell.v) : cell.v;
     delete pe.err;
   }
 }
@@ -1541,6 +1543,14 @@ function fcOwnFileSpill(ws, ref, cell) {
 }
 // Po wczytaniu pliku, jak Excel przy otwarciu: gdy plik o to prosi — wszystkie formuły, inaczej tylko te
 // bez zapisanego wyniku (czytnik daje im t:"z", v:0; testerzy AI 2026-12-11, docs/AUDYT-TESTERZY.md nr 3).
+// Formuła bez wyniku w pliku, której aplikacja nie policzy: nie 0, tylko „(policzy Excel)”, a literówka — #NAZWA?.
+function fcMarkUncomputed(/** @type {any} */ cell, /** @type {string} */ ref) {
+  const at = XLSX.utils.decode_cell(ref);
+  const p = fcParseFile(cell.f, at.r, at.c);
+  if (!p.hasUnknown) return;
+  if (fcMissingFns([...FC.unboundFunctionsOf(p.ast)].filter((n) => !FC.isEngineSupported(n))).length) fcStore(cell, FC.ERR["#NAME?"]);
+  else Object.assign(cell, { t: "s", v: "", w: t("formulaExcelWillCalc") });
+}
 let fcFileSpills = null; // { wb, list: [{ sheet, ref, F }] } — zakresy tablic zapisane w pliku
 function swbFormulaRecalcUncached() {
   if (!FC || typeof workbook === "undefined" || !workbook) return 0;
@@ -1559,7 +1569,10 @@ function swbFormulaRecalcUncached() {
         list.push({ sheet: name, ref, F: cell.F });
         fcOwnFileSpill(ws, ref, cell);
       }
-      if (cell.t === "z" || cell.v == null) keys.push(`${name}\u0000${ref}`);
+      if (cell.t === "z" || cell.v == null) {
+        fcMarkUncomputed(cell, ref);
+        keys.push(`${name}\u0000${ref}`);
+      }
     }
   }
   fcFileSpills = { wb: workbook, list };
@@ -1582,7 +1595,7 @@ function fcResultPayload(cell) {
     return FC_OOXML_VALID_ERRORS.has(code) && code !== "#SPILL!" && code !== "#CALC!" ? { t: "e", err: code } : { t: "n", v: null };
   }
   if (cell.v instanceof Date) {
-    return { t: "d", v: FC.jsDateToSerial(cell.v) - (fcIs1904() ? 1462 : 0) };
+    return { t: "d", v: fcFileSerial(cell.v) };
   }
   if (cell.t === "b") return { t: "b", v: !!cell.v };
   if (typeof cell.v === "number") return { t: "n", v: Number.isFinite(cell.v) ? cell.v : null };
@@ -1921,6 +1934,21 @@ function swbFormulaCommit(row, col, text, opts = {}) {
 
 // To samo bez obiektu wiersza — np. suma pod danymi, w wierszu, którego tabela jeszcze nie ma.
 let fcLastUnknown = false;
+
+// Nazwy z listy, których Excel nie ma (literówki). Nie zgadujemy przy pliku z makrami, nazwach zdefiniowanych
+// (LAMBDA) i funkcjach dodatków, których wynik już jest w pliku — te zostają „policzy Excel”.
+function fcMissingFns(names) {
+  const bad = names.filter((n) => !FC.isExcelFunction(n) && !n.startsWith("_XL"));
+  if (!bad.length || /\.xlsm$/i.test(currentFileName || "")) return [];
+  const defined = new Set(((workbook.Workbook && workbook.Workbook.Names) || []).map((/** @type {any} */ x) => String(x.Name).toUpperCase()));
+  const inFile = (/** @type {string} */ n) => workbook.SheetNames.some((/** @type {string} */ sn) => {
+    const ws = workbook.Sheets[sn];
+    const own = pendingEdits[sn] || {};
+    return Object.keys(ws || {}).some((ref) => ws[ref] && ws[ref].f && !/^[ez]$/.test(ws[ref].t) && ws[ref].v !== "" && !(own[ref] && own[ref].f) && String(ws[ref].f).toUpperCase().includes(`${n}(`));
+  });
+  return bad.filter((n) => !defined.has(n) && !inFile(n));
+}
+
 function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   fcLastUnknown = false;
   if (!FC || !workbook || !currentSheetName) return "skip";
@@ -1949,6 +1977,11 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   const isEng = FC.isEngineSupported || FC.isKnownFunction;
   const unknownJs = fns.filter((n) => !FC.isSupported(n));
   const trulyUnknown = unknownJs.filter((n) => !isEng(n));
+  const missing = fcMissingFns(trulyUnknown);
+  if (missing.length && !silent) {
+    toast(t("formulaNoSuchFn", { fns: missing.join(", ") }), "warning");
+    return "error";
+  }
   // Sprawdź ile formuł WASM ZOSTAJE w skoroszycie PO nadpisaniu tej komórki —
   // zastąpienie jedynej formuły IronCalc zwykłą formułą JS musi od razu policzyć się w JS!
   const prevEntry = fcIndex && fcIndex.wb === workbook ? fcIndex.entries.get(`${currentSheetName}\u0000${ref}`) : null;
@@ -1970,7 +2003,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   if (!unknown.length) {
     try { value = FC.evaluate(ast, fcContext(currentSheetName, r, c)); } catch { value = null; }
     if (value === FC.UNSUPPORTED) value = null;
-  }
+  } else if (missing.length) value = FC.ERR["#NAME?"]; // wklejona / wypełniona z literówką: jak w Excelu #NAZWA?
   updateSheetFormulaCell(r, col, fileF, value);
   // Excel przy formacie Ogólnym sam daje formatu daty wynikom DZIŚ(), DATA()…
   const cell = workbook.Sheets[currentSheetName][ref];
@@ -2004,7 +2037,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
       queueMicrotask(() => { if (rebuild && typeof rebuildCurrentSheetData === "function") rebuildCurrentSheetData(); else renderActiveTable(); });
     }
   }
-  fcLastUnknown = unknown.length > 0;
+  fcLastUnknown = unknown.length > 0 && !missing.length;
   if (unknown.length && !silent) toast(t("formulaUnknownFn", { fns: unknown.map((n) => FC.PL_NAMES[n] && lang === "pl" ? FC.PL_NAMES[n] : n).join(", ") }), "info");
   return "ok";
 }
