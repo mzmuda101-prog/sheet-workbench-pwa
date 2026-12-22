@@ -511,6 +511,7 @@ function cfRepaintAfterEdit() {
   const hit = cfEvalCache.get(currentSheetName);
   if (!hit || hit.stamp === sheetDataStamp) return; // nic nie narysowano albo już aktualne
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
+  if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
   const before = hit.map;
   const after = getSheetCFMap(currentSheetName);
   if (!after || cfMapsEqual(before, after)) return;

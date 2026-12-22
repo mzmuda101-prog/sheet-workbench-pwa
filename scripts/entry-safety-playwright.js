@@ -25,6 +25,8 @@ function makeFiles(dir) {
 import sys, os, datetime as d
 from openpyxl import Workbook
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
+from openpyxl.styles import PatternFill
+from openpyxl.formatting.rule import CellIsRule
 def book(v):
     wb = Workbook(); ws = wb.active; ws.title = "Obieg"
     ws.append(["Nr.", "Osoba", "od", "do", "Osoba2", "od2", "do2", "Osoba3", "od3", "do3"])
@@ -45,6 +47,7 @@ def book(v):
     for i, (o, n, day, m) in enumerate(rows):
         if v == 2 and i == 1: continue
         li.append([o, n, d.datetime(2026, 5, day), m]); li.cell(li.max_row, 3).number_format = "dd\\\\.mm\\\\.yyyy"
+    li.conditional_formatting.add("B2:B20", CellIsRule(operator="greaterThan", formula=["100"], fill=PatternFill(bgColor="FFFF0000")))
     nr = wb.create_sheet("Nowy rok"); nr.append(["Nr."]) # te same numery, ale bez 005, więc o wiersz wyżej
     for n in range(1, 25):
         if n != 5: nr.append([n]); nr.cell(nr.max_row, 1).number_format = "000"
@@ -602,6 +605,35 @@ async function run() {
       const marks = async () => (await st()).queue.items.map((x) => `${(x.got || []).join("+")}/${x.pick}`).join();
       const after = await marks(); await page.evaluate(() => undoLast()); const undone = await marks(); await page.evaluate(() => redoLast());
       ok("S. Ponów po „naraz” przywraca znaczki", (await marks()) === after && undone !== after, [after, undone, await marks()]);
+    },
+
+    // T. Pod Wpisywaniem tabela się nie rysuje (na tym schodziło czekanie), ale każde wyjście pokazuje świeże dane i kolory.
+    async T() {
+      const cell = (row, col) => page.evaluate(([r, c]) => { const td = document.querySelector(`#dataTable tbody tr[data-row-key="wide:${r - 1}"] td[data-col-index="${c}"]`); return td ? { text: td.textContent.trim(), color: getComputedStyle(td).backgroundColor } : null; }, [row, col]);
+      await load("Lista");
+      await page.evaluate(() => { window.__draws = 0; window.__cols = 0;
+        const draw = renderActiveTable; renderActiveTable = (...a) => { window.__draws++; return draw(...a); };
+        const cols = SwbEntryCore.distinguishingCols; SwbEntryCore.distinguishingCols = (...a) => { window.__cols++; return cols(...a); }; });
+      const plain = (await cell(6, 1)).color;
+      const write = async (q, v) => { await pickRow(q); await step(2); await page.fill("#enF1", v); await commitCard(); await step(1); };
+      await openEntry(0);
+      await write("anna nowak", "700"); await write("piotr zając", "800");
+      ok("T. kartki nie rysują zasłoniętej tabeli", (await page.evaluate(() => window.__draws)) === 0, null);
+      ok("T. kolumny opisu kandydatów liczone raz, nie przy każdym klawiszu", (await page.evaluate(() => window.__cols)) === 1, await page.evaluate(() => window.__cols));
+      await closeEntry(); await settled(page);
+      const [a, b] = [await cell(6, 1), await cell(7, 1)];
+      ok("T. po wyjściu tabela ma obie kartki i kolor reguły", a.text === "700" && b.text === "800" && a.color !== plain, { a, b, plain });
+
+      await openEntry(0); await write("ola maj", "900");
+      await page.evaluate(() => [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow")).click()); await settled(page);
+      ok("T. „Pokaż w tabeli” pokazuje świeży wpis", (await cell(8, 1)).text === "900" && !(await page.evaluate(() => window.__entry.state().open)), await cell(8, 1));
+
+      await openEntry(0); await write("anna nowak", "1");
+      await page.evaluate(() => { undoLast(); undoLast(); }); await closeEntry(); await settled(page);
+      const [c, d] = [await cell(6, 1), await cell(8, 1)];
+      ok("T. Cofnij w trakcie: tabela ma cofnięte wartości i kolor", c.text === "700" && c.color === a.color && d.text === "7", { c, d });
+      await page.evaluate(() => { redoLast(); }); await settled(page);
+      ok("T. Ponów po wyjściu od razu widać", (await cell(8, 1)).text === "900", await cell(8, 1));
     },
   };
   for (const [name, fn] of Object.entries(parts)) {

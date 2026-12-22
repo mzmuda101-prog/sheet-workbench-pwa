@@ -278,10 +278,20 @@ const swbEntry = (() => {
     return failed;
   }
 
+  // Pod otwartą nakładką tabeli nie widać, a rysowanie jej po każdej kartce to większość czekania: narysuje ją
+  // wyjście z Wpisywania (close). true = odłożone. Cofnij i operacje na arkuszu rysują tabelę same.
+  let tableLate = false;
+  const tableLater = () => document.body.classList.contains("en-active") && (tableLate = true);
+  function showTable() {
+    if (!tableLate) return;
+    tableLate = false;
+    if (typeof renderActiveTable === "function") renderActiveTable();
+  }
+
   // Po zapisie: odśwież tabelę, policz kroki Cofnij (domykają się mikro-zadaniem) i zapamiętaj je.
   async function finishWrite(topBefore, depthBefore) {
     if (typeof setDirtyState === "function") setDirtyState(true);
-    if (typeof renderActiveTable === "function") renderActiveTable();
+    if (!tableLater() && typeof renderActiveTable === "function") renderActiveTable();
     await nextTask();
     const top = undoTop();
     let steps = 0;
@@ -382,10 +392,10 @@ const swbEntry = (() => {
     if (!m.cycles.has(key)) {
       const hs = currentDisplayModel.headers;
       const probe = m.rows.slice(0, 20);
-      const info = hs.map((_, c) => ({
+      const info = (c) => ({ // tylko dla kolumn cykli: liczenie typów wszystkich kolumn trwało przy każdym zapisie
         type: SwbEntryCore.columnType(m.rows.map((r) => r.values[c])),
         formula: probe.some((r) => { const x = sheetCell(r.rowIndex0, c); return !!(x && x.f); }),
-      }));
+      });
       m.cycles.set(key, SwbEntryCore.detectCycleColumns(hs, info, { roles }));
     }
     return m.cycles.get(key);
@@ -399,7 +409,7 @@ const swbEntry = (() => {
     return { ...SwbEntryCore.planCycleAction(cycles, action, opts), state: SwbEntryCore.cycleState(cycles), cycles };
   }
 
-  const api = { candidates, plan, commit, planMany, commitMany, undoCard, stepMoved, lastCard: () => lastCard, fill, sheetCell, rowAt, lastDataRow, ready, previewText, foldCache, expectOf, searchRows, cycleSource, smartPlan, rowId, locate, rowsWithKey, _filled: () => filled };
+  const api = { showTable, tableLater, candidates, plan, commit, planMany, commitMany, undoCard, stepMoved, lastCard: () => lastCard, fill, sheetCell, rowAt, lastDataRow, ready, previewText, foldCache, expectOf, searchRows, cycleSource, smartPlan, rowId, locate, rowsWithKey, _filled: () => filled };
   return api;
 })();
 
@@ -779,6 +789,20 @@ const swbEntry = (() => {
     if (!ui.profiles.has(col)) ui.profiles.set(col, C.profileColumn(columnValues(col)));
     return ui.profiles.get(col);
   };
+  // Kolumny opisujące kandydatów to tylko napisy obok klucza: liczone raz na otwarcie, z próbki wierszy
+  // rozłożonej po całym arkuszu. Liczenie z 10 000 wierszy przy każdym klawiszu zatrzymywało pisanie.
+  const TELLING_SAMPLE = 1000;
+  let telling = null; // { key, wb, cols: Map(n → kolumny) }
+  function tellingCols(n) {
+    const key = `${ui.scope}\t${ui.keyCol}\t${headers().join("\t")}`;
+    if (!telling || telling.key !== key || telling.wb !== workbook) telling = { key, wb: workbook, cols: new Map() };
+    if (!telling.cols.has(n)) {
+      const all = swbEntry.candidates(), step = Math.max(1, Math.ceil(all.length / TELLING_SAMPLE));
+      const rows = step === 1 ? all : all.filter((_, i) => i % step === 0);
+      telling.cols.set(n, C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, n));
+    }
+    return telling.cols.get(n);
+  }
   const isFormulaCol = (col) => {
     const ref = ui.target && !ui.target.newRow ? swbEntry.rowAt(ui.target.rowIndex0) : swbEntry.lastDataRow();
     const cell = ref ? swbEntry.sheetCell(ref.rowIndex0, col) : null;
@@ -1140,8 +1164,7 @@ const swbEntry = (() => {
     const box = overlay.querySelector("#enCandidates");
     const input = overlay.querySelector("#enTargetInput");
     if (!box || !input) return;
-    const rows = swbEntry.candidates();
-    const cols = C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, 2);
+    const cols = tellingCols(2);
     const q = C.trimQuery(ui.query);
     if (ui.list) {
       const dup = ui.list.dupes.length ? `<div class="en-hint">${esc(t("entryQueueDupes", { list: ui.list.dupes.join(", ") }))}</div>` : "";
@@ -1943,8 +1966,7 @@ const swbEntry = (() => {
 
   function rowLabel(rowIndex0) {
     const row = swbEntry.rowAt(rowIndex0);
-    const rows = swbEntry.candidates();
-    const cols = C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, 1);
+    const cols = tellingCols(1);
     const extra = row && cols.length ? ` · ${getDisplayValue(row, cols[0]) || "—"}` : "";
     return `${t("entryRowN", { n: excelRow(rowIndex0) })}${extra}`;
   }
@@ -2576,6 +2598,7 @@ const swbEntry = (() => {
     if (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy()) { toast(t("undoWaitFile"), "info"); return false; }
     ui.returnFocus = document.activeElement;
     ui.profiles.clear();
+    telling = null;
     if (ui.wb !== workbook) { ui.sessionLog = []; ui.logCards.clear(); } // inny plik (albo inna jego wersja): tamtych wpisów tu nie ma
     if (ui.scope !== scopeKey()) {
       if (ui.scope) ui.live.set(ui.scope, { queue: ui.queue || ui.queueDraft, wb: ui.wb, ops: ui.ops, at: ui.at });
@@ -2609,6 +2632,7 @@ const swbEntry = (() => {
     ui.open = false;
     overlay.classList.add("hidden");
     document.body.classList.remove("en-active");
+    swbEntry.showTable();
     setInert(false);
     try { wakeLock?.release?.(); } catch { /* ignore */ }
     wakeLock = null;
