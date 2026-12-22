@@ -10,10 +10,17 @@
 #
 # Wymaga: Node, Python 3, zainstalowanych przeglądarek Playwright (chromium i webkit):
 #   npx playwright install chromium webkit      (na Ubuntu: dodaj --with-deps)
-# Zmienne: JOBS (ile kroków naraz, domyślnie 3), TEST_PORT (serwer testów, domyślnie 4175).
+# Zmienne: JOBS (ile kroków naraz, domyślnie 3), TEST_PORT (serwer testów, domyślnie 4175), SHARD i CHECK_LIST (niżej).
 
 set -u
 cd "$(dirname "$0")/.."
+# SHARD=2/4: tylko co czwarty krok, od drugiego (CI dzieli bramkę na maszyny). CHECK_LIST=1: wypisz kroki, nic nie puszczaj.
+# Że żaden krok nie ginie w podziale, pilnuje scripts/ci/podzial-bramki.mjs.
+SHARD=${SHARD:-1/1}
+if ! [[ $SHARD =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then echo "Zły SHARD: $SHARD (ma być np. 2/4)"; exit 1; fi
+N=0
+RAN=0
+mine() { N=$((N + 1)); [ $(((N - 1) % ${SHARD#*/} + 1)) -eq "${SHARD%/*}" ] || return 1; [ -z "${CHECK_LIST:-}" ] || { echo "$1"; return 1; }; RAN=$((RAN + 1)); }
 ROOT=$PWD
 JOBS=${JOBS:-3}
 PORT=${TEST_PORT:-4175}
@@ -32,6 +39,7 @@ export APP_URL="http://127.0.0.1:$PORT/"
 export SLEEP_SCALE="${SLEEP_SCALE:-0.5}"
 export WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 # Linux w CI: WebKit maluje procesorem, bez udawanej karty; na Macu bez wpływu
 
+if [ -z "${CHECK_LIST:-}" ]; then
 # --- przygotowanie: dane testowe, których nie ma w gicie (*.xlsx jest w .gitignore) ---------------
 if [ ! -x .venv/bin/python ]; then
   echo "Przygotowanie: Python venv z openpyxl"
@@ -63,6 +71,8 @@ if ! curl -s -o /dev/null "http://127.0.0.1:$PORT/"; then
   done
 fi
 
+fi # CHECK_LIST
+
 # --- kroki ----------------------------------------------------------------------------------------
 NAMES=()
 PIDS=()
@@ -79,6 +89,7 @@ run_one() { # nazwa polecenie...
   fi
 }
 step() { # nazwa polecenie... — odpala w tle, max JOBS naraz
+  mine "$1" || return 0
   NAMES+=("$1")
   while [ "$(jobs -rp | grep -vxc "${SERVER_PID:-}")" -ge "$JOBS" ]; do sleep 0.2; done # serwer testów nie zajmuje miejsca
   run_one "$@" &
@@ -144,6 +155,8 @@ pw default-font-playwright.js
 for f in scripts/ci/*.js scripts/ci/*.mjs; do
   [ -e "$f" ] && step "ci-$(basename "$f")" node "$f"
 done
+[ -n "${CHECK_LIST:-}" ] && exit 0
+[ "$RAN" -gt 0 ] || { echo "Część $SHARD nie ma żadnego kroku"; exit 1; }
 wait "${PIDS[@]}" # tylko kroki, bez serwera testów
 
 # --- powtórka porażek pojedynczo (testy bywają niestabilne w tłoku), potem podsumowanie ------------
