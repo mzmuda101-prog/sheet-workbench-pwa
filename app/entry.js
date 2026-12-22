@@ -653,7 +653,6 @@ const swbEntry = (() => {
     if (!tracked || ops.length) dropConsent(); // zgoda dotyczyła wierszy, które było widać
     syncCycles(tracked && !ops.length);
     const at = (r) => (ops.length ? swbShiftIndex(r, "row", ops) : r);
-    ui.sessionLog.forEach((x) => { x.rowIndex0 = at(x.rowIndex0); });
     const place = (id, r) => swbEntry.locate(id, at(r), tracked);
     let lost = false;
     [ui.queue, ui.queueDraft].forEach((q) => { if (q && syncQueue(q, place, at)) lost = true; });
@@ -1101,7 +1100,7 @@ const swbEntry = (() => {
           <span class="en-log-key">${esc(x.key)} · ${esc(x.rowIndex0 < 0 ? t("entryRowGone") : t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
           ${x.rowIndex0 < 0 ? "" : `<button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button>`}</li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
-      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
+      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(log.find((x) => String(x.rowIndex0) === /** @type {HTMLElement} */ (b).dataset.enLogRow))));
       slot.querySelector("#enLogUndo")?.addEventListener("click", () => {
         if (!swbEntry.undoCard(ui.logCards.get(top.g) || null)) { toast(t("entryUndoGone"), "info"); return; }
         toast(t("entryUndone"), "info");
@@ -1157,9 +1156,31 @@ const swbEntry = (() => {
     }));
   }
 
-  function showInTable(rowIndex0) {
+  // ── Zapisane kartki: „Ostatnie wpisy” i „Pokaż w tabeli” w dymku ──
+  // Dymek może wisieć długo i przeżyć wyjście z Wpisywania, zmianę arkusza i wstawione wiersze, więc numery
+  // przesuwają się od razu przy operacji (moved), a nie dopiero przy następnym rysowaniu.
+  let written = { wb: null, list: [] };
+  function logWritten(rowIndex0, at = Date.now()) {
+    if (written.wb !== workbook) written = { wb: workbook, list: [] };
+    const x = { key: keyText(swbEntry.rowAt(rowIndex0)), rowIndex0, at, g: ui.logGroup, sheet: currentSheetName, col: ui.keyCol, id: swbEntry.rowId(rowIndex0, ui.keyCol) };
+    written.list.push(x);
+    ui.sessionLog.unshift(x);
+    return x;
+  }
+  async function showInTable(x) {
+    if (written.wb !== workbook || !written.list.includes(x)) { toast(t("entryShowOther"), "warning"); return; }
+    if (x.rowIndex0 < 0 || !workbook.Sheets[x.sheet]) { toast(t("entryShowGone"), "warning"); return; }
     close();
-    setFocusedCell(`wide:${rowIndex0}`, ui.keyCol, { scroll: true });
+    if (currentSheetName !== x.sheet || !swbEntry.ready()) {
+      const was = currentDisplayModel, end = Date.now() + 6000;
+      const there = () => currentSheetName === x.sheet && currentDisplayModel !== was && swbEntry.ready() && document.body.getAttribute("aria-busy") !== "true";
+      sheetSelect.value = x.sheet;
+      loadBtn.click();
+      while (!there() && Date.now() < end) await new Promise((res) => setTimeout(res, 60));
+      if (!there()) return;
+    }
+    // po sortowaniu wiersz stoi gdzie indziej, więc najpierw szukamy go po treści
+    setFocusedCell(`wide:${swbEntry.locate(x.id, x.rowIndex0, true) ?? x.rowIndex0}`, x.col, { scroll: true });
   }
 
   const live = (msg) => { const el = overlay.querySelector("#enLive"); if (el) el.textContent = msg; };
@@ -2078,9 +2099,8 @@ const swbEntry = (() => {
   }
 
   function afterCommit(res) {
-    const row = swbEntry.rowAt(res.rowIndex0);
     ui.logGroup = (ui.logGroup || 0) + 1; // jeden zapis = jedna grupa (Cofnij w „Ostatnich wpisach” cofa całą)
-    ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now(), g: ui.logGroup });
+    const logRow = logWritten(res.rowIndex0);
     ui.profiles.clear();
     settleKeptDate();
     const card = swbEntry.lastCard();
@@ -2089,7 +2109,7 @@ const swbEntry = (() => {
       action: t("entryDoneUndo"),
       onAction: () => { if (swbEntry.undoCard(card)) toast(t("entryUndone"), "info"); else toast(t("entryUndoGone"), "info"); },
       action2: t("entryDoneShow"),
-      onAction2: () => { close(); setFocusedCell(`wide:${res.rowIndex0}`, ui.keyCol, { scroll: true }); },
+      onAction2: () => showInTable(logRow),
     });
     if (ui.queue && ui.queue.mode === "fix") { wrote([res.rowIndex0]); endQueueFix(); drawPanel(); return; }
     if (ui.queue && ui.queue.mode === "walk") {
@@ -2740,8 +2760,7 @@ const swbEntry = (() => {
       }
       if (res.reason === "write-failed") toast(t("entryWriteFailed", { n: res.failed.map((f) => excelRow(f.rowIndex0)).join(", ") }), "error");
       ui.logGroup = (ui.logGroup || 0) + 1;
-      const g = ui.logGroup;
-      res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
+      res.rows.forEach((r) => logWritten(r.rowIndex0));
       ui.profiles.clear();
       settleKeptDate();
       wrote(res.rows.map((r) => r.rowIndex0));
@@ -2837,7 +2856,8 @@ const swbEntry = (() => {
     requestWake();
     // dymki stoją nad dolnym paskiem, a ten w kolejce ma na telefonie kilka rzędów przycisków
     const bar = /** @type {HTMLElement} */ (overlay.querySelector("#enBar"));
-    new ResizeObserver(() => document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`)).observe(bar);
+    // dymek sprzed otwarcia stał na telefonie u góry i układał się w dół: tu miejsce jest nad paskiem, więc układamy stos od nowa
+    new ResizeObserver(() => { document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`); layoutToasts(); }).observe(bar);
     ui.panel = null;
     render();
     return true;
@@ -2849,6 +2869,7 @@ const swbEntry = (() => {
     ui.open = false;
     overlay.classList.add("hidden");
     document.body.classList.remove("en-active");
+    layoutToasts();
     swbEntry.showTable();
     setInert(false);
     try { wakeLock?.release?.(); } catch { /* ignore */ }
@@ -2885,6 +2906,16 @@ const swbEntry = (() => {
       x.wb = workbook;
       if (scope === `${currentFileName}\t${sheet}`) x.ops.push(...(ops || []));
     });
+    if (written.wb === before) {
+      written.wb = workbook;
+      written.list.forEach((x) => {
+        if (x.sheet === renamed) x.sheet = sheet;
+        if (x.sheet !== sheet) return;
+        if (x.rowIndex0 >= 0) x.rowIndex0 = swbShiftIndex(x.rowIndex0, "row", ops || []);
+        const c = swbShiftIndex(currentStartCol + x.col, "col", ops || []); // przesunięcia liczą od kolumny A
+        if (c >= 0) x.col = c - currentStartCol;
+      });
+    }
     if (!ui.scope || ui.wb !== before) return;
     ui.wb = workbook;
     if (ui.sheet === sheet) ui.ops.push(...(ops || []));

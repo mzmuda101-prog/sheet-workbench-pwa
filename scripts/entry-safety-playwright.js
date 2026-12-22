@@ -783,6 +783,51 @@ async function run() {
       await load("Wydania", { keep: true, name: "calkiem_inny.xlsx", v: 1 }); await showSheet("Lista"); await openEntry(0);
       ok("W. arkusz bez wcześniejszych ustawień: bez propozycji", !(await page.$("#enMove")), await page.textContent("#enStage"));
     },
+
+    // X. Dymki: starszy „Pokaż w tabeli” trafia w swój wpis, a dymek sprzed otwarcia nie zasłania dolnych przycisków.
+    async X() {
+      const show = async (i = 0) => { await page.evaluate((k) => [...document.querySelectorAll(".toast button")].filter((x) => x.textContent === t("entryDoneShow"))[k].click(), i); await page.waitForFunction(() => focusedCellState && currentSheetName === "Obieg"); await settled(page); return page.evaluate(() => ({ sheet: currentSheetName, row: Number(String(focusedCellState && focusedCellState.rowKey).split(":")[1]) + 1, open: window.__entry.state().open })); };
+      const save = async (q) => { await page.fill("#enTargetInput", q); await page.press("#enTargetInput", "Enter"); await step(2); await page.fill("#enSmartDate", "9.04.2026"); await page.press("#enSmartDate", "Enter"); await step(3); await page.click("#enCommitBtn"); await step(1); };
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry(); // wiersz 10
+      await rowOps("ins", 3);
+      const a = await show(); ok("X. wiersz wstawiony wyżej: ten sam wpis", a.row === 11 && a.sheet === "Obieg", a);
+
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry();
+      await showSheet("Lista"); const b = await show();
+      ok("X. inny arkusz: wraca do właściwego", b.row === 10 && b.sheet === "Obieg", b);
+
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry();
+      await rowOps("del", 10); await page.evaluate(() => { [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow")).click(); });
+      await page.waitForFunction(() => [...document.querySelectorAll(".toast .toast-msg")].some((e) => e.textContent.includes("nie ma w arkuszu")));
+
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry();
+      await load("Lista", { fresh: false, v: 2 });
+      await page.evaluate(() => { [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow"))?.click(); });
+      await page.waitForFunction(() => [...document.querySelectorAll(".toast .toast-msg")].some((e) => e.textContent.includes("nie jest już otwarty")));
+      ok("X. inny plik: komunikat, bez skoku", (await page.evaluate(() => currentSheetName)) === "Lista", null);
+
+      // dymek pokazany PRZED otwarciem Wpisywania
+      await load("Obieg");
+      await page.evaluate(() => { document.querySelectorAll(".toast").forEach((x) => x.remove()); toast(t("resumeAsk", { where: "Obieg · H120" }), "info", { action: t("resumeGo"), duration: 60000, onAction: () => {} }); });
+      await page.evaluate(() => window.__entry.open());
+      const clear = async (name) => {
+        await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
+        await page.waitForFunction(() => { const r = [...document.querySelectorAll(".toast")].map((x) => Math.round(x.getBoundingClientRect().top)).join(); const same = window.__lastTop === r; window.__lastTop = r; return same; }, null, { polling: 120 });
+        const got = await page.evaluate(() => {
+          const d = document.querySelector(".toast").getBoundingClientRect(), bar = document.getElementById("enBar").getBoundingClientRect();
+          return { toast: [Math.round(d.top), Math.round(d.bottom)], bar: Math.round(bar.top), page: innerHeight, wide: d.right > innerWidth };
+        });
+        ok(`X. dymek nad dolnym paskiem: ${name}`, got.toast[1] <= got.bar && got.toast[0] >= 0 && !got.wide, got);
+      };
+      await clear("wybór wiersza");
+      await page.fill("#enTargetInput", "003"); await page.press("#enTargetInput", "Enter"); await step(2); await clear("karta");
+      await page.click("#enReviewBtn"); await step(3); await clear("podgląd");
+      await page.click("#enBackBtn"); await step(2); await page.click("#enChangeTarget"); await step(1);
+      await page.fill("#enTargetInput", "001, 002"); await page.press("#enTargetInput", "Enter"); await step("queue"); await clear("kolejka");
+      await closeEntry(); await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
+      const back = await page.evaluate(() => { const d = document.querySelector(".toast").getBoundingClientRect(); return [Math.round(d.top), Math.round(d.bottom), innerHeight]; });
+      ok("X. po wyjściu dymek w całości na ekranie", back[0] >= 0 && back[1] <= back[2], back);
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
