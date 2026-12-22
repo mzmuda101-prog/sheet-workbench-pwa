@@ -19,6 +19,7 @@ const PY = fs.existsSync(VENV_PY) ? VENV_PY : "python3";
 
 // Arkusz „Obieg” (Nr. + 3 cykle osoba/od/do) i „Lista” (klucz powtórzony, pusty i jedyny).
 // Wersja 2 tego samego pliku: bez wiersza 005 i bez pierwszej „Ewa Lis”. Wersja 3: daty liczone od 1904.
+// Wersja 4: te same numery u innych osób i zamienione kolumny Osoba/Miejsce. Wersja 5: bez 005, „Osoba2” już zajęta.
 function makeFiles(dir) {
   const py = spawnSync(PY, ["-I", "-c", `
 import sys, os, datetime as d
@@ -28,10 +29,12 @@ def book(v):
     wb = Workbook(); ws = wb.active; ws.title = "Obieg"
     ws.append(["Nr.", "Osoba", "od", "do", "Osoba2", "od2", "do2", "Osoba3", "od3", "do3"])
     for n in range(1, 25):
-        if v == 2 and n == 5: continue
+        if v in (2, 5) and n == 5: continue
         row = [n, "Osoba %02d" % n, d.datetime(2026, 3, n), None] + [None] * 6
         if n % 4 == 0: row[3] = d.datetime(2026, 4, n)
         if n % 6 == 0: row[1] = row[2] = row[3] = None
+        if v == 4: row[1] = "Inna %02d" % n
+        if v == 5: row[4] = "Cudza"
         ws.append(row)
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 1).number_format = "000"
@@ -45,10 +48,13 @@ def book(v):
     nr = wb.create_sheet("Nowy rok"); nr.append(["Nr."]) # te same numery, ale bez 005, więc o wiersz wyżej
     for n in range(1, 25):
         if n != 5: nr.append([n]); nr.cell(nr.max_row, 1).number_format = "000"
+    wy = wb.create_sheet("Wydania"); kol = ["Miejsce", "Osoba"] if v == 4 else ["Osoba", "Miejsce"] # dwa pola danych w cyklu
+    wy.append(["Nr."] + [k + x for x in ("", "2", "3") for k in kol + ["od", "do"]])
+    for n in range(1, 6): wy.append([n, "x", "y", d.datetime(2026, 3, n), d.datetime(2026, 4, n)])
     if v == 3: wb.epoch = CALENDAR_MAC_1904
     os.makedirs(os.path.join(sys.argv[1], "v%d" % v), exist_ok=True)
     wb.save(os.path.join(sys.argv[1], "v%d" % v, "obieg.xlsx"))
-book(1); book(2); book(3)
+for v in range(1, 6): book(v)
 `, dir], { encoding: "utf8" });
   if (py.status !== 0) throw new Error("openpyxl: " + py.stderr);
 }
@@ -286,7 +292,9 @@ async function run() {
       await load("Obieg"); await openEntry();
       await pickRow("003"); await step(2); await page.fill("#enSmartDate", "5.12"); await oneFix("F. Zdaj: poprawka pod datą");
       await page.press("#enSmartDate", "Enter"); await step(3); await oneFix("F. Zdaj: poprawka w podglądzie");
-      await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await step(1); // Enter poprawia, następny zapisuje
+      await page.keyboard.press("Enter"); // Enter tylko poprawia, dopiero następny zapisuje
+      ok("F. Zdaj: pierwszy Enter nie zapisuje", (await st()).step === 3 && !(await colOf("D"))[4], await st());
+      await page.keyboard.press("Enter"); await step(1);
       ok("F. Zdaj: w arkuszu 5 grudnia", (await colOf("D"))[4] === iso, await colOf("D"));
       await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]');
       await page.fill("#enQSmartDate", "5.12"); await oneFix("F. kolejka Zdaj: poprawka pod datą");
@@ -406,6 +414,10 @@ async function run() {
       const chip = () => page.$eval("#trMarkChip", (b) => b.getAttribute("aria-pressed"));
       await page.click("#trMarkChip"); await page.focus("#trMarkChip"); await page.keyboard.press("Enter");
       ok("K. odznaczone, fokus na „Spisane i dalej”", (await chip()) === "false" && await page.evaluate(() => document.activeElement.id) === "trMarkBtn", await page.evaluate(() => document.activeElement.id));
+      // „Ukryj spisane”: odhaczenie zdejmuje wiersz z ekranu, a fokus zostaje przy znaczniku
+      await page.evaluate(() => trSetHideDone(true));
+      await page.focus("#trMarkChip"); await page.keyboard.press("Enter");
+      ok("K. przy ukrywaniu spisanych fokus nie skacze", (await page.evaluate(() => document.activeElement.id)) === "trMarkChip", await page.evaluate(() => document.activeElement.id));
       await page.evaluate(() => closeTranscribe());
     },
 
@@ -447,6 +459,14 @@ async function run() {
       await page.click("#enQueueDraftResume"); await step("queue");
       const back = (await st()).queue.items.map((x) => `${x.choice + 1}${x.state}`).join();
       ok("M. cofnięta przy innym arkuszu znowu czeka", back === "11pending,12pending", back);
+
+      // cofnięte „naraz” i wiersz wstawiony tam: numery nadal śledzone, więc bez pytania o każdą pozycję
+      await load("Obieg"); await openEntry(); await pickRow("010, 011, 012"); await step("queue"); await page.fill("#enQF4", "W"); await page.click("#enQAll"); await step("queueReview");
+      await page.click("#enCommitBtn"); await step("queueAfter"); await closeEntry();
+      await showSheet("Nowy rok"); await undo("undo"); await openEntry(); await closeEntry(); await rowOps("ins", 3); await showSheet("Obieg"); await rowOps("ins", 3); await openEntry();
+      await page.click("#enQueueDraftResume"); await step("queue");
+      const kept = (await st()).queue.items.map((x) => x.choice + 1).join();
+      ok("M. cofnięte naraz przy innym arkuszu: pozycje znają swoje wiersze", kept === "12,13,14", kept);
 
       await load("Obieg"); await rowOps("ins", 3); await openEntry();
       await pickRow("005"); await step(2); await allFields(); await page.fill("#enF4", "K5"); await commitCard(); await step(1);
@@ -547,6 +567,41 @@ async function run() {
       await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "5.12");
       const fix = await page.$$eval("#enStage .en-date-fix", (l) => l.map((b) => b.dataset.v));
       ok("R. plik 1904: „5.12” ma poprawkę na pełną datę", fix.join() === `5.12.${new Date().getFullYear()}`, await page.textContent("#enStage"));
+    },
+
+    // S. Inny plik o tej samej nazwie: numer nie wystarcza, pola idą za nazwą kolumny, a zgoda na nadpisanie przepada.
+    async S() {
+      const swap = (v, sheet) => load(sheet, { v, fresh: false });
+      await load("Obieg"); await openEntry(); await pickRow("010"); await step(2); await allFields(); await page.fill("#enF4", "Kartka"); await page.click("#enChangeTarget"); await step(1); await closeEntry();
+      await swap(4, "Obieg");
+      for (let i = 0; i < 3; i++) { await openEntry(); await closeEntry(); }
+      const lost = await page.evaluate(() => window.__entry.state().drafts.map((d) => d.lost));
+      ok("S. kartka nie wraca do cudzego wpisu po kolejnych wejściach", lost.join() === "true", lost);
+
+      await load("Wydania"); await openEntry(); await pickRow("002"); await step(2);
+      await page.click('[data-en-action="issue"]'); await page.fill("#enSD0", "Zenon"); await page.fill("#enSD1", "Hala"); await page.click("#enChangeTarget"); await step(1);
+      await pickRow("003, 004"); await step("queue"); await page.click('[data-en-q-action="issue"]'); await page.fill("#enQSD1", "Magazyn");
+      await page.click('[data-en-q-perrow="d0"]'); await page.fill('[data-en-q-val="0"]', "Anna"); await page.fill('[data-en-q-val="1"]', "Piotr"); await closeEntry();
+      await swap(4, "Wydania"); await openEntry();
+      if (await page.$("#enQueueDraftResume")) await page.click("#enQueueDraftResume");
+      for (const i of [0, 1]) if ((await st()).queue.items[i].choice === null) await page.selectOption(`[data-en-q-choose="${i}"]`, String(3 + i));
+      ok("S. kolejka: osoba i miejsce przy swoich nazwach", (await page.inputValue("#enQSD0")) === "Magazyn" && (await page.$$eval('[data-en-q-val][data-key="d1"]', (l) => l.map((x) => x.value))).join() === "Anna,Piotr", await page.textContent("#enStage"));
+      await page.click("#enQCancel"); await step(1); await page.click("[data-en-resume]"); if ((await st()).step === 1) await pickRow("002"); await step(2);
+      const [a, b] = [await page.inputValue("#enSD0"), await page.inputValue("#enSD1")];
+      ok("S. kartka: osoba i miejsce przy swoich nazwach", a === "Hala" && b === "Zenon", [a, b]);
+
+      await load("Obieg"); await openEntry(); await pickRow("010, 015"); await step("queue"); await page.fill("#enQF1", "Nowa"); await page.fill("#enQF4", "W");
+      await page.click("#enQAll"); await step("queueReview"); await page.check("#enQOverwrite");
+      await swap(5, "Obieg"); await page.click("#enCommitBtn").catch(() => {}); await page.waitForTimeout(100);
+      const e = await colOf("E");
+      ok("S. zgoda sprzed podmiany pliku nie nadpisuje nowej treści", !Object.values(e).includes("W"), { e, st: (await st()).step });
+
+      // Ponów po „naraz”: znaczki i odznaczenie jak po zapisie
+      await load("Obieg"); await openEntry(); await pickRow("010, 011, 012"); await step("queue"); await page.uncheck('[data-en-q-pick="2"]'); await page.fill("#enQF4", "W"); await page.click("#enQAll"); await step("queueReview");
+      await page.click("#enCommitBtn"); await step("queueAfter"); await page.click("#enQAfterNext"); await step("queue");
+      const marks = async () => (await st()).queue.items.map((x) => `${(x.got || []).join("+")}/${x.pick}`).join();
+      const after = await marks(); await page.evaluate(() => undoLast()); const undone = await marks(); await page.evaluate(() => redoLast());
+      ok("S. Ponów po „naraz” przywraca znaczki", (await marks()) === after && undone !== after, [after, undone, await marks()]);
     },
   };
   for (const [name, fn] of Object.entries(parts)) {

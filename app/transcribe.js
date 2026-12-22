@@ -2597,9 +2597,10 @@ if (trMarkBtn) {
 }
 if (trUndoBtn) trUndoBtn.addEventListener("click", trUndoBurst);
 if (trMarkChipEl) trMarkChipEl.addEventListener("click", () => {
+  const was = trMarkChipEl.getAttribute("aria-pressed") === "true"; // przed zmianą: przy ukrywaniu spisanych na ekranie jest już następny wiersz
   trToggleDone();
   // odznaczona pomyłka: fokus wraca na „Spisane i dalej”, inaczej kolejny Enter odhaczyłby ten wiersz z powrotem
-  if (trMarkBtn && trMarkChipEl.getAttribute("aria-pressed") === "false") trMarkBtn.focus();
+  if (trMarkBtn && was) trMarkBtn.focus();
 });
 if (trPrevBtn) trPrevBtn.addEventListener("click", () => trGo(-1));
 if (trNextBtn) trNextBtn.addEventListener("click", () => trGo(1));

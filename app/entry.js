@@ -21,7 +21,7 @@ const swbEntry = (() => {
   const isBlank = (v) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
   let lastPlan = null;    // { key, before: {col: text} } — ostatni podgląd (do wykrycia „stale”)
   // Zatwierdzone kartki: { steps: kroki historii [wpis, automat?], off: cofnięta, onFlip } — każda cofa tylko SIEBIE.
-  const cards = [];
+  let cards = [];
   let lastCard = null;
   let filled = null;      // stan karty z fill()
 
@@ -290,6 +290,12 @@ const swbEntry = (() => {
       if (undoStack.length - depthBefore < 1) steps = top.auto ? 2 : 1; // stos ucięty limitem
     }
     lastCard = steps ? { steps: undoStack.slice(-steps), off: false, onFlip: null } : null;
+    // karty, których nie da się już cofnąć ani ponowić, oddają swoje kroki
+    cards = cards.filter((c) => {
+      const live = c.steps.some((x) => undoStack.includes(x) || redoStack.includes(x));
+      if (!live) { c.steps = []; c.onFlip = null; }
+      return live;
+    });
     if (lastCard) cards.push(lastCard);
     lastPlan = null;
     return steps;
@@ -414,9 +420,10 @@ const swbEntry = (() => {
     options: { ...DEFAULT_OPTIONS }, profiles: new Map(), lastPlan: null, sessionLog: [], logCards: new Map(), returnFocus: null,
     fieldOrder: [], selected: new Set(), panel: null, reminded: false,
     drafts: [], rebind: null, // niedokończone kartki do wznowienia; rebind = ta, dla której człowiek właśnie wybiera wiersz
-    sheet: "", wb: null, heads: null, ops: [], // arkusz, plik, kolumny i przesunięcia, do których odnoszą się zapamiętane numery
+    sheet: "", wb: null, heads: null, cyc: /** @type {{ labels: string[], roles: string[] } | null} */ (null), ops: [], // arkusz, plik, kolumny i przesunięcia, do których odnoszą się zapamiętane numery
     notes: {}, overwriteNotes: new Set(), queryMode: false, queryTotal: 0,
-    list: null, queue: null, queueDraft: null, live: new Map(), // live: arkusz → jego kolejka z tej sesji (Cofnij zmienia ją także przy innym arkuszu)
+    list: null, queue: null, queueDraft: null, at: 0,
+    live: new Map(), // arkusze zostawione w tej sesji: { queue, wb, ops, at } — Cofnij i zmiany wierszy docierają do nich dalej
     from: "", // z której kartki są pola przeniesione do ręcznie wybranego wiersza
     smartCfg: null, smart: null, smartLast: null,
   };
@@ -449,7 +456,7 @@ const swbEntry = (() => {
     store.scopes = store.scopes || {};
     const pinned = {};
     ui.pinned.forEach((c) => { if (ui.fields[c] != null && ui.fields[c] !== "") pinned[c] = String(ui.fields[c]); else pinned[c] = ""; });
-    const rec = { keyCol: ui.keyCol, fieldOrder: ui.fieldOrder.slice(), selected: [...ui.selected], pinned, heads: ui.heads, at: Date.now() };
+    const rec = { keyCol: ui.keyCol, fieldOrder: ui.fieldOrder.slice(), selected: [...ui.selected], pinned, heads: ui.heads, cyc: ui.cyc, at: ui.at = Date.now() };
     rec.draft = draft && !ui.queue ? takeDraft() : null;
     rec.drafts = ui.drafts; // czekające kartki zostają, dopóki człowiek ich nie wznowi albo nie odrzuci
     rec.queue = ui.queue || ui.queueDraft;
@@ -471,7 +478,7 @@ const swbEntry = (() => {
   function ownSmart(d) {
     const s = d.smart;
     if (!s) return [];
-    const src = smartSrc(), labels = src ? src.labels.filter((_, p) => src.roles[p] === "data") : [];
+    const src = smartSrc() || ui.cyc, labels = src ? dataLabels(src) : [];
     const out = Object.keys(s.data || {}).filter((k) => String(s.data[k] ?? "").trim()).map((k) => `${labels[k] || ""}: ${s.data[k]}`);
     if (s.date != null && s.date !== smartDefaultDate()) out.push(t("entrySmartDate", { col: s.date || "—" }));
     if (s.note) out.push(s.note);
@@ -501,6 +508,11 @@ const swbEntry = (() => {
     const rec = (store.scopes || {})[scopeKey()] || null;
     const n = headers().length;
     const valid = (c) => Number.isInteger(c) && c >= 0 && c < n;
+    // ten sam zapis co przy wyjściu z arkusza = numery nadal śledzone; inaczej (nowa sesja, druga karta przeglądarki) po treści
+    const kept = ui.live.get(scopeKey());
+    const live = rec && kept && kept.at === rec.at ? kept : null;
+    ui.wb = live ? live.wb : null;
+    ui.ops = live ? live.ops : [];
     const cols = realCols();
     const order = rec && Array.isArray(rec.fieldOrder) ? rec.fieldOrder.filter((c) => valid(c) && cols.includes(c)) : [];
     cols.forEach((c) => { if (!order.includes(c)) order.push(c); });
@@ -515,8 +527,9 @@ const swbEntry = (() => {
     if (rec && rec.pinned) Object.keys(rec.pinned).forEach((k) => { const c = Number(k); if (valid(c)) { ui.pinned.add(c); if (rec.pinned[k]) pinnedVals[c] = rec.pinned[k]; } });
     if (!ui.target) ui.fields = { ...pinnedVals };
     ui.drafts = rec ? [rec.draft, ...(Array.isArray(rec.drafts) ? rec.drafts : [])].filter((d) => d && d.target) : [];
-    ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? ui.live.get(scopeKey()) || rec.queue : null;
+    ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? (live && live.queue) || rec.queue : null;
     ui.heads = rec && Array.isArray(rec.heads) ? rec.heads : null;
+    ui.cyc = rec && rec.cyc && Array.isArray(rec.cyc.labels) && Array.isArray(rec.cyc.roles) ? rec.cyc : null;
     ui.oldCols = !!rec && !ui.heads && Array.isArray(rec.fieldOrder) && rec.fieldOrder.length !== cols.length;
   }
 
@@ -552,6 +565,8 @@ const swbEntry = (() => {
         return tracked && !ops.length && old.length === now.length ? i : -1;
       }));
     }
+    if (!tracked || ops.length) dropConsent(); // zgoda dotyczyła wierszy, które było widać
+    syncCycles(tracked && !ops.length);
     const at = (r) => (ops.length ? swbShiftIndex(r, "row", ops) : r);
     ui.sessionLog.forEach((x) => { x.rowIndex0 = at(x.rowIndex0); });
     const place = (id, r) => swbEntry.locate(id, at(r), tracked);
@@ -559,7 +574,8 @@ const swbEntry = (() => {
     [ui.queue, ui.queueDraft].forEach((q) => { if (q && syncQueue(q, place, at)) lost = true; });
     ui.drafts.forEach((d) => {
       if (d.target.newRow) return;
-      const r = d.target.id ? place(d.target.id, d.target.rowIndex0) : ui.oldCols ? null : placeOld(d.query, d.target.rowIndex0);
+      // raz zgubiona szuka już tylko po treści: jej numer mógł przyjść z innego pliku
+      const r = d.target.id ? swbEntry.locate(d.target.id, at(d.target.rowIndex0), tracked && !d.lost) : ui.oldCols ? null : placeOld(d.query, d.target.rowIndex0);
       d.lost = r === null;
       if (!d.lost) d.target = aimAt(r); else if (Number.isInteger(d.target.rowIndex0)) d.target.rowIndex0 = at(d.target.rowIndex0);
     });
@@ -687,6 +703,56 @@ const swbEntry = (() => {
       if (card.gone) toast(t("entryColGone", { list: card.gone.join(" · ") }), "warning");
     } else ui.fields = byCol(ui.fields);
   }
+  // Zdaj/Wydaj trzyma osobę, miejsce itd. po kolejności w cyklu, więc po zmianie kolejności kolumn
+  // wartości (i ręcznie ustawione role) idą za nazwą. Bez cykli w arkuszu czekają nietknięte.
+  function syncCycles(renamed) {
+    const old = ui.cyc;
+    let src = cycleSrc();
+    if (old && src && cfg().roles && src.labels.join("\t") !== old.labels.join("\t")) {
+      const roles = src.labels.map((l) => old.roles[old.labels.indexOf(l)]);
+      ui.smartCfg.roles = roles.every(Boolean) ? roles : null;
+      src = cycleSrc();
+    }
+    if (!src) return;
+    ui.cyc = { labels: src.labels.slice(), roles: src.roles.slice() };
+    if (!old) return;
+    const from = dataLabels(old), to = dataLabels(src);
+    if (from.join("\t") === to.join("\t")) return;
+    const map = from.map((l, i) => {
+      const k = to.indexOf(l);
+      return k >= 0 ? k : renamed && from.length === to.length && !from.includes(to[i]) ? i : -1;
+    });
+    const move = (data, gone) => {
+      const out = {};
+      Object.keys(data || {}).forEach((k) => { if (map[k] >= 0) out[map[k]] = data[k]; else if (filledVal(data[k])) gone.push(`${from[k]}: ${data[k]}`); });
+      return out;
+    };
+    const fix = (holder, box) => {
+      if (!holder.smart) return;
+      const gone = box.gone || [];
+      holder.smart.data = move(holder.smart.data, gone);
+      if (gone.length) box.gone = gone;
+    };
+    ui.drafts.forEach((d) => fix(d, d));
+    if (ui.target) {
+      const box = { gone: null };
+      fix(ui, box);
+      if (box.gone) toast(t("entryColGone", { list: box.gone.join(" · ") }), "warning");
+    }
+    [ui.queue, ui.queueDraft].forEach((q) => {
+      if (!q) return;
+      fix(q, q);
+      const key = (k) => (k[0] !== "d" ? k : map[k.slice(1)] >= 0 ? `d${map[k.slice(1)]}` : "");
+      if (Array.isArray(q.perRow)) q.perRow = q.perRow.map(key).filter(Boolean);
+      q.items.forEach((it) => {
+        if (it.card) fix(it.card, q);
+        const gone = q.gone || [];
+        if (it.vals) it.vals = Object.fromEntries(Object.entries(it.vals).flatMap(([k, v]) => { if (key(k)) return [[key(k), v]]; if (filledVal(v)) gone.push(`${from[k.slice(1)]}: ${v}`); return []; }));
+        if (gone.length) q.gone = gone;
+      });
+    });
+  }
+  const dataLabels = (c) => c.labels.filter((_, p) => c.roles[p] === "data");
   const defaultKeyCol = () => {
     // arkusz z cyklami: klucz to kolumna PRZED cyklami (Nr.), nie osoba z któregoś cyklu
     const rows = swbEntry.candidates(), cyc = smartSrc();
@@ -696,7 +762,9 @@ const swbEntry = (() => {
   // Przed użyciem celu: false = nie wolno pisać (inny plik, trwa wczytywanie albo wiersz się zgubił).
   function targetsOk() {
     if (ui.scope !== scopeKey() || !swbEntry.ready()) { close(); toast(t("entryOtherFile"), "warning"); return false; }
-    if (!sync()) return true;
+    const same = current(), lost = sync();
+    if (!lost && (same || ui.step === 2)) return true;
+    if (!lost) toast(t("entryStale"), "warning"); // podgląd pokazywał poprzedni stan arkusza
     render(); persistNow();
     return false;
   }
@@ -2439,11 +2507,13 @@ const swbEntry = (() => {
       wrote(res.rows.map((r) => r.rowIndex0));
       const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
+      let done = [];
       const card = swbEntry.lastCard();
       // cofnięta runda: kolejka jak przed nią (znaczki „wpisano”, pominięte wracają)
       trackCard(card, (off) => {
-        if (!off || ui.queue !== q) return;
-        q.items.forEach((it, i) => { it.got = prevGot[i]; if (it.state === "skipped" && prevState[i] === "pending") it.state = "pending"; it.pick = it.state === "pending" && !it.got; });
+        if (ui.queue !== q) return;
+        if (!off) q.items.forEach((it, i) => { it.got = done[i].got; if (it.state === "pending") it.state = done[i].state; it.pick = done[i].pick; }); // ponowiona: znaczki jak po zapisie
+        else q.items.forEach((it, i) => { it.got = prevGot[i]; if (it.state === "skipped" && prevState[i] === "pending") it.state = "pending"; it.pick = it.state === "pending" && !it.got; });
         if (ui.step === "queueAfter") ui.step = "queue";
         if (ui.open && !ui.target) render();
       });
@@ -2468,6 +2538,7 @@ const swbEntry = (() => {
         it.pick = it.state === "pending" && !it.got; // kolejna runda: zaznaczone tylko nietknięte
         it.resolve = undefined; it.cycle = undefined; it.vals = {};
       });
+      done = q.items.map((it) => ({ got: it.got, state: it.state, pick: it.pick }));
       // akcja smart (Zdaj/Wydaj) i data zostają na kolejną rundę; „po kolei” przełącza na zwykłe pola
       q.common = {}; q.mode = null; q.pos = -1; q.series = series.size;
       ui.target = null; ui.query = "";
@@ -2505,12 +2576,11 @@ const swbEntry = (() => {
     if (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy()) { toast(t("undoWaitFile"), "info"); return false; }
     ui.returnFocus = document.activeElement;
     ui.profiles.clear();
-    if (ui.wb !== workbook) ui.sessionLog = []; // inny plik (albo inna jego wersja): tamtych wpisów tu nie ma
+    if (ui.wb !== workbook) { ui.sessionLog = []; ui.logCards.clear(); } // inny plik (albo inna jego wersja): tamtych wpisów tu nie ma
     if (ui.scope !== scopeKey()) {
-      if (ui.scope) ui.live.set(ui.scope, ui.queue || ui.queueDraft);
+      if (ui.scope) ui.live.set(ui.scope, { queue: ui.queue || ui.queueDraft, wb: ui.wb, ops: ui.ops, at: ui.at });
       ui.target = null; ui.fields = {}; ui.step = 1; ui.queue = null; ui.sessionLog = []; ui.smart = null; ui.rebind = null;
-      ui.scope = scopeKey(); ui.sheet = currentSheetName; ui.ops = [];
-      ui.wb = null; // numery ze szkicu sprawdzamy po treści
+      ui.scope = scopeKey(); ui.sheet = currentSheetName;
       restore();
       ui.keyCol = Number.isInteger(ui.keyColSaved) ? ui.keyColSaved : defaultKeyCol();
     }
@@ -2567,7 +2637,13 @@ const swbEntry = (() => {
       const store = loadStore(), from = `${currentFileName}\t${renamed}`, to = `${currentFileName}\t${sheet}`;
       if (store.scopes && store.scopes[from]) { store.scopes[to] = store.scopes[from]; delete store.scopes[from]; saveStore(store); }
       if (ui.scope === from) { ui.scope = to; ui.sheet = sheet; }
+      ui.live.delete(from); ui.live.delete(to); // pod nową nazwą przesunięć nie śledziliśmy: sprawdzimy po treści
     }
+    ui.live.forEach((x, scope) => {
+      if (x.wb !== before) return;
+      x.wb = workbook;
+      if (scope === `${currentFileName}\t${sheet}`) x.ops.push(...(ops || []));
+    });
     if (!ui.scope || ui.wb !== before) return;
     ui.wb = workbook;
     if (ui.sheet === sheet) ui.ops.push(...(ops || []));
