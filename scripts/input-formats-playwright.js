@@ -295,8 +295,10 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
       setSelectedCell(getRowSelectionKey(window.__ref("F2")[0]), 5);
       await copySelectionToClipboard({ quiet: true });
     });
+    await page.evaluate(() => { window.__old = currentDisplayModel; });
     await page.setInputFiles("#fileInput", path.join(tmp, `${to}.xlsx`));
-    await page.waitForFunction((n) => currentFileName === n && document.body.getAttribute("aria-busy") !== "true" && baseRows.length >= 6, `${to}.xlsx`);
+    // Dane są gotowe, zanim tabela się narysuje; do tego czasu wklejanie odmawia (wolny komputer w CI).
+    await page.waitForFunction((name) => currentFileName === name && currentDisplayModel && currentDisplayModel !== window.__old && currentDisplayModel.mode === "wide" && document.body.getAttribute("aria-busy") !== "true", `${to}.xlsx`);
     await page.evaluate(async () => {
       setFocusedCell(getRowSelectionKey(window.__ref("C4")[0]), 2);
       await pasteClipboardToSelection({ source: "app" });
