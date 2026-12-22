@@ -1125,13 +1125,16 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     const data = await file.arrayBuffer();
     originalFileBytes = new Uint8Array(data); // do zapisu metodą ZIP-patch (zachowanie pliku)
+    // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
+    const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b);
+    if (isCsv) fileHandle = null; // „Zapisz” nie może wpisać skoroszytu xlsx do pliku .csv
     pendingEdits = {}; // świeży plik → brak naniesionych edycji
     pendingLayout = {}; // (po operacji na arkuszu układ jest już w pliku — też od zera)
     if (typeof swbNotesOnly !== "undefined") swbNotesOnly = false; // filtr notatek nie przechodzi na inny plik
     if (!opts.reopen && typeof swbChangedReset === "function") swbChangedReset(); // nowy plik: „zmienione od otwarcia” od zera
     let wasmParsed = null;
     const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
-    if (wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
+    if (!isCsv && wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
       try {
         wasmParsed = await wasmApi.parseXlsxAsync(originalFileBytes, XLSX, { localDates: true });
       } catch {
@@ -1140,6 +1143,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     }
     if (wasmParsed && wasmParsed.workbook) {
       workbook = wasmParsed.workbook;
+    } else if (isCsv) {
+      workbook = swbCsvWorkbook(originalFileBytes, file.name);
     } else {
       try {
         workbook = XLSX.read(data, { cellDates: true, cellStyles: true });
@@ -1150,7 +1155,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
     // rzucał wyjątek i przełączenie na taki arkusz po cichu nie działało
     (workbook.SheetNames || []).forEach((n) => { const ws = workbook.Sheets[n]; if (ws && !ws["!ref"]) ws["!ref"] = "A1"; });
-    if (!(wasmParsed && wasmParsed.datesLocalized)) {
+    if (!isCsv && !(wasmParsed && wasmParsed.datesLocalized)) { // daty z CSV są już lokalne
       swbLocalizeFileDates(workbook); // daty z pliku: czas „ścienny”, nie północ UTC (przed formatowaniem tekstu)
     }
     if (!(wasmParsed && wasmParsed.missingTextFilled)) {
@@ -1780,7 +1785,7 @@ function escapeCsvField(value, sep) {
   let raw = String(value ?? "");
   // tekst z pliku zaczynający się od = + - @ Excel/Numbers wczytałby z CSV jako formułę
   // (np. =HYPERLINK z danymi sąsiednich komórek) — apostrof jak w Excelu; liczby („-12,5”) bez zmian
-  if (/^[=+\-@\t\r]/.test(raw) && !/^[+-]?([\d\s.,]+%?)?$/.test(raw)) raw = `'${raw}`;
+  if (/^[=+\-@\t\r]/.test(raw) && !/^[+-]?([\d\s.,]+(%|\s?(zł|€|PLN|EUR))?)?$/.test(raw)) raw = `'${raw}`;
   if (raw.includes(sep) || /["\r\n]/.test(raw) || raw !== raw.trim()) {
     return `"${raw.replace(/"/g, '""')}"`;
   }
@@ -2369,10 +2374,12 @@ if (validationShowOnlyEl) {
 // Typy plików dla OTWIERANIA (showOpenFilePicker) — akceptuj oba formaty.
 const FSA_FILE_TYPES = [
   {
-    description: "Excel",
+    description: "Excel, CSV",
     accept: {
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
       "application/vnd.ms-excel.sheet.macroEnabled.12": [".xlsm"],
+      "text/csv": [".csv"],
+      "text/tab-separated-values": [".tsv"],
     },
   },
 ];
@@ -2440,7 +2447,7 @@ async function buildOutputBytes(ext) {
       log("ZIP-patch nie powiódł się — zapis przez xlsx-js-style (możliwa utrata tabel/wykresów).", "warning");
     }
   }
-  if (!bytes) bytes = XLSX.write(workbook, { bookType: ext, type: "array", cellStyles: true });
+  if (!bytes) bytes = XLSX.write(swbDatesAsSerials(workbook), { bookType: ext, type: "array", cellStyles: true });
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
   return bytes;
