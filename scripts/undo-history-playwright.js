@@ -12,7 +12,7 @@
 //   7. puste pole szukania pokazuje ostatnie zapytania (najnowsze na górze, z ikonką ≠),
 //   8. ☆ przypina (sekcja „Przypięte", trwałe w localStorage), × usuwa,
 //   9. klik we wpis stosuje zapytanie RAZEM z ≠ i operatorami (ten sam wynik co ręcznie),
-//  10. ↓ z pustego pola wchodzi na listę historii.
+//  10. ↓ z pustego pola wchodzi na listę historii, także naciśnięte tuż po pisaniu (przed odświeżeniem listy).
 //
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
@@ -217,6 +217,24 @@ async function run() {
   await page.keyboard.press("ArrowDown");
   const onHist = await page.evaluate(() => document.activeElement?.classList?.contains("qs-hist-item"));
   ok("10. ↓ z pustego pola wchodzi na historię", onHist, onHist);
+  // 10b. ↓ TUŻ po pisaniu: podgląd odświeża się 180 ms po ostatniej literze i podmienia listę — pozycja z kursorem nie może zniknąć
+  const quickDown = async (q) => {
+    await openEmpty();
+    await sleepFixed(250);
+    await page.evaluate((q) => {
+      const input = document.getElementById("quickSearchPopupInput");
+      input.value = q; input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    }, q);
+    await sleepFixed(300);
+    return page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, text: a?.textContent.slice(0, 40), inList: !!a?.closest("#qsLiveResultsPopup"), hist: !!a?.classList.contains("qs-hist-item") }; });
+  };
+  const downEmpty = await quickDown("");
+  ok("10b. ↓ tuż po wyczyszczeniu pola: kursor zostaje na historii", downEmpty.inList && downEmpty.hist, downEmpty);
+  await page.evaluate(() => { filterNegateEl.checked = false; syncQuickSearchModeControls(); }); // „≠” z zapytania wyżej
+  const downTyped = await quickDown("Alpha");
+  ok("10b. ↓ tuż po wpisaniu słowa: kursor na pierwszym wyniku tego słowa", downTyped.inList && !downTyped.hist && /Alpha/.test(downTyped.text), downTyped);
+  await openEmpty();
 
   // 8. przypnij „Alpha"
   await page.evaluate(() => {
@@ -257,7 +275,7 @@ async function run() {
 
   console.log(JSON.stringify(report, null, 2));
   if (failures.length) {
-    console.log("\n❌ " + failures.length + " błędów:\n - " + failures.join("\n - "));
+    console.log("\n❌ " + failures.length + " błędów:\n ✗ " + failures.join("\n ✗ "));
     process.exit(1);
   }
   console.log("\n✅ undo-history: wszystko OK");

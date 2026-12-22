@@ -368,21 +368,33 @@ async function run() {
       const ghostColCount = document.querySelectorAll("#dataTable > colgroup > col.ghost-col").length;
 
       // 8 szybkich skoków scrolla przez 563 wiersze z jednoczesnym cell-spill + ### + ghost-col.
-      // Blokada z kodu aplikacji wraca w każdym podejściu, chwilowy brak procesora (inne testy obok) nie: liczy się najlepsze z trzech.
+      // Mierzymy najdłuższe ZATRZYMANIE wątku strony (przerwa między wiadomościami), bo to jest blokada. Czas do klatki zależał
+      // od malowania i procesora: w tłoku 600–2500 ms przy zdrowej aplikacji. Zdrowa: Mac ok. 100 ms, Linux ok. 130 ms.
+      // Blokada z kodu wraca w każdym podejściu, chwilowy brak procesora nie: liczy się najlepsze z najwyżej pięciu.
       const tries = [];
-      for (let round = 0; round < 3 && !tries.some((ms) => ms < 600); round++) {
+      const stepMs = [];
+      const tick = new MessageChannel();
+      let last = performance.now();
+      let gap = 0;
+      tick.port1.onmessage = () => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; tick.port2.postMessage(0); };
+      tick.port2.postMessage(0);
+      for (let round = 0; round < 5 && !tries.some((ms) => ms < 400); round++) {
         tableWrapEl.scrollTop = 0;
         swbSpill.invalidate();
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
         let worst = 0;
+        gap = 0;
         for (let step = 1; step <= 8; step++) {
           const t0 = performance.now();
           tableWrapEl.scrollTop = step * 1100;
           await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
           worst = Math.max(worst, performance.now() - t0);
         }
-        tries.push(Math.round(worst));
+        await new Promise((res) => setTimeout(res, 0)); // zatrzymanie w ostatniej klatce też ma zostać policzone
+        tries.push(Math.round(gap));
+        stepMs.push(Math.round(worst));
       }
+      tick.port1.close();
 
       const spillCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="17"].cell-spill > span.spill-t').length;
       const hashCount = document.querySelectorAll('#dataTable tbody tr[data-row-key] td[data-col-index="2"].cell-hash').length;
@@ -405,8 +417,9 @@ async function run() {
         hashCount,
         filteredHasGhost,
         filteredGhostCols,
+        stepMs,
         tries,
-        maxStepMs: Math.min(...tries),
+        maxBlockMs: Math.min(...tries),
       };
     });
 
@@ -425,7 +438,7 @@ async function run() {
     );
     check(
       "4c. jednoczesny cell-spill + ### + ghost-col działa podczas przewijania bez blokady",
-      ghostSpillRes.spillCount > 10 && ghostSpillRes.hashCount > 10 && ghostSpillRes.maxStepMs < 600,
+      ghostSpillRes.spillCount > 10 && ghostSpillRes.hashCount > 10 && ghostSpillRes.maxBlockMs < 400,
       ghostSpillRes,
     );
 

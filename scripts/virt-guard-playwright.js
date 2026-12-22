@@ -31,6 +31,7 @@
 // test-impact: bez śledzenia CSS (setki klatek przewijania — śledzenie reguł wydłużało krok z ~25 do ~80 s)
 
 const playwright = require("playwright");
+const tableSettled = require("./table-settled");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
@@ -252,7 +253,7 @@ async function run() {
     await page.keyboard.press("Enter");
   }
   check("4. edycja: edytor otwiera się na dalekiej komórce", opened);
-  await sleep(300);
+  await tableSettled(page);
   const edit = await page.evaluate((i) => {
     const row = currentDisplayModel.rows[i];
     const td = findCellElement({ rowKey: getRowSelectionKey(row), colIndex0: 1 });

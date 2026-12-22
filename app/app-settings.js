@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.15", pl: [
+    "Szukanie z klawiatury: strzałka w dół naciśnięta od razu po wpisaniu słowa wchodzi na listę wyników i już z niej nie wypada.",
+  ], en: [
+    "Keyboard search: pressing the down arrow right after typing a word moves into the results list and no longer drops out of it.",
+  ] },
   { v: "v1.16.14", pl: [
     "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać. Każdy arkusz pamięta własny filtr i sortowanie, gdy przełączasz zakładki.",
     "Szukanie działa bez polskich znaków: „prad” znajduje „Prąd”, a „lodz” znajduje „Łódź”.",
