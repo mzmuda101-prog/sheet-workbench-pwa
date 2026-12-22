@@ -75,7 +75,8 @@ async function main() {
       baseRows = [];
       if (await handleFile(new File([bytes], name))) openDefaultSheet();
     }, { name, b64: buffer.toString("base64") });
-    await page.waitForFunction(() => typeof baseRows !== "undefined" && baseRows.length > 0, null, { timeout: 15000 });
+    // widok rysuje się po wczytaniu danych (pod obciążeniem wyraźnie później) — czekamy na oba
+    await page.waitForFunction(() => typeof baseRows !== "undefined" && baseRows.length > 0 && (currentDisplayModel?.rows.length ?? 0) > 0, null, { timeout: 30000 });
   }
   // Komórki arkusza jako [typ, wartość]; data = „rrrr-mm-dd gg:mm”.
   const cells = () => page.evaluate(() => {
