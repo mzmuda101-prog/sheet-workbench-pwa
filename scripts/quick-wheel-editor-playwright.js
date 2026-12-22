@@ -10,12 +10,16 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
+const { hold, step } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const MOBILE = process.env.MOBILE === "1";
 const TOUCH = process.env.TOUCH === "1";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// sleep() przesuwa zegar strony, na której trwa test (page-clock.js); gesty palcem mają własne przerwy, więc tam zegar jest zwykły
+const FAKE = !TOUCH && !MOBILE;
+let cur = null;
+const sleep = (ms) => (FAKE && cur ? step(cur, ms, ".qw, .qwe, .qw-flash") : new Promise((r) => setTimeout(r, ms)));
 const KEY = "swb-quick-wheel-layout-v1";
 const EXPERT_KEY = "swb-quick-wheel-expert-v1";
 
@@ -49,6 +53,7 @@ async function open(browser, { init = {}, lang = "pl", reduced = false, file = t
   return { context, page, errors };
 }
 async function load(page, file = true) {
+  if (cur === page) await page.clock.resume(); // przeładowanie: start aplikacji na zwykłym zegarze
   await page.goto(APP_URL + "?sample=300", { waitUntil: "load" });
   await page.evaluate(() => document.getElementById("heroSplash")?.remove());
   if (file) {
@@ -56,7 +61,8 @@ async function load(page, file = true) {
     await page.waitForFunction(() => document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
     await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); document.querySelectorAll(".toast").forEach((t) => t.remove()); });
   }
-  await sleep(400);
+  await page.waitForTimeout(400);
+  if (FAKE) { await hold(page); cur = page; }
 }
 
 // Tabela przezroczysta dla myszy = „reszta ekranu” (miejsce domyślne); komórki, nagłówki itd. testują osobne kroki.
