@@ -5,6 +5,7 @@
 // napisem w jednej komórce nowego arkusza, a pod danymi wklejał się tylko pierwszy wiersz.
 
 const pw = require("playwright");
+const tableSettled = require("./table-settled");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -58,10 +59,13 @@ function budgetFile() {
     if (file) await page.setInputFiles("#fileInput", file);
     else await page.locator("#emptyNewBtn").click();
     await page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th") && document.body.getAttribute("aria-busy") !== "true", null, { timeout: 30000 });
-    await page.waitForTimeout(700);
+    // Sygnał „tabela stoi narysowana”, a nie sztywna przerwa: na zajętym komputerze klatka przychodzi i po sekundzie, choć dane
+    // są już w tabeli („Ponów przy filtrze” padało tak w CI). Spokój = nic nie czeka na wczytanie ani rysowanie przez 3 klatki i 60 ms.
+    const settled = () => tableSettled(page);
+    await settled();
     const td = (ref) => { const { r, c } = XLSX.utils.decode_cell(ref); return page.locator(`#dataTable tr[data-row-key$=":${r}"] td[data-col-index="${c}"]`).first(); };
     const h = {
-      page, td,
+      page, td, settled,
       clip: (text) => page.evaluate((x) => { window.__clip = x; }, text),
       // komórka z danymi, pusta komórka pod danymi (blada siatka) albo pusty nagłówek
       async click(ref, opts) {
@@ -72,7 +76,7 @@ function budgetFile() {
           await page.locator("#dataTable tbody.ghost-body tr", { has: page.locator(`.ghost-head:text-is("${r + 1}")`) }).locator(`td[data-ghost-col="${c}"]`).click(opts);
           await page.waitForSelector("input.cell-editor"); // pole otwiera się w następnej klatce
         }
-        await page.waitForTimeout(150);
+        await settled();
       },
       // ⌘V: w otwartym polu przeglądarka daje zdarzenie „paste” z treścią schowka, w siatce działa skrót aplikacji
       async paste() {
@@ -87,9 +91,9 @@ function budgetFile() {
           return true;
         });
         if (!inField) await page.keyboard.press(`${MOD}+v`);
-        await page.waitForTimeout(450);
+        await settled();
       },
-      async key(k) { await page.keyboard.press(k); await page.waitForTimeout(350); },
+      async key(k) { await page.keyboard.press(k); await settled(); },
       get: (...refs) => page.evaluate((list) => list.map((a) => { const x = workbook.Sheets[currentSheetName][a]; return !x || x.v == null || x.v === "" ? null : x.f ? `=${x.f}→${x.v}` : x.v instanceof Date ? `${x.v.getFullYear()}-${x.v.getMonth() + 1}-${x.v.getDate()}` : x.v; }), refs),
       shown: async (ref) => (await td(ref).count()) ? (await td(ref).innerText()).trim() : null,
       cols: () => page.evaluate(() => currentHeaders.length),
@@ -106,7 +110,7 @@ function budgetFile() {
 
   // ── A. nowy arkusz: tabela z banku w A1 i w A2 ───────────────────────────────
   const bank = "Data\tKod\tOpis\tKwota\tUdział\tF\tG\tH\tI\tJ\r\n20.12.2026\t007\tCzynsz\t-1 234,56 zł\t50%\tf\tg\th\ti\tj\r\n21.12.2026\t61109010140000071219812874\t\"Opis w\ndwóch \"\"liniach\"\"\"\t0,5\t5%\tf\tg\th\ti\tj2\r\n";
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start();
     await a.clip(bank);
     const cols0 = await a.cols();
@@ -126,7 +130,7 @@ function budgetFile() {
     ok("A. Ponów przywraca wszystko, także na ekranie", eq(await readA(), wantA) && (await a.cols()) === 10 && (await a.shown("J3")) === "j2", [await readA(), await a.cols()]);
   });
 
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start();
     await a.clip("a1\t10\na2\t20\na3\t30");
     await a.click("A2");
@@ -135,18 +139,18 @@ function budgetFile() {
     // przycisk „Wklej” po kliknięciu w pustą komórkę (pole otwarte) i bez zgody na schowek
     await a.click("C7");
     await a.page.evaluate(() => document.querySelector('[data-rb-act="paste"]').click());
-    await a.page.waitForTimeout(450);
+    await a.settled();
     ok("A. przycisk Wklej w pustej komórce wkleja tabelę", eq(await a.get("C7", "D7", "C9", "D9"), ["a1", 10, "a3", 30]), await a.get("C7", "D7", "C9", "D9"));
     await a.toasts();
     await a.page.evaluate(() => { window.__deny = true; document.querySelector('[data-rb-act="paste"]').click(); });
-    await a.page.waitForTimeout(300);
+    await a.settled();
     const deny = await a.toasts();
     ok("A. bez dostępu do schowka przycisk mówi dlaczego", /schowka/i.test(deny), deny);
     await a.page.evaluate(() => { window.__deny = false; });
   });
 
   // ── B. formuły ──────────────────────────────────────────────────────────────
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.click("D2");
     await a.key(`${MOD}+c`);
@@ -179,7 +183,7 @@ function budgetFile() {
   });
 
   // ── C. pod danymi i za ostatnią kolumną ─────────────────────────────────────
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.clip("n1\tx\t1\nn2\tx\t2\nn3\tx\t3");
     await a.click("A6");
@@ -201,15 +205,15 @@ function budgetFile() {
     const typed = await a.page.evaluate(() => document.querySelector("input.cell-editor")?.value || "");
     ok("D. edycja tekstu: wklejenie trafia do tekstu", /^Zakupyn1/.test(typed), typed);
     await a.page.keyboard.press("Escape");
-    await a.page.waitForTimeout(200);
+    await a.settled();
 
   });
 
   // ── E. filtr i sortowanie ───────────────────────────────────────────────────
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await a.toasts();
     await a.clip("f1\nf2");
     await a.click("A2");
@@ -229,7 +233,7 @@ function budgetFile() {
     const tE3 = await a.toasts();
     ok("E. przeniesienie na ukryty wiersz: odmowa z powodem", moved === false && /filtr/i.test(tE3) && eq(await a.get("B2", "B3"), ["stały", "jedzenie"]), [moved, tE3, await a.get("B2", "B3")]);
     await a.page.evaluate(() => { swbCancelCut(); searchQueryEl.value = ""; applyFilterBtn.click(); setPrimarySort("Kwota", "desc"); sortRows(); renderActiveTable(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await a.clip("s1\ns2\ns3");
     await a.click("A3");
     await a.paste();
@@ -237,20 +241,20 @@ function budgetFile() {
   });
 
   // ── G. wycięte w jednym arkuszu, wklejone w innym: formuła dalej czyta stare miejsce ──
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.click("D2");
     await a.key(`${MOD}+x`);
     await a.page.evaluate(() => { sheetSelect.value = "Inny"; loadBtn.click(); });
     await a.page.waitForFunction(() => currentSheetName === "Inny" && currentHeaders[0] === "X" && document.body.getAttribute("aria-busy") !== "true");
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await a.click("A5");
     await a.paste();
     ok("G. wytnij do innego arkusza: odwołania bez przesuwania, z nazwą arkusza", eq(await a.get("A5"), ["=Dane!C2*2*Dane!$E$2+Inny!A2→410"]), await a.get("A5"));
   });
 
   // ── F. inny plik ────────────────────────────────────────────────────────────
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.click("D2");
     await a.key(`${MOD}+c`);
@@ -263,7 +267,7 @@ function budgetFile() {
   });
 
   // ── H. formuła w nowym wierszu, Cofnij i jeszcze raz: wynik ma być widać, a wiersz nie może zniknąć ──
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     const typeIn = async () => { await a.click("A6"); await a.page.keyboard.type("=C2*2"); await a.key("Enter"); await a.key("Escape"); };
     await typeIn();
@@ -285,7 +289,7 @@ function budgetFile() {
   const goTo = async (a, name) => {
     await a.page.evaluate((n) => { sheetSelect.value = n; loadBtn.click(); }, name);
     await a.page.waitForFunction((n) => currentSheetName === n && document.body.getAttribute("aria-busy") !== "true", name);
-    await a.page.waitForTimeout(600);
+    await a.settled();
   };
   const range = (a, r1, c1, r2, c2) => a.page.evaluate(([r1, c1, r2, c2]) => {
     const key = (r) => getRowSelectionKey(baseRows.find((x) => x.rowIndex0 === r));
@@ -294,7 +298,7 @@ function budgetFile() {
     setSelectedCell(key(r2), c2, { scroll: false });
     giveGridDomFocus();
   }, [r1, c1, r2, c2]);
-  const ribbonPaste = async (a) => { await a.page.locator('[data-rb-act="paste"]').first().click(); await a.page.waitForTimeout(450); };
+  const ribbonPaste = async (a) => { await a.page.locator('[data-rb-act="paste"]').first().click(); await a.settled(); };
   // osobne pliki: listy, formaty i puste wyniki
   const sheetFile = (fill, name = "plik.xlsx") => {
     const ws = XLSX.utils.aoa_to_sheet([["Opis", "Typ", "Kwota", "Lista", "Dalej"], ["a", "x", 1, null, null], ["b", "y", 2, null, null], ["c", "x", 3, null, null], ["d", "z", 4, null, null]]);
@@ -309,7 +313,7 @@ function budgetFile() {
   };
 
   // I. cel wklejania = to, co widać zaznaczone
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start();
     await a.click("A2");
     await a.page.keyboard.press("Escape");
@@ -353,7 +357,7 @@ function budgetFile() {
     }
     await a.click("H1");
     await a.page.evaluate(() => document.activeElement.blur());
-    await a.page.waitForTimeout(200);
+    await a.settled();
     const marks = await a.page.evaluate(() => [document.querySelectorAll("#dataTable tbody .cell-focused, #dataTable tbody .row-focused").length, !!document.querySelector('#dataTable tr.header-row th[data-col-index="7"].hdr-sel')]);
     ok("I. pusty nagłówek jest wtedy jedynym zaznaczeniem", eq(marks, [0, true]), marks);
   });
@@ -363,10 +367,10 @@ function budgetFile() {
     const state = [await a.cols(), await a.shown(ref), (await a.get(ref))[0], (await a.saved()).Sheets.Dane[ref]?.v ?? null];
     ok(name, eq(state, want), state);
   };
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await a.clip("e1\tf1\tg1");
     await a.click("E2");
     await a.paste();
@@ -376,10 +380,10 @@ function budgetFile() {
     await a.key(`${MOD}+Shift+z`);
     await colsMatch(a, "J. filtr: Ponów przywraca kolumny", [7, "g1", "g1", "g1"], "G2");
     await a.page.evaluate(() => { searchQueryEl.value = ""; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await colsMatch(a, "J. po zdjęciu filtra kolumny zostają", [7, "g1", "g1", "g1"], "G2");
   });
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.clip("e1\tf1\tg1\ne2\tf2\tg2\ne3\tf3\tg3");
     await a.click("E4");
@@ -397,17 +401,35 @@ function budgetFile() {
     await colsMatch(a, "J. drugie Cofnij po zmianie arkusza", [5, null, null, null], "G4");
     // Ponów przy filtrze włączonym dopiero po Cofnij (kolumny i wiersze naraz)
     await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await a.key(`${MOD}+Shift+z`);
     await a.page.evaluate(() => { searchQueryEl.value = ""; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await colsMatch(a, "J. Ponów przy filtrze, potem bez filtra", [7, "g3", "g3", "g3"], "G6");
   });
+  // to samo bez zmiany arkusza: po Cofnij dołożone wiersze znikają z tabeli, więc Ponów przy filtrze musi je odtworzyć
+  parts.push(async (start) => {
+    const a = await start(file);
+    const filter = async (q) => { await a.page.evaluate((x) => { searchQueryEl.value = x; applyFilterBtn.click(); }, q); await a.settled(); };
+    await a.clip("n1\tx\t1\nn2\tstały\t2");
+    await a.click("A6");
+    await a.paste();
+    await a.key(`${MOD}+z`);
+    await a.key("Escape");
+    await a.click("A2");
+    await filter("stały");
+    await a.key(`${MOD}+Shift+z`);
+    ok("J. wiersze pod danymi, Ponów przy filtrze: widać tylko pasujący", (await a.shown("A6")) === null && (await a.shown("A7")) === "n2", [await a.shown("A6"), await a.shown("A7")]);
+    await filter("");
+    const file2 = (await a.saved()).Sheets.Dane;
+    const got = [await a.shown("A6"), await a.shown("C7"), ...(await a.get("A6", "C7")), file2.A6?.v ?? null, file2.C7?.v ?? null];
+    ok("J. wiersze pod danymi, Ponów przy filtrze, potem bez filtra", eq(got, ["n1", "2", "n1", 2, "n1", 2]), got);
+  });
 
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(file);
     await a.page.evaluate(() => { searchQueryEl.value = "stały"; applyFilterBtn.click(); });
-    await a.page.waitForTimeout(500);
+    await a.settled();
     await range(a, 1, 0, 1, 1);
     await a.key(`${MOD}+x`);
     await a.click("E2");
@@ -418,7 +440,7 @@ function budgetFile() {
   });
 
   // K. wycięta lista rozlana działa w nowym miejscu
-  parts.push(async () => {
+  parts.push(async (start) => {
     const list = (ws) => { ws.D2 = { t: "s", v: "x", f: "_xlfn.UNIQUE(B2:B5)", F: "D2:D4", D: true }; ws.D3 = { t: "s", v: "y" }; ws.D4 = { t: "s", v: "z" }; };
     const a = await start(sheetFile(list));
     const raw = (...refs) => a.page.evaluate((l) => l.map((r) => { const x = workbook.Sheets[currentSheetName][r]; return !x || x.v == null || x.v === "" ? null : `${x.v}${x.F ? " " + x.F : ""}`; }), refs);
@@ -436,12 +458,12 @@ function budgetFile() {
     ok("K. lista przesunięta na zachodzące miejsce", eq(await raw("D2", "D3", "D4", "D5"), [null, "x D3:D5", "y", "z"]), await raw("D2", "D3", "D4", "D5"));
     await a.click("B2");
     await a.page.evaluate(() => writeCellFromInput(swbSelView(), baseRows.find((r) => r.rowIndex0 === 1), 1, "nowy"));
-    await a.page.waitForTimeout(400);
+    await a.settled();
     ok("K. lista dalej się przelicza", eq(await raw("D3"), ["nowy D3:D6"]), await raw("D3", "D4", "D5", "D6"));
   });
 
   // L. formuła w formacie Tekst, formuła z pustym wynikiem, tekst zaczynający się od „=”
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(sheetFile((ws) => {
       ws.D2 = { t: "n", v: 2, f: "C2*2", z: "@" };
       ws.E2 = { t: "s", v: "", f: 'IF(C2>2,"duzo","")' };
@@ -480,7 +502,7 @@ function budgetFile() {
   });
 
   // M. drobiazgi, które mogły zmienić dane
-  parts.push(async () => {
+  parts.push(async (start) => {
     const a = await start(sheetFile((ws) => { for (const c of "ABCDE") for (const r of [2, 3, 4, 5]) { const x = ws[c + r] || (ws[c + r] = { t: "n", v: 9 }); x.z = "0.00"; } }));
     await a.click("C2");
     await a.key(`${MOD}+x`);
@@ -491,7 +513,7 @@ function budgetFile() {
     ok("M. jedno Cofnij wraca wszystko", eq(await a.get("C2", "C6"), [1, null]), await a.get("C2", "C6"));
     // kolumna wyliczana
     await a.page.evaluate(() => { derivedColumns.push({ name: "Wyl", expr: "[Kwota]*2" }); applyDerivedColumns({ silent: true }); renderActiveTable(); });
-    await a.page.waitForTimeout(300);
+    await a.settled();
     const heads = await a.page.evaluate(() => currentHeaders.slice());
     await a.toasts();
     await a.clip("obce");
@@ -505,14 +527,14 @@ function budgetFile() {
     await a.key(`${MOD}+v`);
     ok("M. kolumna wyliczana: wycięte zostaje na miejscu", eq(await a.get("C3", "F3"), [2, null]), await a.get("C3", "F3"));
   });
-  parts.push(async () => {
+  parts.push(async (start) => {
     const refInny = (ws) => { ws.D2 = { t: "n", v: 10, f: "Inny!A2" }; };
     const a = await start(sheetFile(refInny, "raport.xlsx"));
     await a.click("D2");
     await a.key(`${MOD}+c`);
     await a.page.setInputFiles("#fileInput", sheetFile((ws) => { ws.A2 = { t: "s", v: "drugi" }; }, "raport.xlsx"));
     await a.page.waitForFunction(() => workbook.Sheets.Dane?.A2?.v === "drugi" && document.body.getAttribute("aria-busy") !== "true" && baseRows.length === 4);
-    await a.page.waitForTimeout(700);
+    await a.settled();
     await a.toasts();
     await a.click("D3");
     await a.paste();
@@ -532,9 +554,16 @@ function budgetFile() {
     ok("M. adres za ostatnią kolumną i wierszem = #ADR!", eq(await a.page.evaluate(() => [swbFormulaShiftText("B1", 0, 16383), swbFormulaShiftText("A2", 1048575, 0), swbFormulaShiftText("SUM(A:A)", 5, 1), swbFormulaShiftText("SUM(1:1)", 1, 5), swbFormulaShiftText("SUM(B1:C1)", 0, 16382)]), ["=#ADR!", "=#ADR!", "=SUMA(B:B)", "=SUMA(2:2)", "=SUMA(#ADR!)"]), await a.page.evaluate(() => [swbFormulaShiftText("B1", 0, 16383), swbFormulaShiftText("SUM(A:A)", 5, 1), swbFormulaShiftText("SUM(1:1)", 1, 5)]));
   });
 
-  // osobne strony, po cztery naraz (słabszy komputer CI)
+  // osobne strony, po cztery naraz; skończona część zamyka swoją, żeby nie zabierała procesora i pamięci następnym
   const queue = parts.slice();
-  await Promise.all([1, 2, 3, 4].map(async () => { while (queue.length) await queue.shift()().catch((e) => fails.push(String(e.message).split("\n")[0])); })); // osobne strony, więc mogą iść razem
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    while (queue.length) {
+      const pages = [];
+      const open = async (f) => { const h = await start(f); pages.push(h.page); return h; };
+      await queue.shift()(open).catch((e) => fails.push(String(e.message).split("\n")[0]));
+      for (const p of pages) await p.close();
+    }
+  }));
   if (errors.length) fails.push("błędy strony: " + errors.join(" | "));
   await browser.close();
   const tag = `${ENGINE}${MOBILE ? " 390" : ""}`;

@@ -11,11 +11,14 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
+const { hold, step } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const MOBILE = process.env.MOBILE === "1";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let cur = null; // strona, na której trwa test: sleep() przesuwa JEJ zegar (page-clock.js)
+const MOVING = ".qw, .qw-flash";
+const sleep = (ms) => step(cur, ms, MOVING);
 
 async function open(browser, { file = true, reduced = false } = {}) {
   const context = await browser.newContext({
@@ -36,7 +39,9 @@ async function open(browser, { file = true, reduced = false } = {}) {
     await page.waitForFunction(() => document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
     await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); document.querySelectorAll(".toast").forEach((t) => t.remove()); });
   }
-  await sleep(400);
+  await page.waitForTimeout(400);
+  await hold(page);
+  cur = page;
   return { context, page, errors };
 }
 
@@ -254,9 +259,12 @@ async function run() {
   await settle(page);
   check("wybór ostatniego polecenia otwiera jego panel", (await railKey(page)) === "sort", await railKey(page));
   await page.evaluate(() => swbRail.close && swbRail.close());
-  await page.click('#rbCmds [data-rb-panel="panel-aggregation-workbench"], #ribbon [data-rb-panel="panel-aggregation-workbench"]').catch(async () => { await page.evaluate(() => swbQuickWheel.noteUsed("agg")); });
+  const tab = await page.evaluate(() => document.querySelector('.rb-tab[aria-selected="true"]')?.id);
+  await page.click("#rbTab-an"); // przycisk „Agregacje” stoi na karcie Analiza
+  await page.click('#rbPanel-an [data-rb-panel="panel-aggregation-workbench"]');
   await sleep(200);
   await page.evaluate(() => swbRail.close && swbRail.close());
+  await page.click(`#${tab}`);
   await page.mouse.move(700, 450);
   await mid(page, "down"); await mid(page, "up");
   await settle(page);
@@ -320,7 +328,8 @@ async function run() {
   const closeW = async () => { await page.keyboard.press("Escape"); await settle(page); };
   // wycinki: N NE E SE S SW W NW → przesunięcie od środka koła (R = 150)
   const DIR = { N: [0, -100], NE: [70, -70], E: [100, 0], SE: [70, 70], S: [0, 100], SW: [-70, 70], W: [-100, 0], NW: [-70, -70] };
-  const clickSlot = async (dir) => { const r = (await info(page)).rect; await page.mouse.click(r.cx + DIR[dir][0], r.cy + DIR[dir][1]); await settle(page); };
+  const clickSlotLive = async (dir) => { const r = (await info(page)).rect; await page.mouse.click(r.cx + DIR[dir][0], r.cy + DIR[dir][1]); };
+  const clickSlot = async (dir) => { await clickSlotLive(dir); await settle(page); };
   const hoverSlot = async (dir, steps = 4) => { const r = (await info(page)).rect; await page.mouse.move(r.cx + DIR[dir][0], r.cy + DIR[dir][1], { steps }); };
   const CELL2 = '#dataTable tbody tr[data-row-key] td[data-col-index="2"]';
   const HEAD2 = "#dataTable tr.header-row th[data-col-index=\"2\"]";
@@ -416,17 +425,23 @@ async function run() {
   const rs = await page.evaluate(() => { const r = getSelectionRectangle(); return r && { rows: r.rowCount, cols: r.colCount, all: r.colCount === currentDisplayModel.headers.length }; });
   check("numer wiersza → Zaznacz wiersz: zaznacza cały wiersz", rs && rs.rows === 1 && rs.all, rs);
   const rowsBefore = await page.evaluate(() => currentDisplayModel.rows.length);
-  await openOver(ROWHEAD); await clickSlot("E");
-  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n + 1, rowsBefore, { timeout: 15000 }).catch(() => {});
-  await sleep(1200); // tabela po wstawieniu wczytuje się od nowa; koło otwarte w trakcie nie miałoby jeszcze komórek pod sobą
+  // wstawienie i cofnięcie wczytują plik od nowa w tle: zegar idzie wtedy sam, aż tabela stoi narysowana
+  const reloaded = async (rows) => {
+    await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n && !swbSheetOpsUi.isBusy() && document.body.getAttribute("aria-busy") !== "true"
+      && !document.documentElement.classList.contains("vt-scene") && !_viewRefreshRaf && !!document.querySelector("#dataTable tbody tr[data-row-key]"), rows, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  };
+  await openOver(ROWHEAD); await page.clock.resume(); await clickSlotLive("E");
+  await reloaded(rowsBefore + 1);
   const rowsIns = await page.evaluate(() => currentDisplayModel.rows.length);
   check("numer wiersza → Wstaw wyżej: w tabeli jest o jeden wiersz więcej", rowsIns === rowsBefore + 1, { rowsBefore, rowsIns });
   // Usuń wiersz celowo nie ma wycinka (wybór po puszczeniu gestu = ryzyko przypadkowego usunięcia): w kole nie ma żadnego polecenia usuwającego
   const rowIdsAll = (await (async () => { await openOver(ROWHEAD); const i = (await info(page)).ids; await closeW(); return i; })());
   check("numer wiersza: żaden wycinek nie usuwa wierszy", !rowIdsAll.some((x) => /del/i.test(x)), rowIdsAll);
+  await page.clock.resume();
   await page.keyboard.press("ControlOrMeta+z"); // cofa wstawiony wiersz
-  await page.waitForFunction((n) => !!currentDisplayModel && currentDisplayModel.rows.length === n, rowsBefore, { timeout: 15000 }).catch(() => {});
-  await sleep(800);
+  await reloaded(rowsBefore);
   await page.click(ROWHEAD);
   await page.evaluate(() => { internalClipboard = null; });
   await openOver(ROWHEAD); await clickSlot("NW");
@@ -456,7 +471,7 @@ async function run() {
   await page.keyboard.press("ControlOrMeta+z"); await sleep(300);
 
   // ── puste miejsca i kontekst otwarcia w API modułu ──
-  const apiRes = await page.evaluate(async () => {
+  const apiRes = await page.evaluate(() => {
     let got = null;
     const w = SwbQuickWheel.createQuickWheel({
       anchors: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
@@ -464,7 +479,6 @@ async function run() {
       pool: [], storageKey: "qw-api-test", holdKey: null, middleButton: false,
     });
     w.open({ x: 500, y: 400, mode: "sticky" });
-    await new Promise((r) => setTimeout(r, 300));
     const roots = document.querySelectorAll(".qw");
     const mine = roots[roots.length - 1];
     const out = { ids: [...mine.querySelectorAll(".qw-item")].map((b) => b.dataset.i + ":" + b.dataset.id), ctx: got && { el: got.target instanceof Element, x: got.x, y: got.y, mode: got.mode } };
@@ -506,15 +520,20 @@ async function run() {
   check("wysuwanie: na skosie (NE) ruch idzie po skosie, ok. 14 px od środka", pp.id === "filters" && Math.abs(Math.hypot(...pp.move) - POPPX) < 0.8 && pp.move[0] > 7 && pp.move[1] < -7, pp);
   // przejście: poprzedni wycinek chowa się, a nowy wysuwa jednocześnie (przez chwilę widać oba w ruchu)
   await hoverSlot("E"); await sleep(350);
-  const sample = page.evaluate(() => new Promise((res) => {
-    const seen = []; const svgs = () => [...document.querySelectorAll(".qw-hlwrap svg")];
-    const f = () => { seen.push(svgs().map((v) => +parseFloat(getComputedStyle(v).opacity).toFixed(2))); if (seen.length < 14) requestAnimationFrame(f); else res(seen); };
-    requestAnimationFrame(f);
-  }));
-  await page.mouse.move((await info(page)).rect.cx + DIR.S[0] + 0, (await info(page)).rect.cy + DIR.S[1]);
-  const frames = await sample;
-  const overlap = frames.some((f) => f.every((o) => o > 0.02 && o < 0.98));
-  check("przejście między wycinkami: przez chwilę widać oba w ruchu (poprzedni gaśnie, nowy się wysuwa)", overlap, frames.slice(0, 10));
+  // 150 ms bywa krótsze niż jedna klatka na zajętym komputerze, więc animacje wskaźników zatrzymujemy w połowie i tam mierzymy
+  await page.evaluate(() => {
+    const real = Element.prototype.animate; window.__half = [];
+    window.__animateBack = () => { Element.prototype.animate = real; window.__half.forEach((x) => x.a.play()); };
+    Element.prototype.animate = function (...args) {
+      const a = real.apply(this, args);
+      if (this.closest(".qw-hlwrap")) { const ms = Number(a.effect.getTiming().duration); a.pause(); a.currentTime = ms / 2; window.__half.push({ a, el: this, ms }); }
+      return a;
+    };
+  });
+  await hoverSlot("S", 1);
+  await page.clock.runFor(32);
+  const both = await page.evaluate(() => { const r = window.__half.map((x) => ({ o: +parseFloat(getComputedStyle(x.el).opacity).toFixed(2), ms: x.ms, el: [...document.querySelectorAll(".qw-hlwrap svg")].indexOf(x.el) })); window.__animateBack(); return r; });
+  check("przejście między wycinkami: przez chwilę widać oba w ruchu (poprzedni gaśnie, nowy się wysuwa)", both.length === 2 && both[0].el !== both[1].el && both.every((x) => x.o > 0.02 && x.o < 0.98 && x.ms === 150), both);
   await sleep(300);
   const settled = await page.evaluate(() => [...document.querySelectorAll(".qw-hlwrap svg")].map((v) => ({ o: getComputedStyle(v).opacity, anims: v.getAnimations().length })));
   check("po przejściu zostaje jeden wskaźnik, bez wiszących animacji", settled.filter((x) => x.o === "1").length === 1 && settled.every((x) => x.anims === 0), settled);
@@ -569,19 +588,20 @@ async function run() {
     const all = [...src.matchAll(/^\s+qw\w*Desc: "((?:[^"\\]|\\.)*)"/gm)].map((m) => m[1]).sort((x, y) => y.length - x.length);
     return all.slice(0, 12);
   })();
-  const fitRes = await page.evaluate(async (descs) => {
-    const bad = [];
-    const w = SwbQuickWheel.createQuickWheel({ anchors: [], items: () => [{ id: "t", label: "Etykieta", desc: () => "" }], pool: [], storageKey: "qw-fit-test", holdKey: null, middleButton: false });
-    for (const d of descs) {
-      w.destroy && 0;
-      const w2 = SwbQuickWheel.createQuickWheel({ anchors: [], items: () => [{ id: "t", label: "Etykieta", desc: d, hint: "Ctrl+Shift+E" }], pool: [], storageKey: "qw-fit-test", holdKey: null, middleButton: false });
-      w2.open({ x: 700, y: 450, mode: "sticky" });
-      await new Promise((r) => setTimeout(r, 250));
+  const fitRes = [];
+  for (const d of longest) {
+    const at = await page.evaluate((desc) => {
+      window.__fit = SwbQuickWheel.createQuickWheel({ anchors: [], items: () => [{ id: "t", label: "Etykieta", desc, hint: "Ctrl+Shift+E" }], pool: [], storageKey: "qw-fit-test", holdKey: null, middleButton: false });
+      window.__fit.open({ x: 700, y: 450, mode: "sticky" });
+      const roots = document.querySelectorAll(".qw");
+      const r = roots[roots.length - 1].querySelector(".qw-disc").getBoundingClientRect();
+      return { x: r.left + r.width / 2 + 45, y: r.top + r.height / 2 - 100 };
+    }, d);
+    await sleep(250);
+    await page.evaluate(({ x, y }) => window.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, pointerType: "mouse", bubbles: true })), at);
+    await sleep(520);
+    const bad = await page.evaluate(() => {
       const roots = document.querySelectorAll(".qw"); const mine = roots[roots.length - 1];
-      const r = mine.querySelector(".qw-disc").getBoundingClientRect();
-      const ev = (type, x, y) => window.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerType: "mouse", bubbles: true }));
-      ev("pointermove", r.left + r.width / 2 + 45, r.top + r.height / 2 - 100);
-      await new Promise((r2) => setTimeout(r2, 520));
       const box = mine.querySelector(".qw-center").getBoundingClientRect(), dsc = mine.querySelector(".qw-tip-desc"), kbd = mine.querySelector(".qw-tip-kbd");
       const cx = box.left + box.width / 2, cy = box.top + box.height / 2, rad = box.width / 2;
       // każda linia opisu i skrót leżą w kole środka (rogi prostokąta każdej linii, nie tylko jego kwadrat)
@@ -589,12 +609,13 @@ async function run() {
       const dr = dsc.getBoundingClientRect(); // linie poza oknem opisu (do przewinięcia) nie liczą się
       const rects = [...[...rg.getClientRects()].filter((q) => q.bottom <= dr.bottom + 1), kbd.getBoundingClientRect()];
       const corners = rects.every((q) => [[q.left, q.top], [q.right, q.top], [q.left, q.bottom], [q.right, q.bottom]].every(([x, y]) => Math.hypot(x - cx, y - cy) <= rad - 1));
-      const inside = true;
-      if (!mine.querySelector(".qw-center").hasAttribute("data-tip") || !inside || !corners || (dsc.scrollHeight > dsc.clientHeight + 1 && dsc.dataset.fade !== "b")) bad.push({ d, on: mine.querySelector(".qw-center").hasAttribute("data-tip"), inside, corners, cut: dsc.scrollHeight > dsc.clientHeight + 1 && dsc.dataset.fade !== "b" });
-      w2.destroy();
-    }
-    return bad;
-  }, longest);
+      const on = mine.querySelector(".qw-center").hasAttribute("data-tip");
+      const cut = dsc.scrollHeight > dsc.clientHeight + 1 && dsc.dataset.fade !== "b";
+      window.__fit.destroy();
+      return on && corners && !cut ? null : { on, corners, cut };
+    });
+    if (bad) fitRes.push({ d, ...bad });
+  }
   check("podpowiedź: 12 najdłuższych opisów (PL/EN) + skrót mieści się w kole środka (długi: zanika i przewija się)", fitRes.length === 0, fitRes);
 
   check("koło 2.0: bez błędów strony", e3.length === 0, e3);
