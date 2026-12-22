@@ -567,7 +567,7 @@
       const ref = colLetters[ci] + hdrRowStr;
       const cell = sheet[ref];
       const v = cell ? cell.v : null;
-      rawHeaders.push(v ? String(v).trim() : colLetters[ci]);
+      rawHeaders.push(v ? (v instanceof Date ? toDisplay(v) : String(v).trim()) : colLetters[ci]);
       if (styleIndexMap) {
         const sIdx = styleIndexMap.get(ref);
         prevRowXf[ci] = sIdx !== undefined ? sIdx : -1;

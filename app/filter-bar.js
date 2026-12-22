@@ -414,7 +414,8 @@ function cellMenuPasteItem(target) {
   const cells = target.multi ? target.rect.rowCount * target.rect.colCount : 1;
   let label;
   if (clip.rows === 1 && clip.cols === 1) {
-    const val = parseTsvClipboard(clip.tsv)[0][0];
+    const f = clip.cells && clip.cells[0][0] && clip.cells[0][0].f;
+    const val = (f && swbFormulaShiftText(f, 0, 0)) || clip.tsv;
     const shown = val.trim() ? `„${afShort(val, 22)}”` : t("cellMenuEmptyValue");
     label = cells > 1 ? t("cellMenuPasteFill", { value: shown, count: cells }) : t("cellMenuPaste", { value: shown });
   } else {

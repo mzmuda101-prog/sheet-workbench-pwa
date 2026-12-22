@@ -5134,6 +5134,11 @@ function createEmptyCellPaste(input) {
     try {
       const got = await readClipboardTsv();
       if (!got) { toast(t("clipboardUnavailable"), "warning"); return; }
+      if (!input.value && swbPasteIsCells(got.text) && activeCellEditor && activeCellEditor.input === input) {
+        activeCellEditor.close();
+        await pasteClipboardToSelection({ text: got.text });
+        return;
+      }
       // Do POLA wkleja się jedna wartość, nie siatka — z wielokomórkowego schowka
       // bierzemy pierwszą komórkę, zamiast wsypywać do jednej komórki tabulatory.
       const text = String(got.text).split(/\r?\n/)[0].split("\t")[0];
@@ -5531,6 +5536,15 @@ function openCellEditor(td, options = {}) {
     activeCellEditor.commit = () => commit(null);
     activeCellEditor.close = close;
   }
+  // Klik w pustą komórkę od razu otwiera pole. Dopóki nic w nim nie wpisano, tabela ze schowka idzie do
+  // siatki (jak w Excelu), nie jednym napisem do tej komórki.
+  input.addEventListener("paste", (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (baseValue !== "" || input.value || !swbPasteIsCells(text)) return;
+    e.preventDefault();
+    close();
+    pasteClipboardToSelection({ text });
+  });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") {

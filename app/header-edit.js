@@ -72,7 +72,7 @@ function swbSheetHeaderNames() {
   for (let i = 0; i < swbRealHeaderCount(); i++) {
     const cell = sheet[swbHeaderRef(i)];
     const v = cell ? cell.v : null;
-    raw.push(v ? String(v).trim() : XLSX.utils.encode_col(currentStartCol + i));
+    raw.push(v ? (v instanceof Date ? toDisplay(v) : String(v).trim()) : XLSX.utils.encode_col(currentStartCol + i));
   }
   return makeHeadersUnique(raw);
 }
@@ -134,6 +134,15 @@ function swbSyncHeadersFromSheet() {
   renames.forEach(([, to, i]) => { currentHeaders[i] = to; });
   if (typeof dcClearCaches === "function") dcClearCaches();
   if (typeof applyDerivedColumns === "function" && typeof derivedColumns !== "undefined" && derivedColumns.length) applyDerivedColumns({ silent: true });
+  swbColumnsRefreshed();
+  swbRefreshRows(); // nowa nazwa kolumny to nie nowe sortowanie — wiersze zostają na miejscach
+  scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
+  log(`Nazwy kolumn: ${renames.map(([from, to]) => `${from} → ${to}`).join(", ")}`, "info");
+  return renames.length;
+}
+
+// Wszystko, co pamięta listę kolumn (listy wyboru, profile, filtry) — po zmianie nazw albo liczby kolumn.
+function swbColumnsRefreshed() {
   if (typeof smartInvalidateModel === "function") smartInvalidateModel();
   if (typeof currentColumnProfiles !== "undefined") currentColumnProfiles = [];
   if (typeof bumpSheetDataStamp === "function") bumpSheetDataStamp();
@@ -142,10 +151,6 @@ function swbSyncHeadersFromSheet() {
   if (typeof populateValidationColumns === "function") populateValidationColumns();
   if (typeof updateColumnSummary === "function") updateColumnSummary();
   if (typeof updateSortControls === "function") updateSortControls();
-  swbRefreshRows(); // nowa nazwa kolumny to nie nowe sortowanie — wiersze zostają na miejscach
-  scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
-  log(`Nazwy kolumn: ${renames.map(([from, to]) => `${from} → ${to}`).join(", ")}`, "info");
-  return renames.length;
 }
 
 // Wołane przez każdy zapis komórki w wierszu nagłówka (updateSheetCell, Cofnij/Ponów).
@@ -184,6 +189,11 @@ function swbHeaderTh(col) {
   return theadEl ? theadEl.querySelector(`tr.header-row th[data-col-index="${col}"]`) : null;
 }
 
+// Wiersz nagłówka jak wiersz danych — dla wklejania i Cofnij (cellStyles to TA SAMA tablica, którą rysuje tabela).
+function swbHeaderRowObj() {
+  return { rowIndex0: currentHeaderRow - 1, values: currentHeaders.slice(), display: [], cellStyles: currentHeaderStyles };
+}
+
 // Kolumna bez nazwy w arkuszu i bez żadnej wartości (pusta siatka nowego skoroszytu) — w Edycji.
 function swbHeaderIsBlankColumn(col) {
   if (!Number.isInteger(col) || col < 0 || !workbook || !currentSheetName) return false;
@@ -193,6 +203,9 @@ function swbHeaderIsBlankColumn(col) {
   if (cell && cell.v != null && cell.v !== "") return false;
   return !(baseRows || []).some((r) => r && Array.isArray(r.values) && r.values[col] != null && r.values[col] !== "");
 }
+
+// Ostatnio kliknięty pusty nagłówek (nowy skoroszyt): „Wklej” na wstążce zamyka jego pole, a ma trafić tutaj.
+let swbBlankHeader = null; // { sheet, wb, col }; gaśnie przy wyborze komórki (setFocusedCell w table.js)
 
 // opts.blank: pole startuje puste (nie z zastępczą nazwą „A”), puste przy wyjściu = bez zmian i bez komunikatu
 function swbOpenHeaderEditor(col, opts = {}) {
@@ -209,6 +222,7 @@ function swbOpenHeaderEditor(col, opts = {}) {
   input.setAttribute("aria-label", t("hdrRenameAria", { name: currentHeaders[col] }));
   th.classList.add("hdr-editing");
   th.appendChild(input);
+  swbBlankHeader = opts.blank ? { wb: workbook, sheet: currentSheetName, col } : null;
   let done = false;
   const close = () => {
     if (done) return;
@@ -222,10 +236,17 @@ function swbOpenHeaderEditor(col, opts = {}) {
     if (swbRenameColumn(col, input.value)) close();
     else { input.focus(); input.select(); }
   };
+  input.addEventListener("paste", (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (!opts.blank || input.value || !swbPasteIsCells(text)) return;
+    e.preventDefault();
+    close();
+    pasteClipboardToSelection({ text });
+  });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") { e.preventDefault(); commit(); }
-    else if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "Escape") { e.preventDefault(); swbBlankHeader = null; close(); }
   });
   // wyjście z pola: zapisz; gdy się nie da (pusta/zdublowana nazwa) — komunikat i bez zmian
   input.addEventListener("blur", () => setTimeout(() => {

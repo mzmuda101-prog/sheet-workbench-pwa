@@ -4,8 +4,8 @@
 // tylko 1 kolumna, dymek mówił „Wklejono komórek: 3”, a wycięte źródło zostało bez słowa.
 //
 // Co musi być prawdą:
-//   1. kopia wychodząca poza ostatnią kolumnę tabeli: wkleja to, co się mieści, i OSTRZEGA,
-//      ile komórek się nie zmieściło,
+//   1. kopia wychodząca poza ostatnią kolumnę tabeli: arkusz dokłada kolumny i nic nie ginie
+//      (od v1.16.13, jak w Excelu; wcześniej wklejał, co się mieści, i ostrzegał),
 //   2. wycięte w innym arkuszu i wklejone tutaj: wkleja się jako kopia, a dymek mówi wprost,
 //      że źródło zostało (przenoszenie działa w obrębie arkusza) — źródło nietknięte.
 
@@ -68,7 +68,7 @@ function fixture() {
   }, name);
   const cell = (sheet, ref) => page.evaluate(([s, r]) => (workbook.Sheets[s][r] ? workbook.Sheets[s][r].v : null), [sheet, ref]);
 
-  // 1. kopia Dane!A2:C3 (2×3) → Raport!B2 — mieści się tylko kolumna B
+  // 1. kopia Dane!A2:C3 (2×3) → Raport!B2 — kolumny C i D dochodzą same
   await select(1, 0, 2, 2);
   await page.evaluate(() => copySelectionToClipboard({ quiet: true }));
   await toSheet("Raport");
@@ -76,9 +76,10 @@ function fixture() {
   await select(1, 1, 1, 1);
   await page.evaluate(() => pasteClipboardToSelection({ source: "app" }));
   await page.waitForTimeout(300);
-  const t1 = await page.evaluate(() => window.__toasts.slice());
-  ok("1. to, co się mieści, wklejone (B2 = a)", (await cell("Raport", "B2")) === "a", await cell("Raport", "B2"));
-  ok("1. ostrzeżenie: 4 komórki się nie zmieściły", t1.some((m) => /4/.test(m) && /nie zmieści|poza/i.test(m)), t1);
+  const cols1 = await page.evaluate(() => currentHeaders.length);
+  ok("1. wklejone od B2", (await cell("Raport", "B2")) === "a", await cell("Raport", "B2"));
+  const got1 = [await cell("Raport", "C2"), await cell("Raport", "D2"), await cell("Raport", "D3")];
+  ok("1. dołożone kolumny z resztą danych (C2, D2, D3)", cols1 === 4 && got1.join() === "1,10,20", [cols1, got1]);
 
   // 2. wytnij Dane!A4:B4 → wklej w Raport!A3
   await toSheet("Dane");

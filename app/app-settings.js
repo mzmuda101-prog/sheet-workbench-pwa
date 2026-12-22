@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.13", pl: [
+    "Kopiuj i wklej działa jak w Excelu: skopiowana formuła wkleja się jako formuła z dopasowanymi adresami (te z $ zostają). Sam wynik wklejasz poleceniem „Wklej same wartości” (⌘⇧V / Ctrl+Shift+V).",
+    "Tabela z Excela, banku lub strony internetowej wklejona do nowego arkusza albo pod danymi trafia do osobnych komórek, a brakujące wiersze i kolumny dokładają się same. Jedno Cofnij zdejmuje całość.",
+    "Kody z zerami na początku (np. 007) i długie numery kont nie tracą cyfr przy wklejaniu. Przy włączonym filtrze wklejanie nie rusza ukrytych wierszy.",
+  ], en: [
+    "Copy and paste now works like Excel: a copied formula is pasted as a formula with adjusted addresses (those with $ stay). To paste only the result, use “Paste values only” (⌘⇧V / Ctrl+Shift+V).",
+    "A table from Excel, a bank or a web page pasted into a new sheet or below your data goes into separate cells, and missing rows and columns are added automatically. One Undo removes it all.",
+    "Codes with leading zeros (such as 007) and long account numbers keep their digits when pasted. With a filter on, pasting does not touch hidden rows.",
+  ] },
   { v: "v1.16.11", pl: [
     "Zapisany plik ma dokładnie te wyniki, które widzisz na ekranie: po zmianie kwoty nowe są też sumy, salda i formuły w innych arkuszach. Widać je od razu także w podglądzie w telefonie i w poczcie.",
     "Pliki zapisane wcześniej ze starymi sumami poprawiają się same po otwarciu. Zapisz je jeszcze raz, żeby dobre wyniki trafiły też do pliku.",
