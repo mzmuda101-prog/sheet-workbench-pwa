@@ -161,14 +161,17 @@ function undoApplyStep(step) {
   const sheet = workbook?.Sheets?.[step.sheet];
   if (!sheet) return null;
   const here = step.sheet === currentSheetName && currentDisplayModel?.mode === "wide";
+  const back = step.colMove && { c1: step.colMove.c1 + step.colMove.dc, c2: step.colMove.c2 + step.colMove.dc, dc: -step.colMove.dc };
   const grown = Number.isInteger(step.viewCols); // krok zmienił liczbę kolumn widoku
   if (grown && here) { // Ponów: kolumny i wiersze wracają przed wartościami
     const lastRow = step.changes.reduce((m, ch) => (ch.snap.cell && ch.snap.cell.t !== "z" ? Math.max(m, ch.rowIndex0) : m), 0);
     swbRowGrow.growGrid(lastRow, step.viewCols - 1);
   }
+  if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
   const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [] };
   if (step.auto) inverse.auto = true;
+  if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
   undoApplying = true;
   try {

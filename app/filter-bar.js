@@ -142,6 +142,7 @@ function afCollectChips() {
   if (s2) chips.push({ id: "search2", parts: [{ text: t("activeFiltersFilter2"), tag: "label" }, ...s2], clear: afClearSearch2 });
   const d = afDateChip();
   if (d) chips.push({ id: "dates", parts: [{ text: t("activeFiltersDates"), tag: "label" }, ...d], clear: afClearDates });
+  columnValueFilters.forEach((c, name) => chips.push({ id: "values", parts: [{ text: swbValueFilterText(name, c.neg, [...c.vals.values()]), tag: "query" }], clear: () => { columnValueFilters.delete(name); afRerun(); } }));
   if (onlyNonEmptyEl.checked) chips.push({ id: "onlydata", parts: [{ text: t("activeFiltersOnlyData"), tag: "label" }], clear: afClearOnlyData });
   const smartN = typeof smartActiveCount === "function" ? smartActiveCount() : 0;
   if (smartN) chips.push({ id: "smart", parts: [{ text: t("activeFiltersSmart", { n: smartN }), tag: "label" }], clear: afClearSmart });
@@ -835,6 +836,7 @@ function vsFilterPart() {
     const d = vsDatePart();
     if (d) f.date = d;
     if (onlyNonEmptyEl.checked) f.onlyData = true;
+    if (columnValueFilters.size) f.values = [...columnValueFilters].map(([col, c]) => ({ col, neg: c.neg, vals: [...c.vals.values()].sort() }));
     if (typeof smartActiveCount === "function" && smartActiveCount() > 0) {
       f.smart = {
         states: smartFilterState.states.slice().sort(),
@@ -851,9 +853,12 @@ function vsFilterPart() {
 
 // marking: także szukanie w trybie „zaznacz” / „podświetl”, które niczego nie ukrywa.
 function captureViewState({ marking = false } = {}) {
+  swbValuesFollowFormat();
   const snap = lastAppliedFilters;
   const filtering = !!(snap && snap.filtering);
-  const filter = filtering || (marking && snap && snap.marking) ? vsFilterPart() : null;
+  /** @type {any} */
+  let filter = filtering || (marking && snap && snap.marking) ? vsFilterPart() : null;
+  if (filter && !marking && snap.marking) filter = { values: filter.values }; // szukanie tylko wyróżnia, wiersze chowa sam filtr wartości
   normalizeSortState();
   const total = Array.isArray(baseRows) ? baseRows.length : 0;
   return {
@@ -881,6 +886,7 @@ function viewFilterKey(vs) {
     !!f.onlyData,
     f.smart ? [f.smart.states, f.smart.rowFlags, f.smart.only, f.smart.minDays] : null,
     !!f.validation,
+    ...(f.values || []).map((v) => [v.col, !!v.neg, ...v.vals]).sort((a, b) => (a[0] < b[0] ? -1 : 1)),
   ]);
 }
 function viewSortKey(vs) {
@@ -925,6 +931,7 @@ function describeViewFilter(vs) {
     if (d.empty && d.empty !== "all") bits.push(`(${vsOptionText(dateEmptyModeEl, d.empty)})`);
     out.push(`${t("activeFiltersDates")}: ${bits.join(" ")}`);
   }
+  (f.values || []).forEach((v) => out.push(swbValueFilterText(v.col, v.neg, v.vals)));
   if (f.onlyData) out.push(t("activeFiltersOnlyData"));
   if (f.smart) {
     const chips = typeof SMART_CHIPS !== "undefined" ? SMART_CHIPS : [];
@@ -971,6 +978,7 @@ function viewStateProblems(vs) {
       (p.qcols || []).forEach(need);
     });
     if (f.date) (f.date.cols || []).forEach(need);
+    (f.values || []).forEach((v) => need(v.col));
     if (f.smart && !(typeof getSmartModel === "function" && getSmartModel())) problems.push(t("vsProblemSmart"));
     if (f.validation && !(validationState && validationState.colIdx >= 0)) problems.push(t("vsProblemValidation"));
   }
@@ -1018,6 +1026,10 @@ function applyViewState(vs, { order = null, render = true } = {}) {
       if (h !== undefined) columnSelections.date.add(h);
     });
   }
+  (f && f.values || []).forEach((v) => {
+    const name = currentHeaders.find((h) => normalizeHeaderKey(h) === normalizeHeaderKey(v.col));
+    columnValueFilters.set(name, { neg: !!v.neg, vals: new Map(v.vals.map((x) => [swbValueKey(x), x])) });
+  });
   onlyNonEmptyEl.checked = !!(f && f.onlyData);
   if (f && f.smart) {
     smartFilterState = {
@@ -1167,6 +1179,10 @@ function swbRestoreView(v, /** @type {SwbShift[]} */ ops = [], /** @type {{ row:
     if (f.date) {
       const kept = cols(f.date.cols);
       f.date = f.date.cols.length && !kept.length ? undefined : { ...f.date, cols: kept };
+    }
+    if (f.values) {
+      const kept = f.values.map((v) => ({ ...v, col: nameOf(v.col) })).filter((v) => v.col != null);
+      f.values = kept.length ? kept : undefined;
     }
     if (f.smart && !getSmartModel()) { delete f.smart; toast(t("vsProblemSmart"), "warning"); }
     if (f.validation) {

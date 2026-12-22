@@ -950,6 +950,18 @@ function swbHeaderWritable(c1, c2) {
   return true;
 }
 
+// Czy blok zabiera wszystkie dane swoich kolumn (wiersz sumy może zostać pod spodem).
+function swbWholeColumnData(s) {
+  const totals = swbTotalRowSet();
+  let any = false;
+  for (const row of baseRows) {
+    const inside = row.rowIndex0 >= s.r1 && row.rowIndex0 <= s.r2;
+    if (!inside && totals.has(row.rowIndex0)) continue;
+    for (let c = s.c1; c <= s.c2; c++) if (swbCellFilled(row, c)) { if (!inside) return false; any = true; }
+  }
+  return any;
+}
+
 // PRZENIESIENIE bloku arkusza s = { r1, r2, c1, c2 } o (dr, dc): wartości/formuły + format do
 // celu, źródło puste, formuły zależne przepięte (wyrocznia Excela — patrz Wytnij wyżej).
 // Jeden krok Cofnij. Zwraca false, gdy blok się nie mieści.
@@ -963,6 +975,10 @@ function swbMoveBlock(s, dr, dc) {
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
+  if (dr === 0 && swbWholeColumnData(s)) { // całe kolumny: filtry i sortowanie idą za nimi, także przy Cofnij (undo.js)
+    undoOpenStep.colMove = { c1: s.c1, c2: s.c2, dc };
+    swbMoveColumnRefs(undoOpenStep.colMove);
+  }
   const model = swbSelView();
   const sheet = workbook.Sheets[currentSheetName];
   const lang = typeof currentLang === "string" ? currentLang : "pl";
@@ -1012,7 +1028,7 @@ function swbMoveBlock(s, dr, dc) {
   for (const sn of snaps) {
     if (inDest(sn.r, sn.c)) continue;
     const row = swbRowForIndex0(sn.r);
-    updateSheetCell(sn.r, sn.c, null);
+    writeClipCell(model, row, sn.c, { val: null, fmt: null }, "", false); // także wartość w wierszu widoku — inaczej tabela dalej ją pokazuje
     if (typeof cfmtApplyAt === "function") cfmtApplyAt(row, sn.c, { reset: true });
   }
   // 4. cel: format i wartości, na końcu przesunięte formuły (lista ma gdzie się rozlać)
@@ -3441,6 +3457,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   rowHead.dataset.fullText = headerRowLabel; // [EN] Full label for truncated header tooltip
   headRow.appendChild(rowHead);
   const headerMergeLayout = model.mode === "wide" ? computeHeaderMergeLayout(headers.length) : null;
+  const filteredCols = swbFilteredColumns(); // znaczek lejka (value-filter.js)
   for (let i = 0; i < headers.length; i++) {
     if (headerMergeLayout && headerMergeLayout.covered.has(i)) continue;
     const h = headers[i];
@@ -3475,6 +3492,15 @@ function renderTable(modelOrHeaders, maybeRows) {
       arrow.className = "sort-arrow";
       arrow.textContent = primarySort.dir === "asc" ? "▲" : "▼";
       th.appendChild(arrow);
+    }
+    if (filteredCols.has(h)) {
+      th.classList.add("col-filtered");
+      const mark = document.createElement("span");
+      mark.className = "col-filter-mark";
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", t("vfColumnFiltered"));
+      mark.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3h20l-8 10v8l-4-2v-6z"/></svg>';
+      th.appendChild(mark);
     }
 
     headRow.appendChild(th);

@@ -852,6 +852,9 @@ const columnSelections = {
   filter2: new Set(),
   date: new Set(),
 };
+// Filtr z listy wartości: nazwa kolumny → { neg, vals } (value-filter.js).
+/** @type {Map<string, { neg: boolean, vals: Map<string, string> }>} */
+const columnValueFilters = new Map();
 let activePickerKey = null;
 let lastPickerTriggerEl = null;
 let sortState = { col: "", dir: "asc" };
@@ -896,7 +899,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.17";
+const APP_BUILD_VERSION = "v1.16.18";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;

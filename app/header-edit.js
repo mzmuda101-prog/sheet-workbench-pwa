@@ -96,7 +96,14 @@ function swbRenameInQuery(query, renames) {
 
 // Odwołania stanu ze starych nazw na nowe. renames = [[stara, nowa], …] (jedno przejście,
 // więc zamiana nazw dwóch kolumn miejscami też jest poprawna).
-function swbMigrateColumnRefs(renames) {
+// `lost` = kolumny przykryte inną: ich sortowanie i filtr znikają. Zwraca te, które coś straciły.
+function swbMigrateColumnRefs(renames, /** @type {string[]} */ lost = []) {
+  const dropped = lost.filter((n) => columnValueFilters.delete(n));
+  if (Array.isArray(multiSortState) && multiSortState.some((r) => r && lost.includes(r.col))) {
+    dropped.push(...lost.filter((n) => !dropped.includes(n) && multiSortState.some((r) => r.col === n)));
+    multiSortState = multiSortState.filter((r) => !lost.includes(r.col));
+  }
+  Object.values(columnSelections).forEach((set) => lost.forEach((n) => set.delete(n)));
   const map = new Map(renames.map(([from, to]) => [from, to]));
   const ren = (name) => (map.has(name) ? map.get(name) : name);
   if (sortState && sortState.col) sortState.col = ren(sortState.col);
@@ -106,6 +113,9 @@ function swbMigrateColumnRefs(renames) {
     set.clear();
     next.forEach((h) => set.add(h));
   });
+  const values = [...columnValueFilters];
+  columnValueFilters.clear();
+  values.forEach(([name, cond]) => columnValueFilters.set(ren(name), cond));
   /** @type {(HTMLInputElement | null)[]} */ ([searchQueryEl, searchQuery2El, typeof quickSearchEl !== "undefined" ? quickSearchEl : null,
     typeof quickSearchPopupInput !== "undefined" ? quickSearchPopupInput : null]).forEach((el) => {
     if (el && typeof el.value === "string" && el.value) el.value = swbRenameInQuery(el.value, renames);
@@ -118,6 +128,17 @@ function swbMigrateColumnRefs(renames) {
       });
     });
   }
+  return dropped;
+}
+
+// Dane kolumn c1…c2 przeszły o dc w bok (wytnij i wklej, przeciągnięcie, ich Cofnij i Ponów): sortowanie, filtry
+// i szukanie idą za nimi, zamiast zostać na pustej kolumnie. Wołać, gdy istnieją i stare, i nowe kolumny.
+/** @typedef {{ c1: number, c2: number, dc: number }} SwbColMove */
+function swbMoveColumnRefs(/** @type {SwbColMove} */ { c1, c2, dc }) {
+  const from = currentHeaders.slice(c1, c2 + 1);
+  const to = currentHeaders.slice(c1 + dc, c2 + dc + 1);
+  const lost = swbMigrateColumnRefs(from.map((name, i) => [name, to[i]]), to.filter((name) => !from.includes(name)));
+  if (lost.length) toast(t("viewFilterCovered", { names: lost.map((n) => `„${n}”`).join(", ") }), "info");
 }
 
 // Wiersz nagłówka w arkuszu się zmienił → nazwy kolumn i wszystko, co się do nich odwołuje.
@@ -343,6 +364,11 @@ function swbOpenHeaderMenu(th, point) {
     { id: "hdr-sort-asc", label: t("hdrSortAsc"), run: () => swbHeaderSort(name, "asc") },
     { id: "hdr-sort-desc", label: t("hdrSortDesc"), run: () => swbHeaderSort(name, "desc") },
   ];
+  // w widoku „long” numer kolumny znaczy co innego, a lista dotyczy kolumn arkusza
+  if (currentDisplayModel?.mode === "wide") {
+    items.push({ id: "hdr-filter", label: t("vfItem"), run: () => swbOpenValueFilter(name) });
+    if (swbFilteredColumns().has(name)) items.push({ id: "hdr-filter-clear", label: t("vfClearItem"), run: () => swbClearColumnFilter(name) });
+  }
   // Excel: Widok → Zablokuj okienka. N = liczba kolumn do tej włącznie — z numeru kolumny, nie z pozycji
   // komórki (nagłówek scalony „A:B” to jedna komórka: pozycja wychodziła o kolumnę za mało).
   if (typeof setSheetFrozenCols === "function") {

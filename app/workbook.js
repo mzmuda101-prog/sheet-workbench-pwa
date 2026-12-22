@@ -2071,8 +2071,9 @@ function rowIsValidationViolation(row) {
 // znał tokenów (@notatka, @wtoku, @dni>>30), filtra 2, dat ani „Tylko z notatkami”, więc
 // np. „@notatka” przed Enterem pokazywało „brak wyników” (zgłoszenie Mateusza 2026-10-25).
 // query1/operators1 — zapytanie z pola szybkiego szukania zamiast pola filtra 1.
+// exceptValues — kolumna, której filtr wartości pomijamy (jej własna lista, value-filter.js).
 // preview — bez skutków ubocznych (nie startuje przebiegu trybów auto, nie zapamiętuje trafień).
-function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false } = {}) {
+function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, exceptValues = "" } = {}) {
   const criteria = [
     {
       query: normalizeTermForMode(query1 != null ? query1 : searchQueryEl.value, getNormalizedSelectValue(filterModeEl)),
@@ -2134,7 +2135,9 @@ function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false }
   const hitRecords = preview ? new Map() : null; // podgląd: trafione rekordy (dowód trafienia)
   const remember = (row, recs) => { if (preview) hitRecords.set(row, recs); else smartRememberMatch(row, recs); };
 
+  const valuesPass = swbValueRowTest(exceptValues);
   const rowPasses = (row) => {
+    if (valuesPass && !valuesPass(row)) return false;
     if (!rowMatchesDateFilter(row, dateFilter)) return false;
     // Walidacja listą: w trybie „pokaż tylko niezgodne" zostają wyłącznie naruszenia.
     if (validationState.showOnly && !rowIsValidationViolation(row)) return false;
@@ -2160,14 +2163,15 @@ function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false }
     return true;
   };
 
-  return { rowPasses, criteria, dateFilter, noteRules, notesOnly, changedOnly: !!changedRows, smartModel, smartScoped, hitRecords };
+  return { rowPasses, valuesPass, criteria, dateFilter, noteRules, notesOnly, changedOnly: !!changedRows, smartModel, smartScoped, hitRecords };
 }
 
 function applyFilters() {
   // Filtrowanie i reset sortowania (przez applyCurrentSort) przechodzą tędy —
   // następny render ma animować odsłonięcie/przestawienie wierszy (FLIP).
   flipNextRender = true;
-  const { rowPasses, criteria, dateFilter, notesOnly, changedOnly, smartScoped } = swbBuildRowFilter();
+  swbValuesFollowFormat();
+  const { rowPasses, valuesPass, criteria, dateFilter, notesOnly, changedOnly, smartScoped } = swbBuildRowFilter();
   // Podświetlanie komórek: checkbox z filtra tekstowego LUB dat (zsynchronizowane),
   // ALBO tryby szybkiego szukania „Podświetl pasujące" (cells) / „Filtruj + podświetl" (filter-cells).
   // Tryb auto sam z siebie włącza podświetlanie: inaczej w szerokim arkuszu nie widać,
@@ -2182,19 +2186,19 @@ function applyFilters() {
   };
 
   const shouldFilterRows = (filtersCommitted || validationState.showOnly || notesOnly || changedOnly) && !quickSearchHighlightMode && !quickSearchCellsMode;
+  const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
+  if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
   if (shouldFilterRows) {
     // Tryb „filtruj": tylko pasujące wiersze (po kliknięciu Filtruj lub równoważnej akcji)
     matchedRowIndexes = new Set();
-    const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
-    if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
     viewRows = baseRows.filter((row) => rowPasses(row) || (pinned && pinned.has(row.rowIndex0)));
     viewRows.forEach(collectCells);
   } else {
     // Podgląd / zaznacz: wszystkie wiersze widoczne; opcjonalnie podświetl trafienia
-    swbPinnedRows = null;
-    viewRows = baseRows.slice();
+    // (filtr wartości kolumny chowa wiersze także wtedy — szukanie tylko wyróżnia wśród nich)
+    viewRows = valuesPass ? baseRows.filter((row) => valuesPass(row) || (pinned && pinned.has(row.rowIndex0))) : baseRows.slice();
     matchedRowIndexes = new Set();
-    baseRows.forEach((row) => {
+    viewRows.forEach((row) => {
       if (!rowPasses(row)) return;
       if (quickSearchHighlightMode) matchedRowIndexes.add(row.rowIndex0);
       collectCells(row);
@@ -2202,13 +2206,14 @@ function applyFilters() {
   }
   // Migawka dla paska „co teraz filtruje" (filter-bar.js) — liczby z TEGO przebiegu.
   lastAppliedFilters = {
-    filtering: shouldFilterRows,
+    filtering: shouldFilterRows || !!valuesPass,
     marking: !shouldFilterRows && (quickSearchHighlightMode || quickSearchCellsMode),
-    matched: shouldFilterRows ? viewRows.length
+    matched: shouldFilterRows || valuesPass ? viewRows.length
       : (quickSearchHighlightMode ? matchedRowIndexes.size : matchedCellsByRow.size),
     total: baseRows.length,
   };
   if (typeof renderActiveFilters === "function") renderActiveFilters();
+  if (typeof syncEditFilterScope === "function") syncEditFilterScope();
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
   if (typeof swbFormulaSyncHiddenRows === "function" && currentSheetName) swbFormulaSyncHiddenRows(currentSheetName);
 }

@@ -280,6 +280,16 @@ const swbCommandPalette = (() => {
         run: openRail("filters", "panel-text-filters"),
       },
       {
+        id: "filter-values",
+        label: tr("cpCmdFilterValues"),
+        path: tr("cpPathFilters"),
+        icon: IC.filter,
+        disabled: () => !hasFile() || !focusedCellState || currentDisplayModel?.mode !== "wide",
+        disabledReason: needCellMsg,
+        keywords: ["autofiltr", "filtruj wartosci", "lista wartosci", "filtr kolumny", "ptaszki", "autofilter", "filter column", "filter values"],
+        run: () => swbOpenValueFilter(currentHeaders[focusedCellState.colIndex0], { keyboard: true }),
+      },
+      {
         id: "smart-filters-dupes",
         label: tr("cpCmdDuplicates"),
         path: tr("cpPathFilters"),

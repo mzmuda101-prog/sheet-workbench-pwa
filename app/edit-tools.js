@@ -83,6 +83,32 @@ function populateEditColumnSelect() {
   });
 }
 
+// Filtr włączony = domyślnie zmieniamy tylko to, co widać (decyzja Mateusza, 2026-12-22). Odznaczenie zostaje,
+// dopóki filtr jest ten sam; nowy filtr zaznacza od nowa. Woła applyFilters po każdym przebiegu.
+let editScopeFilterKey = "";
+function syncEditFilterScope() {
+  const part = lastAppliedFilters && lastAppliedFilters.filtering ? vsFilterPart() : null;
+  const key = part ? JSON.stringify([currentSheetName, part]) : "";
+  if (key !== editScopeFilterKey && editFilteredOnlyEl) {
+    editScopeFilterKey = key;
+    editFilteredOnlyEl.checked = !!key;
+    clearUnifyList();
+    hideEditPreview();
+  }
+  syncEditScopeCount();
+}
+// „Obejmie 4 z 7 wierszy…” pod wyborem zakresu: tylko przy filtrze, bo bez niego obejmuje wszystkie.
+function syncEditScopeCount() {
+  const el = document.getElementById("editScopeCount");
+  if (!el) return;
+  const on = !!editScopeFilterKey && editScopeEl.value === "column" && !!currentHeaders.length;
+  el.classList.toggle("hidden", !on);
+  if (!on) return;
+  const rows = (/** @type {any[]} */ list) => list.filter((r) => r && !r.isLongViewRow && !r.isSubheader).length;
+  const [n, total] = [rows(viewRows), rows(baseRows)];
+  el.textContent = editFilteredOnlyEl.checked ? t("editScopeFiltered", { n, total }) : t("editScopeAll", { total, hidden: total - n });
+}
+
 // Pokazuje pola właściwe dla wybranej operacji / zakresu.
 function syncEditToolFields() {
   if (!editOpEl) return;
@@ -103,6 +129,7 @@ function syncEditToolFields() {
   // „Tylko przefiltrowane wiersze" ma sens jedynie dla zakresu kolumny
   // (zaznaczenie i tak jest już jawnym podzbiorem komórek).
   if (editFilteredOnlyFieldEl) editFilteredOnlyFieldEl.classList.toggle("hidden", !isColumn);
+  syncEditScopeCount();
 }
 
 // Buduje funkcję transformującą tekst wg wybranej operacji.
@@ -558,6 +585,7 @@ function parseLooseNumber(s) {
 if (applyEditToolBtnEl && editOpEl && editScopeEl) {
   editScopeEl.addEventListener("change", syncEditToolFields);
   editOpEl.addEventListener("change", syncEditToolFields);
+  editFilteredOnlyEl.addEventListener("change", syncEditScopeCount);
   editPatternModeEl.addEventListener("change", syncEditToolFields);
   applyEditToolBtnEl.addEventListener("click", applyEditTool);
   if (previewEditToolBtnEl) previewEditToolBtnEl.addEventListener("click", previewEditTool);
