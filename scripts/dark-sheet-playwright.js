@@ -9,6 +9,7 @@
 //   4. podpowiedź z listy pod edytowaną komórką jest czytelna w ciemnym motywie;
 //   5. data pokazuje się cała, gdy kolumna ma ≥ 4 px zapasu, a ### dopiero w węższej (wyrocznia Excela, cell-spill.js).
 //   6. między zamrożonymi kolumnami nie ma szpary, przez którą widać biały spód tabeli.
+//   7. numer wiersza nagłówka nie odjeżdża przy przewijaniu w bok (zostawała jasna dziura w ciemnym pasie).
 // Próbkę robi openpyxl z .venv (scripts/check.sh go przygotowuje).
 
 const { execFileSync } = require("child_process");
@@ -159,6 +160,18 @@ wb.save(sys.argv[1])
       return out;
     });
     ok("6. zamrożone kolumny stykają się bez szpary", gaps.frozen === 2 && gaps.widths.some((w) => w % 1 > 0.05) && gaps.gaps.every((g) => Math.abs(g) < 0.1), gaps);
+
+    const headNo = await p.evaluate(async () => {
+      freezeHeadersEl.checked = false;
+      applyFreezeHeaders();
+      tableWrapEl.scrollLeft = 150;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const x = (sel) => document.querySelector(`#dataTable ${sel}`).getBoundingClientRect().left;
+      const out = { scrolled: tableWrapEl.scrollLeft, header: x("tr.header-row th:first-child"), row: x("tbody td.row-head") };
+      tableWrapEl.scrollLeft = 0;
+      return out;
+    });
+    ok("7. po przewinięciu w bok numer wiersza nagłówka zostaje po lewej jak inne numery", headNo.scrolled > 100 && Math.abs(headNo.header - headNo.row) < 1, headNo);
 
     // zapas mierzony od szerokości tekstu, więc test nie zależy od czcionek systemu
     const spare = async (px) => {

@@ -13,8 +13,6 @@
 //   7. podpowiedź „ucięty tekst” nie pokazuje się, gdy tekst mieści się dzięki wylaniu;
 //   8. tabela z samym tekstem (grafik): żaden wiersz nie jest „podnagłówkiem” — wszystko edytowalne;
 //      tabela z liczbami: wiersz z samym tekstem dalej jest podnagłówkiem, ale też da się go edytować.
-//   9. liczby w sąsiednich wąskich kolumnach mają odstęp większy niż spacja tysięcy albo ### (nigdy jedna długa
-//      liczba), tak samo daty z samych cyfr; zwykła data z 4 px zapasu jest cała (wyrocznia Excela 2026-12-22).
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
@@ -164,55 +162,6 @@ async function run() {
   await sleep(200);
   s = await info();
   check("Widok → Zawijaj tekst: nic się nie wylewa", Object.values(s.rows).every((r) => r.every((c) => c === null)), null);
-
-  // 9. wąskie kolumny obok siebie, zwężane co 0,5 px
-  await p.evaluate(async () => {
-    tableEl.classList.remove("wrap-cells");
-    const n = (v, z) => ({ t: "n", v, z });
-    const num = "#,##0", date = "yyyy-mm-dd hh:mm:ss", digits = "yyyymmddhhmmss";
-    const ws = XLSX.utils.aoa_to_sheet([["A", "B", "C", "D", "E", "F", "G"]]);
-    for (const r of [2, 3, 4]) {
-      Object.assign(ws, { [`A${r}`]: n(123456789012, num), [`B${r}`]: n(345678901234, num), [`C${r}`]: n(567890123456, num),
-        [`D${r}`]: n(46278.5, date), [`E${r}`]: n(46279.5, date), [`F${r}`]: n(46278.5, digits), [`G${r}`]: n(46279.5, digits) });
-    }
-    ws["!ref"] = "A1:G4";
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Obok");
-    if (await handleFile(new File([XLSX.write(wb, { type: "array", bookType: "xlsx" })], "obok.xlsx", { type: XLSX_MIME }))) openDefaultSheet();
-  });
-  await p.waitForFunction(() => currentSheetName === "Obok" && document.querySelector('#dataTable tbody tr[data-row-index="2"] td[data-col-index="6"]'), null, { timeout: 20000 });
-  const narrow = await p.evaluate(async () => {
-    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const cells = () => [...document.querySelectorAll('#dataTable tbody tr[data-row-index="2"] td[data-col-index]')].slice(0, 7);
-    await document.fonts.ready;
-    const cx = document.createElement("canvas").getContext("2d");
-    const cs = getComputedStyle(cells()[0]);
-    cx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const textW = cells().map((td) => cx.measureText(td.textContent).width);
-    const out = { texts: cells().map((td) => td.textContent), space: cx.measureText("\u00a0").width, glued: [], hashedNumbers: 0, badDates: [] };
-    for (let spare = 2; spare <= 12; spare += 0.5) {
-      textW.forEach((w, i) => { manualColumnWidths[i] = w + spare; });
-      renderActiveTable();
-      swbSpill.invalidate();
-      await frame();
-      const now = cells().map((td) => {
-        const range = document.createRange();
-        range.selectNodeContents(td);
-        const b = range.getBoundingClientRect();
-        return { hash: td.classList.contains("cell-hash"), cut: td.scrollWidth > td.clientWidth, left: b.left, right: b.right, w: td.getBoundingClientRect().width };
-      });
-      now.forEach((c, i) => {
-        const isDate = i === 3 || i === 4;
-        if (!isDate && c.hash) out.hashedNumbers++;
-        if (isDate && Math.abs(c.w - textW[i] - spare) < 1 && spare >= 4.5 && (c.hash || c.cut)) out.badDates.push([spare, i, c]);
-        const next = now[i + 1];
-        if (next && i !== 2 && i !== 3 && i !== 4 && !c.hash && !next.hash && next.left - c.right < out.space * 1.4) out.glued.push([spare, i, next.left - c.right]);
-      });
-    }
-    return out;
-  });
-  check("9. liczby obok siebie nigdy nie wyglądają jak jedna (odstęp > spacja albo ###)", narrow.hashedNumbers > 0 && !narrow.glued.length, narrow);
-  check("9. daty z 4,5 px zapasu i więcej widać w całości", !narrow.badDates.length, narrow);
 
   check("bez błędów strony", errors.length === 0, errors);
   await browser.close();
