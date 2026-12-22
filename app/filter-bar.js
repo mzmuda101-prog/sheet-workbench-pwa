@@ -267,6 +267,46 @@ function swbMenuOpenedByLongPress() {
 }
 document.addEventListener("touchstart", () => { swallowLongPressMenuClick = false; }, { capture: true, passive: true });
 
+// Safari i Chrome „przyciągają” palec do pobliskiego klikalnego elementu, a w siatce jedynym takim jest
+// aktywna komórka (tabindex=0). Przy wierszach ~20 px stuknięcie wiersz niżej trafiało w nią i otwierało
+// jej menu, a „Usuń wiersz” usuwał nie ten wiersz. Liczy się to, co leży pod palcem.
+function swbTouchEl(e) {
+  const p = e.touches ? e.touches[0] : e;
+  return (p && document.elementFromPoint(p.clientX, p.clientY)) || e.target;
+}
+let touchTap = null; // { el, x, y } ostatniego dotknięcia
+document.addEventListener("pointerdown", (e) => {
+  touchTap = e.pointerType === "touch" ? { el: swbTouchEl(e), x: e.clientX, y: e.clientY } : null;
+}, true);
+document.addEventListener("pointercancel", () => { touchTap = null; }, true);
+window.addEventListener("click", (e) => {
+  if (!e.isTrusted || !touchTap || !tableEl) return;
+  const tap = touchTap;
+  touchTap = null;
+  const target = /** @type {Element} */ (e.target);
+  if (!tableEl.contains(target)) return;
+  const real = tap.el.isConnected ? tap.el : document.elementFromPoint(tap.x, tap.y); // wiersz mógł się przerysować
+  const cell = real?.closest("td, th");
+  if (!cell || !tableEl.contains(cell) || cell === target.closest("td, th")) return;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+  real.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: e.detail, clientX: tap.x, clientY: tap.y }));
+}, true);
+
+// Menu działa na tym, dla czego je otwarto — także gdy zaznaczenie zmieni się, zanim wybierze się pozycję.
+// Zwraca funkcję: przywróć tamto zaznaczenie; false = to już inny arkusz albo plik wczytany od nowa.
+function swbKeepSelection() {
+  const [focus, end, kind, wb, sheet] = [focusedCellState, selectedCellState, selectionKind, workbook, currentSheetName];
+  return () => {
+    if (wb !== workbook || sheet !== currentSheetName) return false;
+    if (focus === focusedCellState && end === selectedCellState && kind === selectionKind) return true;
+    setSelectionKind(kind, { repaint: false });
+    setFocusedCell(focus ? focus.rowKey : "", focus ? focus.colIndex0 : -1, { scroll: false });
+    if (end) setSelectedCell(end.rowKey, end.colIndex0, { scroll: false });
+    return true;
+  };
+}
+
 // Wartość komórki w składni szybkiego szukania. null = nie da się jej wyrazić
 // (&&, ||, { } rozbiłyby zapytanie na części; „ !” parser bierze za wykluczenie słowa,
 // a cudzysłów w środku zamknąłby frazę — „Uwaga !pilne” dawało dwa warunki).
@@ -562,6 +602,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
   cellMenuReturnFocus = viaKeyboard ? td : null;
   head.append(h, v);
 
+  const restoreSelection = swbKeepSelection();
   const frag = document.createDocumentFragment();
   frag.appendChild(head);
   cellMenuItems(cellMenuTarget).forEach((item, i) => {
@@ -571,7 +612,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
     btn.setAttribute("role", "menuitem");
     btn.tabIndex = i === 0 ? 0 : -1;
     btn.textContent = item.label;
-    btn.addEventListener("click", item.run);
+    btn.addEventListener("click", () => { if (restoreSelection()) item.run(); else closeCellMenu({ restoreFocus: false }); });
     frag.appendChild(btn);
   });
   cellMenuEl.replaceChildren(frag);
@@ -643,7 +684,7 @@ if (cellMenuEl && tbodyEl) {
   tableEl.addEventListener("touchstart", (e) => {
     lpCancel();
     if (e.touches.length !== 1 || !workbook) return;
-    const td = cellMenuTd(e.target);
+    const td = cellMenuTd(swbTouchEl(e));
     if (!td) return;
     const touch = e.touches[0];
     lpX = touch.clientX;

@@ -171,6 +171,25 @@ body.rb-on .rb-search > .quick-search .qs-field { flex: 1 1 120px; min-inline-si
   /* pole zostaje w drzewie (da się dać mu fokus), tylko zwinięte do zera */
   body.rb-on .rb-search > .quick-search:not(:focus-within):not(.qs-expanded) > .qs-field { flex: 0 0 0; inline-size: 0; min-inline-size: 0; opacity: 0; overflow: hidden; }
 }
+/* Palec (iPad): przyciski górnego paska 36 px, rząd 38 → 44 px. Mysz zostaje przy 28 px. */
+@media (pointer: coarse) {
+  .rb-r1, .rb-r1 > .rb-strip { block-size: 44px; }
+  .rb-file, .rb-r1 .rb-mode,
+  body.rb-on .rb-act :is(.hero-save, .panel-toggle, .app-update-btn),
+  .rb-slot.rb-search { block-size: 36px; }
+  body.rb-on .rb-act .app-menu-btn { inline-size: 36px; block-size: 36px; }
+  body.rb-on .rb-search > .quick-search { min-block-size: 36px; }
+  body.rb-on .rb-search > .quick-search input,
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) input { block-size: 34px; }
+  body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; }
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) .qs-flag { block-size: 36px; min-inline-size: 36px; }
+  /* przełączniki leżą W polu — szersze zjadałyby miejsce na tekst i wchodziły pod listę „Filtruj” */
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) { inline-size: min(720px, calc(100vw - 320px)); }
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) .qs-field { flex-basis: 250px; min-inline-size: 250px; }
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) > select { max-inline-size: 112px; }
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) > select,
+  body.rb-on .rb-search > .quick-search.qs-expanded > :is(.qs-operators-toggle, .qs-scope-toggle, #quickSearchColumnsBtn) { block-size: 36px; }
+}
 
 /* ── rząd 2 ── */
 .rb-r2 {
@@ -220,6 +239,7 @@ body:is(.rb-on, .ph-on) .rb-panel .tb-menu-btn { block-size: 28px; }
   font: 600 11px/1 var(--font); cursor: pointer;
   box-shadow: 0 1px 3px rgba(18, 30, 23, 0.12);
 }
+@media (pointer: coarse) { .rb-nudge { block-size: 36px; min-inline-size: 36px; border-radius: 18px; } }
 .rb-strip.has-l .rb-nudge-l,
 .rb-strip.has-r .rb-nudge-r { display: inline-flex; }
 .rb-nudge-l { margin-inline-end: 4px; }
@@ -497,6 +517,13 @@ body:is(.rb-on, .ph-on) .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetB
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+/* tablet (palec, bez kart — app.css chowa .sheet-tabs): przycisk pokazuje nazwę bieżącego arkusza */
+@media (pointer: coarse) {
+  body.rb-on .table-foot > #heroSheetBtn, body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn { block-size: 36px; inline-size: auto; padding: 0 12px; max-inline-size: 220px; font-size: 13px; touch-action: manipulation; }
+  body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn > .hero-sheet-name { display: block; }
+  body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn > .hero-sheet-caret { display: inline; }
+  body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn::before { content: none; }
+}
 
 /* ── mini pasek nad zaznaczeniem (etap 5; app/mini-bar.js) ──
    Często widziany, więc wejście krótkie (150 ms) i od strony zaznaczenia; znika od razu. */
@@ -648,7 +675,7 @@ body.rb-classic .rb-cl .fmt-gcap[data-g="edit"] { grid-column: 14 / 17; }
 
 /* ── telefon z plikiem (etap 7a, makieta v2 „Telefon”; ribbon.js placePhone) ──────────────────────────
    Pasek u góry: ← · Cofnij · nazwa pliku i arkusz · Tryb · Zapisz (tylko przy zmianach) · ⋯.
-   Wymiary: góra 40 px, rząd Szukaj 40 px (przyciski w polu 32 px), dół 40 px — w każdym rzędzie
+   Wymiary: góra 40 px, rząd Szukaj 40 px (przyciski w polu 36 px), dół 40 px — w każdym rzędzie
    jedna oś i jedna wysokość (Mateusz: 44 px było za duże). Pasek pod wycięciem ekranu (safe area). */
 .ph-top[hidden] { display: none !important; }
 .ph-top {
@@ -675,7 +702,7 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
 /* Tryb: sama ikona (nazwa trybu w aria-label i w menu) */
 .ph-top .rb-mode { block-size: 36px; min-inline-size: 44px; padding: 0 9px; gap: 2px; touch-action: manipulation; }
 .ph-top .rb-mode .rb-mode-txt { display: none; }
-.ph-top .hero-save { block-size: 34px; min-block-size: 34px; padding: 0 12px; margin-inline: 2px; box-shadow: none; touch-action: manipulation; }
+.ph-top .hero-save { block-size: 36px; min-block-size: 36px; padding: 0 12px; margin-inline: 2px; box-shadow: none; touch-action: manipulation; }
 .ph-top .hero-save:not(.is-dirty) { display: none; }
 /* menu trybu pod przyciskiem: ribbon.js liczy pozycję od okna (wstążka schowana), więc fixed */
 .ph-top #rbModeMenu { position: fixed; z-index: 60; }
@@ -683,13 +710,13 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
 body.ph-on #quickSearch { font-size: 16px; }
 /* lupa zbędna: szukanie uruchamia klawisz „Szukaj” na klawiaturze (enterkeyhint) — więcej miejsca na pole */
 body.ph-on #quickSearchBtn { display: none; }
-/* rząd Szukaj: pole i przyciski obok 40 px, przyciski w polu 32 px */
+/* rząd Szukaj: pole i przyciski obok 40 px, przyciski w polu 36 px (cel dotykowy) */
 body.ph-on .table-toolbar { align-items: center; }
 /* tylko zwinięte pole: po „suwakach” (qs-expanded) opcje szukania schodzą do drugiego rzędu — stała wysokość je ucinała */
 body.ph-on .table-toolbar > #quickSearchWrap:not(.qs-expanded) { block-size: 40px; min-block-size: 40px; }
 body.ph-on .table-toolbar > #quickSearchWrap.qs-expanded { min-block-size: 40px; }
 body.ph-on .table-toolbar > :is(#fmtSheetBtn, #panelToggle, #toolbarToggle) { block-size: 40px; min-block-size: 40px; inline-size: 40px; min-inline-size: 40px; padding: 0; margin-block: 0; }
-body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { block-size: 32px; min-block-size: 32px; }
+body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { block-size: 36px; min-block-size: 36px; min-inline-size: 36px; }
 /* pasek formuły tylko podczas edycji — wtedy w miejscu paska Szukaj */
 body.ph-on:not(.ph-editing) #editBars { display: none !important; }
 body.ph-on.ph-editing .table-toolbar { display: none !important; }

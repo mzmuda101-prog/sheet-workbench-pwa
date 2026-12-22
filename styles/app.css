@@ -883,7 +883,7 @@ body.splashing {
 .clear-sel-fab {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(var(--below-table, 0px) + 12px); /* nad paskami pod tabelą (ui-controls.js) */
   display: inline-flex;
   align-items: center;
   height: 44px;
@@ -996,7 +996,7 @@ body.splashing {
 
 /* Przycisk „Odznacz" (dotykowy zamiennik Esc, gdy aktywne zaznaczenie/fokus).
    Stoi nad przyciskiem „Do góry", by oba mogły być widoczne naraz. */
-.clear-sel-fab { bottom: 72px; }
+.clear-sel-fab { bottom: calc(var(--below-table, 0px) + 66px); }
 
 /* ── Sheet picker FAB (mobile) ────────────────────────── */
 .sheet-picker-fab {

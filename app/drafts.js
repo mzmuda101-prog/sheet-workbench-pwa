@@ -95,7 +95,7 @@ const swbDrafts = (() => {
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
         edits: pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
-        headerRow: headerRowEl?.value || "", autoHeader: !!autoHeaderRowEl?.checked,
+        isNew: currentFileIsNew, headerRow: headerRowEl?.value || "", autoHeader: !!autoHeaderRowEl?.checked,
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
         anon: typeof swbAnon !== "undefined" ? swbAnon.draftState() : null,
       },
@@ -224,7 +224,7 @@ const swbDrafts = (() => {
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     suspended++;
     try {
-      await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle);
+      await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew });
       if (!workbook) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);

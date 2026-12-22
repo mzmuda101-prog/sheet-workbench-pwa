@@ -74,7 +74,8 @@ const swbRowOpsUi = (() => {
       c0: currentStartCol + v0,
       c1: currentStartCol + Math.min(v1, real - 1),
       derived: v0 > real - 1,
-      wholeRows: !!rect && rect.colMin === 0 && rect.colMax >= last,
+      // bez zakresu: Shift+Spacja podświetla cały wiersz samym trybem zaznaczenia (table.js)
+      wholeRows: rect ? rect.colMin === 0 && rect.colMax >= last : !isCellSelectionMode() && !isPreRowKey(focusedCellState.rowKey),
       wholeCols: !!rect && rect.rowStart === 0 && rect.rowEnd === rect.model.rows.length - 1 && rect.model.rows.length > 1,
       viewCol: v0,
     };
@@ -260,6 +261,7 @@ const swbRowOpsUi = (() => {
   function openMenu(which, at, { from = null, keyboard = false } = {}) {
     const list = items(which);
     if (!list.length || typeof workbook === "undefined" || !workbook) return false;
+    const restoreSelection = swbKeepSelection();
     const m = ensureMenu();
     if (!m.hidden && menuFrom === (from || at) && at instanceof Element) { closeMenu(false); return false; }
     closeMenu(false);
@@ -278,7 +280,7 @@ const swbRowOpsUi = (() => {
       txt.className = "app-menu-item-text";
       txt.textContent = it.label;
       b.append(s, txt);
-      b.addEventListener("click", () => { closeMenu(false); it.run(); });
+      b.addEventListener("click", () => { closeMenu(false); if (restoreSelection()) it.run(); });
       return b;
     }));
     m.hidden = false;
@@ -341,7 +343,7 @@ const swbRowOpsUi = (() => {
     tableEl.addEventListener("touchstart", (e) => {
       cancel();
       if (e.touches.length !== 1) return;
-      const h = headTarget(e.target);
+      const h = headTarget(swbTouchEl(e));
       if (!h || !canEdit()) return;
       sx = e.touches[0].clientX; sy = e.touches[0].clientY;
       timer = window.setTimeout(() => {

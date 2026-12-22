@@ -1797,10 +1797,12 @@
           </button>
         </div>
         <form id="saveAsForm">
-          <label class="field" id="saveAsFieldLabel">
-            Nazwa pliku (xlsx lub xlsm)
-            <input id="saveAsNameInput" type="text" autocomplete="off" spellcheck="false" />
-          </label>
+          <div class="app-dialog-body">
+            <label class="field app-dialog-field" id="saveAsFieldLabel">
+              Nazwa pliku (xlsx lub xlsm)
+              <input id="saveAsNameInput" type="text" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
           <div class="modal-actions">
             <button class="btn ghost" id="cancelSaveAsModal" type="button">Anuluj</button>
             <button class="btn" id="confirmSaveAsModal" type="submit">Zapisz</button>

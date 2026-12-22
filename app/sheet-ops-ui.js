@@ -49,7 +49,7 @@ const swbSheetOpsUi = (() => {
     const file = new File([bytes], `${t("newWorkbookBase")}${++bookCounter}.xlsx`, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     if (typeof swbRecent !== "undefined") swbRecent.skipNextOpen(); // pusty zeszyt nie trafia do „Ostatnio otwierane”
     // window.handleFile: pyta o niezapisane zmiany poprzedniego pliku (drafts.js)
-    const opened = await window.handleFile(file);
+    const opened = await window.handleFile(file, null, { isNew: true });
     if (!opened || !workbook) { bookCounter--; return false; }
     if (typeof sheetEditUi !== "undefined") sheetEditUi.setMode("edit"); // od razu do pisania
     openSheet(workbook.SheetNames[0]);

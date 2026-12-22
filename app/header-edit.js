@@ -386,7 +386,7 @@ if (theadEl) {
   theadEl.addEventListener("touchstart", (e) => {
     lpCancel();
     if (e.touches.length !== 1 || !workbook) return;
-    const th = thFrom(e.target);
+    const th = thFrom(swbTouchEl(e));
     if (!th) return;
     lpX = e.touches[0].clientX;
     lpY = e.touches[0].clientY;

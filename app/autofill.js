@@ -413,7 +413,6 @@ function swbFillCopy(direction) {
 // („Wypełnij serią / w dół / w prawo”, filter-bar.js) — świadomy wybór zamiast gestu, który
 // łatwo zrobić niechcący. Mysz i rysik zostają przy wypełnianiu jak w Excelu.
 
-let swbForwardedTapAt = 0; // czas dotknięcia przekazanego z uchwytu do komórki (onGridCellClick)
 const swbFillHandle = (() => {
   if (typeof document === "undefined" || typeof tbodyEl === "undefined" || !tbodyEl) return { sync() {} };
   const el = document.createElement("span");
@@ -655,11 +654,14 @@ const swbFillHandle = (() => {
       // Stuknięcie BEZ ruchu = stuknięcie w komórkę pod uchwytem. W zamrożonej kolumnie uchwyt
       // (pole 36 px) leży w komórce i zakrywał ją prawie całą — drugie stuknięcie nie otwierało
       // menu, a podwójne edycji (Chrome na Androidzie dodatkowo „przyciąga” palec do uchwytu).
-      // Samo przekazanie robi natywny „click” w uchwyt (niżej) — zrobione tutaj, zamykałby je
-      // ten właśnie click (menu/edytor otwarte przed nim).
+      // Przekazujemy od razu: Safari po preventDefault na pointerdown nie wysyła „click” wcale (stuknięcie
+      // przepadało), a w Chrome spóźniony „click” połykamy niżej (inaczej zamknąłby menu/edytor).
       if (!cancelled && e && !d.end && d.main && Math.hypot(dx, dy) < 8) {
         sync();
-        tapThrough = { x: e.clientX, y: e.clientY, t: performance.now() };
+        tapPassedAt = performance.now();
+        document.elementsFromPoint(e.clientX, e.clientY)
+          .find((n) => n.tagName === "TD" && (tbodyEl.contains(n) || n.classList.contains("pre-cell")))
+          ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
         return;
       }
       if (!cancelled && fast && typeof swbJumpToEdge === "function") {
@@ -695,25 +697,15 @@ const swbFillHandle = (() => {
     }
     sync();
   };
-  // Stuknięcie palcem w uchwyt bez ruchu → klik w to, co leży pod palcem: komórkę albo numer
-  // wiersza (Chrome na Androidzie „przyciąga” palec do pobliskiego uchwytu, także od numeru wiersza).
-  let tapThrough = null;
-  const passTap = (e) => {
-    e.stopPropagation();
+  // „click” po stuknięciu w uchwyt już przekazanym do komórki; nowe dotknięcie zaczyna od zera
+  let tapPassedAt = -1e4;
+  window.addEventListener("pointerdown", () => { tapPassedAt = -1e4; }, true);
+  window.addEventListener("click", (e) => {
+    if (!e.isTrusted || !(performance.now() - tapPassedAt < 800 || el.contains(/** @type {Node} */ (e.target)) || elStart.contains(/** @type {Node} */ (e.target)))) return;
+    tapPassedAt = -1e4;
+    e.stopImmediatePropagation();
     e.preventDefault();
-    const tap = tapThrough;
-    tapThrough = null;
-    if (!tap || performance.now() - tap.t > 800) return;
-    const under = document.elementsFromPoint(tap.x, tap.y)
-      .find((n) => n.tagName === "TD" && (tbodyEl.contains(n) || n.classList.contains("pre-cell")));
-    if (!under) return;
-    // podwójne stuknięcie liczy się od DOTKNIĘCIA, nie od spóźnionego „click” (pod obciążeniem
-    // przychodzi później i dwutap wyglądał na dwa wolne stuknięcia)
-    swbForwardedTapAt = Date.now() - (performance.now() - tap.t);
-    try { /** @type {HTMLElement} */ (under).click(); } finally { swbForwardedTapAt = 0; }
-  };
-  el.addEventListener("click", passTap);
-  elStart.addEventListener("click", passTap);
+  }, true);
   el.addEventListener("dblclick", (e) => {
     e.preventDefault();
     e.stopPropagation();
