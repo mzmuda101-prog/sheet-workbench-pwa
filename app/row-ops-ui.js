@@ -112,7 +112,7 @@ const swbRowOpsUi = (() => {
     const total = ops.reduce((s, o) => s + o.count, 0);
     const key = `${kind === "ins" ? "Ins" : "Del"}${axis === "row" ? "Rows" : "Cols"}`;
     const sheet = currentSheetName;
-    const sel = { ...tg, ops, kind, axis };
+    const sel = { ...tg, ops, kind, axis, rowKey: `wide:${tg.rows[0]}` };
     busy = true;
     try {
       const ok = await swbSheetOpsUi.apply(async (zip) => {
@@ -132,6 +132,7 @@ const swbRowOpsUi = (() => {
         undo: t(`roStep${key}`, { n: total }),
         shift: ops.map((o) => ({ axis, kind, at: o.at, count: o.count })),
         anchor: kind === "ins" && axis === "row" ? { row: side === "after" ? tg.rows[tg.rows.length - 1] : tg.rows[0], after: side === "after" } : null,
+        sel, // co zaznaczyć po Cofnij
         undoKey: "roUndone",
         redoKey: "roRedone",
         failKey: "roFailed",
@@ -172,18 +173,25 @@ const swbRowOpsUi = (() => {
         return best ? getRowSelectionKey(best) : null;
       };
       const lastCol = (view.headers?.length || 1) - 1;
-      const first = sel.ops[sel.ops.length - 1]; // najwyższy kawałek (przy usuwaniu kolejność od dołu)
+      const first = sel.ops.reduce((a, b) => (b.at < a.at ? b : a)); // najwyższy kawałek
+      const { scrollTop, scrollLeft } = tableWrapEl;
       if (sel.axis === "row") {
         const k1 = keyAt(first.at - 1);
         const k2 = sel.kind === "ins" ? keyAt(first.at - 1 + first.count - 1) : k1;
         if (!k1 || !k2) { setSelectedCell("", -1); setFocusedCell("", -1); return; }
-        if (sel.wholeRows && typeof swbSelectWholeRows === "function") swbSelectWholeRows(k1, k2);
+        if (sel.wholeRows && typeof swbSelectWholeRows === "function") {
+          setFocusedCell(k1, 0, { scroll: true });
+          tableWrapEl.scrollLeft = scrollLeft;
+          swbSelectWholeRows(k1, k2);
+        }
         else { setFocusedCell(k1, Math.min(sel.viewCol, lastCol), { scroll: true }); if (k2 !== k1) setSelectedCell(k2, Math.min(sel.viewCol, lastCol), { scroll: false }); }
       } else {
         const c = Math.max(0, Math.min(lastCol, first.at - 1 - currentStartCol));
         const c2 = sel.kind === "ins" ? Math.min(lastCol, c + first.count - 1) : c;
-        if (sel.wholeCols && typeof swbSelectWholeCols === "function") swbSelectWholeCols(c, c2);
-        else if (focusedCellState) { setFocusedCell(focusedCellState.rowKey, c, { scroll: true }); if (c2 !== c) setSelectedCell(focusedCellState.rowKey, c2, { scroll: false }); }
+        const k = focusedCellState?.rowKey || (view.rows.some((row) => getRowSelectionKey(row) === sel.rowKey) ? sel.rowKey : getRowSelectionKey(view.rows[0]));
+        setFocusedCell(k, c, { scroll: true });
+        if (sel.wholeCols && typeof swbSelectWholeCols === "function") { tableWrapEl.scrollTop = scrollTop; swbSelectWholeCols(c, c2); }
+        else if (c2 !== c) setSelectedCell(k, c2, { scroll: false });
       }
       if (typeof giveGridDomFocus === "function") giveGridDomFocus();
     } catch { /* zaznaczenie pomocnicze — operacja już się udała */ }
@@ -385,7 +393,7 @@ const swbRowOpsUi = (() => {
     document.addEventListener("keydown", onKey);
   }
 
-  return { init, run, kept, items, cellMenuItems, openMenu, closeMenu };
+  return { init, run, reselect, kept, items, cellMenuItems, openMenu, closeMenu };
 })();
 
 document.addEventListener("DOMContentLoaded", () => swbRowOpsUi.init());

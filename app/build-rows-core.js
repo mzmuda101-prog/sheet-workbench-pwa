@@ -490,7 +490,8 @@
       }
       if (isDateFormatCode(cell.z)) return localizeDateWords(shown, cell.z);
     }
-    if (t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
+    // data w kolumnie 0,00 to też liczba na ekranie (46361,00); data bez formatu zostaje datą
+    if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/\d[.,]\d/.test(shown)) return shown;
     return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
   }
 

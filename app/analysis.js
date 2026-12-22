@@ -633,6 +633,7 @@ function inferAggregationValueKind(header, profile) {
   const baseHeader = parseRepeatedHeader(header)?.base || cleanSectionLabel(header) || header;
   const norm = normalizeAnalysisKey(baseHeader);
   if (profile?.measureType === "date_range") return "duration";
+  if (profile?.timeCount > 0 && profile.timeCount >= profile.nonEmptyCount / 2) return "time";
   if (profile?.dateCount > 0 || /\b(data|date|created|closed|start|end|od|do|termin|deadline)\b/.test(norm)) return "date";
   if (profile?.durationCount > 0 || norm.includes("dlugosc") || norm.includes("czas")) return "duration";
   if (profile?.numericCount > 0) return "number";
@@ -642,6 +643,7 @@ function inferAggregationValueKind(header, profile) {
 function formatAggregationMetricValue(value, kind = "number") {
   if (!Number.isFinite(value)) return t("aggregationMissing");
   if (kind === "duration") return formatDurationDays(value);
+  if (kind === "time") return swbTimeText(value);
   if (kind === "date") {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return t("aggregationMissing");
@@ -663,6 +665,7 @@ function collectAggregationProfiles(model) {
       idx,
       nonEmptyCount: 0,
       numericCount: 0,
+      timeCount: 0, // godziny i czas trwania — też liczby (numericCount)
       durationCount: 0,
       dateCount: 0,
       textCount: 0,
@@ -680,6 +683,11 @@ function collectAggregationProfiles(model) {
       if (!text) return;
       profile.nonEmptyCount += 1;
       profile.uniqueValues.add(normalizeAnalysisKey(text));
+      if (swbTimeValue(row, idx, raw, display) != null) {
+        profile.timeCount += 1;
+        profile.numericCount += 1;
+        return;
+      }
 
       // Data liczona leniwie: dla zwykłych liczb w kolumnie nie-czasowej wynik i tak
       // był odrzucany, a parseDateFlexible odpalało się raz na KAŻDĄ komórkę arkusza.
@@ -871,6 +879,9 @@ function detectAggregationMeasureCandidates(model, profiles) {
           return date instanceof Date && !Number.isNaN(date.getTime()) ? date.getTime() : null;
         }
         const raw = row.values?.[profile.idx];
+        const time = swbTimeValue(row, profile.idx, raw, getDisplayValue(row, profile.idx));
+        if (time != null) return time;
+        if (kind === "time") return null; // zwykła liczba albo data w kolumnie godzin to nie doby
         if (typeof raw === "number" && Number.isFinite(raw)) return raw;
         return parseDurationDaysFlexible(raw ?? getDisplayValue(row, profile.idx));
       },
@@ -919,7 +930,7 @@ function chooseDefaultAggregationMeasure(measures) {
   if (duration) return duration.key;
   const date = measures.find((candidate) => candidate.kind === "date");
   if (date) return date.key;
-  const numeric = measures.find((candidate) => candidate.measureType === "column" && candidate.kind === "number");
+  const numeric = measures.find((candidate) => candidate.measureType === "column" && (candidate.kind === "number" || candidate.kind === "time"));
   return numeric ? numeric.key : "count_rows";
 }
 
@@ -976,6 +987,7 @@ function getAllowedAggregationsForMeasures(selectedMeasures) {
 function getPrimaryAggregationValueKind(measures, aggregation) {
   if (aggregation === "earliest" || aggregation === "latest") return "date";
   if (aggregation === "distinct" || aggregation === "count") return "number";
+  if (measures.length && measures.every((measure) => measure.kind === "time")) return "time";
   if (measures.some((measure) => measure.kind === "duration")) return "duration";
   return "number";
 }
@@ -2330,7 +2342,7 @@ function inferColumnProfileType(stats) {
 function formatColumnProfileRange(profile) {
   if (!profile) return "";
   if (profile.type === "liczby" && Number.isFinite(profile.minValue) && Number.isFinite(profile.maxValue)) {
-    return `${profile.minValue} -> ${profile.maxValue}`;
+    return profile.time ? `${swbTimeText(profile.minValue)} -> ${swbTimeText(profile.maxValue)}` : `${profile.minValue} -> ${profile.maxValue}`;
   }
   if (profile.type === "daty" && profile.minDate instanceof Date && profile.maxDate instanceof Date) {
     return `${toDisplay(profile.minDate)} -> ${toDisplay(profile.maxDate)}`;
@@ -2352,6 +2364,7 @@ function collectColumnProfiles() {
       totals: 0, // komórki podsumowań („Razem”) — poza profilem: nie są danymi kolumny
       nonEmpty: 0,
       numericCount: 0,
+      timeCount: 0, // godziny i czas trwania — też liczby (numericCount)
       dateCount: 0,
       textCount: 0,
       formulaCount: 0,
@@ -2369,7 +2382,9 @@ function collectColumnProfiles() {
       const displayValue = getDisplayValue(row, colIdx);
       const text = String(displayValue ?? "").trim();
       if (text === "") return;
-      if (totals.size && typeof value === "number" && (colIdx < realCols
+      const time = swbTimeValue(row, colIdx, value, text);
+      const num = time ?? (typeof value === "number" ? value : null);
+      if (totals.size && num != null && (colIdx < realCols
         ? totals.has(row.rowIndex0 * 16384 + currentStartCol + colIdx)
         : swbIsTotalRow(row))) { stats.totals += 1; return; }
 
@@ -2378,12 +2393,13 @@ function collectColumnProfiles() {
       if (text.length > 60) stats.longTextCount += 1;
 
       if (typeof value === "string" && value.startsWith("=")) stats.formulaCount += 1;
-      if (typeof value === "number") {
+      if (num != null) {
         stats.numericCount += 1;
-        stats.sum += value;
-        stats.minValue = stats.minValue == null ? value : Math.min(stats.minValue, value);
-        stats.maxValue = stats.maxValue == null ? value : Math.max(stats.maxValue, value);
+        stats.sum += num;
+        stats.minValue = stats.minValue == null ? num : Math.min(stats.minValue, num);
+        stats.maxValue = stats.maxValue == null ? num : Math.max(stats.maxValue, num);
       }
+      if (time != null) { stats.timeCount += 1; return; } // to nie data z 1899 ani 1904 roku
 
       const asDate = parseDateFlexible(value);
       if (asDate instanceof Date) {
@@ -2443,11 +2459,13 @@ function collectColumnProfiles() {
       emptyPct: totalRows ? Math.round((emptyCount / totalRows) * 100) : 0,
       uniqueCount,
       numericCount: stats.numericCount,
+      timeCount: stats.timeCount,
       sum: stats.sum,
       type,
       topValues,
       rangeLabel: formatColumnProfileRange({
         type,
+        time: stats.timeCount > 0 && stats.timeCount === stats.numericCount,
         minValue: stats.minValue,
         maxValue: stats.maxValue,
         minDate: stats.minDate,
@@ -2641,6 +2659,7 @@ function formatMonthlyValue(val, metric, measureType) {
   if (metric === "occurrences" || metric === "rows") return String(Math.round(val));
   if (measureType === "date" && (metric === "avg" || metric === "min" || metric === "max")) return formatMonthlyDate(val);
   if (measureType === "duration") return formatMonthlyDuration(val);
+  if (measureType === "time") return swbTimeText(val);
   const rounded = Math.round(val * 100) / 100;
   return (typeof formatStatNumber === "function") ? formatStatNumber(rounded) : String(rounded);
 }
@@ -2696,6 +2715,7 @@ function renderMonthlySummary() {
     if (idx == null) return null;
     if (allDateIdx.has(idx)) return "date";
     const pr = profiles.find((p) => p.idx === idx);
+    if (pr && pr.timeCount > 0 && pr.timeCount >= pr.nonEmptyCount / 2) return "time";
     if (pr && pr.durationCount / pr.nonEmptyCount >= 0.5 && pr.durationCount >= pr.numericCount) return "duration";
     return "number";
   };
@@ -2753,6 +2773,7 @@ function renderMonthlySummary() {
     const raw = (row.values ? row.values[colIdx] : null) ?? getDisplayValue(row, colIdx);
     if (measureType === "date") { const d = parseDateFlexible(raw); return (d instanceof Date && !isNaN(/** @type {any} */ (d))) ? d.getTime() : null; }
     if (measureType === "duration") return parseDurationDaysFlexible(raw);
+    if (measureType === "time") return swbTimeValue(row, colIdx, raw, getDisplayValue(row, colIdx));
     return parseCellNumber(row.values ? row.values[colIdx] : null, getDisplayValue(row, colIdx));
   };
   // Odstęp dat: span (max − min) wybranych kolumn z datą w wierszu, w dniach (→ duracja „Xm Yd").
