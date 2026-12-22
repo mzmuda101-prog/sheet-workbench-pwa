@@ -123,8 +123,8 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   await keys(page, "5.12.2026", "Tab", "Kino", "Tab", "Rozrywka", "Tab");
   const scrolled = await page.evaluate(() => tableWrapEl.scrollLeft);
   await keys(page, "1", "Enter");
-  const left = () => { const td = tbodyEl.querySelector("td.cell-active") || tbodyEl.querySelector('tr.row-focused td[data-col-index="0"]'); return Math.round(theadEl.querySelector("tr.guide-row").cells[0].getBoundingClientRect().right - td.getBoundingClientRect().left); };
-  await page.waitForFunction(`(${left})() <= 1`, null, { timeout: 3000 }).catch(() => {}); // przewinięcie bywa w następnej klatce
+  const left = (max) => { const td = tbodyEl.querySelector("td.cell-active") || tbodyEl.querySelector('tr.row-focused td[data-col-index="0"]'); const under = Math.round(theadEl.querySelector("tr.guide-row").cells[0].getBoundingClientRect().right - td.getBoundingClientRect().left); return max === undefined ? under : under <= max; };
+  await page.waitForFunction(left, 1, { timeout: 3000 }).catch(() => {}); // przewinięcie bywa w następnej klatce
   const under = await page.evaluate(left);
   ok("B2. na telefonie Enter odsłania całą pierwszą kolumnę", scrolled > 0 && under <= 1 && (await cursor(page)) === "A4", [scrolled, under, await cursor(page)]);
   await page.setViewportSize({ width: 1280, height: 860 });
