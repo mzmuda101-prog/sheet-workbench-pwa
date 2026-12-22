@@ -7,7 +7,7 @@
 //  B11 pasek sum i grupowanie bez wierszy podsumowań; suma zaznaczenia bez zmian.
 //  F1  szukanie bez polskich znaków, podświetlenie na właściwych literach; „=” zostaje dokładne.
 //
-// Części są niezależne i idą naraz, każda we własnej karcie jednej przeglądarki.
+// Części są niezależne i idą po cztery naraz, każda we własnej karcie jednej przeglądarki.
 // ENGINE=webkit — Safari; MOBILE=1 — telefon 390 px; PART=wiersze — tylko jedna część.
 
 const pw = require("playwright");
@@ -438,10 +438,16 @@ setTimeout(() => { console.error(`BŁĄD filter-truth (${ENGINE}): przekroczony 
   };
 
   const run = Object.keys(parts).filter((p) => !process.env.PART || p === process.env.PART);
-  await Promise.all(run.map(async (part) => {
-    try { await parts[part](tools(await newPage(part))); } catch (e) { fails.push(`${part}: ${e.message}`); console.log(`BŁĄD ${part}: ${e.stack}`); }
+  // po cztery naraz, skończona część zamyka swoją kartę (dziesięć otwartych WebKitów zatykało serwer CI)
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    while (run.length) {
+      const part = run.shift();
+      let page = null;
+      try { page = await newPage(part); await parts[part](tools(page)); } catch (e) { fails.push(`${part}: ${e.message}`); console.log(`BŁĄD ${part}: ${e.stack}`); }
+      await page?.context().close();
+    }
   }));
   await browser.close();
-  console.log(fails.length ? `\nPorażki (${fails.length}):\n- ${fails.join("\n- ")}` : `\nWszystko ok (${ENGINE}${MOBILE ? ", 390 px" : ""})`);
+  console.log(fails.length ? `\nPorażki (${fails.length}):\n✗ ${fails.join("\n✗ ")}` : `\nWszystko ok (${ENGINE}${MOBILE ? ", 390 px" : ""})`);
   process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
