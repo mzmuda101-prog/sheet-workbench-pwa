@@ -18,7 +18,7 @@
 //   6. edycji z edytora komórki, Wypełnij w dół, Cofnij i Ponów, wklejeniu,
 //   7. zmianie nazwy kolumny sortowania (odświeżenie, nie nowe sortowanie),
 //   8. dopisaniu wiersza („Nowy wiersz” trafia na koniec) i jego cofnięciu,
-//   9. a zmiana arkusza i powrót zeruje pamięć (wiersze w kolejności sortowania),
+//   9. zmianie arkusza i powrocie (od v1.16.14 każdy arkusz pamięta swój widok razem z kolejnością wierszy, jak Excel),
 //  10. przewinięte okno nowego silnika (3000 wierszy): Delete w połowie listy czyści dokładnie zaznaczone,
 //      a widok zostaje przy tych wierszach,
 //  11. sortowanie i filtr w przewiniętym arkuszu to nowy układ: widok wraca na górę.
@@ -187,19 +187,15 @@ async function heldEdits(browser, failures, allErrors) {
   const undone = await modelOrder(page);
   ok("8. Cofnij nowego wiersza: dawne wiersze na miejscach", same(undone.slice(0, order0.length), order0), { len: undone.length, head: undone.slice(0, 6) });
 
-  // 9. zmiana arkusza i powrót: pamięć wyzerowana, wiersze w kolejności sortowania
+  // 9. zmiana arkusza i powrót: ta sama kolejność co przed wyjściem
+  const left = await modelOrder(page);
   const tabs = page.locator("#sheetTabs [role=tab], #sheetTabs button");
   await tabs.filter({ hasText: "Podsumowanie" }).first().click();
   await sleep(800);
   await tabs.filter({ hasText: "Obieg zadań" }).first().click();
   await sleep(1200);
-  const back = await page.evaluate(() => {
-    const keys = currentDisplayModel.rows.map(getRowSelectionKey);
-    const copy = currentDisplayModel.rows.slice();
-    sortRowsForHeaders(copy, currentDisplayModel.headers);
-    return { held: !!swbRowOrderHold, sorted: JSON.stringify(copy.map(getRowSelectionKey)) === JSON.stringify(keys), sheet: currentSheetName };
-  });
-  ok("9. zmiana arkusza: pamięć wyzerowana, kolejność z sortowania", back.sheet === "Obieg zadań" && !back.held && back.sorted, back);
+  const back = await page.evaluate(() => ({ sort: multiSortState.map((r) => r.col), sheet: currentSheetName }));
+  ok("9. zmiana arkusza i powrót: sortowanie i kolejność wierszy bez zmian", back.sheet === "Obieg zadań" && same(back.sort, ["Stan"]) && same(await modelOrder(page), left), back);
 
   allErrors.push(...errors);
   await context.close();
@@ -251,8 +247,7 @@ async function scrolledWindow(browser, failures, allErrors) {
     return { top: Math.round(tableWrapEl.scrollTop), first: first && first.dataset.rowKey, want: getRowSelectionKey(currentDisplayModel.rows[0]) };
   });
   const scrollMid = async () => { await page.evaluate(() => { tableWrapEl.scrollTop = tableWrapEl.scrollHeight / 2; }); await sleep(700); };
-  // bez aktywnej komórki: z nią widok po sortowaniu idzie za komórką (tak było i jest)
-  await page.evaluate(() => { setSelectedCell(null, NaN); setFocusedCell(null, NaN); });
+  // Z aktywną komórką, bo tak wygląda zwykłe użycie: do v1.16.18 widok zostawał wtedy w środku albo na końcu listy.
   await scrollMid();
   await page.click(`#dataTable thead th[data-sort-header][data-col-index="${STATUS}"]`);
   await sleep(900);
@@ -262,11 +257,15 @@ async function scrolledWindow(browser, failures, allErrors) {
   const midKey = await page.evaluate((col) => { const w = tableWrapEl.getBoundingClientRect(); const tr = [...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].find((t) => { const r = t.getBoundingClientRect(); return r.top > w.top + 150 && t.querySelector(`td[data-col-index="${col}"]`)?.textContent.trim(); }); return tr && tr.dataset.rowKey; }, STATUS);
   await page.click(td(midKey), { button: "right" });
   await page.waitForSelector("#cellMenu .cmi-hide", { timeout: 5000 });
-  await page.evaluate(() => { setSelectedCell(null, NaN); setFocusedCell(null, NaN); }); // jak wyżej: bez komórki, za którą widok by poszedł
   await page.click("#cellMenu .cmi-hide");
   await sleep(900);
   const filterTop = await atTop();
   ok("11. filtr (Ukryj takie) w przewiniętym arkuszu wraca na górę", filterTop.top < 50 && filterTop.first === filterTop.want, filterTop);
+  await scrollMid();
+  await page.evaluate(() => { quickSearchEl.value = "Nowak"; commitQuickSearch(); });
+  await sleep(900);
+  const searchTop = await atTop();
+  ok("11. szukanie w przewiniętym arkuszu wraca na górę", searchTop.top < 50 && searchTop.first === searchTop.want, searchTop);
   allErrors.push(...errors);
   await context.close();
 }

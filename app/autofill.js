@@ -95,7 +95,9 @@ function swbFillClassify(src, lang) {
   if (v instanceof Date) {
     const serial = swbFillSerial(v);
     if (!Number.isFinite(serial)) return { kind: "copy", key: null };
-    return serial < 1 ? { kind: "time", key: "tD", serial, asDate: true } : { kind: "date", key: "dD", serial, asDate: true };
+    // rozstrzyga format, nie wielkość: w pliku 1904 godzina 8:30 to Date z serial 1462,35, a 36:00 ma 1,5 w każdym.
+    // Wyrocznia Excela (2026-12-22, pliki 1900 i 1904): jedna komórka h:mm, [h]:mm albo mm:ss → +1 godzina
+    return serial < 1 || swbFillIsTimeFmt(src.fmt) ? { kind: "time", key: "tD", serial, asDate: true } : { kind: "date", key: "dD", serial, asDate: true };
   }
   if (typeof v === "number") {
     if (!Number.isFinite(v)) return { kind: "copy", key: null };

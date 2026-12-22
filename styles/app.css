@@ -3512,13 +3512,16 @@ details.panel[open] > summary {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 64px 24px;
+  padding: 54px 24px;
   gap: 10px;
   text-align: center;
   flex: 1;
   min-height: 280px;
+  overflow-y: auto; /* 5 szkiców i ostatnie pliki nie mieszczą się w oknie — przewijają się */
 }
+/* Środkowanie marginesami, nie justify-content: gdy treść jest wyższa niż miejsce, „center” wypychał jej początek
+   nad górną krawędź, gdzie nie sięga ani klik, ani przewijanie. */
+.empty-state::before, .empty-state::after { content: ""; margin-block: auto; }
 
 /* Ekran startowy (etap 8, 2026-11-20) — jak w Documents Workbench: kafelek z ikoną, tytuł wyraźnie większy
    niż tekst (28 px wobec 14 px), jedno zdanie o prywatności. Komunikaty „w pliku” (in-file) zostają spokojne. */

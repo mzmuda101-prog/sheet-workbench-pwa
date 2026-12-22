@@ -90,11 +90,14 @@ const swbDrafts = (() => {
     if (!stamp && currentFileHandle) {
       try { const f = await currentFileHandle.getFile(); stamp = { size: f.size, lastModified: f.lastModified }; } catch (_) { /* brak zgody — bez odcisku */ }
     }
+    // szukanie, filtry i sortowanie otwartego arkusza; błąd widoku nie może zabrać szkicu
+    let view = null;
+    try { view = structuredClone(swbViews.get(currentSheetName)); } catch (_) { /* szkic bez widoku */ }
     const rec = {
       id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
-        edits: pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
+        view, edits: pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
         isNew: currentFileIsNew, headerRow: headerRowEl?.value || "", autoHeader: !!autoHeaderRowEl?.checked,
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
         anon: typeof swbAnon !== "undefined" ? swbAnon.draftState() : null,
@@ -243,6 +246,7 @@ const swbDrafts = (() => {
       sheetSelect.value = sheetName;
       if (autoHeaderRowEl && typeof rec.data.autoHeader === "boolean") autoHeaderRowEl.checked = rec.data.autoHeader;
       if (headerRowEl && rec.data.headerRow) headerRowEl.value = rec.data.headerRow;
+      if (rec.data.view) swbViews.set(sheetName, rec.data.view); // starsze szkice go nie mają
       loadBtn?.click();
     }
     toast(t("draftRestored", { name: rec.fileName }), "success");

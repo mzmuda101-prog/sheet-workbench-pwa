@@ -71,7 +71,8 @@ const swbDrawerTabs = (() => {
     if (remember) writeLS(SWB_DRAWER_GROUP_KEY, id);
     const g = document.getElementById(id);
     // grupa bez rozwiniętej sekcji — rozwiń pierwszą (inaczej widać same tytuły), jak przy pasku ikon
-    if (!g.querySelector("details.panel[open]")) { const d = /** @type {HTMLDetailsElement | null} */ (g.querySelector("details.panel")); if (d) d.open = true; }
+    // (nie przy jednym panelu na cały ekran, rail.js: tam otwarta sekcja podmieniłaby pokazywany panel na swój)
+    if (!root.classList.contains("rb-pane") && !g.querySelector("details.panel[open]")) { const d = /** @type {HTMLDetailsElement | null} */ (g.querySelector("details.panel")); if (d) d.open = true; }
     apply();
     revealTab();
     if (scroll && scrollBox) scrollBox.scrollTop = 0;
