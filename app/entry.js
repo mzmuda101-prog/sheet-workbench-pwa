@@ -95,6 +95,13 @@ const swbEntry = (() => {
     const peers = rowsWithKey(col, key);
     return { col, key, one: !!key && peers.length === 1, solo: !peers.some((r) => r !== row && sameCells(r, cells)), cells: cells.join("|") };
   }
+  // Poprawka w tym samym wierszu przy powtórzonym albo pustym kluczu: co najmniej połowa treści została i żaden inny
+  // wiersz nie ma dawnej (wiersze zamienione miejscami albo wpisane od nowa — pytamy).
+  function corrected(row, cells, col) {
+    const had = cells.map((h, c) => [h, c]).filter(([h, c]) => h && c !== col);
+    const kept = had.filter(([h, c]) => cellSig(row, Number(c)) === h).length;
+    return kept > 0 && kept * 2 >= had.length && !candidates().some((x) => x !== row && sameCells(x, cells));
+  }
   // Numer wiersza, który NA PEWNO jest tym z id, albo null. tracked = numer rowIndex0 był przesuwany razem z arkuszem.
   function locate(id, rowIndex0, tracked) {
     if (!id || !ready()) return null;
@@ -102,7 +109,7 @@ const swbEntry = (() => {
     const peers = Number.isInteger(id.col) ? rowsWithKey(id.col, id.key) : candidates();
     const only = Number.isInteger(id.col) && !!id.key && peers.length === 1 ? peers[0] : null;
     const here = tracked ? rowAt(rowIndex0) : null;
-    if (here && peers.includes(here) && (here === only || sameCells(here, cells))) return rowIndex0;
+    if (here && peers.includes(here) && (here === only || sameCells(here, cells) || corrected(here, cells, id.col))) return rowIndex0;
     // ten sam jedyny klucz i nic, co było wpisane, się nie zmieniło (dopisane komórki nie przeszkadzają)
     if (only && id.one && cells.every((h, c) => !h || cellSig(only, c) === h)) return only.rowIndex0;
     if (!id.solo) return null;
@@ -409,7 +416,8 @@ const swbEntry = (() => {
     drafts: [], rebind: null, // niedokończone kartki do wznowienia; rebind = ta, dla której człowiek właśnie wybiera wiersz
     sheet: "", wb: null, heads: null, ops: [], // arkusz, plik, kolumny i przesunięcia, do których odnoszą się zapamiętane numery
     notes: {}, overwriteNotes: new Set(), queryMode: false, queryTotal: 0,
-    list: null, queue: null, queueDraft: null,
+    list: null, queue: null, queueDraft: null, live: new Map(), // live: arkusz → jego kolejka z tej sesji (Cofnij zmienia ją także przy innym arkuszu)
+    from: "", // z której kartki są pola przeniesione do ręcznie wybranego wiersza
     smartCfg: null, smart: null, smartLast: null,
   };
 
@@ -456,6 +464,9 @@ const swbEntry = (() => {
     return { fields: derived ? {} : cleanFields(ui.fields), notes: derived ? {} : cleanFields(ui.notes),
       smart: s ? { off: s.off, action: s.action, date: s.date, data: { ...s.data }, note: s.note } : null };
   }
+  // Co wpisano na kartce, do pokazania przy zgubionym wierszu: „kolumna: wartość”
+  const cardVals = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).map((c) => `${headers()[c]}: ${d.fields[c]}`)
+    .concat(Object.keys(d.notes || {}).map((c) => `${headers()[c]} (${t("entryNote")}): ${d.notes[c]}`), ownSmart(d));
   // Co człowiek wpisał sam w Zdaj/Wydaj (data domyślna się nie liczy): [{ kolumna z karty, wartość }]
   function ownSmart(d) {
     const s = d.smart;
@@ -470,7 +481,7 @@ const swbEntry = (() => {
   function takeDraft() {
     if (!ui.target) return null;
     /** @type {any} */
-    const d = { target: { ...ui.target }, key: ui.target.id ? ui.target.id.key : "", ...cardNow(), query: ui.query, savedAt: Date.now() };
+    const d = { target: { ...ui.target }, key: ui.target.id ? ui.target.id.key : "", ...cardNow(), from: ui.from, query: ui.query, savedAt: Date.now() };
     return ownCount(d) ? d : null;
   }
   // Kartka otwarta z kolejki zostaje przy swojej pozycji (skok do innej, Esc, odświeżenie strony).
@@ -504,7 +515,7 @@ const swbEntry = (() => {
     if (rec && rec.pinned) Object.keys(rec.pinned).forEach((k) => { const c = Number(k); if (valid(c)) { ui.pinned.add(c); if (rec.pinned[k]) pinnedVals[c] = rec.pinned[k]; } });
     if (!ui.target) ui.fields = { ...pinnedVals };
     ui.drafts = rec ? [rec.draft, ...(Array.isArray(rec.drafts) ? rec.drafts : [])].filter((d) => d && d.target) : [];
-    ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? rec.queue : null;
+    ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? ui.live.get(scopeKey()) || rec.queue : null;
     ui.heads = rec && Array.isArray(rec.heads) ? rec.heads : null;
     ui.oldCols = !!rec && !ui.heads && Array.isArray(rec.fieldOrder) && rec.fieldOrder.length !== cols.length;
   }
@@ -512,6 +523,18 @@ const swbEntry = (() => {
   // ── Zgodność z arkuszem ──
   // Wołane przed każdym rysowaniem i zapisem: numery wierszy i kolumn idą za arkuszem, a cel, którego nie da się
   // na pewno odnaleźć, przestaje być celem (kartka czeka na ponowny wybór). Zwraca true, gdy coś straciło cel.
+  //
+  // Tożsamość wiersza (id) zapisują tylko trzy miejsca: sync() po odnalezieniu wiersza, wybór człowieka i własny zapis
+  // w tym wierszu — dwa ostatnie wyłącznie, gdy current(). Cofnij i Ponów jej nie ruszają: mogą przyjść przy innym
+  // arkuszu albo przed przesunięciem numerów, więc wiersz sprawdza dopiero następny sync().
+  const current = () => ui.scope === scopeKey() && ui.wb === workbook && !ui.ops.length && swbEntry.ready();
+  // Wybór z listy narysowanej przed zmianą arkusza jest nieważny: rysujemy od nowa, człowiek wybiera jeszcze raz.
+  function stale() {
+    if (current()) return false;
+    if (ui.queue && !ui.target) { ui.queue.mode = null; ui.step = "queue"; }
+    render();
+    return true;
+  }
   const aimAt = (rowIndex0) => ({ rowIndex0, id: swbEntry.rowId(rowIndex0, ui.keyCol) });
   function sync() {
     const tracked = ui.wb === workbook;
@@ -561,14 +584,15 @@ const swbEntry = (() => {
     if (q) { keepQueueCard(); q.mode = null; ui.step = "queue"; }
     else {
       const d = takeDraft();
-      if (d) { d.lost = true; ui.drafts.unshift(d); startRebind(d); }
+      if (d) { d.lost = true; ui.drafts.unshift(d); }
+      ui.query = "";
       ui.step = 1;
     }
     clearCard();
   }
   function clearCard() {
     ui.target = null; ui.fields = ui.queue ? {} : pinnedFields(); ui.notes = {};
-    ui.overwrite = new Set(); ui.overwriteNotes = new Set(); ui.smartLast = null;
+    ui.overwrite = new Set(); ui.overwriteNotes = new Set(); ui.smartLast = null; ui.from = "";
   }
   // „Inny wiersz”: zaczęta kartka czeka nad wyborem wiersza („Wróć do niej” / „Odrzuć”), jak po odświeżeniu
   function changeTarget() {
@@ -606,9 +630,9 @@ const swbEntry = (() => {
     return lost;
   }
   function setChoice(it, r) { it.choice = it.rowIndex0 = r; it.id = swbEntry.rowId(r, ui.keyCol); }
-  // po własnym zapisie (albo jego cofnięciu) wiersze mają nową treść, ale to nadal te same wpisy
-  function refreshIds() {
-    if (ui.queue) ui.queue.items.forEach((it) => { if (Number.isInteger(it.choice) && it.state !== "done" && swbEntry.rowAt(it.choice)) setChoice(it, it.choice); });
+  // własny zapis zmienił treść tych wierszy, ale to nadal te same wpisy
+  function wrote(rows) {
+    if (ui.queue && current()) ui.queue.items.forEach((it) => { if (pickable(it) && rows.includes(it.choice)) setChoice(it, it.choice); });
   }
 
   // Kolumny przesunięte, dodane albo usunięte: map[stary numer] = nowy numer albo -1.
@@ -774,7 +798,7 @@ const swbEntry = (() => {
   const logged = () => ui.sessionLog.filter((x) => !(ui.logCards.get(x.g) || {}).off);
   function trackCard(card, flip) {
     ui.logCards.set(ui.logGroup, card);
-    if (card) card.onFlip = (off) => { refreshIds(); if (flip) flip(off); if (ui.open) drawPanel(); };
+    if (card) card.onFlip = (off) => { if (flip) flip(off); if (ui.open) drawPanel(); };
   }
 
   function drawPanel() {
@@ -835,8 +859,8 @@ const swbEntry = (() => {
         <h2 class="en-panel-title">${esc(t("entryLogTitle"))}</h2>
         ${top ? `<button class="btn btn-sm ghost" type="button" id="enLogUndo">${esc(t("entryLogUndo", { n: lastN }))}</button>` : ""}
         ${log.length ? `<ul class="en-fieldlist">${log.map((x) => `<li class="en-fieldrow">
-          <span class="en-log-key">${esc(x.key)} · ${esc(t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
-          <button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button></li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
+          <span class="en-log-key">${esc(x.key)} · ${esc(x.rowIndex0 < 0 ? t("entryRowGone") : t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
+          ${x.rowIndex0 < 0 ? "" : `<button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button>`}</li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
       slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
       slot.querySelector("#enLogUndo")?.addEventListener("click", () => {
@@ -917,7 +941,9 @@ const swbEntry = (() => {
   }
 
   // ── Krok 1: cel ──
+  const pickingItem = () => (ui.rebind && ui.rebind.item) || null; // wiersz dla pozycji kolejki, nie nowa kartka
   function renderTarget(stage, bar) {
+    const forItem = pickingItem();
     stage.innerHTML = `
       <div class="tr-card en-card">
         <div class="en-target-line"><label class="en-label" for="enTargetInput">${esc(t("entryTargetLabel"))}</label></div>
@@ -926,7 +952,7 @@ const swbEntry = (() => {
           placeholder="${esc(t("entryTargetPlaceholder"))}" value="${esc(ui.query)}">
         <div class="en-hint" id="enKeyHint">${esc(t("entryTargetHint", { col: headers()[ui.keyCol] || "" }))}</div>
         <div class="en-candidates" id="enCandidates" role="listbox" aria-label="${esc(t("entryTargetLabel"))}"></div>
-        <dl class="en-help" id="enHelp" ${String(ui.query || "").trim() ? "hidden" : ""}>
+        <dl class="en-help" id="enHelp" ${String(ui.query || "").trim() || forItem ? "hidden" : ""}>
           <dt>${esc(t("entryHelpOne"))}</dt><dd>${esc(t("entryHelpOneEx"))}</dd>
           <dt>${esc(t("entryHelpList"))}</dt><dd>${esc(t("entryHelpListEx"))}</dd>
           <dt>${esc(t("entryHelpQuery"))}</dt><dd>${esc(t("entryHelpQueryEx"))}</dd>
@@ -951,22 +977,32 @@ const swbEntry = (() => {
         ui.queueDraft = null; persistNow(); note.remove(); /** @type {HTMLElement | null} */ (overlay.querySelector("#enTargetInput"))?.focus();
       });
     }
-    [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
+    if (forItem) {
+      const note = document.createElement("div");
+      note.className = "tr-notice en-draft";
+      note.setAttribute("role", "status");
+      note.innerHTML = `<div class="tr-notice-text">${esc(t("entryQPicking", { key: forItem.text }) + valsText(itemVals(forItem)))}</div>
+        <div class="tr-notice-actions"><button class="btn btn-xs ghost" id="enQPickCancel" type="button">${esc(t("entryCancel"))}</button></div>`;
+      note.querySelector("#enQPickCancel").addEventListener("click", () => { ui.rebind = null; ui.query = ""; ui.step = "queue"; render(); });
+      stage.prepend(note);
+    } else [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
     const input = stage.querySelector("#enTargetInput");
     // ściągawka = pusty stan pola: znika, gdy pojawiają się wyniki
-    input.addEventListener("input", () => { ui.query = input.value; ui.rebindAsk = false; stage.querySelector("#enHelp").hidden = !!input.value.trim(); search(); });
+    input.addEventListener("input", () => { ui.query = input.value; ui.rebindAsk = false; stage.querySelector("#enHelp").hidden = !!input.value.trim() || !!forItem; search(); });
     input.addEventListener("keydown", onTargetKey);
     search();
     input.focus();
   }
 
   // „Masz niedokończoną kartkę…”: wznowienie od razu albo (gdy nie wiadomo, który to teraz wiersz) po wyborze wiersza.
+  const valsText = (vals) => (vals.length ? ` (${vals.join(" · ")})` : "");
+  const draftKey = (d) => d.key || (d.target.id && d.target.id.key) || d.query || (d.target.newRow ? t("entryDraftNew") : t("entryRowN", { n: excelRow(d.target.rowIndex0) }));
   function draftNotice(d, first) {
     const picking = ui.rebind === d;
-    const vals = Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).slice(0, 3).map((c) => `${headers()[c]}: ${d.fields[c]}`).concat(ownSmart(d));
-    const key = d.key || (d.target.id && d.target.id.key) || d.query || t("entryDraftNew");
+    const key = draftKey(d);
+    // szkic starszej wersji nie wie, czyj był wiersz — to nie znaczy, że arkusz się zmienił
     const text = !d.lost ? t("entryDraft", { key, n: ownCount(d) })
-      : t(picking ? "entryDraftPicking" : "entryDraftLost", { key }) + (vals.length ? ` (${vals.join(" · ")})` : "");
+      : t(picking ? "entryDraftPicking" : d.target.id ? "entryDraftLost" : "entryDraftOld", { key }) + valsText(cardVals(d));
     const gone = d.gone ? ` ${t("entryColGone", { list: d.gone.join(" · ") })}` : "";
     const note = document.createElement("div");
     note.className = "tr-notice en-draft";
@@ -989,6 +1025,7 @@ const swbEntry = (() => {
   }
   function resumeDraft(d, where) {
     ui.drafts = ui.drafts.filter((x) => x !== d);
+    ui.from = ui.rebind === d ? draftKey(d) : d.from || "";
     ui.rebind = null;
     ui.query = d.query || "";
     ui.target = where;
@@ -1006,7 +1043,7 @@ const swbEntry = (() => {
     const rows = swbEntry.candidates();
     const q = C.trimQuery(ui.query);
     // lista celów („031, 032, 045-048”) = propozycja kolejki zamiast szukania jednego wiersza
-    ui.list = ui.options.queueLists ? C.parseTargetList(q, headers(), { orList: ui.options.orNumbersAsList }) : null;
+    ui.list = ui.options.queueLists && !pickingItem() ? C.parseTargetList(q, headers(), { orList: ui.options.orNumbersAsList }) : null;
     if (ui.list) { ui.queryMode = false; ui.queryCrit = null; ui.targets = []; ui.active = 0; drawCandidates(); return; }
     ui.queryMode = !!ui.options.queryOperators && C.looksLikeQuery(q, headers());
     ui.queryCrit = null;
@@ -1067,11 +1104,11 @@ const swbEntry = (() => {
     });
     const newIdx = ui.targets.length;
     const newLabel = ui.queryMode ? t("entryNewRow") : t("entryNewRowFor", { text: q });
-    if (q) items.push(`<div class="en-cand en-cand-new" role="option" id="enCand${newIdx}" data-en-new aria-selected="${ui.active === newIdx}">${esc(newLabel)}</div>`);
+    if (q && !pickingItem()) items.push(`<div class="en-cand en-cand-new" role="option" id="enCand${newIdx}" data-en-new aria-selected="${ui.active === newIdx}">${esc(newLabel)}</div>`);
     const keyHint = overlay.querySelector("#enKeyHint");
     if (keyHint) /** @type {HTMLElement} */ (keyHint).hidden = ui.queryMode; // zapytanie szuka we wszystkich kolumnach, nie tylko w kluczu
     // przy kilku wynikach zapytania: wszystkie naraz do kolejki (np. „Status:=wzięta” → przejdź po każdym)
-    const allBtn = ui.queryMode && ui.queryTotal >= 2
+    const allBtn = ui.queryMode && ui.queryTotal >= 2 && !pickingItem()
       ? `<button class="btn btn-xs en-queue-all" type="button" data-en-queue-all>${esc(t("entryQueueAll", { n: ui.queryTotal }))}</button>` : "";
     box.innerHTML = (ui.queryMode ? `<div class="en-hint en-query-hint" id="enQueryHint">${esc(t("entryQueryHint", { n: ui.queryTotal }))}</div>${allBtn}` : "") + items.join("");
     box.querySelector("[data-en-queue-all]")?.addEventListener("click", () => openQueueRows(ui.queryHits || []));
@@ -1087,7 +1124,7 @@ const swbEntry = (() => {
   }
 
   function onTargetKey(e) {
-    const total = ui.targets.length + (ui.query.trim() ? 1 : 0);
+    const total = ui.targets.length + (ui.query.trim() && !pickingItem() ? 1 : 0);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!total) return;
@@ -1099,7 +1136,7 @@ const swbEntry = (() => {
       if (ui.list) { openQueue(ui.list); return; }
       if (ui.active >= 0) choose();
       else if (ui.rebind && ui.rebindAsk) live(t("entryPickHint"));
-      else if (ui.query.trim() && !ui.targets.length && !ui.queryMode) { ui.active = 0; choose(); }
+      else if (ui.query.trim() && !ui.targets.length && !ui.queryMode && !pickingItem()) { ui.active = 0; choose(); }
       else if (ui.queryMode && !ui.targets.length) live(t("entryQueryNone"));
       else if (ui.targets.length) live(t("entryPickHint"));
     }
@@ -1135,6 +1172,17 @@ const swbEntry = (() => {
   }
 
   function startCard(to) {
+    if (stale()) return;
+    const item = pickingItem();
+    if (item) {
+      if (ui.queue.items.some((x) => x !== item && x.choice === to.rowIndex0)) { toast(t("entryQTaken"), "warning"); return; }
+      setChoice(item, to.rowIndex0);
+      item.options = [...new Set([...(item.options || []), to.rowIndex0])];
+      item.resolve = undefined; item.cycle = undefined;
+      ui.rebind = null; ui.query = ""; ui.step = "queue";
+      render(); persistNow();
+      return;
+    }
     const where = to.newRow ? to : aimAt(to.rowIndex0);
     // ponowny wybór wiersza dla zgubionej kartki albo wiersz, który ma już zaczętą kartkę — wracają wpisane pola
     const d = ui.rebind || (to.newRow ? null : ui.drafts.find((x) => !x.lost && !x.target.newRow && x.target.rowIndex0 === to.rowIndex0));
@@ -1148,12 +1196,14 @@ const swbEntry = (() => {
     ui.overwriteNotes = new Set();
     ui.smart = newSmart();
     ui.smartLast = null;
+    ui.from = "";
     ui.step = 2;
     render();
     persistNow();
   }
 
   // ── Krok 2: pola ──
+  const fromHtml = () => (ui.from ? `<p class="en-warn" id="enFrom" role="status">${esc(t("entryFrom", { key: ui.from }))}</p>` : "");
   function renderFields(stage, bar) {
     if (smartActive()) { renderSmart(stage, bar); return; }
     const row = ui.target.newRow ? null : swbEntry.rowAt(ui.target.rowIndex0);
@@ -1196,7 +1246,7 @@ const swbEntry = (() => {
     stage.innerHTML = `<div class="tr-card en-card">
       ${walking ? queueProgressHtml() : ""}
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span>${targetTools}</div>
-      ${smartBack}${fieldsHtml}</div>`;
+      ${fromHtml()}${smartBack}${fieldsHtml}</div>`;
     stage.querySelector("#enSmartOn")?.addEventListener("click", () => { ui.smart.off = false; persistSoon(); render(); });
     stage.querySelector("#enQFixBack")?.addEventListener("click", endQueueFix);
     bar.innerHTML = `<span class="en-keys">${esc(t("entryKeysHint"))}</span>
@@ -1280,7 +1330,7 @@ const swbEntry = (() => {
     stage.innerHTML = `<div class="tr-card en-card" id="enSmart">
       ${walking ? queueProgressHtml() : ""}
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span>${targetTools}</div>
-      <p class="en-smart-state" id="enSmartState">${esc(`${itemWord()} ${keyText(row)} · ${cycleStateText(row, now)}`)}</p>
+      ${fromHtml()}<p class="en-smart-state" id="enSmartState">${esc(`${itemWord()} ${keyText(row)} · ${cycleStateText(row, now)}`)}</p>
       <div class="en-seg" role="group" aria-label="${esc(t("entrySmartAction"))}">
         ${["close", "issue"].map((a) => `<button class="en-seg-btn" type="button" data-en-action="${a}" aria-pressed="${s.action === a}">${esc(smartName(a))}</button>`).join("")}
       </div>
@@ -1506,7 +1556,9 @@ const swbEntry = (() => {
       const p = raw ? parseCellInput(raw, refIdx, col) : null;
       if (!p) return;
       typed.set(col, p.value);
-      if (notDate(col, p.type, refIdx)) add(col, { kind: "type", text: t("entryTypeWarnDate"), fix: dateFix(col, raw, refIdx) });
+      // plik z datami od 1904: sama liczba („5.12”) wraca jako data z 1904 r., a pomyłka jest ta sama
+      const type = p.type === "date" && /^\d+([.,]\d+)?$/.test(raw) ? "number" : p.type;
+      if (notDate(col, type, refIdx)) add(col, { kind: "type", text: t("entryTypeWarnDate"), fix: dateFix(col, raw, refIdx) });
       else if (p.value instanceof Date) {
         const y = p.value.getFullYear(), [lo, hi] = yearRange(col);
         if (y < lo || y > hi) add(col, { kind: "year", text: t("entryWarnYear", { y }), fix: null });
@@ -1583,6 +1635,9 @@ const swbEntry = (() => {
     reviewNow();
   }
   function reviewNow() {
+    // zgoda na nadpisanie dotyczyła wartości z poprzedniego podglądu — inna wartość = pytamy od nowa
+    const agreed = new Map(((ui.lastPlan && ui.lastPlan.changes) || []).map((c) => [`${c.kind}${c.col}`, c.raw]));
+    swbEntry.plan(planInput()).changes.forEach((c) => { if (agreed.get(`${c.kind}${c.col}`) !== c.raw) (c.kind === "note" ? ui.overwriteNotes : ui.overwrite).delete(c.col); });
     ui.lastPlan = swbEntry.plan(planInput());
     const notes = dateNotes(ui.fields, ui.target.rowIndex0);
     const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && notes.has(c.col))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
@@ -1727,18 +1782,18 @@ const swbEntry = (() => {
       action2: t("entryDoneShow"),
       onAction2: () => { close(); setFocusedCell(`wide:${res.rowIndex0}`, ui.keyCol, { scroll: true }); },
     });
-    if (ui.queue && ui.queue.mode === "fix") { endQueueFix(); drawPanel(); return; }
+    if (ui.queue && ui.queue.mode === "fix") { wrote([res.rowIndex0]); endQueueFix(); drawPanel(); return; }
     if (ui.queue && ui.queue.mode === "walk") {
       const it = ui.queue.items[ui.queue.pos];
       const q = ui.queue, was = it && it.choice;
       // cofnięta kartka z kolejki wraca do niewpisanych — inaczej kolejka mówiłaby „wpisana” o pustym wierszu
       if (it) trackCard(card, (off) => {
-        it.state = off ? "pending" : "done"; it.choice = off ? was : res.rowIndex0; q.done += off ? -1 : 1;
-        refreshIds();
+        it.state = off ? "pending" : "done"; q.done += off ? -1 : 1;
+        // numer wpisanego wiersza szedł dalej za arkuszem (sync), więc wraca tylko wybór „nowy wiersz”
+        if (was === "new") it.choice = off ? was : res.rowIndex0;
         if (ui.open && ui.queue === q && ui.step === "queue") render();
       });
       if (it) { it.state = "done"; it.choice = it.rowIndex0 = res.rowIndex0; delete it.card; }
-      refreshIds();
       ui.queue.done = (ui.queue.done || 0) + 1;
       ui.notes = {}; ui.overwriteNotes = new Set(); ui.overwrite = new Set(); ui.target = null;
       if (ui.options.queueAutoNext) nextQueueItem(ui.queue.pos + 1);
@@ -1763,6 +1818,7 @@ const swbEntry = (() => {
   // reszta jest OSOBNA dla każdej pozycji. „Naraz” zapisuje same wspólne w istniejących wierszach
   // (jedno Cofnij), „po kolei” prowadzi kartą za kartą ze wspólnymi już wpisanymi.
   function openQueue(list) {
+    if (stale()) return;
     const resolved = C.resolveList(list.items, swbEntry.searchRows(ui.keyCol), ui.keyCol, { foldCache: swbEntry.foldCache() });
     ui.queue = {
       items: resolved.map((x) => ({
@@ -1781,6 +1837,7 @@ const swbEntry = (() => {
 
   // Kolejka z wyników zapytania: wiersze już znalezione — każda pozycja od razu „ok”.
   function openQueueRows(rowIdx) {
+    if (stale()) return;
     const rows = rowIdx.map((r) => swbEntry.rowAt(r)).filter(Boolean);
     if (!rows.length) return;
     ui.queue = {
@@ -1906,6 +1963,11 @@ const swbEntry = (() => {
     return `<span class="en-q-st is-miss" data-en-q-smart="${i}">${rowN} · ${esc(why)}</span>${d.manual ? cycleSelectHtml(it, i, d) : ""}`;
   }
 
+  const perRowLabel = (k) => {
+    const src = smartSrc();
+    return k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k;
+  };
+  const itemVals = (it) => cardVals(it.card || {}).concat(Object.keys(it.vals || {}).filter((k) => filledVal(it.vals[k])).map((k) => `${perRowLabel(k)}: ${it.vals[k]}`));
   // lista pozycji (rysowana też po zmianie daty/akcji — bez przebudowy pól, fokus zostaje)
   function drawQueueList() {
     const q = ui.queue;
@@ -1914,8 +1976,7 @@ const swbEntry = (() => {
     const smart = qSmartOn();
     const keys = perRowKeys();
     const src = smartSrc();
-    const keyLabel = (k) => (k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k);
-    const valsHtml = (it, i) => (!pickable(it) || !keys.length ? "" : `<div class="en-q-vals">${keys.map((k) => `<label class="en-q-val"><span>${esc(keyLabel(k))}</span><span class="visually-hidden"> ${esc(it.text)}</span>
+    const valsHtml = (it, i) => (!pickable(it) || !keys.length ? "" : `<div class="en-q-vals">${keys.map((k) => `<label class="en-q-val"><span>${esc(perRowLabel(k))}</span><span class="visually-hidden"> ${esc(it.text)}</span>
       <input class="en-input" data-en-q-val="${i}" data-key="${k}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc((it.vals && it.vals[k]) ?? "")}"></label><div class="en-preview"></div>`).join("")}</div>`);
     ul.innerHTML = q.items.map((it, i) => {
       const head = pickable(it)
@@ -1925,10 +1986,12 @@ const swbEntry = (() => {
       let ctl = smart ? queueSmartStatus(it, i) : null;
       if (ctl) return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
       if (it.status === "ok") ctl = `<span class="en-q-st is-ok">${esc(t("entryQOk", { n: excelRow(it.rowIndex0) }))}</span>`;
-      else if (it.status === "ambiguous" || it.status === "lost") ctl = `<label class="en-q-st is-warn"><span class="visually-hidden">${esc(it.text)}: </span>${esc(t(it.status === "lost" ? "entryQLost" : "entryQAmbiguous"))}
+      else if (it.status === "ambiguous" || it.status === "lost") ctl = `<label class="en-q-st is-warn"><span class="visually-hidden">${esc(it.text)}: </span>${esc(t(it.status !== "lost" ? "entryQAmbiguous" : it.id ? "entryQLost" : "entryQOld"))}
         <select class="en-select" data-en-q-choose="${i}"><option value="">${esc(t("entryQChoose"))}</option>
         ${(it.options || []).filter((r) => !q.items.some((x) => x !== it && x.choice === r)).map((r) => `<option value="${r}" ${it.choice === r ? "selected" : ""}>${esc(rowLabel(r))}</option>`).join("")}
-        <option value="skip" ${it.choice === "skip" ? "selected" : ""}>${esc(t("entryQSkipOpt"))}</option></select></label>`;
+        <option value="find">${esc(t("entryQFind"))}</option>
+        <option value="skip" ${it.choice === "skip" ? "selected" : ""}>${esc(t("entryQSkipOpt"))}</option></select></label>`
+        + (!pickable(it) && itemVals(it).length ? `<div class="en-q-kept" data-en-q-kept="${i}">${esc(t("entryQKept", { list: itemVals(it).join(" · ") }))}</div>` : "");
       else if (it.status === "missing") ctl = `<label class="en-q-st is-miss">${esc(t("entryQMissing"))}
         <select class="en-select" data-en-q-missing="${i}"><option value="skip" ${it.choice !== "new" ? "selected" : ""}>${esc(t("entryQSkipOpt"))}</option>
         <option value="new" ${it.choice === "new" ? "selected" : ""}>${esc(t("entryQNewOpt"))}</option></select></label>`;
@@ -1966,6 +2029,9 @@ const swbEntry = (() => {
     }));
     ul.querySelectorAll("[data-en-q-choose]").forEach((sel) => sel.addEventListener("change", () => {
       const it = q.items[Number(/** @type {HTMLElement} */ (sel).dataset.enQChoose)];
+      if (stale()) return;
+      // dowolny wiersz: to samo szukanie co przy zwykłej kartce
+      if (/** @type {HTMLInputElement} */ (sel).value === "find") { ui.rebind = { item: it }; ui.query = ""; ui.step = 1; render(); return; }
       it.choice = /** @type {HTMLInputElement} */ (sel).value === "" ? null : /** @type {HTMLInputElement} */ (sel).value === "skip" ? "skip" : Number(/** @type {HTMLInputElement} */ (sel).value);
       if (Number.isInteger(it.choice)) setChoice(it, it.choice);
       it.resolve = undefined;
@@ -2009,7 +2075,7 @@ const swbEntry = (() => {
   // a pozycja liczy się od nowa (np. dopisana data „od” = cykl otwarty = gotowa do Zdaj)
   function startQueueFix(i) {
     const q = ui.queue, it = q.items[i];
-    if (!it || !Number.isInteger(it.choice)) return;
+    if (!it || !Number.isInteger(it.choice) || stale()) return;
     q.pos = i; q.mode = "fix";
     ui.target = aimAt(it.choice);
     ui.fields = {}; ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
@@ -2020,6 +2086,7 @@ const swbEntry = (() => {
   // Karta pozycji kolejki: gdy była już zaczęta, wraca z tym, co w niej wpisano.
   function openQueueCard(it) {
     ui.cardStart = "";
+    ui.from = it.card && it.status === "lost" ? it.text : "";
     if (it.card) {
       Object.assign(ui.fields, it.card.fields);
       ui.notes = { ...(it.card.notes || {}) };
@@ -2033,7 +2100,6 @@ const swbEntry = (() => {
     const q = ui.queue;
     const it = q && q.items[q.pos];
     if (it) { it.resolve = undefined; delete it.card; }
-    refreshIds();
     q.mode = null; ui.target = null; ui.fields = {}; ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
     ui.step = "queue";
     render(); persistNow();
@@ -2224,7 +2290,7 @@ const swbEntry = (() => {
     keepQueueCard();
     const q = ui.queue;
     const it = q.items[i];
-    if (!it) return;
+    if (!it || stale()) return;
     q.pos = i;
     q.mode = "walk";
     ui.target = it.choice === "new" ? { newRow: true } : aimAt(it.choice);
@@ -2370,7 +2436,7 @@ const swbEntry = (() => {
       const g = ui.logGroup;
       res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
       ui.profiles.clear();
-      refreshIds();
+      wrote(res.rows.map((r) => r.rowIndex0));
       const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
       const card = swbEntry.lastCard();
@@ -2441,12 +2507,14 @@ const swbEntry = (() => {
     ui.profiles.clear();
     if (ui.wb !== workbook) ui.sessionLog = []; // inny plik (albo inna jego wersja): tamtych wpisów tu nie ma
     if (ui.scope !== scopeKey()) {
+      if (ui.scope) ui.live.set(ui.scope, ui.queue || ui.queueDraft);
       ui.target = null; ui.fields = {}; ui.step = 1; ui.queue = null; ui.sessionLog = []; ui.smart = null; ui.rebind = null;
       ui.scope = scopeKey(); ui.sheet = currentSheetName; ui.ops = [];
       ui.wb = null; // numery ze szkicu sprawdzamy po treści
       restore();
       ui.keyCol = Number.isInteger(ui.keyColSaved) ? ui.keyColSaved : defaultKeyCol();
     }
+    if (ui.rebind) { ui.rebind = null; ui.query = ""; } // „Wybierz wiersz” sprzed wyjścia: następny numer to może być już inna kartka
     dropConsent();
     sync();
     ui.open = true;
@@ -2457,6 +2525,9 @@ const swbEntry = (() => {
     document.body.classList.add("en-active");
     setInert(true);
     requestWake();
+    // dymki stoją nad dolnym paskiem, a ten w kolejce ma na telefonie kilka rzędów przycisków
+    const bar = /** @type {HTMLElement} */ (overlay.querySelector("#enBar"));
+    new ResizeObserver(() => document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`)).observe(bar);
     ui.panel = null;
     render();
     return true;
