@@ -530,17 +530,17 @@ async function serve(name, device, dir, theme, engineArg) {
       const ok = await page.evaluate((txt) => {
         const ae = document.activeElement;
         if (!ae || ae === document.body) return false;
-        if (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA") {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", txt);
+        // Jak w przeglądarce: najpierw zdarzenie „paste”, tekst wpada do pola dopiero, gdy aplikacja go nie przejęła.
+        const free = ae.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        if (free && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) {
           const inp = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (ae);
           const s = inp.selectionStart ?? inp.value.length;
           const e = inp.selectionEnd ?? inp.value.length;
           inp.setRangeText(txt, s, e, "end");
           inp.dispatchEvent(new Event("input", { bubbles: true }));
-          return true;
         }
-        const dt = new DataTransfer();
-        dt.setData("text/plain", txt);
-        ae.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
         return true;
       }, text);
       await page.waitForTimeout(250);

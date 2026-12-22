@@ -9,13 +9,22 @@
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
   { v: "v1.16.14", pl: [
-    "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać.",
+    "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać. Każdy arkusz pamięta własny filtr i sortowanie, gdy przełączasz zakładki.",
     "Szukanie działa bez polskich znaków: „prad” znajduje „Prąd”, a „lodz” znajduje „Łódź”.",
-    "Filtr dat patrzy tylko na daty, nie na kwoty, a pasek sum i grupowanie nie doliczają wierszy z podsumowaniem (SUMA, SUMY.CZĘŚCIOWE).",
+    "Filtr dat patrzy tylko na daty (także z formuł), nie na kwoty, a „do 5.12” obejmuje cały dzień. Pasek sum i grupowanie nie doliczają wierszy z podsumowaniem (SUMA, SUMY.CZĘŚCIOWE).",
   ], en: [
-    "Search, filters and sorting stay in place when you insert, delete or move rows and columns, create a table, or use Undo and Redo. A filter follows its column, and a new row is visible right away.",
+    "Search, filters and sorting stay in place when you insert, delete or move rows and columns, create a table, or use Undo and Redo. A filter follows its column, and a new row is visible right away. Each sheet keeps its own filter and sorting when you switch tabs.",
     "Search works without Polish accents: “prad” finds “Prąd” and “lodz” finds “Łódź”.",
-    "The date filter looks only at dates, not amounts, and the totals bar and grouping no longer count total rows (SUM, SUBTOTAL) twice.",
+    "The date filter looks only at dates (including those from formulas), not amounts, and “to 5 Dec” covers the whole day. The totals bar and grouping no longer count total rows (SUM, SUBTOTAL) twice.",
+  ] },
+  { v: "v1.16.13", pl: [
+    "Kopiuj i wklej działa jak w Excelu: skopiowana formuła wkleja się jako formuła z dopasowanymi adresami (te z $ zostają). Sam wynik wklejasz poleceniem „Wklej same wartości” (⌘⇧V / Ctrl+Shift+V).",
+    "Tabela z Excela, banku lub strony internetowej wklejona do nowego arkusza albo pod danymi trafia do osobnych komórek, a brakujące wiersze i kolumny dokładają się same. Jedno Cofnij zdejmuje całość.",
+    "Kody z zerami na początku (np. 007) i długie numery kont nie tracą cyfr przy wklejaniu. Przy włączonym filtrze wklejanie nie rusza ukrytych wierszy.",
+  ], en: [
+    "Copy and paste now works like Excel: a copied formula is pasted as a formula with adjusted addresses (those with $ stay). To paste only the result, use “Paste values only” (⌘⇧V / Ctrl+Shift+V).",
+    "A table from Excel, a bank or a web page pasted into a new sheet or below your data goes into separate cells, and missing rows and columns are added automatically. One Undo removes it all.",
+    "Codes with leading zeros (such as 007) and long account numbers keep their digits when pasted. With a filter on, pasting does not touch hidden rows.",
   ] },
   { v: "v1.16.12", pl: [
     "Polski plik CSV i TSV (np. wyciąg z banku) otwiera się poprawnie: „-50,00” i „3 500,00” to prawdziwe kwoty, daty dd.mm.rrrr są datami z działającym filtrem, a polskie litery są czytelne także w plikach z Excela (Windows-1250).",

@@ -2346,6 +2346,7 @@ function collectColumnProfiles() {
   if (!currentHeaders.length || !viewRows.length) return [];
   const totalRows = viewRows.length;
   const realCols = swbRealHeaderCount();
+  const totals = swbTotalCells();
   const profiles = currentHeaders.map((header, colIdx) => {
     const stats = {
       totals: 0, // komórki podsumowań („Razem”) — poza profilem: nie są danymi kolumny
@@ -2368,8 +2369,8 @@ function collectColumnProfiles() {
       const displayValue = getDisplayValue(row, colIdx);
       const text = String(displayValue ?? "").trim();
       if (text === "") return;
-      if (typeof value === "number" && (colIdx < realCols
-        ? swbIsTotalCell(currentSheetName, row.rowIndex0, currentStartCol + colIdx)
+      if (totals.size && typeof value === "number" && (colIdx < realCols
+        ? totals.has(row.rowIndex0 * 16384 + currentStartCol + colIdx)
         : swbIsTotalRow(row))) { stats.totals += 1; return; }
 
       stats.nonEmpty += 1;

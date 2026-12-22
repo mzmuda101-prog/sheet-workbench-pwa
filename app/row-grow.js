@@ -176,6 +176,52 @@ const swbRowGrow = (() => {
     setFocusedCell(k, Math.max(0, Math.min(col, n - 1)), { scroll: true });
     return k;
   }
+  // Siatka co najmniej do wiersza lastRow (arkusza) i kolumny lastCol (widoku), od razu i bez rysowania —
+  // wklejanie, przenoszenie bloku poza dane i Ponów. Przy filtrze tylko kolumny: nowy wiersz stanąłby pod ukrytymi.
+  function growGrid(lastRow, lastCol) {
+    if (lastCol >= realCount()) { undoNoteCols(realCount()); setRealCols(lastCol + 1); }
+    if (filtered()) return;
+    const model = currentDisplayModel;
+    const n = currentHeaders.length;
+    let tail = null;
+    baseRows.forEach((r) => { if (Number.isFinite(r.rowIndex0) && (!tail || r.rowIndex0 > tail.rowIndex0)) tail = r; });
+    const styles = tail && Array.isArray(tail.cellStyles) && (tail.isDraftRow || !isEmptyRow(tail)) ? tail.cellStyles : null;
+    for (let r = (tail ? tail.rowIndex0 : currentHeaderRow - 1) + 1; r <= lastRow; r++) {
+      const values = new Array(n).fill(null);
+      const row = { values, rawValues: values, display: new Array(n).fill(""), rowIndex0: r, isDraftRow: true,
+        cellStyles: styles ? styles.map((s) => (s ? cloneStyle(s) : s)) : new Array(n).fill(null) };
+      baseRows.push(row);
+      viewRows.push(row);
+      model.rows.push(row);
+      // widok posortowany: nowe wiersze zostają na końcu, w kolejności wklejenia
+      if (swbRowOrderHold && swbRowOrderHold.src === viewRows) swbRowOrderHold.pos.set(r, swbRowOrderHold.pos.size);
+    }
+    swbHoldRowOrder();
+  }
+  // Widok na dokładnie n kolumn arkusza — bez ponownego wczytywania (kolumny wyliczane zostają na końcu).
+  function setRealCols(n) {
+    if (typeof removeDerivedColumns === "function") removeDerivedColumns();
+    const fit = (arr, fill) => { if (!Array.isArray(arr)) return; while (arr.length < n) arr.push(fill); arr.length = n; };
+    for (let i = currentHeaders.length; i < n; i++) {
+      let name = XLSX.utils.encode_col(currentStartCol + i);
+      while (currentHeaders.includes(name)) name += "_";
+      currentHeaders.push(name);
+    }
+    currentHeaders.length = n;
+    fit(currentHeaderStyles, null);
+    fit(currentSheetColWidths, null);
+    baseRows.forEach((row) => {
+      fit(row.values, null);
+      if (row.rawValues !== row.values) fit(row.rawValues, null);
+      fit(row.display, "");
+      fit(row.cellStyles, null);
+    });
+    if (typeof derivedColumns !== "undefined" && derivedColumns.length) applyDerivedColumns({ silent: true });
+    currentDisplayModel.headers = currentHeaders.slice();
+    _selViewCache = { model: null, rows: null, n: -1, pre: null, view: null };
+    swbHeaderRowTouched(currentSheetName, currentHeaderRow - 1); // nazwy z arkusza, gdy wklejenie objęło nagłówek
+    swbColumnsRefreshed();
+  }
   function totalsTableEndingAt(sheetName, r) {
     if (typeof currentTables === "undefined" || !currentTables) return false;
     return Object.values(currentTables).some((m) => {
@@ -226,6 +272,8 @@ const swbRowGrow = (() => {
   // Woła updateSheetCell / updateSheetFormulaCell PRZED zapisem komórki (r, absC) arkusza.
   // „Nowy wiersz” = za danymi z otwartego pliku i (jeszcze) pusty — po Cofnij wiersz znów jest
   // pusty, więc kolejny wpis znów dostaje wygląd i formuły (dawniej: tylko pierwszy raz).
+  let pasting = false; // wklejanie: wszystko w jednym kroku Cofnij, bez formuł „z ciągu” (Excel przy wklejaniu ich nie dopisuje)
+  function whilePasting(fn) { pasting = true; try { return fn(); } finally { pasting = false; } }
   let preparing = false; // zapis formuł poniżej też woła beforeWrite — bez rekurencji
   function beforeWrite(sheetName, r, absC) {
     if (preparing || !origLast.has(sheetName) || typeof workbook === "undefined" || !workbook) return;
@@ -239,7 +287,7 @@ const swbRowGrow = (() => {
     if (r > last) liveLast.set(sheetName, r);
     preparing = true;
     try {
-      if (typeof undoAutoPart === "function") undoAutoPart(() => prepareRow(sheetName, ws, r, absC, k, last));
+      if (typeof undoAutoPart === "function" && !pasting) undoAutoPart(() => prepareRow(sheetName, ws, r, absC, k, last));
       else prepareRow(sheetName, ws, r, absC, k, last);
     } finally { preparing = false; }
   }
@@ -273,7 +321,7 @@ const swbRowGrow = (() => {
     //    formatowania warunkowego działają od razu, bez ponownego otwierania pliku
     if (r === last + 1) growInApp(sheetName, last, r);
     // 3. formuły kolumn (tylko wiersz dodany przyciskiem / Enterem — nie np. wiersz Autosumy)
-    if (!auto || !drafts.has(k) || typeof swbFormulaCommitAt !== "function" || typeof swbFormulaShifted !== "function") return;
+    if (!auto || !(drafts.has(k) || pasting) || typeof swbFormulaCommitAt !== "function" || typeof swbFormulaShifted !== "function") return;
     const filled = [];
     // kolumny obliczeniowe tabeli Excela: nowy wiersz W tabeli dostaje ich formułę zawsze (jak Excel),
     // nie dopiero przy regule 3 z 5 wierszy — formuła z pliku jest zapisana dla 1. wiersza danych
@@ -292,6 +340,7 @@ const swbRowGrow = (() => {
         if (text && swbFormulaCommitAt(r, i, text, { silent: true }) === "ok") filled.push(XLSX.utils.encode_col(c));
       });
     }
+    if (pasting) return; // kolumny obliczeniowe tabeli tak, formuły „z ciągu” nie
     realCols.forEach((i) => {
       const c = currentStartCol + i;
       if (c === absC) return; // tu użytkownik właśnie coś wpisuje
@@ -676,7 +725,7 @@ const swbRowGrow = (() => {
     if (lost && typeof rebuildCurrentSheetData === "function") rebuildCurrentSheetData();
     const hdrR = currentHeaderRow - 1;
     if (!step.changes.some((ch) => ch.rowIndex0 === hdrR)) return false;
-    if (!columnsChanged()) return false;
+    if (Number.isInteger(step.viewCols) || !columnsChanged()) return false; // viewCols: kolumny ustawił już krok (undo.js)
     const real = realCount();
     const grew = lastColOf(workbook.Sheets[currentSheetName]) - currentStartCol + 1 > real;
     reloadStructure({ shift: { from: grew ? real : real - 1, by: grew ? 1 : -1 } });
@@ -909,7 +958,7 @@ const swbRowGrow = (() => {
   }
 
   return {
-    init, snapshot, canAdd, filtered, addDraft, calcColumn, beforeWrite, withXf, growInfo, syncButton,
+    init, snapshot, canAdd, filtered, addDraft, growGrid, setRealCols, whilePasting, calcColumn, beforeWrite, withXf, growInfo, syncButton,
     addColumn, writeColumn, reloadStructure, afterUndo, isQuietReload: () => quiet, syncGhosts,
     _state: () => ({ origLast: [...origLast], liveLast: [...liveLast], drafts: [...drafts], origLastCol: [...origLastCol] }),
   };

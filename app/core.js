@@ -791,6 +791,7 @@ let cfEvalCache = new Map(); // Map<sheetName, Map<cellRef, {fontColor?, fillCol
 let currentTables = {};
 let quickSearchOperatorsEnabled = false; // true = &&/|| traktowane jako operatory
 let currentFileName = "";
+let swbFileId = 0; // rośnie przy każdym otwarciu pliku (nazwa nie wystarcza: dwa pliki mogą się nazywać tak samo)
 // Oryginalne bajty wczytanego pliku (Uint8Array). Służą do zapisu metodą ZIP-patch:
 // podmieniamy tylko wartości edytowanych komórek w sheet.xml, zachowując tabele,
 // wykresy, style i formuły. null = brak (np. nieobsługiwany przypadek) → fallback XLSX.write.

@@ -5255,6 +5255,9 @@ thead tr.guide-row th.guide-cell.hdr-sel {
   box-shadow: inset 0 -2px 0 var(--sel-frame);
 }
 
+/* pusty nagłówek wybrany kliknięciem (cel wklejania w nowym arkuszu, header-edit.js) */
+thead tr.header-row th.hdr-sel { box-shadow: inset 0 0 0 2px var(--sel-frame); }
+
 /* Łączenie się zaznaczenia wiersza po kliknięciu z podświetleniem pasujących komórek */
 /* Tutaj stosujemy bardzo subtelne łączenie, by efekt nie był agresywny jak przy cell-selected, a raczej jak hover */
 tbody tr.row-focused td.cell-filter-match:not(.cell-selected):not(.cell-in-range) {

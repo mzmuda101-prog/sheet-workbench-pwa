@@ -688,15 +688,17 @@ function fcHasSavedResult(cell, e) {
 }
 
 // Odświeża wiersz tabeli (bieżący arkusz) po zmianie komórki r,c.
-let fcRowMapCache = { rows: null, len: -1, map: null };
+let fcRowMapCache = { rows: null, len: -1, last: null, map: null };
 function fcRowFor(r) {
   // nowy wiersz (row-grow.js) jest DOPISYWANY do tej samej tablicy baseRows — sama tożsamość tablicy
   // nie wystarcza: pamięć bez nowych wierszy zostawiała wyniki formuł w arkuszu, a w tabeli puste
   // komórki (film 2026-11-11 22:07: drugi nowy wiersz bez „Jerzy Jodłowski” w C i E)
-  if (fcRowMapCache.rows !== baseRows || fcRowMapCache.len !== baseRows.length) {
+  // sama długość też nie: Cofnij zdejmuje nowy wiersz, a następny klik dokłada INNY obiekt w to miejsce
+  const last = baseRows[baseRows.length - 1] || null;
+  if (fcRowMapCache.rows !== baseRows || fcRowMapCache.len !== baseRows.length || fcRowMapCache.last !== last) {
     const map = new Map();
     baseRows.forEach((row) => { if (row && !row.isLongViewRow && Number.isFinite(row.rowIndex0) && !map.has(row.rowIndex0)) map.set(row.rowIndex0, row); });
-    fcRowMapCache = { rows: baseRows, len: baseRows.length, map };
+    fcRowMapCache = { rows: baseRows, len: baseRows.length, last, map };
   }
   const row = fcRowMapCache.map.get(r);
   if (row) return row;
@@ -2018,10 +2020,17 @@ function swbFormulaText(sheet, ref) {
 // Formuła przesunięta o (dr, dc) — wypełnianie w dół/w prawo. Tekst w języku aplikacji.
 function swbFormulaShifted(sheet, ref, dr, dc) {
   const cell = workbook && workbook.Sheets[sheet] && workbook.Sheets[sheet][ref];
-  if (!cell || !cell.f || !FC) return null;
+  return cell && cell.f ? swbFormulaShiftText(cell.f, dr, dc) : null;
+}
+// To samo dla treści formuły z pliku (własny schowek, table.js). ownSheet: odwołania bez arkusza dostają
+// tę nazwę — formuła wycięta w jednym arkuszu i wklejona w innym dalej czyta stare miejsce (jak Excel).
+function swbFormulaShiftText(f, dr, dc, ownSheet = null) {
+  if (!FC) return null;
   try {
     const lang = typeof currentLang === "string" ? currentLang : "pl";
-    return "=" + FC.serialize(FC.shift(FC.parse(cell.f, { lang: "en" }), dr, dc), { lang });
+    let ast = FC.shift(FC.parse(f, { lang: "en" }), dr, dc);
+    if (ownSheet) ast = JSON.parse(JSON.stringify(ast), (k, n) => (n && (n.t === "ref" || n.t === "range") && n.sheet == null ? { ...n, sheet: ownSheet } : n));
+    return "=" + FC.serialize(ast, { lang });
   } catch { return null; }
 }
 
@@ -2149,6 +2158,46 @@ function fcTotalNode(n, sheet, r, c, depth) {
   return nums > 0;
 }
 const fcOwnColumnDeps = (deps, sheet, r, c) => deps.filter((d) => d.sheet === sheet && d.c1 <= c && d.c2 >= c && (d.r1 !== r || d.r2 !== r));
+
+// Podsumowania bieżącego arkusza naraz (klucz: wiersz * 16384 + kolumna), liczone raz na zmianę danych — profile
+// kolumn pytają o każdą liczbę przy każdym filtrze. Podsumowanie zaczyna się od funkcji zbierającej, więc zwykłe
+// formuły (60 tys. =C2*0,23) sprawdzamy tylko w wierszach i kolumnach, w których już jakieś znaleziono.
+let fcTotalSet = { ws: null, stamp: -1, rows: null, n: -1, set: new Set() };
+function swbTotalCells() {
+  const ws = workbook && workbook.Sheets[currentSheetName];
+  if (!ws) return new Set();
+  const m = fcTotalSet;
+  if (m.ws === ws && m.stamp === sheetDataStamp && m.rows === baseRows && m.n === baseRows.length) return m.set;
+  const set = new Set();
+  const inRow = new Set();
+  const inCol = new Set();
+  const rest = [];
+  const ask = (/** @type {number} */ r, /** @type {number} */ c) => {
+    if (!swbIsTotalCell(currentSheetName, r, c)) return;
+    set.add(r * 16384 + c);
+    inRow.add(r);
+    inCol.add(c);
+  };
+  const see = (/** @type {string} */ f, /** @type {number} */ r, /** @type {number} */ c) => {
+    if (SWB_TOTAL_ANY_RE.test(f)) ask(r, c);
+    else rest.push(r, c);
+  };
+  if (fcIndex && fcIndex.wb === workbook) { // indeks formuł (jest od pierwszej edycji) — bez przeglądania wszystkich komórek
+    fcIndex.entries.forEach((/** @type {any} */ e) => {
+      if (e.sheet === currentSheetName && ws[e.ref] && ws[e.ref].f) see(ws[e.ref].f, e.r, e.c);
+    });
+  } else {
+    const letters = Array.from({ length: swbRealHeaderCount() }, (_, i) => XLSX.utils.encode_col(currentStartCol + i));
+    baseRows.forEach((row) => letters.forEach((col, i) => {
+      if (typeof row.values[i] !== "number") return;
+      const cell = ws[col + (row.rowIndex0 + 1)];
+      if (cell && cell.f) see(cell.f, row.rowIndex0, currentStartCol + i);
+    }));
+  }
+  if (set.size) for (let k = 0; k < rest.length; k += 2) if (inRow.has(rest[k]) || inCol.has(rest[k + 1])) ask(rest[k], rest[k + 1]);
+  fcTotalSet = { ws, stamp: sheetDataStamp, rows: baseRows, n: baseRows.length, set };
+  return set;
+}
 
 // Cały wiersz: same podsumowania. Wpisana liczba albo data, albo formuła, która podsumowaniem nie jest, znaczy, że to
 // wiersz z danymi. Kolumn wyliczanych (nie ma ich w arkuszu) i dat z formuł (DZIŚ) nie pytamy.

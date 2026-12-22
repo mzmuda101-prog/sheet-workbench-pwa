@@ -72,7 +72,7 @@ function swbSheetHeaderNames() {
   for (let i = 0; i < swbRealHeaderCount(); i++) {
     const cell = sheet[swbHeaderRef(i)];
     const v = cell ? cell.v : null;
-    raw.push(v ? String(v).trim() : XLSX.utils.encode_col(currentStartCol + i));
+    raw.push(v ? (v instanceof Date ? toDisplay(v) : String(v).trim()) : XLSX.utils.encode_col(currentStartCol + i));
   }
   return makeHeadersUnique(raw);
 }
@@ -133,6 +133,15 @@ function swbSyncHeadersFromSheet() {
   renames.forEach(([, to, i]) => { currentHeaders[i] = to; });
   if (typeof dcClearCaches === "function") dcClearCaches();
   if (typeof applyDerivedColumns === "function" && typeof derivedColumns !== "undefined" && derivedColumns.length) applyDerivedColumns({ silent: true });
+  swbColumnsRefreshed();
+  swbRefreshRows(); // nowa nazwa kolumny to nie nowe sortowanie — wiersze zostają na miejscach
+  scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
+  log(`Nazwy kolumn: ${renames.map(([from, to]) => `${from} → ${to}`).join(", ")}`, "info");
+  return renames.length;
+}
+
+// Wszystko, co pamięta listę kolumn (listy wyboru, profile, filtry) — po zmianie nazw albo liczby kolumn.
+function swbColumnsRefreshed() {
   if (typeof smartInvalidateModel === "function") smartInvalidateModel();
   if (typeof currentColumnProfiles !== "undefined") currentColumnProfiles = [];
   if (typeof bumpSheetDataStamp === "function") bumpSheetDataStamp();
@@ -141,10 +150,6 @@ function swbSyncHeadersFromSheet() {
   if (typeof populateValidationColumns === "function") populateValidationColumns();
   if (typeof updateColumnSummary === "function") updateColumnSummary();
   if (typeof updateSortControls === "function") updateSortControls();
-  swbRefreshRows(); // nowa nazwa kolumny to nie nowe sortowanie — wiersze zostają na miejscach
-  scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
-  log(`Nazwy kolumn: ${renames.map(([from, to]) => `${from} → ${to}`).join(", ")}`, "info");
-  return renames.length;
 }
 
 // Wołane przez każdy zapis komórki w wierszu nagłówka (updateSheetCell, Cofnij/Ponów).
@@ -183,6 +188,11 @@ function swbHeaderTh(col) {
   return theadEl ? theadEl.querySelector(`tr.header-row th[data-col-index="${col}"]`) : null;
 }
 
+// Wiersz nagłówka jak wiersz danych — dla wklejania i Cofnij (cellStyles to TA SAMA tablica, którą rysuje tabela).
+function swbHeaderRowObj() {
+  return { rowIndex0: currentHeaderRow - 1, values: currentHeaders.slice(), display: [], cellStyles: currentHeaderStyles };
+}
+
 // Kolumna bez nazwy w arkuszu i bez żadnej wartości (pusta siatka nowego skoroszytu) — w Edycji.
 function swbHeaderIsBlankColumn(col) {
   if (!Number.isInteger(col) || col < 0 || !workbook || !currentSheetName) return false;
@@ -193,10 +203,30 @@ function swbHeaderIsBlankColumn(col) {
   return !(baseRows || []).some((r) => r && Array.isArray(r.values) && r.values[col] != null && r.values[col] !== "");
 }
 
+// Pusty nagłówek opuszczony bez wpisu (nowy skoroszyt) jest zaznaczony ZAMIAST komórki: „Wklej” na wstążce
+// zamyka jego pole, a ma trafić tutaj. Zawsze jest jedno zaznaczenie: wybór komórki je gasi (setFocusedCell).
+let swbBlankHeader = null; // { sheet, wb, col }
+function swbBlankHeaderHere() {
+  const b = swbBlankHeader;
+  return b && b.wb === workbook && b.sheet === currentSheetName ? b : null;
+}
+function swbSelectBlankHeader(col) {
+  setSelectedCell("", -1);
+  setFocusedCell("", -1);
+  swbBlankHeader = { wb: workbook, sheet: currentSheetName, col };
+  syncRangeHighlightInDom();
+}
+
+// Otwarte pole nagłówka: zatwierdź i zamknij od razu (jak flushCellEditor dla komórki), np. przed wklejeniem.
+let swbHeaderEditorDone = null;
+function swbFlushHeaderEditor() { if (swbHeaderEditorDone) swbHeaderEditorDone(); }
+
 // opts.blank: pole startuje puste (nie z zastępczą nazwą „A”), puste przy wyjściu = bez zmian i bez komunikatu
 function swbOpenHeaderEditor(col, opts = {}) {
+  if (swbHeaderTh(col)?.querySelector("input.hdr-editor")) return;
+  swbFlushHeaderEditor(); // poprzednie pole zamyka się PRZED otwarciem nowego, inaczej jego spóźnione wyjście przejmie zaznaczenie
   const th = swbHeaderTh(col);
-  if (!th || th.querySelector("input.hdr-editor")) return;
+  if (!th) return;
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
   const reason = swbHeaderRenameBlocker(col);
   if (reason) { toast(reason, "info"); return; }
@@ -208,33 +238,49 @@ function swbOpenHeaderEditor(col, opts = {}) {
   input.setAttribute("aria-label", t("hdrRenameAria", { name: currentHeaders[col] }));
   th.classList.add("hdr-editing");
   th.appendChild(input);
+  swbBlankHeader = null;
+  syncRangeHighlightInDom();
+  const kept = focusedCellState; // komórka wybrana w międzyczasie (klik obok) ma pierwszeństwo
   let done = false;
   const close = () => {
     if (done) return;
     done = true;
+    swbHeaderEditorDone = null;
     input.remove();
     th.classList.remove("hdr-editing");
   };
   const commit = () => {
     if (done) return;
-    if (opts.blank && !input.value.trim()) { close(); return; }
+    if (opts.blank && !input.value.trim()) { close(); swbSelectBlankHeader(col); return; }
     if (swbRenameColumn(col, input.value)) close();
     else { input.focus(); input.select(); }
   };
+  input.addEventListener("paste", (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (!opts.blank || input.value || !swbPasteIsCells(text)) return;
+    e.preventDefault();
+    close();
+    swbSelectBlankHeader(col);
+    pasteClipboardToSelection({ text });
+  });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") { e.preventDefault(); commit(); }
     else if (e.key === "Escape") { e.preventDefault(); close(); }
   });
   // wyjście z pola: zapisz; gdy się nie da (pusta/zdublowana nazwa) — komunikat i bez zmian
-  input.addEventListener("blur", () => setTimeout(() => {
+  const leave = () => {
     if (done) return;
-    if (!(opts.blank && !input.value.trim())) swbRenameColumn(col, input.value);
+    const empty = opts.blank && !input.value.trim();
+    if (!empty) swbRenameColumn(col, input.value);
     close();
-  }, 0));
+    if (empty && focusedCellState === kept) swbSelectBlankHeader(col);
+  };
+  input.addEventListener("blur", () => setTimeout(leave, 0));
   input.addEventListener("click", (e) => e.stopPropagation()); // klik w pole ≠ sortowanie
   input.focus();
   input.select();
+  swbHeaderEditorDone = leave;
 }
 
 // ── Menu nagłówka (prawy klik / przytrzymanie) ───────────────────────────────────
