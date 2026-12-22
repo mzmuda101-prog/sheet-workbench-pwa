@@ -955,7 +955,7 @@ function fcIsFrozenFormula(cell, entry) {
   if (!cell || !cell.f) return false;
   if (!entry || !entry.ast) return true;
   if (entry.hasUnknown) return true;
-  if (entry.hasAggregate) return true;
+  if (entry.hasAggregate || entry.viaJs) return true;
   if (entry.frozen) return true;
   if (cell.F && !entry.spill) return true; // wielokomórkowa formuła CSE (nie tablica dynamiczna)
   if (entry.unresolved && fcHasSavedResult(cell, entry)) return true;
@@ -1147,12 +1147,24 @@ function fcCellToBackendSpec(sheet, r, c, cell, entry) {
   if (cell.f) {
     if (fcIsFrozenFormula(cell, entry)) {
       if (cell.w !== "") fcFreshAggregate(sheet, r, c, cell, entry); // "" = świeży wpis, wynik dopiero po Workerze
-      return fcStaticValueSpec(cell);
+      return fcSentSpec(cell, entry);
     }
     return { kind: "f", value: fcFormulaForBackend(sheet, r, c, cell, entry) };
   }
-  if (cell._spill) return { kind: "z" };
+  if (cell._spill && !fcSpillIsFrozen(sheet, cell)) return { kind: "z" };
   return fcStaticValueSpec(cell);
+}
+// Stały wynik wysłany do Workera: fcFinishInJs porównuje go z tym, co wyszło po przeliczeniu.
+const fcSpecKey = (spec) => `${spec.kind}\u0000${spec.value}`;
+function fcSentSpec(cell, entry) {
+  const spec = fcStaticValueSpec(cell);
+  if (entry) entry.sent = fcSpecKey(spec);
+  return spec;
+}
+// Lista z formuły, której Worker nie liczy: jej pozycje idą do niego jako zwykłe wartości.
+function fcSpillIsFrozen(sheet, cell) {
+  const a = workbook.Sheets[sheet][cell._spill];
+  return !!a && !!fcIndex && fcIsFrozenFormula(a, fcIndex.entries.get(`${sheet}\u0000${cell._spill}`));
 }
 
 // Selektywne ładowanie kolumn (-66% RAM na 290k):
@@ -1256,7 +1268,7 @@ function fcBuildWasmSnapshot(wb, idx) {
         const entry = idx.entries.get(`${sn}\u0000${ref}`);
         if (fcIsFrozenFormula(cell, entry)) {
           fcFreshAggregate(sn, r, c, cell, entry);
-          const spec = fcStaticValueSpec(cell);
+          const spec = fcSentSpec(cell, entry);
           if (spec.kind !== "z") cells.push({ sheet: si, row: r, col: c, kind: spec.kind, value: spec.value });
           continue;
         }
@@ -1264,7 +1276,7 @@ function fcBuildWasmSnapshot(wb, idx) {
         cells.push({ sheet: si, row: r, col: c, kind: "f", value: fcFormulaForBackend(sn, r, c, cell, entry) });
         continue;
       }
-      if (cell._spill) continue; // wynik listy; cudzy wpis w jej zakresie idzie do silnika (#ROZLANIE!)
+      if (cell._spill && !fcSpillIsFrozen(sn, cell)) continue; // wynik listy; cudzy wpis w jej zakresie idzie do silnika (#ROZLANIE!)
       if (cell.t === "z" || (cell.v === undefined && cell.t !== "e")) continue;
       const { r, c } = XLSX.utils.decode_cell(ref);
       if (!loadAll && wanted && !wanted.has(c)) continue;
@@ -1479,40 +1491,10 @@ function fcApplyWasmResults(wb, idx, results, t0) {
     }
   }
 
-  // Przebieg końcowy dla formuł JS zależnych od polskiego locale TEKST() (55/55 wyroczni Excela PL)
-  // oraz AGGREGATE (nieobecne w ironcalc_base 0.9.1) — liczy się już na świeżych wynikach IronCalc.
-  const isPl = typeof currentLang === "string" && currentLang === "pl";
-  const postEntries = [];
-  idx.entries.forEach((e) => {
-    if (e && e.ok && e.ast && ((isPl && e.hasTextFn) || e.hasAggregate)) postEntries.push(e);
-  });
-  if (postEntries.length) {
-    fcContext(currentSheetName, 0, 0);
-    const matrixCache = FC.makeMatrixCache ? FC.makeMatrixCache() : null;
-    fcBaseCtx.matrixCache = matrixCache;
-    try {
-      for (let i = 0; i < postEntries.length; i++) {
-        const e = postEntries[i];
-        const ws = wb.Sheets[e.sheet];
-        const cell = ws && ws[e.ref];
-        if (!cell || !cell.f || (e.unresolved && fcHasSavedResult(cell, e))) continue;
-        try {
-          const v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c));
-          if (v === FC.UNSUPPORTED) continue;
-          const changed = fcStore(cell, v);
-          fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
-          if (changed) {
-            if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
-            changedCount++;
-            if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
-            else if (e.sheet === currentSheetName) rebuildNeeded = true;
-          }
-        } catch { /* zostaw wynik */ }
-      }
-    } finally {
-      if (fcBaseCtx) fcBaseCtx.matrixCache = null;
-    }
-  }
+  const js = fcFinishInJs(idx);
+  changedCount += js.changedCount;
+  renderNeeded = renderNeeded || js.renderNeeded;
+  rebuildNeeded = rebuildNeeded || js.rebuildNeeded;
 
   if (changedCount) {
     bumpSheetDataStamp();
@@ -1535,12 +1517,60 @@ function fcApplyWasmResults(wb, idx, results, t0) {
     }
     if (typeof log === "function") log(`Przeliczono ${changedCount} kom. formuł (WASM, ${Math.round(performance.now() - t0)} ms)`, "info");
   }
+  return js.again;
 }
 
-function fcRunWasmEval(wb, idx) {
-  if (fcBackend) fcWithoutFilter(idx, () => fcRunWasmEvalNow(wb, idx)); // Worker nie zna filtra: liczy wyniki do pliku
+// AGREGUJ (nie ma go w ironcalc_base 0.9.1) i polski TEKST() liczymy sami, już na świeżych wynikach Workera. Worker miał
+// w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
+// again = z nowego wyniku korzysta formuła, którą umie tylko Worker: poprawione wartości czekają, trzeba policzyć ponownie.
+function fcFinishInJs(idx) {
+  const isPl = typeof currentLang === "string" && currentLang === "pl";
+  const seeds = [];
+  const textBefore = new Map();
+  idx.entries.forEach((e, key) => {
+    if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
+    seeds.push(key);
+    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    const mine = pendingEdits[e.sheet] && pendingEdits[e.sheet][e.ref];
+    if (cell && !cell.F && mine && mine.f && FC.isSpillFormula(e.ast)) { // wpisana lista, np. FILTRUJ z progiem z AGREGUJ
+      cell.F = `${e.ref}:${e.ref}`;
+      e.spill = true;
+      (idx.spills = idx.spills || new Set()).add(key);
+    }
+    if (cell && !cell.F && !e.hasAggregate && !e.viaJs) textBefore.set(key, cell.v);
+  });
+  if (!seeds.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: false };
+  const keys = fcReaders(idx, seeds);
+  const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
+  textBefore.forEach((v, key) => {
+    const e = idx.entries.get(key);
+    if (workbook.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker formatuje inaczej: od teraz dostaje gotowy tekst
+  });
+  let onlyWorker = false;
+  const stale = [];
+  keys.forEach((key) => {
+    const e = idx.entries.get(key);
+    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    if (!cell || !cell.f) return;
+    if (e.ok) fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
+    if (!fcIsFrozenFormula(cell, e)) onlyWorker = onlyWorker || !e.ok || !!e.spill;
+    else if (e.ok && e.sent !== fcSpecKey(fcStaticValueSpec(cell))) stale.push([e.sheet, e.r, e.c]);
+  });
+  done.spillTouched.forEach(([sheet, r, c]) => {
+    const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
+    if (cell && (cell.f || !cell._spill || !fcSpillIsFrozen(sheet, cell))) return;
+    stale.push([sheet, r, c]);
+    onlyWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
+  });
+  if (onlyWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
+  return { ...done, again: onlyWorker && stale.length > 0 };
 }
-function fcRunWasmEvalNow(wb, idx) {
+
+const FC_WASM_MAX_ROUNDS = 50; // na przemian AGREGUJ i funkcje Workera: runda na ogniwo; bezpiecznik na odwołania w kółko
+function fcRunWasmEval(wb, idx, round = 0) {
+  if (fcBackend) fcWithoutFilter(idx, () => fcRunWasmEvalNow(wb, idx, round)); // Worker nie zna filtra: liczy wyniki do pliku
+}
+function fcRunWasmEvalNow(wb, idx, round) {
   const version = ++fcWasmVersion;
   const t0 = performance.now();
   const sheetsNow = wb.SheetNames || [];
@@ -1587,7 +1617,9 @@ function fcRunWasmEvalNow(wb, idx) {
   const wrapped = job.then((res) => {
     if (!res || res.stale || wb !== workbook || version !== fcWasmVersion) return;
     if (fcFreezeUncomputable(wb, idx, res.results)) { fcRunWasmEval(wb, idx); return; }
-    if (fcWithoutFilter(idx, () => fcApplyWasmResults(wb, idx, res.results, t0))) fcFilterPaint();
+    let again = false;
+    if (fcWithoutFilter(idx, () => { again = fcApplyWasmResults(wb, idx, res.results, t0); })) fcFilterPaint();
+    if (again && round < FC_WASM_MAX_ROUNDS) fcRunWasmEval(wb, idx, round + 1);
   }).catch((err) => {
     // Bezpieczny fallback: zachowujemy ostatnie cached values z pliku, nie zawieszamy apki
     if (err && err.message === "disposed") return;
