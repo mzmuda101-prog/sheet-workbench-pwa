@@ -87,6 +87,7 @@ const swbSheetOpsUi = (() => {
     if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
     const scroll = shift.length && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
     const name = currentFileName;
+    const before = workbook;
     const handle = currentFileHandle;
     const mode = typeof swbEditMode !== "undefined" ? swbEditMode : null;
     const ok = await swbHandleFileCore(new File([bytes], name), handle, { reopen: true });
@@ -118,6 +119,7 @@ const swbSheetOpsUi = (() => {
       const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
       setTimeout(tick, 80);
     }));
+    if (typeof swbEntry !== "undefined" && swbEntry.moved) swbEntry.moved(before, sheet, shift, renamed); // karta i kolejka Wpisywania
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
     if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
   }

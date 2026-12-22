@@ -240,6 +240,7 @@ function undoRedo(direction) {
   }
   const inverse = undoApplyStep(step);
   if (inverse) to.push(inverse);
+  if (inverse && typeof swbEntry !== "undefined" && swbEntry.stepMoved) swbEntry.stepMoved(step, inverse, direction === "undo"); // kartki Wpisywania
   setDirtyState(true);
   // krok „cały plik”: widok i dymek po wczytaniu robi sheet-ops-ui.js
   if (step.file) { updateUndoButtons(); return true; }

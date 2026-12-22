@@ -1,0 +1,272 @@
+// entry-safety-playwright.js — Wpisywanie nie trafia w cudzy wiersz, nie zapisuje po cichu złej daty i nie gubi kartki.
+//
+// Każda część (A, B…) to osobny punkt raportu zwiadu z 2026-12-22 i dostaje świeżo wczytany plik.
+// ENGINE=chromium|webkit, MOBILE=1 (390 px, dotyk), ONLY=A,B — tylko wybrane części.
+const pw = require("playwright");
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const { spawnSync } = require("child_process");
+const { autoAnswerAppDialogs } = require("./app-dialog-auto");
+const settled = require("./table-settled");
+
+const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
+const MOBILE = process.env.MOBILE === "1";
+const ENGINE = process.env.ENGINE || (MOBILE ? "webkit" : "chromium");
+const ONLY = (process.env.ONLY || "").split(",").filter(Boolean);
+const VENV_PY = path.join(__dirname, "..", ".venv/bin/python");
+const PY = fs.existsSync(VENV_PY) ? VENV_PY : "python3";
+
+// Arkusz „Obieg” (Nr. + 3 cykle osoba/od/do) i „Lista” (klucz powtórzony, pusty i jedyny).
+// Wersja 2 tego samego pliku: bez wiersza 005 i bez pierwszej „Ewa Lis”.
+function makeFiles(dir) {
+  const py = spawnSync(PY, ["-I", "-c", `
+import sys, os, datetime as d
+from openpyxl import Workbook
+def book(v):
+    wb = Workbook(); ws = wb.active; ws.title = "Obieg"
+    ws.append(["Nr.", "Osoba", "od", "do", "Osoba2", "od2", "do2", "Osoba3", "od3", "do3"])
+    for n in range(1, 25):
+        if v == 2 and n == 5: continue
+        row = [n, "Osoba %02d" % n, d.datetime(2026, 3, n), None] + [None] * 6
+        if n % 4 == 0: row[3] = d.datetime(2026, 4, n)
+        if n % 6 == 0: row[1] = row[2] = row[3] = None
+        ws.append(row)
+    for r in range(2, ws.max_row + 1):
+        ws.cell(r, 1).number_format = "000"
+        for c in (3, 4, 6, 7, 9, 10): ws.cell(r, c).number_format = "dd\\\\.mm\\\\.yyyy"
+    li = wb.create_sheet("Lista"); li.append(["Osoba", "Ilość", "Data", "Miasto"])
+    rows = [("Jan Kowalski", 1, 1, "Opole"), ("Ewa Lis", 2, 2, "Opole"), (None, 3, 3, "Radom"), ("Ewa Lis", 4, 4, "Radom"),
+            ("Anna Nowak", 5, 5, None), ("Piotr Zając", 6, 6, "Opole"), ("Ola Maj", 7, 7, "Radom"), ("Iza Kos", 8, 8, "Opole")]
+    for i, (o, n, day, m) in enumerate(rows):
+        if v == 2 and i == 1: continue
+        li.append([o, n, d.datetime(2026, 5, day), m]); li.cell(li.max_row, 3).number_format = "dd\\\\.mm\\\\.yyyy"
+    os.makedirs(os.path.join(sys.argv[1], "v%d" % v), exist_ok=True)
+    wb.save(os.path.join(sys.argv[1], "v%d" % v, "obieg.xlsx"))
+book(1); book(2)
+`, dir], { encoding: "utf8" });
+  if (py.status !== 0) throw new Error("openpyxl: " + py.stderr);
+}
+
+const failures = [];
+const ok = (name, cond, got) => { if (!cond) failures.push(`${name} — dostałem: ${JSON.stringify(got)}`); };
+
+async function run() {
+  const dir = process.env.KEEP_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "swb-entry-safety-")); // KEEP_DIR: zostaw pliki do ręcznego sprawdzenia
+  makeFiles(dir);
+  const browser = await pw[ENGINE].launch({ headless: true });
+  const context = await browser.newContext(MOBILE
+    ? { serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { serviceWorkers: "block", viewport: { width: 1280, height: 860 } });
+  await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await autoAnswerAppDialogs(page);
+
+  // fresh = nowa strona (jak odświeżenie); inaczej plik wczytany w tej samej sesji
+  const load = async (sheet, { v = 1, fresh = true, keep = false } = {}) => {
+    if (fresh) {
+      await page.goto(APP_URL, { waitUntil: "load" });
+      await page.evaluate((k) => { if (!k) localStorage.removeItem("excel-workbench-entry"); document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); }, keep);
+    }
+    await page.evaluate(() => { window.__wbBefore = workbook; });
+    await page.setInputFiles("#fileInput", path.join(dir, `v${v}`, "obieg.xlsx"));
+    await page.waitForFunction(() => workbook && workbook !== window.__wbBefore && currentDisplayModel && document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
+    await showSheet(sheet);
+    await page.evaluate(() => { sheetEditUi.setMode("edit"); });
+    await settled(page);
+  };
+  const showSheet = async (sheet) => {
+    await page.evaluate((s) => { if (currentSheetName !== s) { sheetSelect.value = s; loadBtn.click(); } }, sheet);
+    await page.waitForFunction((s) => currentSheetName === s && currentDisplayModel && currentDisplayModel.mode === "wide", sheet);
+    await settled(page);
+  };
+  const st = () => page.evaluate(() => { const s = window.__entry.state(); return { step: s.step, row: s.target ? (s.target.newRow ? "new" : s.target.rowIndex0 + 1) : null, fields: s.fields, queue: s.queue }; });
+  const step = (s) => page.waitForFunction((x) => window.__entry.state().step === x, s);
+  const openEntry = async (keyCol) => {
+    await page.evaluate(() => window.__entry.open());
+    await page.waitForSelector("#entryOverlay:not(.hidden) #enStage > *");
+    if (keyCol !== undefined && (await page.evaluate(() => window.__entry.ui.keyCol)) !== keyCol) {
+      await page.evaluate(() => document.getElementById("enSettingsBtn").click());
+      await page.selectOption("#enKeyCol", String(keyCol));
+      await page.evaluate(() => document.getElementById("enSettingsBtn").click());
+    }
+  };
+  const closeEntry = () => page.evaluate(() => window.__entry.close());
+  // wybór wiersza po numerze Excela (gdy klucz się powtarza albo jest pusty)
+  const pickRow = async (q, row) => {
+    await page.fill("#enTargetInput", q);
+    if (row) await page.click(`#enCandidates [data-en-row="${row - 1}"]`); else await page.press("#enTargetInput", "Enter");
+  };
+  const allFields = async () => { if (await page.$("#enSmartOff")) await page.click("#enSmartOff"); };
+  // wartość komórki po kluczu: { wiersz Excela: tekst } dla kolumny
+  const colOf = (ref) => page.evaluate((c) => {
+    const ws = workbook.Sheets[currentSheetName], out = {};
+    for (let r = 2; r < 40; r++) { const x = ws[c + r]; if (x && x.v != null && x.v !== "") out[r] = x.v instanceof Date ? `${x.v.getFullYear()}-${x.v.getMonth() + 1}-${x.v.getDate()}` : x.v; }
+    return out;
+  }, ref);
+  const rowOps = async (kind, row) => {
+    await page.evaluate(async ([k, r]) => { setFocusedCell(`wide:${r - 1}`, 0); await swbRowOpsUi.run(k, "row", "before"); }, [kind, row]);
+    await settled(page);
+  };
+  const undo = async (what) => { await page.evaluate((w) => { if (w === "undo") undoLast(); else redoLast(); }, what); await page.waitForFunction(() => !swbSheetOpsUi.isBusy()); await settled(page); };
+  const commitCard = async () => {
+    await page.click("#enReviewBtn"); await step(3);
+    for (const cb of await page.$$("#entryOverlay [data-en-overwrite]")) await cb.check();
+    await page.click("#enCommitBtn");
+  };
+  const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast .toast-msg")].map((e) => e.textContent).join(" | "));
+
+  const parts = {
+    // A. Otwarta kartka idzie za swoim wierszem: wstawienie, Cofnij, Ponów; usunięty wiersz = ponowny wybór.
+    async A() {
+      await load("Obieg"); await openEntry();
+      await pickRow("020"); await step(2); await allFields();
+      await page.fill("#enF4", "Moja Osoba"); await closeEntry();
+      const nr = async () => page.evaluate(() => { const s = window.__entry.state(); const r = s.target && window.__entry.rowAt(s.target.rowIndex0); return r ? r.values[0] : null; });
+      for (const [name, act] of [["wstawienie", () => rowOps("ins", 5)], ["Cofnij", () => undo("undo")], ["Ponów", () => undo("redo")], ["usunięcie wyżej", () => rowOps("del", 3)]]) {
+        await act(); await openEntry();
+        const s = await st();
+        ok(`A. ${name}: kartka nadal dla 020`, (await nr()) === 20 && s.fields[4] === "Moja Osoba", { nr: await nr(), s });
+        await closeEntry();
+      }
+      await openEntry();
+      if ((await st()).step === 2) await commitCard();
+      await step(1);
+      const e = await colOf("E");
+      const a = await colOf("A");
+      ok("A. wpis tylko przy 020", Object.keys(e).filter((r) => e[r] === "Moja Osoba").map((r) => a[r]).join() === "20", { e });
+
+      // wiersz kartki usunięty: nic nie zgadujemy, wpisane pola czekają na ponowny wybór
+      await pickRow("010"); await step(2); await allFields();
+      await page.fill("#enF7", "Do Zgubienia"); await closeEntry();
+      const gone = Object.keys(await colOf("A")).find((r) => a[r] === 10);
+      await rowOps("del", Number(gone)); await openEntry();
+      const lost = await st();
+      ok("A. usunięty wiersz: kartka stoi na wyborze", lost.step === 1 && lost.row === null, lost);
+      ok("A. usunięty wiersz: widać, co było wpisane", /010/.test(await page.textContent("#enStage")) && /Do Zgubienia/.test(await page.textContent("#enStage")), await page.textContent("#enStage"));
+      await page.press("#enTargetInput", "Enter");
+      ok("A. sam Enter nie wybiera za człowieka", (await st()).step === 1, await st());
+      if (lost.step === 1) {
+        await pickRow("011"); await step(2);
+        ok("A. po wyborze wracają wpisane pola", (await nr()) === 11 && (await st()).fields[7] === "Do Zgubienia", await st());
+      }
+    },
+
+    // B. Kolejka po wstawieniu i usunięciu: te same karty co na liście.
+    async B() {
+      await load("Obieg"); await openEntry();
+      await pickRow("010, 011, 012"); await step("queue"); await closeEntry();
+      await rowOps("ins", 4); await openEntry();
+      await page.click('[data-en-q-perrow="f7"]');
+      for (const i of [0, 1, 2]) await page.fill(`[data-en-q-val="${i}"]`, `K${i}`);
+      await page.click("#enQAll"); await step("queueReview"); await page.click("#enCommitBtn"); await step("queueAfter");
+      const a = await colOf("A"), h = await colOf("H");
+      ok("B. wartości przy 010, 011, 012", Object.entries(h).map(([r, v]) => `${a[r]}=${v}`).join() === "10=K0,11=K1,12=K2", { h, a });
+      await page.click("#enQAfterEnd"); await step(1);
+      // jedna pozycja znika: kolejka staje i pyta tylko o nią
+      await pickRow("013, 014, 015"); await step("queue"); await closeEntry();
+      await rowOps("del", Number(Object.keys(a).find((r) => a[r] === 14))); await openEntry();
+      const q = (await st()).queue.items.map((x) => (Number.isInteger(x.choice) ? "wiersz" : x.choice));
+      ok("B. usunięta pozycja bez wiersza, reszta zostaje", JSON.stringify(q) === '["wiersz",null,"wiersz"]', q);
+      ok("B. przyciski czekają na wybór", await page.$eval("#enQAll", (b) => b.disabled) && await page.$eval("#enQWalk", (b) => b.disabled), null);
+      await page.selectOption('[data-en-q-choose="1"]', "skip");
+      ok("B. po „Pomiń” można iść dalej", !(await page.$eval("#enQWalk", (b) => b.disabled)), null);
+    },
+
+    // C. Klucz powtórzony i pusty: wstawienie prowadzi kartkę za wierszem, a inna wersja pliku o tej samej nazwie — pyta.
+    async C() {
+      await load("Lista"); await openEntry(0);
+      for (const [name, q, row, at] of [["powtórzony klucz", "ewa lis", 5, 6], ["pusty klucz", "Miasto:Radom", 5, 6]]) {
+        await pickRow(q, row); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await rowOps("ins", 2); await openEntry();
+        ok(`C. ${name}: po wstawieniu wiersz ${at}`, (await st()).row === at, await st());
+        await page.click("#enChangeTarget"); await step(1);
+      }
+      // plik v2 nie ma pierwszej „Ewa Lis”: kartka dla niej nie może trafić do drugiej, tej jedynej
+      for (const fresh of [false, true]) {
+        const how = fresh ? "po odświeżeniu" : "w tej samej sesji";
+        await load("Lista"); await openEntry(0);
+        await pickRow("ewa lis", 3); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await load("Lista", { v: 2, fresh, keep: true }); await openEntry(0);
+        const s = await st();
+        const canResume = await page.evaluate(() => window.__entry.state().drafts?.some((d) => !d.lost) ?? !!document.querySelector("#enDraftResume"));
+        ok(`C. inna wersja pliku ${how}: nie zgaduje wiersza`, s.step === 1 && !canResume, { s, canResume });
+        // Piotr Zając: jedyny klucz, wiersz wyżej niż był — kartka idzie za nim
+        await load("Lista"); await openEntry(0);
+        await pickRow("piotr zając"); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await load("Lista", { v: 2, fresh, keep: true }); await openEntry(0);
+        if (await page.$("#enDraftResume")) await page.click("#enDraftResume");
+        ok(`C. inna wersja pliku ${how}: jedyny klucz odnaleziony`, (await st()).row === 6 && (await st()).fields[3] === "Kartka", await st());
+        await closeEntry();
+      }
+    },
+
+    // D. Zgoda na nadpisanie dotyczy tego, co było widać; Cofnij oddaje kartkę kolejce; szkic z obecnej wersji nie ginie.
+    async D() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF1", "70");
+      await page.click("#enReviewBtn"); await step(3); await page.check("[data-en-overwrite]"); await closeEntry();
+      await page.evaluate(() => { writeCellFromInput(currentDisplayModel, getRowByKey("wide:7"), 1, "99"); renderActiveTable(); });
+      await openEntry(0);
+      ok("D. zmieniona wartość: zgoda od nowa", !(await page.isChecked("[data-en-overwrite]")) && await page.$eval("#enCommitBtn", (b) => b.disabled), await page.textContent("#enStage"));
+      await page.check("[data-en-overwrite]"); await page.click("#enCommitBtn"); await step(1);
+      // kolejka po kolei: cofnięta kartka wraca do niewpisanych
+      await pickRow("jan kowalski, anna nowak"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enF1", "11"); await commitCard(); await page.waitForFunction(() => window.__entry.state().target?.rowIndex0 === 5);
+      await page.evaluate(() => undoLast());
+      const back = (await st()).queue.items.map((x) => x.state);
+      ok("D. cofnięta kartka kolejki znowu czeka", back.join() === "pending,pending", back);
+
+      // szkic zapisany przez v1.16.23 (bez informacji, czyj to wiersz)
+      const old = (rowIndex0, query) => page.evaluate(([r, q]) => {
+        const x = { options: {}, scopes: { "obieg.xlsx\tLista": { keyCol: 0, fieldOrder: [0, 1, 2, 3], selected: [0, 1, 2, 3], pinned: {}, at: Date.now(),
+          draft: { target: { rowIndex0: r }, fields: { 3: "Stara" }, notes: {}, query: q, savedAt: Date.now() }, queue: null } } };
+        localStorage.setItem("excel-workbench-entry", JSON.stringify(x));
+      }, [rowIndex0, query]);
+      await load("Lista"); await closeEntry(); await old(5, "anna nowak");
+      await openEntry(0);
+      ok("D. stary szkic zgodny z wierszem wraca od razu", await page.evaluate(() => window.__entry.state().drafts?.[0]?.lost === false), await page.textContent("#enStage"));
+      await load("Lista"); await old(2, "anna nowak"); await openEntry(0);
+      ok("D. stary szkic przy cudzym wierszu pyta o wiersz", await page.evaluate(() => window.__entry.state().drafts?.[0]?.lost === true) && /Stara/.test(await page.textContent("#enStage")), await page.textContent("#enStage"));
+    },
+
+    // E. Kolumna wstawiona obok i usunięta: pola idą za swoją kolumną; kartka kolejki wraca po odświeżeniu.
+    async E() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF3", "Kielce"); await closeEntry();
+      const col = async (kind, c) => { await page.evaluate(async ([k, x]) => { setFocusedCell("wide:3", x); await swbRowOpsUi.run(k, "col", "before"); }, [kind, c]); await settled(page); await openEntry(); };
+      await col("ins", 1);
+      ok("E. kolumna wstawiona: „Miasto” dalej w Mieście", (await st()).fields[4] === "Kielce" && Object.keys((await st()).fields).length === 1, await st());
+      await closeEntry(); await col("del", 4);
+      const s = await st();
+      ok("E. kolumna usunięta: wpis nie trafia do innej", !Object.values(s.fields).includes("Kielce") && /Kielce/.test(await toasts()), { s, t: await toasts() });
+      if (await page.$("#enChangeTarget")) await page.click("#enChangeTarget");
+
+      await load("Lista"); await openEntry(0);
+      await pickRow("jan kowalski, anna nowak"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enF1", "55"); await page.click('[data-en-q-jump="1"]'); await page.fill("#enF1", "66");
+      await closeEntry(); await load("Lista", { keep: true }); await openEntry(0);
+      await page.click("#enQueueDraftResume"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      const one = (await st()).fields[1]; await page.click('[data-en-q-jump="1"]');
+      ok("E. obie zaczęte kartki kolejki wracają", one === "55" && (await st()).fields[1] === "66", [one, await st()]);
+    },
+  };
+  for (const [name, fn] of Object.entries(parts)) {
+    if (ONLY.length && !ONLY.includes(name)) continue;
+    const t0 = Date.now();
+    try { await fn(); } catch (e) { failures.push(`${name}. przerwane: ${String(e.message).split("\n")[0]} · ${await toasts().catch(() => "")}`); }
+    if (process.env.DEBUG) console.log(name, Date.now() - t0, "ms");
+  }
+  ok("bez błędów JS", !errors.length, errors);
+  await browser.close();
+  if (!process.env.KEEP_DIR) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+run().catch((e) => failures.push(e.message)).then(() => {
+  const label = `entry-safety (${ENGINE}${MOBILE ? ", telefon" : ""})`;
+  if (failures.length) { console.log(`❌ ${label}`); failures.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
+  console.log(`✅ ${label}: wszystko przeszło`);
+});
