@@ -48,6 +48,8 @@ def book(v):
         if v == 2 and i == 1: continue
         li.append([o, n, d.datetime(2026, 5, day), m]); li.cell(li.max_row, 3).number_format = "dd\\\\.mm\\\\.yyyy"
     li.conditional_formatting.add("B2:B20", CellIsRule(operator="greaterThan", formula=["100"], fill=PatternFill(bgColor="FFFF0000")))
+    po = wb.create_sheet("Pomyłki"); po.append(["Osoba", "Data"]) # „5.12” wpisane dawniej jako liczba: 5.01.1900
+    for i, o in enumerate(["Jan", "Ewa", "Ola", "Iza"]): po.append([o, 5.12 + i]); po.cell(po.max_row, 2).number_format = "dd\\\\.mm\\\\.yyyy"
     nr = wb.create_sheet("Nowy rok"); nr.append(["Nr."]) # te same numery, ale bez 005, więc o wiersz wyżej
     for n in range(1, 25):
         if n != 5: nr.append([n]); nr.cell(nr.max_row, 1).number_format = "000"
@@ -273,44 +275,73 @@ async function run() {
       ok("E. obie zaczęte kartki kolejki wracają", one === "55" && (await st()).fields[1] === "66", [one, await st()]);
     },
 
-    // F. „5.12” w dacie: ostrzeżenie i ta sama poprawka jednym ruchem w karcie, Zdaj/Wydaj i kolejce.
+    // F. Data bez roku w kolumnie dat: bieżący rok i pełna data przed zapisem; w styczniu „28.12” → poprzedni rok jednym ruchem.
     async F() {
-      const Y = new Date().getFullYear(), full = `5.12.${Y}`, iso = `${Y}-12-5`;
-      const FIX = "#enStage .en-date-fix";
-      const oneFix = async (name) => ok(name, (await page.$$eval(FIX, (l) => l.map((b) => b.dataset.v))).join() === full, await page.textContent("#enStage"));
+      const FIX = "#enStage .en-date-fix", FULL = "05.12.2026", ISO = "2026-12-5";
+      const will = async (name, sel, full = FULL) => ok(name, (await page.textContent(sel)).includes(`Zapisze się jako: ${full}`) && !(await page.$(FIX)), await page.textContent("#enStage"));
+      const shows = async (name) => ok(name, (await page.$$eval("#enStage .en-after", (l) => l.map((x) => x.textContent))).every((x) => x === FULL) && !(await page.$("#enStage .en-warn:not([hidden])")), await page.textContent("#enStage"));
+      const oneFix = async (name, v) => ok(name, (await page.$$eval(FIX, (l) => l.map((b) => b.dataset.v))).join() === v, await page.textContent("#enStage"));
+      await page.clock.install({ time: new Date(2026, 11, 10, 9) });
       await load("Lista"); await openEntry(0);
-      await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "5.12"); await oneFix("F. karta: poprawka pod polem");
-      await page.click("#enReviewBtn"); await step(3); await page.check("[data-en-overwrite]"); await oneFix("F. karta: poprawka w podglądzie");
-      await page.click(FIX, { timeout: 1500 }).catch(() => {});
-      ok("F. karta: pełna data, zgoda od nowa", (await st()).fields[2] === full && !(await page.isChecked("[data-en-overwrite]")), await st());
+      await pickRow("jan kowalski"); await step(2); await page.fill("#enF1", "5.12");
+      ok("F. karta: w kolumnie liczb „5.12” zostaje liczbą", !(await page.textContent("#enP1")).includes("2026"), await page.textContent("#enP1"));
+      await page.fill("#enF1", ""); await page.fill("#enF2", "5.12"); await will("F. karta: pełna data pod polem", "#enP2");
+      await page.click("#enReviewBtn"); await step(3); await shows("F. karta: pełna data w podglądzie");
       await page.check("[data-en-overwrite]"); await page.click("#enCommitBtn"); await step(1);
-      ok("F. karta: w arkuszu 5 grudnia", (await colOf("C"))[2] === iso, await colOf("C"));
+      ok("F. karta: w arkuszu 5 grudnia", (await colOf("C"))[2] === ISO, await colOf("C"));
       // kolejka zwykłych pól: wspólne i „inne w każdym wierszu”
-      await pickRow("piotr zając, ola maj"); await step("queue"); await page.fill("#enQF2", "5.12"); await oneFix("F. kolejka: poprawka pod polem wspólnym");
-      await page.click('[data-en-q-perrow="f2"]'); await page.fill('[data-en-q-val="0"]', "5.12"); await oneFix("F. kolejka: poprawka przy wierszu");
-      await page.click("#enQAll"); await step("queueReview"); await oneFix("F. kolejka: poprawka w podglądzie");
-      await page.click(FIX, { timeout: 1500 }).catch(() => {});
-      ok("F. kolejka: pełna data", (await page.evaluate(() => window.__entry.ui.queue.items[0].vals?.f2)) === full, null);
+      await pickRow("piotr zając, ola maj"); await step("queue"); await page.fill("#enQF2", "5 gru"); await will("F. kolejka: pełna data pod polem wspólnym", "#enQF2 + .en-preview");
+      await page.click('[data-en-q-perrow="f2"]'); await page.fill('[data-en-q-val="0"]', "5/12"); await will("F. kolejka: pełna data przy wierszu", "#enQList");
+      await page.click("#enQAll"); await step("queueReview"); await page.check("#enQOverwrite"); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("F. kolejka: w arkuszu 5 grudnia tylko w tym wierszu", (await colOf("C"))[7] === ISO && (await colOf("C"))[8] === "2026-5-7", await colOf("C"));
 
       await load("Obieg"); await openEntry();
-      await pickRow("003"); await step(2); await page.fill("#enSmartDate", "5.12"); await oneFix("F. Zdaj: poprawka pod datą");
-      await page.press("#enSmartDate", "Enter"); await step(3); await oneFix("F. Zdaj: poprawka w podglądzie");
-      await page.keyboard.press("Enter"); // Enter tylko poprawia, dopiero następny zapisuje
-      ok("F. Zdaj: pierwszy Enter nie zapisuje", (await st()).step === 3 && !(await colOf("D"))[4], await st());
-      await page.keyboard.press("Enter"); await step(1);
-      ok("F. Zdaj: w arkuszu 5 grudnia", (await colOf("D"))[4] === iso, await colOf("D"));
+      await pickRow("003"); await step(2); await page.fill("#enSmartDate", "5.12"); await will("F. Zdaj: pełna data pod polem", "#enSmartNotes");
+      await page.press("#enSmartDate", "Enter"); await step(3); await shows("F. Zdaj: pełna data w podglądzie");
+      await page.keyboard.press("Enter"); await step(1); // tyle samo ruchów co z pełną datą
+      ok("F. Zdaj: w arkuszu 5 grudnia", (await colOf("D"))[4] === ISO, await colOf("D"));
       await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]');
-      await page.fill("#enQSmartDate", "5.12"); await oneFix("F. kolejka Zdaj: poprawka pod datą");
-      await page.click("#enQAll"); await step("queueReview"); await oneFix("F. kolejka Zdaj: jedna poprawka dla wszystkich");
-      await page.keyboard.press("Enter"); await page.click("#enCommitBtn"); await step("queueAfter");
+      await page.fill("#enQSmartDate", "5.12"); await will("F. kolejka Zdaj: pełna data pod polem", "#enQSmartDate + .en-preview");
+      await page.click("#enQAll"); await step("queueReview"); await shows("F. kolejka Zdaj: pełna data w podglądzie"); await page.click("#enCommitBtn"); await step("queueAfter");
       const d = await colOf("D");
-      ok("F. kolejka Zdaj: w arkuszu 5 grudnia", d[2] === iso && d[3] === iso, d);
-      // bez kroku „Sprawdź”: podejrzana data i tak zatrzymuje na podglądzie
+      ok("F. kolejka Zdaj: w arkuszu 5 grudnia", d[2] === ISO && d[3] === ISO, d);
+      await page.click("#enQAfterEnd"); await step(1);
+      await pickRow("007"); await step(2); await page.fill("#enSmartDate", "31.04");
+      ok("F. nieistniejący dzień nadal ostrzega", /nie wygląda na datę/.test(await page.textContent("#enSmartNotes")), await page.textContent("#enSmartNotes"));
+
+      // styczeń: „28.12” to miniony grudzień, a nie następny
+      await page.clock.setSystemTime(new Date(2027, 0, 5, 9));
+      const BACK = "28.12.2026";
+      await load("Lista"); await openEntry(0);
+      await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "28.12"); await oneFix("F. styczeń, karta: poprzedni rok pod polem", BACK);
+      await page.click("#enReviewBtn"); await step(3); await page.check("[data-en-overwrite]"); await oneFix("F. styczeń, karta: poprzedni rok w podglądzie", BACK);
+      await page.click(FIX);
+      ok("F. styczeń, karta: pełna data, zgoda od nowa", (await st()).fields[2] === BACK && !(await page.isChecked("[data-en-overwrite]")), await st());
+      await load("Obieg"); await openEntry();
+      await pickRow("003"); await step(2); await page.fill("#enSmartDate", "28.12"); await oneFix("F. styczeń, Zdaj: poprzedni rok pod datą", BACK);
+      await page.press("#enSmartDate", "Enter"); await step(3); await oneFix("F. styczeń, Zdaj: poprzedni rok w podglądzie", BACK);
+      await page.keyboard.press("Enter"); // Enter tylko poprawia, dopiero następny zapisuje
+      ok("F. styczeń, Zdaj: pierwszy Enter nie zapisuje", (await st()).step === 3 && !(await colOf("D"))[4], await st());
+      await page.keyboard.press("Enter"); await step(1);
+      ok("F. styczeń, Zdaj: w arkuszu 28 grudnia 2026", (await colOf("D"))[4] === "2026-12-28", await colOf("D"));
+      await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.fill("#enQSmartDate", "28.12");
+      await page.click("#enQAll"); await step("queueReview"); await oneFix("F. styczeń, kolejka Zdaj: jedna poprawka dla wszystkich", BACK);
+      await page.keyboard.press("Enter"); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("F. styczeń, kolejka Zdaj: w arkuszu 28 grudnia 2026", (await colOf("D"))[2] === "2026-12-28", await colOf("D"));
+      // bez kroku „Sprawdź”: podejrzana data i tak zatrzymuje na podglądzie, zwykła bez roku nie
       await page.click("#enQAfterEnd"); await step(1);
       await page.evaluate(() => { window.__entry.ui.options.confirmStep = false; });
-      await pickRow("007"); await step(2); await page.fill("#enSmartDate", "5.12"); await page.press("#enSmartDate", "Enter");
-      await page.waitForFunction(() => window.__entry.state().step !== 2);
-      ok("F. bez podglądu: zła data nie zapisuje się od razu", (await st()).step === 3 && !(await colOf("D"))[8], await st());
+      await pickRow("007"); await step(2); await page.fill("#enSmartDate", "28.12"); await page.press("#enSmartDate", "Enter"); await step(3);
+      ok("F. bez podglądu: data z przyszłości nie zapisuje się od razu", !(await colOf("D"))[8], await st());
+      await page.click("#enBackBtn"); await step(2); await page.fill("#enSmartDate", "4.01"); await page.press("#enSmartDate", "Enter"); await step(1);
+      ok("F. bez podglądu: „4.01” zapisuje się od razu", (await colOf("D"))[8] === "2027-1-4", await colOf("D"));
+
+      // kolumna dat z samymi pomyłkami typu 5.01.1900: bez „W tej kolumnie są liczby”
+      await load("Pomyłki"); await openEntry(0);
+      await pickRow("jan"); await step(2); await page.fill("#enF1", "4.01.2027");
+      ok("F. kolumna z datami 1900: bez mylącego ostrzeżenia", !(await page.$("#enP1 .en-warn")), await page.textContent("#enP1"));
+      await page.click("#enReviewBtn"); await step(3); ok("F. kolumna z datami 1900: podgląd bez ostrzeżenia", !(await page.$(".en-change .en-warn")), await page.textContent("#enStage"));
+      await page.clock.setSystemTime(new Date());
     },
 
     // G. Zdanie przed wydaniem i rok z pomyłki: ostrzeżenie w karcie i kolejce, zapis nadal możliwy.
@@ -568,8 +599,7 @@ async function run() {
       ok("R. stary szkic nie mówi o zmianie arkusza", /poprzedniej wersji/.test(await page.textContent("#enDraft")), await page.textContent("#enDraft"));
       await load("Lista", { v: 3 }); await openEntry(0);
       await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "5.12");
-      const fix = await page.$$eval("#enStage .en-date-fix", (l) => l.map((b) => b.dataset.v));
-      ok("R. plik 1904: „5.12” ma poprawkę na pełną datę", fix.join() === `5.12.${new Date().getFullYear()}`, await page.textContent("#enStage"));
+      ok("R. plik 1904: „5.12” dostaje bieżący rok", (await page.textContent("#enP2")).includes(`Zapisze się jako: 05.12.${new Date().getFullYear()}`), await page.textContent("#enStage"));
     },
 
     // S. Inny plik o tej samej nazwie: numer nie wystarcza, pola idą za nazwą kolumny, a zgoda na nadpisanie przepada.

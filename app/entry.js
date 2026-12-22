@@ -1503,7 +1503,7 @@ const swbEntry = (() => {
       return appDialog({
         title: t("entrySmartPrevTitle"), message: t("entrySmartPrevMsg", { key, state }),
         actions: [
-          { label: t("entrySmartCloseIssue", { date: ui.smart.date || "—", issue: issue.toLocaleLowerCase(currentLang === "en" ? "en" : "pl") }), value: "close-issue", kind: "primary" },
+          { label: t("entrySmartCloseIssue", { date: smartDateText(ui.smart.date) || "—", issue: issue.toLocaleLowerCase(currentLang === "en" ? "en" : "pl") }), value: "close-issue", kind: "primary" },
           { label: t("entrySmartIssueAnyway", { issue }), value: "issue-anyway", kind: "secondary" },
           { label: t("entrySmartNoteOnly"), value: "note", kind: "secondary" }, cancel],
       });
@@ -1592,11 +1592,12 @@ const swbEntry = (() => {
   }
 
   // Liczba w kolumnie liczb: ostrzeżenie, nie blokada — pod polem i w podglądzie (daty: dateNotes).
-  const numberWarn = (col, parsedType) => ui.options.typeHints && parsedType !== "formula" && parsedType !== "number" && profile(col).type === "number";
+  // Kolumna w formacie daty, w której siedzą już pomyłki typu 5.01.1900, to nadal kolumna dat.
+  const numberWarn = (col, parsedType, refIdx) => ui.options.typeHints && parsedType !== "formula" && parsedType !== "number" && profile(col).type === "number" && !isDateCell(col, refIdx);
 
   // ── Daty: pomyłki łatwe do przeoczenia ──
-  // „5.12” to dla Excela liczba, więc kolumna dat pokaże 5.01.1900. Ostrzegamy wszędzie tak samo
-  // (karta, Zdaj/Wydaj, kolejka, podgląd) i nigdy nie blokujemy zapisu.
+  // „5.12” to dla Excela liczba, więc kolumna dat pokazałaby 5.01.1900. W komórce na daty dopisujemy bieżący rok
+  // i pokazujemy pełną datę; resztę ostrzegamy wszędzie tak samo (karta, Zdaj/Wydaj, kolejka, podgląd), bez blokady.
   const cycleSrc = () => (swbEntry.ready() ? swbEntry.cycleSource(cfg().roles) : null);
   function dateRole(col) {
     const s = cycleSrc(), p = s ? col - s.first : -1;
@@ -1604,6 +1605,12 @@ const swbEntry = (() => {
     return role === "start" || role === "end" ? role : null;
   }
   const lastRef = () => (swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow;
+  // data Zdaj/Wydaj tak, jak się zapisze (z rokiem)
+  function smartDateText(v) {
+    const s = cycleSrc(), raw = String(v ?? "").trim();
+    const d = s ? fullDate(s.first + s.roles.indexOf("end"), raw, lastRef()) : null;
+    return d ? C.todayText(d) : raw;
+  }
   // czy wpis tego typu nie pasuje do kolumny dat (kolumna bez dat, ale w formacie daty: tylko liczba)
   function notDate(col, type, refIdx) {
     if (type === "date" || type === "formula") return false;
@@ -1612,6 +1619,37 @@ const swbEntry = (() => {
     const code = typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(refIdx, col) : "";
     return byData || (fcIsDateFormat(code) && !swbFillIsTimeFmt(code));
   }
+  // Komórka na daty: ma format daty albo jest bez formatu w kolumnie dat. Format liczbowy, tekstowy i godzinowy zostaje w spokoju.
+  function isDateCell(col, refIdx) {
+    const code = typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(refIdx, col) || "General" : "General";
+    if (code !== "General") return fcIsDateFormat(code) && !swbFillIsTimeFmt(code);
+    return profile(col).type === "date" || !!dateRole(col);
+  }
+  // Data bez roku („5.12”, „5 gru”) → data z bieżącym rokiem; null = to nie jest dzień i miesiąc
+  function fullDate(col, raw, refIdx, year = new Date().getFullYear()) {
+    const m = /^(\d{1,2})[.,/-](\d{1,2})\.?$/.exec(raw);
+    if (!m && !/^\d{1,2}[\s.-]*\p{L}+\.?$/u.test(raw)) return null;
+    if (!isDateCell(col, refIdx)) return null;
+    const p = parseCellInput(m ? `${m[1]}.${m[2]}.${year}` : raw, refIdx, col);
+    return p && p.type === "date" && p.value instanceof Date ? p.value : null;
+  }
+  // Pola tak, jak pójdą do arkusza: daty bez roku dostają rok (w polu zostaje to, co wpisano)
+  function withYears(fields, rowIndex0) {
+    const refIdx = Number.isInteger(rowIndex0) ? rowIndex0 : lastRef();
+    return Object.fromEntries(Object.entries(fields || {}).map(([c, v]) => {
+      const d = fullDate(Number(c), String(v ?? "").trim(), refIdx);
+      return [c, d ? C.todayText(d) : v];
+    }));
+  }
+  // Zdania i wydania są z ostatnich dni, więc tam „daleko” to już ponad miesiąc; terminy w innych kolumnach: pół roku.
+  const FAR_DAYS = 183, FAR_DAYS_CYCLE = 31;
+  function farNote(col, d) {
+    if ((d.getTime() - Date.now()) / 864e5 <= (dateRole(col) ? FAR_DAYS_CYCLE : FAR_DAYS)) return null;
+    const back = new Date(d.getFullYear() - 1, d.getMonth(), d.getDate());
+    return { kind: "future", text: t("entryWarnFuture"), fix: back.getMonth() === d.getMonth() ? C.todayText(back) : null };
+  }
+  // „Zapisze się jako” z rokiem, także gdy format komórki roku nie pokazuje
+  const withYear = (text, d) => (text.includes(String(d.getFullYear())) ? text : C.todayText(d));
   function dateFix(col, raw, refIdx) {
     const m = /^(\d{1,2})[.,](\d{1,2})$/.exec(raw);
     const full = m ? `${m[1]}.${m[2]}.${new Date().getFullYear()}` : null;
@@ -1644,6 +1682,14 @@ const swbEntry = (() => {
     const add = (col, note) => out.set(col, [...(out.get(col) || []), note]);
     Object.keys(fields || {}).map(Number).forEach((col) => {
       const raw = String(fields[col] ?? "").trim();
+      const full = raw ? fullDate(col, raw, refIdx) : null;
+      if (full) {
+        typed.set(col, full);
+        add(col, { kind: "full", text: t("entryWillSave", { v: C.todayText(full) }), fix: null, year: String(full.getFullYear()) });
+        const far = farNote(col, full);
+        if (far) add(col, far);
+        return;
+      }
       const p = raw ? parseCellInput(raw, refIdx, col) : null;
       if (!p) return;
       typed.set(col, p.value);
@@ -1668,7 +1714,9 @@ const swbEntry = (() => {
   }
   const fixBtn = (v, attrs = "") => `<button class="btn btn-xs ghost en-date-fix" type="button" ${attrs} data-v="${esc(v)}">${esc(t("entryTypoFix", { v }))}</button>`;
   // opcja „ostrzegaj, gdy data nie wygląda na datę” wycisza to pod polem; podgląd przed zapisem ostrzega zawsze
-  const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
+  const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
+  // w podglądzie pełna data stoi już przy zmianie; osobno tylko, gdy format komórki nie pokazuje roku
+  const reviewNotes = (notes, after) => (notes || []).filter((n) => n.kind !== "full" || !after.includes(n.year));
   // Uwagi pod polem (kolejka, Zdaj/Wydaj); „Popraw” wpisuje pełną datę i wraca do pola
   function drawNotes(box, input, notes) {
     if (!box) return;
@@ -1688,14 +1736,16 @@ const swbEntry = (() => {
     if (!raw) { box.innerHTML = ""; return; }
     const row = ui.target && !ui.target.newRow ? swbEntry.rowAt(ui.target.rowIndex0) : null;
     const refIdx = row ? row.rowIndex0 : ((swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow);
-    const parsed = parseCellInput(raw, refIdx, col);
+    const full = fullDate(col, raw, refIdx);
+    const parsed = parseCellInput(full ? C.todayText(full) : raw, refIdx, col);
     const parts = [];
-    if (ui.options.typeHints && parsed && parsed.type !== "formula") {
-      parts.push(`<span class="en-will">${esc(t("entryWillSave", { v: swbEntry.previewText(parsed, refIdx, col, raw) }))}</span>`);
-      if (numberWarn(col, parsed.type)) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
+    if ((ui.options.typeHints || full) && parsed && parsed.type !== "formula") {
+      const will = swbEntry.previewText(parsed, refIdx, col, raw);
+      parts.push(`<span class="en-will">${esc(t("entryWillSave", { v: full ? withYear(will, full) : will }))}</span>`);
+      if (numberWarn(col, parsed.type, refIdx)) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
     }
-    const notes = dateNotes(ui.fields, row ? row.rowIndex0 : null).get(col);
-    if (notes) parts.push(notesHtml(notes));
+    const notes = (dateNotes(ui.fields, row ? row.rowIndex0 : null).get(col) || []).filter((n) => n.kind !== "full");
+    if (notes.length) parts.push(notesHtml(notes));
     if (ui.options.typoHints) {
       const p = profile(col);
       const sug = p.dictionary ? C.typoSuggest(raw, p.known) : null;
@@ -1716,7 +1766,7 @@ const swbEntry = (() => {
   }
 
   function planInput() {
-    return { target: ui.target, fields: { ...ui.fields }, overwrite: [...ui.overwrite], notes: { ...ui.notes }, overwriteNotes: [...ui.overwriteNotes] };
+    return { target: ui.target, fields: withYears(ui.fields, ui.target.rowIndex0), overwrite: [...ui.overwrite], notes: { ...ui.notes }, overwriteNotes: [...ui.overwriteNotes] };
   }
 
   function toReview() {
@@ -1731,7 +1781,7 @@ const swbEntry = (() => {
     swbEntry.plan(planInput()).changes.forEach((c) => { if (agreed.get(`${c.kind}${c.col}`) !== c.raw) (c.kind === "note" ? ui.overwriteNotes : ui.overwrite).delete(c.col); });
     ui.lastPlan = swbEntry.plan(planInput());
     const notes = dateNotes(ui.fields, ui.target.rowIndex0);
-    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && notes.has(c.col))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
+    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && (notes.get(c.col) || []).some((n) => n.kind !== "full"))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
     if (!ui.options.confirmStep && !needsLook) { doCommit(); return; }
     ui.step = 3;
     render();
@@ -1752,8 +1802,8 @@ const swbEntry = (() => {
       const isNote = c.kind === "note";
       const errs = errsOf(c).map((e) => `<div class="en-err" role="alert">${esc(t(ERR[e.reason] || "entryErrNotReal"))}</div>`).join("");
       const warns = isNote ? "" : p.warnings.filter((w) => w.col === c.col).map(() => `<div class="en-warn">${esc(t("entryWarnDv"))}</div>`).join("")
-        + (numberWarn(c.col, c.parsedType) ? `<div class="en-warn">${esc(t("entryTypeWarnNumber"))}</div>` : "")
-        + (notes.get(c.col) || []).map((n) => `<div class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix, `data-en-fix="${c.col}"`)}` : ""}</div>`).join("");
+        + (numberWarn(c.col, c.parsedType, ui.target.rowIndex0 ?? lastRef()) ? `<div class="en-warn">${esc(t("entryTypeWarnNumber"))}</div>` : "")
+        + reviewNotes(notes.get(c.col), c.after).map((n) => `<div class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix, `data-en-fix="${c.col}"`)}` : ""}</div>`).join("");
       const gateAttr = isNote ? "data-en-overwrite-note" : "data-en-overwrite";
       const gateOn = isNote ? ui.overwriteNotes.has(c.col) : ui.overwrite.has(c.col);
       const ow = c.overwrite ? `<label class="en-ow"><input type="checkbox" ${gateAttr}="${c.col}" ${gateOn ? "checked" : ""}> ${esc(t("entryOverwriteOk"))}</label>` : "";
@@ -1792,7 +1842,7 @@ const swbEntry = (() => {
     // zła data: Enter poprawia ją jednym ruchem, dopiero następny zapisuje
     wireConsent(stage, bar);
     (stage.querySelector("[data-en-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
-    live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).map((n) => n.text).join(" "));
+    live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).filter((n) => n.kind !== "full").map((n) => n.text).join(" "));
   }
 
   function fixInReview(col, v) {
@@ -2037,7 +2087,7 @@ const swbEntry = (() => {
     if (d.needs || d.optional) {
       const opts = (d.base.status === "open-prev" ? ["close-issue", "issue-anyway", "note", "fix", "skip"] : ["note", "fix", "skip"])
         .concat((d.base.cycles || []).map((c) => `c${c.n}`));
-      const label = (v) => (v === "close-issue" ? t("entrySmartCloseIssue", { date: qSmart().date || "—", issue: smartName("issue").toLocaleLowerCase(currentLang === "en" ? "en" : "pl") })
+      const label = (v) => (v === "close-issue" ? t("entrySmartCloseIssue", { date: smartDateText(qSmart().date) || "—", issue: smartName("issue").toLocaleLowerCase(currentLang === "en" ? "en" : "pl") })
         : v === "issue-anyway" ? t("entrySmartIssueAnyway", { issue: smartName("issue") }) : v === "note" ? t("entrySmartNoteOnly")
           : v === "fix" ? t("entrySmartFix") : v[0] === "c" ? t("entrySmartQToCycle", { n: v.slice(1) }) : t("entryQSkipOpt"));
       const why = d.optional ? ` · ${t(d.base.status === "not-out" ? "entrySmartQNotOutShort" : "entrySmartQFullShort")}` : "";
@@ -2403,36 +2453,33 @@ const swbEntry = (() => {
     persist({ draft: false });
   }
 
-  function queueTargets() { return ui.queue.items.filter(picked).map((it) => it.choice); }
-
-  // wejście planMany/commitMany kolejki: przy akcji smart pola per wiersz, inaczej wspólne
+  // wejście planMany/commitMany kolejki: przy akcji smart pola per wiersz, inaczej wspólne.
+  // typed = pola tak, jak je wpisano (z nich liczą się uwagi i poprawki); do arkusza idą daty z rokiem.
   function queueInput() {
-    const q = ui.queue;
-    if (!qSmartOn()) {
-      if (!perRowKeys().length) return { input: { targets: queueTargets(), fields: q.common, overwriteAll: q.ow }, meta: null };
-      const common = Object.fromEntries(Object.entries(q.common || {}).filter(([, v]) => filledVal(v)));
-      return { input: { items: q.items.filter(picked).map((it) => ({ rowIndex0: it.choice, fields: { ...common, ...rowVals(it, "f") }, notes: {} })), overwriteAll: q.ow }, meta: null };
-    }
-    const si = queueSmartItems();
-    return { input: { items: si.items }, meta: si.meta };
+    const q = ui.queue, smart = qSmartOn();
+    const common = Object.fromEntries(Object.entries(q.common || {}).filter(([, v]) => filledVal(v)));
+    const { items, meta = null } = smart ? queueSmartItems()
+      : { items: q.items.filter(picked).map((it) => ({ rowIndex0: it.choice, fields: { ...common, ...rowVals(it, "f") }, notes: {} })) };
+    const input = { items: items.map((x) => ({ ...x, fields: withYears(x.fields, x.rowIndex0) })), overwriteAll: smart ? false : q.ow };
+    return { input, typed: new Map(items.map((x) => [x.rowIndex0, x.fields])), meta };
   }
   function renderQueueReview(stage, bar) {
     const q = ui.queue;
     const qi = queueInput();
-    const targets = qi.input.items ? qi.input.items.map((x) => x.rowIndex0) : qi.input.targets;
+    const targets = qi.input.items.map((x) => x.rowIndex0);
     const p = swbEntry.planMany(qi.input);
     ui.queuePlan = p;
     ui.queueMeta = qi.meta;
     const fixes = new Map(); // ta sama zła data w wielu wierszach = jeden przycisk na górze
-    const fieldsAt = new Map((qi.input.items || []).map((x) => [x.rowIndex0, x.fields]));
     const heard = new Set();
     const rowsHtml = p.rows.map((r) => {
       const row = swbEntry.rowAt(r.rowIndex0);
-      const notes = dateNotes(fieldsAt.get(r.rowIndex0) || qi.input.fields, r.rowIndex0);
-      const warns = r.plan.changes.filter((c) => c.kind === "value").flatMap((c) => (notes.get(c.col) || []).map((n) => {
-        if (n.fix) fixes.set(`${qSmartOn() && dateRole(c.col) ? "date" : c.col}\t${c.raw}`, { col: c.col, raw: c.raw, v: n.fix });
-        heard.add(n.text);
-        return `<div class="en-warn">${esc(headers()[c.col])}: ${esc(n.text)}</div>`;
+      const notes = dateNotes(qi.typed.get(r.rowIndex0), r.rowIndex0);
+      const warns = r.plan.changes.filter((c) => c.kind === "value").flatMap((c) => reviewNotes(notes.get(c.col), c.after).map((n) => {
+        const raw = String(qi.typed.get(r.rowIndex0)[c.col]).trim();
+        if (n.fix) fixes.set(`${qSmartOn() && dateRole(c.col) ? "date" : c.col}\t${raw}`, { col: c.col, raw, v: n.fix, text: n.text });
+        if (n.kind !== "full") heard.add(n.text);
+        return `<div class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(headers()[c.col])}: ${esc(n.text)}</div>`;
       })).join("");
       const changes = r.plan.changes.map((c) => `<div class="en-diff en-q-diff"><span class="tr-field-label">${esc(headers()[c.col])}</span>
         <span class="en-before${c.before ? "" : " is-empty"}">${esc(c.before || t("entryEmptyVal"))}</span><span aria-hidden="true">→</span><span class="en-after">${esc(c.after)}</span></div>`).join("");
@@ -2450,7 +2497,7 @@ const swbEntry = (() => {
       <h2 class="en-review-title">${esc(tn("entryQReviewTitle", targets.length))}</h2>
       ${skipped.length ? `<p class="en-hint">${esc(t("entryQSkippedNote", { list: skipped.join(", ") }))}</p>` : ""}
       ${owCount ? `<label class="en-ow"><input type="checkbox" id="enQOverwrite" ${q.ow ? "checked" : ""}> ${esc(tn("entryQOverwrite", owCount))}</label>` : ""}
-      ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc(t("entryTypeWarnDate"))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
+      ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc([...new Set([...fixes.values()].map((f) => f.text))].join(" "))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
       <ul class="en-changes">${rowsHtml}</ul>
     </div>`;
     bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button><span class="en-keys"></span>
@@ -2527,7 +2574,7 @@ const swbEntry = (() => {
       res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
       ui.profiles.clear();
       wrote(res.rows.map((r) => r.rowIndex0));
-      const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
+      const same = qi.input.items.length - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
       let done = [];
       const card = swbEntry.lastCard();
@@ -2547,13 +2594,11 @@ const swbEntry = (() => {
       });
       // Kolejka zostaje: do wyboru „Zakończ” (jak dawniej) albo „po kolei” przez TE SAME wiersze, żeby dopisać
       // to, co różne — bez wpisywania listy od nowa. Wspólne już są w arkuszu, więc nie podsuwamy ich drugi raz.
-      const series = new Set(qi.input.items ? qi.input.items.map((x) => x.rowIndex0) : qi.input.targets);
+      const series = new Set(qi.input.items.map((x) => x.rowIndex0));
       // zaznaczone, a niewpisane (np. smart „pomiń”) — pominięte; niezaznaczone czekają na „po kolei”
       q.items.forEach((it) => { if (it.state === "pending" && picked(it) && !series.has(it.choice)) it.state = "skipped"; });
       const gotCols = (fields) => Object.keys(fields || {}).filter((c) => String(fields[c] ?? "").trim()).map((c) => headers()[Number(c)]);
-      const gotOf = new Map(qi.input.items
-        ? qi.input.items.map((x) => [x.rowIndex0, Object.keys(x.fields).length ? gotCols(x.fields) : [t("entryQGotNote")]])
-        : qi.input.targets.map((r) => [r, gotCols(q.common)]));
+      const gotOf = new Map(qi.input.items.map((x) => [x.rowIndex0, Object.keys(x.fields).length ? gotCols(x.fields) : [t("entryQGotNote")]]));
       q.items.forEach((it) => {
         const g = Number.isInteger(it.choice) ? gotOf.get(it.choice) : null;
         if (g) it.got = [...new Set([...(it.got || []), ...g])];
