@@ -281,6 +281,7 @@ toastBox.addEventListener("pointerdown", (e) => {
   if (!out && !toastStackOpen) el = liveToasts()[0]; // złożony stos: zawsze przedni
   if (target.closest(".toast.is-scroll .toast-body")) return; // treść dłuższa niż ekran przewija się palcem jak zwykły tekst
   if (out) toastRevive(el);
+  toastDragEnd = -1e9; // nowe dotknięcie: jego stuknięcie jest prawdziwe
   toastDrag = { id: e.pointerId, el, y: e.clientY, sign: 0, base: 0, order: null, trail: [], tap: !target.closest("button") && !out };
   const list = liveToasts();
   toastDrag.order = [el, ...list.filter((x) => x !== el)];

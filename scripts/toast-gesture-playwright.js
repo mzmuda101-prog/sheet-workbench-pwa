@@ -1,5 +1,5 @@
 // toast-gesture-playwright.js — dymki palcem, myszą i klawiaturą (app/toast-stack.js, wspólny moduł Sheet + Docs;
-// ten test też jest wspólny, różni je tylko otwarcie edytora na początku).
+// ten plik też jest identyczny w obu repo).
 // Czeka na stan, nie na czas. ENGINE=webkit — Safari (tam dotyk jest udawany zdarzeniami, w Chromium prawdziwy z CDP).
 const pw = require("playwright");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
@@ -9,21 +9,39 @@ const LONG = "Nic nie wklejono: filtr ukrywa część wierszy, a w schowku jest 
 let failed = 0;
 const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? "✓" : "✗"} [${ENGINE}] ${name}${ok ? "" : ` ${JSON.stringify(info)}`}`); };
 
-/** Aplikacja z otwartym edytorem: fokus w polu, które ma go zachować. */
+/** Otwarty plik i zaznaczone dwa znaki w polu, które ma je zachować (Sheet: pole obok tabeli, Docs: akapit). */
 async function openEditor(page) {
-  await page.evaluate(async () => { if (typeof loadSampleFile === "function") await loadSampleFile(); });
-  await page.waitForSelector("#dataTable tbody td[data-col-index]");
-  await page.evaluate(() => {
-    const i = Object.assign(document.createElement("input"), { id: "probe", value: "abcdef" });
-    i.style.cssText = "position:fixed;left:0;top:50%;z-index:9";
-    document.body.append(i);
-    i.focus();
-    i.setSelectionRange(2, 4);
-  });
+  if (await page.evaluate(() => typeof loadSampleFile === "function")) {
+    await page.evaluate(() => loadSampleFile());
+    await page.waitForSelector(CELL);
+    await page.evaluate(() => {
+      const i = Object.assign(document.createElement("input"), { id: "probe", value: "abcdef" });
+      i.style.cssText = "position:fixed;left:0;top:50%;z-index:9";
+      document.body.append(i);
+    });
+  } else {
+    await page.evaluate(() => composeUi.createNew("blank"));
+    await page.waitForSelector(PARA);
+    await page.click(PARA);
+    await page.keyboard.insertText("abcdef");
+    await page.waitForFunction((p) => document.querySelector(p).textContent.includes("abcdef"), PARA);
+  }
+  await aim(page);
 }
+const CELL = "#dataTable tbody td[data-col-index]", PARA = ".docx-editable-p";
+const aim = (page) => page.evaluate((PARA) => {
+  const i = /** @type {any} */ (document.getElementById("probe"));
+  if (i) { i.focus(); i.setSelectionRange(2, 4); return; }
+  const p = /** @type {any} */ (document.querySelector(PARA));
+  /** @type {any} */ (p.closest("[contenteditable=true]") || p).focus();
+  const text = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+  let n = text.nextNode();
+  while (n && n.data.length < 4) n = text.nextNode();
+  getSelection().setBaseAndExtent(n, 2, n, 4);
+}, PARA);
 
 /** Miejsce, z którego F6 prowadzi prosto do dymka. */
-const startRegion = (page) => page.click("#dataTable tbody td[data-col-index]");
+const startRegion = (page) => page.click(`${CELL}, ${PARA}`);
 
 async function finger(page) {
   const cdp = ENGINE === "chromium" ? await page.context().newCDPSession(page) : null;
@@ -152,7 +170,7 @@ async function touchPart(browser) {
     keeps(n("wyrzucanie i rozwijanie"), await keep());
     await f.down(200, 600); await f.up(); await still(page);
     check(n("stuknięcie obok składa stos"), await page.evaluate(() => !toastStackOpen && liveToasts()[1].classList.contains("is-behind")), null);
-    await page.evaluate(() => { const i = /** @type {any} */ (document.getElementById("probe")); i.focus(); i.setSelectionRange(2, 4); }); // tamto stuknięcie trafiło w komórkę
+    await aim(page); // tamto stuknięcie trafiło w tabelę albo tekst
     a = await box(page);
     await f.down(a.x, a.y); await f.up(); await still(page);
     check(n("stuknięcie w stos rozkłada go"), await page.evaluate(() => toastStackOpen), null);
@@ -232,7 +250,7 @@ async function mousePart(browser) {
   check("mysz: strzałka rozwija", await page.evaluate(() => { const m = document.querySelector(".toast-msg"); return m.scrollHeight <= m.clientHeight + 2 && document.querySelector(".toast-details").offsetHeight > 10; }), null);
   await page.click(".toast-close");
   check("mysz: ✕ zamyka także zwykłą informację", await gone(page), null);
-  check("mysz: fokus zostaje w polu", await page.evaluate(() => document.activeElement?.id === "probe"), null);
+  check("mysz: kursor zostaje w polu", (await page.evaluate(() => { const a = /** @type {any} */ (document.activeElement); return a.selectionStart ?? getSelection().anchorOffset; })) === 2, null);
 
   await startRegion(page);
   await show(page, LONG, "info", { duration: 3000 });
