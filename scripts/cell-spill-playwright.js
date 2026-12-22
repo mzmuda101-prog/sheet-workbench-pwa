@@ -16,11 +16,10 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
+const tableSettled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
-const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
-const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));
 const LONG = "Długi opis zmiany, który na pewno nie mieści się w jednej wąskiej komórce";
 
 async function run() {
@@ -76,7 +75,7 @@ async function run() {
     for (let i = 0; i < 6; i++) manualColumnWidths[i] = 90; // wąskie kolumny, jak w grafiku
     renderActiveTable();
   });
-  await sleep(500);
+  await tableSettled(p);
 
   const sub = await p.evaluate(() => viewRows.filter((r) => r.isSubheader).map((r) => r.rowIndex0 + 1));
   check("8. tabela z samym tekstem: brak „podnagłówków” (szarych, zablokowanych wierszy)", sub.length === 0, sub);
@@ -128,19 +127,19 @@ async function run() {
   // 6. wpis w pustą B9 obcina, wyczyszczenie znów wylewa
   const b9 = '#dataTable tbody tr[data-row-index="8"] td[data-col-index="1"]';
   await p.dblclick(b9);
-  await sleep(200);
+  await p.waitForSelector("input.cell-editor");
   await p.keyboard.type("Q");
   await p.keyboard.press("Enter");
-  await sleep(400);
+  await tableSettled(p);
   s = await info();
   check("6. wpis w B9 obcina tekst z A9", s.rows[9][0] === null, s.rows[9][0]);
   await p.click(b9);
   await p.keyboard.press("Delete");
-  await sleep(400);
+  await tableSettled(p);
   s = await info();
   check("6. wyczyszczenie B9 → tekst znów się wylewa", s.rows[9][0] && s.rows[9][0].R > W[1], s.rows[9][0]);
   await p.evaluate(() => undoRedo("undo"));
-  await sleep(400);
+  await tableSettled(p);
   s = await info();
   check("6. Cofnij (Q wraca) → znów obcięte", s.rows[9][0] === null, s.rows[9][0]);
 
@@ -159,7 +158,7 @@ async function run() {
 
   // tryb Zawijaj tekst (Widok) wyłącza wszystko
   await p.evaluate(() => { tableEl.classList.add("wrap-cells"); swbSpill.invalidate(); });
-  await sleep(200);
+  await tableSettled(p);
   s = await info();
   check("Widok → Zawijaj tekst: nic się nie wylewa", Object.values(s.rows).every((r) => r.every((c) => c === null)), null);
 

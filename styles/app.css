@@ -56,6 +56,8 @@
      tło (zamrożona kolumna jest sticky — przez przezroczyste prześwitywałaby treść spod spodu). */
   /* --sel-base = wygląd zwykłej komórki (półprzezroczyste --panel tabeli na --surface), ale kryjący */
   --sel-base: color-mix(in srgb, #fff 62%, var(--surface));
+  /* to samo co zwykła komórka na ekranie (--panel tabeli na tle arkusza), ale kryjące: zamrożone komórki i nagłówek */
+  --cell-base: color-mix(in srgb, #fff 62%, var(--sel-base));
   --sel-frame: var(--accent);
   --sel-fill: color-mix(in srgb, var(--accent) 9%, var(--sel-base));
   --sel-range-fill: color-mix(in srgb, var(--accent) 11%, var(--sel-base));
@@ -156,6 +158,7 @@
   --accent-light: rgba(25, 48, 40, 0.85);
   --accent-2: #2a5a42;
   --accent-border: #2d6048;
+  --cell-base: var(--surface);
   --sel-base: color-mix(in srgb, rgb(26, 35, 29) 75%, var(--surface));
   --sel-frame: var(--accent);
   --sel-fill: color-mix(in srgb, var(--accent) 14%, var(--sel-base));
@@ -3785,7 +3788,7 @@ thead {
 }
 
 thead th {
-  background: var(--surface);
+  background: var(--cell-base);
   text-align: left;
   font-size: calc(var(--th-font-base, 12px) * var(--table-zoom) * var(--cell-font-scale, 1));
   font-weight: 600;
@@ -3877,7 +3880,7 @@ thead th {
      najbardziej boli, blur zostawał włączony.
      Zmierzone (Chromium, CPU ×6, 200 wierszy): mediana klatki przy przewijaniu
      24,8 ms z blurem vs 10,7 ms bez. Efekt wizualny był ledwie widoczny. */
-  background: var(--surface);
+  background: var(--cell-base);
 }
 .table-wrap.freeze-first-col tbody td:first-child { left: 0; }
 .table-wrap.freeze-first-col tbody td[data-col-index="0"] {
@@ -3915,7 +3918,7 @@ thead th {
 .table-wrap.freeze-first-col thead tr.header-row > th[data-col-index="0"] {
   position: sticky;
   z-index: 9; /* nad zwykłym sticky thead, bo to też zamrożona kolumna (róg) */
-  background: var(--surface);
+  background: var(--cell-base);
 }
 .table-wrap.freeze-first-col thead th:first-child { left: 0; }
 .table-wrap.freeze-first-col thead tr.guide-row > th:nth-child(2),
@@ -3993,7 +3996,7 @@ thead th {
 tbody tr.flip-hidden { opacity: 0 !important; }
 
 thead tr.header-row th {
-  background: var(--surface);
+  background: var(--cell-base);
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -8903,7 +8906,7 @@ body.rp-active { overflow: hidden; }
 /* „duchy-kolumny” (2 z prawej): blade litery i „＋”, puste pole; klik = nowa kolumna (row-grow.js) */
 #dataTable .ghost-col-cell { cursor: cell; }
 #dataTable thead .ghost-col-cell { color: var(--muted); font-weight: 400; }
-#dataTable thead tr.header-row > .ghost-col-cell { background: var(--surface); }
+#dataTable thead tr.header-row > .ghost-col-cell { background: var(--cell-base); }
 #dataTable thead tr.header-row > th.ghost-col-cell { color: var(--accent); text-align: center; }
 #dataTable tbody td.ghost-col-cell { background: transparent; }
 /* jak w Excelu (sprawdzone 2026-11-20): komórki za danymi wyglądają jak puste komórki — białe, z tą samą
@@ -8922,8 +8925,8 @@ body.rp-active { overflow: hidden; }
 :root.swb-view-mode #dataTable .ghost-col-cell { display: none; }
 @media (hover: hover) { #dataTable thead .ghost-col-cell:hover { background: color-mix(in srgb, var(--accent) 12%, var(--sel-base)); color: var(--accent); } }
 /* zablokowane kolumny: duchy stoją w miejscu jak komórki danych (kolejne kolumny: core.js frozenColsCss) */
-.table-wrap.freeze-first-col #dataTable tbody.ghost-body td.ghost-head { position: sticky; left: 0; z-index: 4; background: var(--surface); }
-.table-wrap.freeze-first-col #dataTable tbody.ghost-body td[data-ghost-col="0"] { position: sticky; left: var(--row-head-w, 44px); z-index: 4; background: var(--surface); }
+.table-wrap.freeze-first-col #dataTable tbody.ghost-body td.ghost-head { position: sticky; left: 0; z-index: 4; background: var(--cell-base); }
+.table-wrap.freeze-first-col #dataTable tbody.ghost-body td[data-ghost-col="0"] { position: sticky; left: var(--row-head-w, 44px); z-index: 4; background: var(--cell-base); }
 /* numer ducha spokojniejszy niż numery danych, ale czytelny (kontrast ≥ 4,5:1 — test contrast) */
 #dataTable tbody.ghost-body td.ghost-head { background: var(--sel-base); color: var(--muted); font-weight: 400; cursor: pointer; }
 :root.swb-view-mode #dataTable tbody.ghost-body { display: none; }
@@ -9381,7 +9384,7 @@ thead tr.pre-row + tr.header-row th { border-top: 1px solid var(--border); }
   z-index: 5;
 }
 .table-wrap.freeze-first-col thead tr.pre-row > td.row-head { left: 0; }
-.table-wrap.freeze-first-col thead tr.pre-row > td[data-col-index="0"] { left: var(--row-head-w, 44px); background: var(--surface); }
+.table-wrap.freeze-first-col thead tr.pre-row > td[data-col-index="0"] { left: var(--row-head-w, 44px); background: var(--cell-base); }
 /* Przyklejony rząd liter (A, B, C…) i narożnik muszą być NIEPRZEZROCZYSTE: --panel w ciemnym
    motywie ma 75% krycia, więc przewijane wiersze prześwitywały przez litery (widoczne
    zwłaszcza z wierszami nad nagłówkiem). Panel kładziemy na pełnym --surface. */

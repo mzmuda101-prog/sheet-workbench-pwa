@@ -899,7 +899,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.24";
+const APP_BUILD_VERSION = "v1.16.25";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1058,11 +1058,13 @@ let _lastMergeToast = null; // { el, type, at, api }
 const TOAST_MERGE_MS = 2000;
 const TOAST_MS = { info: 2800, success: 2800, warning: 5000, error: 5000 };
 const TOAST_ACTION_MS = 6000;
+const TOAST_MAX_MS = 20000;
 
-function toastDuration(type, opts, hasAction) {
-  if (opts && Number(opts.duration) > 0) return Number(opts.duration);
-  const base = TOAST_MS[type] || TOAST_MS.info;
-  return hasAction ? Math.max(base, TOAST_ACTION_MS) : base;
+// Czas zależy od długości tekstu; ta sama zasada w Sheet i Documents Workbench.
+function toastDuration(type, msg, opts, hasAction) {
+  if (opts && Number(opts.duration) > 0) return Math.min(TOAST_MAX_MS, Number(opts.duration));
+  const base = Math.max(TOAST_MS[type] || TOAST_MS.info, hasAction ? TOAST_ACTION_MS : 0);
+  return Math.min(TOAST_MAX_MS, base + Math.max(0, String(msg ?? "").length - 70) * 35);
 }
 
 function toast(msg, type = "info", opts = null) {
@@ -1136,10 +1138,10 @@ function toast(msg, type = "info", opts = null) {
   const api = {
     el: toastEl,
     close,
-    update(text, o, withAction) { render(text, o, withAction); toastTouched(toastEl, toastDuration(type, o, withAction), o?.details); },
+    update(text, o, withAction) { render(text, o, withAction); toastTouched(toastEl, toastDuration(type, text, o, withAction), o?.details); },
   };
   render(msg, opts, hasAction);
-  toastAdd(toastEl, toastDuration(type, opts, hasAction), { details: opts?.details, plain: !hasAction && TOAST_MERGE_TYPES.has(type) });
+  toastAdd(toastEl, toastDuration(type, msg, opts, hasAction), { details: opts?.details, plain: !hasAction && TOAST_MERGE_TYPES.has(type) });
   if (TOAST_MERGE_TYPES.has(type)) _lastMergeToast = { el: toastEl, type, at: performance.now(), api };
   return api;
 }
@@ -1418,12 +1420,12 @@ function frozenColsCss(n) {
   for (let c = 3; c <= n + 1; c++) {
     const k = c - 2;
     const L = `left:var(--fz-left-${c})`;
-    css += `${W} tbody td${at(k)},${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)},${W} thead tr.pre-row>td${at(k)}{position:sticky;${L};background:var(--surface)}\n`
+    css += `${W} tbody td${at(k)},${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)},${W} thead tr.pre-row>td${at(k)}{position:sticky;${L};background:var(--cell-base)}\n`
       + `${W} tbody td${at(k)}{z-index:4}${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)}{z-index:9}${W} thead tr.pre-row>td${at(k)}{z-index:5}\n`
       // szyba (freeze-pane.js): prawdziwe komórki i kopia bez sticky — jak .fz-off w app.css
       + `${W} tbody td.fz-off${at(k)},${W} .fz-clone tbody td${at(k)}{position:relative;left:auto}\n`
       // „duchy” pod danymi (row-grow.js) — ta sama blokada, żeby nie odjeżdżały spod nagłówka
-      + `${W} #dataTable tbody.ghost-body td[data-ghost-col="${k}"]{position:sticky;${L};z-index:4;background:var(--surface)}\n`;
+      + `${W} #dataTable tbody.ghost-body td[data-ghost-col="${k}"]{position:sticky;${L};z-index:4;background:var(--cell-base)}\n`;
   }
   const all = Array.from({ length: n }, (_, k) => at(k)).join(",");
   css += `${W} #dataTable tbody tr:not(.vr-spacer)>td:is(${all}):not(.fz-off),${W} #dataTable thead tr.pre-row>td:is(${all}){position:sticky}\n`; // jak w app.css (notatka/uchwyt)
