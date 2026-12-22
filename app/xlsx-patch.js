@@ -148,7 +148,8 @@ function unshareTouchedGroupsString(inner, cells, formulaMap, cellMap) {
   const replacements = [];
   Object.keys(groups).forEach((si) => {
     const members = groups[si];
-    const touched = members.some((m) => Object.prototype.hasOwnProperty.call(cells, m.ref));
+    // sam nowy wynik (res) nie rusza tekstu formuły — grupa zostaje wspólna
+    const touched = members.some((m) => Object.prototype.hasOwnProperty.call(cells, m.ref) && !isResultOnly(cells[m.ref]));
     if (!touched) return;
     members.forEach((m) => {
       // Treść mastera jest wycięta z XML (już zakodowana: &amp; &lt; &quot;) — dekodujemy,
@@ -162,15 +163,60 @@ function unshareTouchedGroupsString(inner, cells, formulaMap, cellMap) {
     });
   });
 
-  replacements.sort((a, b) => b.start - a.start);
-  let out = inner;
+  return applyReplacements(inner, replacements);
+}
+
+// Składa tekst raz, od lewej — przy tysiącach zmienionych wyników wycinanie po jednym trwałoby minuty.
+function applyReplacements(src, replacements) {
+  replacements.sort((a, b) => a.start - b.start);
+  const parts = [];
+  let pos = 0;
   replacements.forEach((r) => {
-    out = out.slice(0, r.start) + r.text + out.slice(r.start + r.len);
+    parts.push(src.slice(pos, r.start), r.text);
+    pos = r.start + r.len;
   });
-  return out;
+  parts.push(src.slice(pos));
+  return parts.join("");
 }
 
 const FILE_ERROR_CODES = new Set(["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"]);
+
+// Wpis { res } z swbFormulaSaveEdits (formula-calc.js): formuła policzona w aplikacji → nowe <v> i t=, a tekst
+// formuły, styl i cm zostają z pliku. kid: true = komórka rozlanego wyniku (sama wartość, bez <f>).
+function isResultOnly(p) {
+  return !!p && !!p.res && !p.kid && !p.fmt;
+}
+
+// → { attrs, inner } albo null, gdy plik ma już ten wynik (komórka zostaje co do bajtu).
+function applyResult(attrs, inner, payload) {
+  const { res, kid } = payload;
+  const a0 = String(attrs || "").replace(/\/\s*$/g, "");
+  const f = kid ? "" : (inner.match(/<f\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/f>)/) || [""])[0];
+  if (!f && !kid) return null; // w pliku nie ma tu formuły — nie zgadujemy
+  const hadF = kid && /<f\b/.test(inner);
+  const curV = (inner.match(/<v\b[^>/]*>([\s\S]*?)<\/v>/) || [])[1];
+  const curT = (a0.match(/\bt="([^"]*)"/) || [])[1] || "n";
+  const newF = res.ref && /\bt="array"/.test(f) ? f.replace(/\bref="[^"]*"/, `ref="${res.ref}"`) : f;
+  let t = "";
+  let v = "";
+  let same = false;
+  if (res.t === "e") {
+    t = "e"; v = `<v>${res.err}</v>`; same = curT === "e" && curV === res.err;
+  } else if (res.t === "s") {
+    const text = sanitizeXmlText(res.v);
+    t = "str"; v = `<v>${escapeXmlText(text)}</v>`; same = curT === "str" && curV != null && decodeXmlText(curV) === text;
+  } else if (res.t === "b") {
+    t = "b"; v = `<v>${res.v ? 1 : 0}</v>`; same = curT === "b" && curV === (res.v ? "1" : "0");
+  } else if (typeof res.v === "number" && Number.isFinite(res.v)) {
+    v = `<v>${res.v}</v>`;
+    // data w pamięci ma dokładność sekundy — ułamek sekundy z pliku to ta sama wartość
+    same = curT === "n" && curV != null && curV !== "" && Math.abs(Number(curV) - res.v) <= (res.t === "d" ? 1.2e-5 : 0);
+  } else same = curV === undefined;
+  if (same && newF === f && !hadF) return null;
+  // vm = opis poprzedniej wartości (np. #ROZLANIE!) — do nowego wyniku już nie pasuje
+  const a = a0.replace(/\s*\b(?:t|vm)="[^"]*"/g, "") + (t ? ` t="${t}"` : "");
+  return { attrs: a, inner: newF + v };
+}
 
 // Komórka z formułą: <f> + ostatni policzony wynik w <v> (Excel i tak przelicza przy
 // otwarciu — fullCalcOnLoad). Typ wyniku: liczba bez t, tekst t="str", logiczna t="b",
@@ -208,6 +254,7 @@ function buildCellXml(ref, payload, attrs, dateStyler) {
   // „45424”. Styler podmienia s= na wariant tego samego stylu z formatem daty.
   if (dateStyler && payload.t === "d") attrs = withDateStyle(attrs, dateStyler);
   if (payload.f) return buildFormulaCellXml(ref, payload, attrs);
+  attrs = String(attrs || "").replace(/\s*\bcm="[^"]*"/g, ""); // znacznik tablicy dynamicznej należał do nadpisanej formuły
   const attrStr = normalizeCellAttrs(attrs, payload);
   if (payload.t === "s") {
     const t = escapeXmlText(sanitizeXmlText(payload.v));
@@ -325,6 +372,17 @@ function patchSheetDataInner(inner, cells, formulaMap, dateStyler) {
 
     // Zmiana formatu (pasek „Narzędzia główne”): nowy styl = styl z pliku + delta.
     const fmt = payload.fmt && dateStyler && typeof dateStyler.withFmt === "function" ? payload.fmt : null;
+    if (fmt && payload.res) {
+      // nowy wynik i nowy format tej samej komórki
+      const cur = existing || (payload.kid ? { attrs: newAttrs, inner: "" } : null);
+      if (!cur) return;
+      const next = applyResult(cur.attrs, cur.inner, payload) || { attrs: cur.attrs.replace(/\/\s*$/g, ""), inner: cur.inner };
+      const a = withCellStyleIdx(next.attrs, dateStyler.withFmt(cellStyleIdx(next.attrs), fmt));
+      const cellXml = next.inner ? `<c r="${ref}"${a}>${next.inner}</c>` : `<c r="${ref}"${a}/>`;
+      if (existing) replacements.push({ start: existing.start, len: existing.full.length, text: cellXml });
+      else inserts.push({ ref, cellXml });
+      return;
+    }
     if (fmt && (payload.clear || !("t" in payload))) {
       const curAttrs = existing ? existing.attrs : newAttrs;
       const idx = dateStyler.withFmt(cellStyleIdx(curAttrs), fmt);
@@ -349,6 +407,16 @@ function patchSheetDataInner(inner, cells, formulaMap, dateStyler) {
       }
       return;
     }
+    if (payload.res) {
+      const cur = existing || (payload.kid ? { attrs: newAttrs, inner: "" } : null);
+      if (!cur) return;
+      const next = applyResult(cur.attrs, cur.inner, payload);
+      if (!next) return;
+      const cellXml = next.inner ? `<c r="${ref}"${next.attrs}>${next.inner}</c>` : `<c r="${ref}"${next.attrs}/>`;
+      if (existing) replacements.push({ start: existing.start, len: existing.full.length, text: cellXml });
+      else if (next.inner) inserts.push({ ref, cellXml });
+      return;
+    }
     if (!("t" in payload)) {
       // sam styl nowej komórki (pusta kolumna nowego wiersza) — <c r s/> bez wartości
       if (!existing && newAttrs) inserts.push({ ref, cellXml: `<c r="${ref}"${newAttrs}/>` });
@@ -369,11 +437,7 @@ function patchSheetDataInner(inner, cells, formulaMap, dateStyler) {
     }
   });
 
-  replacements.sort((a, b) => b.start - a.start);
-  let out = inner;
-  replacements.forEach((r) => {
-    out = out.slice(0, r.start) + r.text + out.slice(r.start + r.len);
-  });
+  let out = applyReplacements(inner, replacements);
 
   inserts.forEach(({ ref, cellXml }) => {
     out = insertNewCell(out, ref, cellXml);
@@ -821,7 +885,14 @@ async function forceRecalcOnLoad(zip) {
       xml = xml.replace(/<calcPr\b/, '<calcPr fullCalcOnLoad="1"');
     }
     zipWriteUtf8Xml(zip, "xl/workbook.xml", xml);
+    return;
   }
+  // brak <calcPr>: dopisujemy w miejscu ze schematu (po nazwach, linkach zewnętrznych albo liście arkuszy)
+  const at = ["definedNames", "externalReferences", "functionGroups", "sheets"]
+    .map((n) => new RegExp(`</((?:\\w+:)?)${n}>`).exec(xml)).find(Boolean);
+  if (!at) return;
+  const end = at.index + at[0].length;
+  zipWriteUtf8Xml(zip, "xl/workbook.xml", `${xml.slice(0, end)}<${at[1]}calcPr fullCalcOnLoad="1"/>${xml.slice(end)}`);
 }
 
 // Tablice dynamiczne: metadata.xml z typem XLDAPR (fDynamic="1") — bez niego Excel traktuje
@@ -1318,7 +1389,7 @@ async function buildPatchedXlsxWasm(wasmApi, originalBytes, edits, formulaMaps, 
         nCells[ref] = p.note;
         nCount++;
       }
-      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.f))) {
+      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.f || p.res))) {
         vCells[ref] = p;
         vCount++;
         if (p && p.f && typeof workbook !== "undefined" && workbook && workbook.Sheets && workbook.Sheets[sheetName]) {
@@ -1457,7 +1528,7 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
     Object.keys(cells).forEach((ref) => {
       const p = cells[ref];
       if (p && "note" in p) notes[ref] = p.note;
-      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p))) valueCells[ref] = p; // xf: sam styl nowej komórki (row-grow.js)
+      if (p === null || (p && ("t" in p || p.fmt || p.clear || "xf" in p || p.res))) valueCells[ref] = p; // xf: sam styl nowej komórki (row-grow.js)
     });
     const xml = await zip.file(path).async("string");
     // formuły rozlewane wpisane/zmienione w aplikacji: zakres z bieżącego wyniku (cell.F), znacznik cm,
@@ -1489,7 +1560,7 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
     let patched = xml;
     if (Object.keys(valueCells).length) {
       patched = patchSheetXml(xml, valueCells, (formulaMaps && formulaMaps[sheetName]) || null, dateStyler);
-      touched = true;
+      if (patched !== xml || !Object.values(valueCells).every(isResultOnly)) touched = true;
     }
     if (Object.keys(notes).length) patched = await applySheetNotes(zip, path, patched, notes);
     if (patched !== xml) zipWriteUtf8Xml(zip, path, patched);

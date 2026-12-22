@@ -80,6 +80,14 @@
           continue;
         }
         const hasFmt = !!(p.fmt && typeof p.fmt === "object");
+        if (p.res) { // sam wynik formuły (formula-calc.js swbFormulaSaveEdits)
+          outCells[ref] = { res: p.res };
+          if (p.kid) outCells[ref].kid = true;
+          if (hasFmt) outCells[ref].fmt = p.fmt;
+          if (Number.isInteger(p.xf) && p.xf > 0) outCells[ref].xf = p.xf;
+          count++;
+          continue;
+        }
         if (p.clear) {
           outCells[ref] = hasFmt ? { clear: true, fmt: p.fmt } : { clear: true };
           count++;
