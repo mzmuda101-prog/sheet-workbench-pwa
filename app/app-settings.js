@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.20", pl: [
+    "Dymki z informacjami słuchają palca: szybki ruch do krawędzi ekranu wyrzuca dymek, a pociągnięcie w przeciwną stronę pokazuje cały tekst i szczegóły. Kilka dymków rozkłada się wtedy w listę.",
+    "Dymek nie zniknie, póki go trzymasz albo masz rozwinięty. Wyrzucenie dymka z „Cofnij” niczego nie cofa.",
+    "Na komputerze długi komunikat rozwiniesz strzałką, a każdy dymek zamkniesz krzyżykiem. Z klawiatury: F6 przechodzi do dymka, Esc go zamyka.",
+  ], en: [
+    "Notifications follow your finger: a quick flick to the screen edge throws one away, and a pull the other way shows the whole text and details. Several notifications open into a list.",
+    "A notification stays as long as you hold it or keep it open. Throwing away one with “Undo” does not undo anything.",
+    "On a computer, the arrow opens a long message and every notification has a close button. With the keyboard, F6 moves to the notification and Esc closes it.",
+  ] },
   { v: "v1.16.18", pl: [
     "Filtr z listy wartości, jak w Excelu: kliknij nagłówek kolumny prawym przyciskiem (na telefonie i iPadzie przytrzymaj) i wybierz „Filtruj wartości…”. Lista pokazuje każdą wartość z liczbą wierszy i ma własne szukanie, także bez polskich znaków. „Tylko” zostawia jedną wartość, a kolejne dołożysz ptaszkami.",
     "Możesz filtrować kilka kolumn naraz, razem z szukaniem i sortowaniem. Następna lista pokazuje tylko to, co zostało po wcześniejszych filtrach. Filtrowaną kolumnę poznasz po lejku w nagłówku, a filtr zdejmiesz z tego samego menu albo z paska nad tabelą.",
