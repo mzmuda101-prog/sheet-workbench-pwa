@@ -2249,19 +2249,6 @@ function reuseNumberFormat(cachedW, num) {
   return m[1] + num + m[3];
 }
 
-// Ciemny i prawie neutralny (czarny/czarniawy/ciemnoszary) — NIE łapie nasyconych
-// ciemnych jak czerwień (#C00000), żeby nie tracić ich znaczenia. Używane, by w DARK
-// theme zamienić taki tekst pod zaznaczeniem wiersza na czytelny (tło zaznaczenia jest ciemne).
-function isDarkNeutralColor(hex) {
-  const m = /^#?([0-9a-fA-F]{6})$/.exec(hex || "");
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-  return lum < 90 && chroma < 40;
-}
-
 function colorFromStyleNode(node, resolveTheme = false) {
   if (!node || typeof node !== "object") return null;
   const direct = normalizeHexColor(node.rgb ?? node.RGB);
@@ -2577,11 +2564,9 @@ function applyEdgeBorder(td, edge) {
   if (!edge) return;
   const borderStyle = edge.style || edge.Style || "";
   if (!borderStyle || borderStyle === "none") return;
-  // Automatyczny / czarny / prawie czarny = kolor tekstu motywu (w ciemnym motywie linia nie znika),
-  // reszta (motyw, paleta, rgb) jak w pliku. Krawędzie czyta łatka SheetJS (pc: left/right/top/bottom).
+  // Automatyczny = czarny, jak w Excelu; reszta (motyw, paleta, rgb) jak w pliku. Krawędzie czyta łatka SheetJS (pc: left/right/top/bottom).
   const node = edge.color || edge.Color;
-  const hex = node && !node.auto ? colorFromStyleNode(node, true) : null;
-  const color = hex && !isDarkNeutralColor(hex) ? hex : "var(--ink)";
+  const color = (node && !node.auto && colorFromStyleNode(node, true)) || "#000000";
   // Excel: cienka 1 px, średnia 2 px, gruba 3 px
   const width = borderStyle === "thick" ? 3 : /^(medium|mediumDashed|mediumDashDot|mediumDashDotDot)$/.test(borderStyle) ? 2 : 1;
   const line = /dash|dot/i.test(borderStyle) ? (/dot/i.test(borderStyle) && !/dash/i.test(borderStyle) ? "dotted" : "dashed") : (borderStyle === "double" ? "double" : "solid");
@@ -2610,17 +2595,12 @@ function applyCellStyle(td, style) {
     const fillShown = cellStyleShowFills && style.hasCustomFill;
     if (!style.fontColorIsDefaultLike || fillShown) {
       td.style.color = style.fontColor;
-      // ciemny motyw rozjaśnia ten kolor na tle BEZ wypełnienia (styles: .cell-fc)
-      td.classList.add("cell-fc");
-      td.style.setProperty("--fc", style.fontColor);
-      // Oznaczamy jasny i ciemny-neutralny tekst — pod zaznaczeniem wiersza (które zakrywa tło)
-      // CSS zamieni go na czytelny var(--ink): jasny→ciemny w motywie jasnym, ciemny→jasny w ciemnym.
+      // Jasny tekst: pod zaznaczeniem wiersza (które zakrywa tło) CSS zamieni go na czytelny var(--ink).
       if (isLightColor(style.fontColor)) td.classList.add("cell-light-text");
-      else if (isDarkNeutralColor(style.fontColor)) td.classList.add("cell-dark-text");
     }
   }
-  // Tekst „Automatyczny” na wypełnieniu: Excel daje czarny. U nas kolor tekstu idzie z motywu
-  // (w ciemnym jasny) — na jasnym wypełnieniu byłby nieczytelny, więc dobieramy po jasności tła.
+  // Tekst „Automatyczny” na wypełnieniu: Excel daje czarny. U nas dobieramy po jasności tła,
+  // żeby na ciemnym wypełnieniu był czytelny.
   if (fillShownColor && !td.style.color) td.style.color = isLightColor(fillShownColor) ? "#000000" : "#FFFFFF";
   if (cellStyleShowFonts && style.fontFamily) td.style.fontFamily = style.fontFamily;
   if (cellStyleShowFonts && style.fontScale && Math.abs(style.fontScale - 1) > 0.01) {
@@ -3208,7 +3188,7 @@ function buildTableRow(ctx, row, rowPos) {
 // Wynik formatowania warunkowego na komórce (wiersze danych i wiersze nad nagłówkiem).
 function applyCfToCell(td, cf) {
   if (!cf) return;
-  if (cf.fontColor) { td.style.color = cf.fontColor; td.classList.add("cell-fc"); td.style.setProperty("--fc", cf.fontColor); if (isLightColor(cf.fontColor)) td.classList.add("cell-light-text"); else if (isDarkNeutralColor(cf.fontColor)) td.classList.add("cell-dark-text"); }
+  if (cf.fontColor) { td.style.color = cf.fontColor; if (isLightColor(cf.fontColor)) td.classList.add("cell-light-text"); }
   if (cf.fillColor) {
     td.classList.add("cell-has-fill");
     const cbg = hexToRgba(cf.fillColor, 1); // pełne krycie, jak w Excelu (2026-10-31)
