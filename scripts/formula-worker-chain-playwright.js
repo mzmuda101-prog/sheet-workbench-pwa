@@ -77,6 +77,27 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   await page.evaluate(() => { redoLast(); redoLast(); });
   check("po Ponów", await read(), after);
 
+  // LOS i odwołania w kółko nigdy się nie ustalą: edycja nie może liczyć skoroszytu 51 razy
+  for (const [name, list] of Object.entries({
+    LOS: [["F5", "=LOS()"], ["F6", "=AGREGUJ(9;6;F5:F5)"], ["F7", "=LET(x;F6;x*2)"]],
+    "w kółko": [["F5", "=AGREGUJ(9;6;A2:A3;F7:F7)"], ["F6", "=F5+1"], ["F7", "=LET(x;F6;x+1)"]],
+  })) {
+    const rounds = await page.evaluate(async (list) => {
+      const at = (ref) => XLSX.utils.decode_cell(ref);
+      list.forEach(([ref, f]) => { const s = swbFormulaCommitAt(at(ref).r, at(ref).c, f, { silent: true }); if (s !== "ok") throw new Error(`${ref}: formuła nie weszła (${s})`); });
+      await swbFormulaWhenIdle(20000);
+      const v0 = fcWasmVersion;
+      updateSheetCell(3, 0, { type: "number", value: 31 });
+      await swbFormulaWhenIdle(20000);
+      const n = fcWasmVersion - v0;
+      undoLast();
+      await swbFormulaWhenIdle(20000);
+      return n;
+    }, list);
+    // sama kolumna B potrzebuje 3 rund (AGREGUJ, LET, AGREGUJ, Worker), kółko dokłada najwyżej kilka
+    check(`${name}: mało rund (${rounds})`, { mało: rounds <= 10 }, { mało: true });
+  }
+
   // saldo =B2+A3, =B3+A4… na 15 tys. wierszy: każda edycja zatrzymywała ekran na kilka sekund (kwadratowe szukanie zależnych)
   const N = 15000;
   const saldo = await page.evaluate(async (N) => {

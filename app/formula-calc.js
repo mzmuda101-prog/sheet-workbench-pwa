@@ -1540,7 +1540,7 @@ function fcApplyWasmResults(wb, idx, results, t0) {
 
 // AGREGUJ (nie ma go w ironcalc_base 0.9.1) i polski TEKST() liczymy sami, już na świeżych wynikach Workera. Worker miał
 // w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
-// again = z nowego wyniku korzysta formuła, którą umie tylko Worker: poprawione wartości czekają, trzeba policzyć ponownie.
+// again = komórki z nowym wynikiem, z którego korzysta formuła znana tylko Workerowi: trzeba policzyć ponownie.
 function fcFinishInJs(idx) {
   const isPl = typeof currentLang === "string" && currentLang === "pl";
   const seeds = [];
@@ -1557,7 +1557,7 @@ function fcFinishInJs(idx) {
     }
     if (cell && !cell.F && !e.hasAggregate && !e.viaJs) textBefore.set(key, cell.v);
   });
-  if (!seeds.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: false };
+  if (!seeds.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: [] };
   const keys = fcReaders(idx, seeds);
   const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
   textBefore.forEach((v, key) => {
@@ -1581,14 +1581,16 @@ function fcFinishInJs(idx) {
     onlyWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
   });
   if (onlyWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
-  return { ...done, again: onlyWorker && stale.length > 0 };
+  return { ...done, again: onlyWorker ? stale.map((x) => x.join("\u0000")) : [] };
 }
 
-const FC_WASM_MAX_ROUNDS = 50; // na przemian AGREGUJ i funkcje Workera: runda na ogniwo; bezpiecznik na odwołania w kółko
-function fcRunWasmEval(wb, idx, round = 0) {
-  if (fcBackend) fcWithoutFilter(idx, () => fcRunWasmEvalNow(wb, idx, round)); // Worker nie zna filtra: liczy wyniki do pliku
+// Na przemian AGREGUJ i funkcje Workera: runda na ogniwo. Bez odwołań w kółko każda runda zmienia choć jedną nową komórkę
+// (moved), więc więcej rund niż tych komórek to LOS (co rundę inna liczba) albo kółko: one nigdy się nie ustalą.
+const FC_WASM_MAX_ROUNDS = 50;
+function fcRunWasmEval(wb, idx, run = { round: 0, moved: new Set() }) {
+  if (fcBackend) fcWithoutFilter(idx, () => fcRunWasmEvalNow(wb, idx, run)); // Worker nie zna filtra: liczy wyniki do pliku
 }
-function fcRunWasmEvalNow(wb, idx, round) {
+function fcRunWasmEvalNow(wb, idx, run) {
   const version = ++fcWasmVersion;
   const t0 = performance.now();
   const sheetsNow = wb.SheetNames || [];
@@ -1635,9 +1637,11 @@ function fcRunWasmEvalNow(wb, idx, round) {
   const wrapped = job.then((res) => {
     if (!res || res.stale || wb !== workbook || version !== fcWasmVersion) return;
     if (fcFreezeUncomputable(wb, idx, res.results)) { fcRunWasmEval(wb, idx); return; }
-    let again = false;
+    /** @type {string[]} */
+    let again = [];
     if (fcWithoutFilter(idx, () => { again = fcApplyWasmResults(wb, idx, res.results, t0); })) fcFilterPaint();
-    if (again && round < FC_WASM_MAX_ROUNDS) fcRunWasmEval(wb, idx, round + 1);
+    again.forEach((k) => run.moved.add(k));
+    if (again.length && ++run.round <= Math.min(FC_WASM_MAX_ROUNDS, run.moved.size)) fcRunWasmEval(wb, idx, run);
   }).catch((err) => {
     // Bezpieczny fallback: zachowujemy ostatnie cached values z pliku, nie zawieszamy apki
     if (err && err.message === "disposed") return;
