@@ -4,9 +4,9 @@
 // wpisywaniu (parseInputValue w workbook.js); tu są tylko dodatkowe hamulce dla plików.
 //
 // Tekstem zostają: zera na początku (kody, „007”), ponad 15 cyfr, 11+ cyfr bez separatorów
-// (PESEL, konto, telefon), „+” i 9+ cyfr, „1-2”, „3/4”, „1 1/2”, „12.03”, „1E5”, „(100)”,
-// „=…” (nigdy formuła). Kropka jako znak dziesiętny liczy się tylko w pliku, który nie ma
-// przecinków dziesiętnych („1.234” obok „-50,00” to może być tysiąc dwieście). Kolumna z datą
+// (PESEL, konto, telefon), „+” i 7+ cyfr, „1-2”, „3/4”, „1 1/2”, „1E5”, „(100)”, „=…” (nigdy
+// formuła), „16:9” i „1:2” (godzina ma dwucyfrowe minuty 00–59), data z błędną godziną.
+// Znak dziesiętny oceniany jest KOLUMNAMI (patrz swbCsvDotOk / swbCsvCommaOk); kolumna z datą
 // ukośnikową w układzie amerykańskim (12/31/2026) zostaje w całości tekstem.
 
 /** UTF-8 (z BOM i bez), UTF-16 z BOM („Tekst Unicode” z Excela), inaczej Windows-1250. */
@@ -57,33 +57,73 @@ function swbCsvRows(/** @type {string} */ text, /** @type {string} */ sep) {
   return rows;
 }
 
-// Separator = ten, przy którym najwięcej wierszy ma tyle samo pól; remis: średnik, tab, przecinek.
-// Sam przecinek między cyframi („-50,00” w pliku z jedną kolumną) to nie separator.
+/**
+ * Separator kolumn. Najpierw ten, który dzieli KAŻDY niepusty wiersz na tyle samo (≥2) pól —
+ * z takich wygrywa ten z większą liczbą kolumn. Bez takiego (wiersze wstępne nad tabelą): ten,
+ * który daje najwięcej cięć w powtarzalnych wierszach (wiersze × (pola − 1)). Remis: ; tab ,
+ * Przecinek występujący tylko między cyframi („-50,00”) bywa znakiem dziesiętnym, nie separatorem.
+ */
 function swbCsvSeparator(/** @type {string} */ text) {
   const sample = text.slice(0, 20000);
-  let best = ";";
-  let bestScore = 0;
-  for (const sep of [";", "\t", ","]) {
-    const rows = swbCsvRows(sample, sep).slice(0, 50);
-    if (sep === "," && !rows.some((r) => r.length > 2
-      || r.some((f, i) => i > 0 && !(/\d$/.test(r[i - 1]) && /^\d/.test(f))))) continue;
+  const tables = [";", "\t", ","].map((sep) => {
+    let rows = swbCsvRows(sample, sep);
+    if (sample.length < text.length) rows.pop(); // ucięty w połowie
+    rows = rows.filter((r) => r.length > 1 || r[0].trim()).slice(0, 50);
     /** @type {Map<number, number>} */
     const counts = new Map();
     rows.forEach((r) => { if (r.length > 1) counts.set(r.length, (counts.get(r.length) || 0) + 1); });
-    const score = Math.max(0, ...counts.values());
-    if (score > bestScore) { best = sep; bestScore = score; }
-  }
-  return best;
+    let score = 0;
+    let perfect = 0;
+    counts.forEach((n, k) => {
+      score = Math.max(score, n * (k - 1));
+      if (n === rows.length) perfect = k;
+    });
+    return { sep, rows, score, perfect };
+  });
+  const [semi, tab, comma] = tables;
+  const onlyInNumbers = comma.rows.every((r) => r.every((f, i) => i === 0 || (/\d$/.test(r[i - 1]) && /^\d/.test(f))));
+  // „1,100” / „2,200” to dwie kolumny; „-50,00” / „0,5” (albo z nagłówkiem bez przecinka) to jedna
+  const decimalComma = onlyInNumbers && (semi.perfect > 0 || tab.perfect > 0 || (comma.rows.every((r) => r.length <= 2)
+    && (comma.rows.some((r) => r.length === 1) || comma.rows.every((r) => /^\d{1,2}(?!\d)/.test(r[1])))));
+  const usable = decimalComma ? [semi, tab] : tables;
+  const best = (/** @type {"perfect" | "score"} */ key) => usable.reduce((a, b) => (b[key] > a[key] ? b : a));
+  const whole = best("perfect");
+  if (whole.perfect) return whole.sep;
+  const most = best("score");
+  return most.score ? most.sep : ";";
 }
 
-const SWB_CSV_DATE_RE = /^(?:\d{1,2}([./-])\d{1,2}\1\d{4}|\d{4}([./-])\d{1,2}\2\d{1,2}|\d{1,2}\.? [a-ząćęłńóśźż]+\.? \d{4})(?:(?:\s+|T)\d{1,2}:\d{2}(?::\d{2})?)?$/i;
+const SWB_CSV_DATE_RE = /^(?:\d{1,2}([./-])\d{1,2}\1\d{4}|\d{4}([./-])\d{1,2}\2\d{1,2}|\d{1,2}\.? [a-ząćęłńóśźż]+\.? \d{4})(?:(?:\s+|T)\d{1,2}:[0-5]\d(?::[0-5]\d)?)?$/i;
 const SWB_CSV_SLASH_RE = /^(\d{1,2})\/(\d{1,2})\/\d{4}/;
+const SWB_CSV_TIME_RE = /^\d{1,2}:[0-5]\d(?::[0-5]\d)?(?:\s?[ap]m)?$/i;
+// kształt liczby (po zdjęciu znaku, %, zł, nawiasów i spacji)
+const SWB_CSV_COMMA_RE = /^\d+(?:\.\d{3})*,\d*$/; // 0,5  1.234,56
+const SWB_CSV_DOT_RE = /^\d*\.\d+$/; // 0.5
+const SWB_CSV_EN_RE = /^\d{1,3}(?:,\d{3})+\.\d+$/; // 1,234.56
+const SWB_CSV_AMBIGUOUS_RE = /^[1-9]\d{0,2}[.,]\d{3}$/; // „1.234” / „1,234”: ułamek czy tysiąc?
+
+const swbCsvBody = (/** @type {string} */ s) => s.trim().replace(/^\((.*)\)$/, "$1").replace(/\s?(%|zł)$/i, "").replace(/\s/g, "").replace(/^[+-]/, "");
+
+/** @typedef {{ comma: boolean, dot: boolean, us: boolean }} SwbCsvColumn — co kolumna mówi o sobie */
+/** @typedef {{ sep: string, col: SwbCsvColumn, nComma: number, nDot: number }} SwbCsvContext */
+
+/** Kropka dziesiętna: nigdy w kolumnie z przecinkami; przy „;” i tab tylko gdy kolumna sama to pokazuje. */
+function swbCsvDotOk(/** @type {SwbCsvContext} */ { sep, col, nComma, nDot }) {
+  return !col.comma && (sep === "," || (col.dot && nDot > nComma));
+}
+
+/** Przecinek dziesiętny: nigdy w kolumnie z kropkami; przy „,” tylko w pliku bez kropek. */
+function swbCsvCommaOk(/** @type {SwbCsvContext} */ { sep, col, nComma, nDot }, /** @type {boolean} */ ambiguous) {
+  if (col.dot) return false;
+  if (sep === ",") return col.comma && nDot === 0;
+  return !ambiguous || col.comma || (nDot === 0 && (sep !== "\t" || nComma > 0));
+}
 
 /**
- * Jedno pole pliku → komórka SheetJS albo null dla pustego. Liczby i daty bez „w”: tekst powstaje
- * z formatu jak dla xlsx (widok sam zamienia zapis angielski na polski — napis z pliku by popsuł).
+ * Jedno pole pliku → komórka SheetJS albo null dla pustego. Tekst komórki (w) powstaje z formatu
+ * jak dla xlsx (widok sam zamienia zapis angielski na polski — surowy napis z pliku by popsuł).
  * @param {string} raw
- * @param {{ dotDecimal: boolean, usDates: boolean }} ctx
+ * @param {SwbCsvContext} ctx
  */
 function swbCsvCell(raw, ctx) {
   if (raw === "") return null;
@@ -94,31 +134,70 @@ function swbCsvCell(raw, ctx) {
   if (!s) return asText();
   // szybka droga dla zwykłego tekstu: liczba i data zaczynają się od cyfry, znaku albo nawiasu
   if (!/^[\d+\-.,(]/.test(s)) {
-    const b = /^(prawda|fałsz|true|false)$/i.test(s) ? parseInputValue(s) : null;
-    return b && b.type === "boolean" ? { t: "b", v: b.value } : asText();
+    if (/^(prawda|true)$/i.test(s)) return { t: "b", v: true };
+    return /^(fałsz|false)$/i.test(s) ? { t: "b", v: false } : asText();
   }
 
   if (SWB_CSV_DATE_RE.test(s)) {
-    if (ctx.usDates && SWB_CSV_SLASH_RE.test(s)) return asText();
+    if (ctx.col.us && SWB_CSV_SLASH_RE.test(s)) return asText();
     const p = parseInputValue(s);
     if (!p || p.type !== "date" || p.value.getFullYear() < 1900) return asText();
+    // godzina wchodzi cała albo nic: parser umie ją po cichu pominąć („1 gru 2026 14:30”, „25:30”)
+    const time = /(\d{1,2}):(\d\d)(?::\d\d)?$/.exec(s);
+    if (time && (p.value.getHours() !== Number(time[1]) || p.value.getMinutes() !== Number(time[2]))) return asText();
     const z = p.numFmt || (s.includes(".") && /^\d+\./.test(s) ? "dd.mm.yyyy"
       : s.includes("/") ? "dd/mm/yyyy"
         : /^\d{4}-/.test(s) ? "yyyy-mm-dd" : /^\d+-/.test(s) ? "dd-mm-yyyy" : "d mmm yyyy");
-    return { t: "d", v: p.value, z };
+    // „w” tylko gdy napis z pliku to dokładnie wynik formatu — formatowanie dat po wczytaniu jest
+    // drogie (SSF rzuca wyjątek na kropce), a w dużym wyciągu to tysiące komórek
+    return /^(\d\d\.\d\d\.\d{4}|\d{4}-\d\d-\d\d|\d\d\/\d\d\/\d{4})$/.test(s) ? { t: "d", v: p.value, z, w: s } : { t: "d", v: p.value, z };
   }
 
-  const body = s.replace(/^\((.*)\)$/, "$1").replace(/\s?(%|zł)$/i, "").replace(/\s/g, "");
-  if (/^[+-]?0\d/.test(body)                                   // zera na początku
-    || body.replace(/\D/g, "").replace(/^0+/, "").length > 15  // więcej niż udźwignie liczba
-    || /^[+-]?\d{11,}$/.test(body) || /^\+\d{9,}$/.test(body)  // identyfikatory i telefony
-    || /^\(\d+\)$/.test(s) || /\d[eE][+-]?\d/.test(s) || s.includes("/")) return asText();
-  if (ctx.dotDecimal ? /^[+-]?\d{1,3}(,\d{3})+$/.test(body) : /^[+-]?\d*\.\d+$/.test(body)) return asText();
+  if (s.includes(":")) {
+    const p = SWB_CSV_TIME_RE.test(s) ? parseInputValue(s) : null;
+    return p && p.type === "number" ? { t: "n", v: p.value, z: p.numFmt } : asText();
+  }
 
-  const p = parseInputValue(s);
+  const body = swbCsvBody(s);
+  if (/^0\d/.test(body)                                        // zera na początku
+    || body.replace(/\D/g, "").replace(/^0+/, "").length > 15  // więcej niż udźwignie liczba
+    || /^\d{11,}$/.test(body) || /^\+\s?\d{7,}$/.test(s.replace(/(\d)\s(?=\d)/g, "$1")) // identyfikatory, telefony
+    || /^\(\d+\)$/.test(s) || /\d[eE][+-]?\d/.test(s) || s.includes("/")) return asText();
+
+  const en = SWB_CSV_EN_RE.test(body);
+  const comma = !en && SWB_CSV_COMMA_RE.test(body);
+  if ((en || SWB_CSV_DOT_RE.test(body)) && !swbCsvDotOk(ctx)) return asText();
+  if (comma && !swbCsvCommaOk(ctx, SWB_CSV_AMBIGUOUS_RE.test(body))) return asText();
+
+  const p = parseInputValue(en ? s.replace(/,/g, "") : s);
   if (!p || p.type !== "number") return asText();
-  const z = p.numFmt || (/[.,]\d\d$/.test(s) ? "0.00" : null);
-  return z ? { t: "n", v: p.value, z } : { t: "n", v: p.value };
+  // format pokazuje tyle miejsc, ile jest w pliku — inaczej eksport i ponowne otwarcie gubią cyfry
+  const decimals = comma || en || body.includes(".") ? (/[.,](\d*)$/.exec(body)?.[1].length ?? 0) : 0;
+  if (decimals > 15) return asText();
+  let z = p.numFmt || (en ? "#,##0.00" : null);
+  if (decimals >= 2) z = z ? z.replace(".00", `.${"0".repeat(decimals)}`) : `0.${"0".repeat(decimals)}`;
+  if (!z) return { t: "n", v: p.value };
+  // jak wyżej; „w” w zapisie angielskim, bo widok sam zamienia kropkę na przecinek
+  return z === "0.00" && /^-?\d+[.,]\d\d$/.test(s) ? { t: "n", v: p.value, z, w: s.replace(",", ".") } : { t: "n", v: p.value, z };
+}
+
+/** Kolumny: czy mają dowód przecinka / kropki dziesiętnej (nie „1,234”) i daty po amerykańsku. */
+function swbCsvColumns(/** @type {string[][]} */ rows) {
+  /** @type {SwbCsvColumn[]} */
+  const cols = [];
+  for (const row of rows) {
+    row.forEach((f, c) => {
+      const col = cols[c] || (cols[c] = { comma: false, dot: false, us: false });
+      if (!/^\s*[+\-\d(.,]/.test(f)) return;
+      const m = SWB_CSV_SLASH_RE.exec(f.trim());
+      if (m && Number(m[2]) > 12 && Number(m[1]) <= 12) col.us = true;
+      const body = swbCsvBody(f);
+      if (SWB_CSV_AMBIGUOUS_RE.test(body)) return;
+      if (SWB_CSV_EN_RE.test(body) || SWB_CSV_DOT_RE.test(body)) col.dot = true;
+      else if (SWB_CSV_COMMA_RE.test(body)) col.comma = true;
+    });
+  }
+  return cols;
 }
 
 /** @returns {any} skoroszyt jak z XLSX.read: jeden arkusz „Sheet1” */
@@ -129,20 +208,9 @@ function swbCsvWorkbook(/** @type {Uint8Array} */ bytes, fileName = "") {
   const sep = hint ? hint[1] : /\.tsv$/i.test(fileName) ? "\t" : swbCsvSeparator(text);
   const rows = swbCsvRows(text, sep);
 
-  // co plik mówi o sobie: jaki ma znak dziesiętny i które kolumny mają daty po amerykańsku
-  let comma = false;
-  let dot = false;
-  const usCols = new Set();
-  for (const row of rows) {
-    row.forEach((f, c) => {
-      if (!/^\s*[+\-\d]/.test(f)) return;
-      if (!comma && /^\s*[+-]?[\d\s.]*\d,\d{1,2}(\s?(zł|%))?\s*$/i.test(f)) comma = true;
-      else if (!dot && /^\s*[+-]?\d+\.(\d{1,2}|\d{4,})(\s?(zł|%))?\s*$/i.test(f)) dot = true;
-      const m = SWB_CSV_SLASH_RE.exec(f.trim());
-      if (m && Number(m[2]) > 12 && Number(m[1]) <= 12) usCols.add(c);
-    });
-  }
-  const dotDecimal = !comma && (dot || sep === ",");
+  const cols = swbCsvColumns(rows);
+  const nComma = cols.filter((c) => c && c.comma && !c.dot).length;
+  const nDot = cols.filter((c) => c && c.dot && !c.comma).length;
 
   /** @type {any} */
   const sheet = {};
@@ -150,7 +218,7 @@ function swbCsvWorkbook(/** @type {Uint8Array} */ bytes, fileName = "") {
   rows.forEach((row, r) => {
     width = Math.max(width, row.length);
     row.forEach((f, c) => {
-      const cell = swbCsvCell(f, { dotDecimal, usDates: usCols.has(c) });
+      const cell = swbCsvCell(f, { sep, col: cols[c], nComma, nDot });
       if (cell) sheet[XLSX.utils.encode_cell({ r, c })] = cell;
     });
   });

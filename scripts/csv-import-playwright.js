@@ -166,7 +166,7 @@ async function main() {
 
   await open("kropki.csv", utf8("Lp;Kwota;Kurs\n1;12.50;1.234\n2;-0.5;4.321\n"));
   const dots = await cells();
-  check("średniki + same kropki dziesiętne: liczby", is(dots.B2, "n", 12.5) && is(dots.B3, "n", -0.5) && is(dots.C2, "n", 1.234), dots);
+  check("średniki + same kropki dziesiętne: liczby, a kolumna „1.234” niejednoznaczna → tekst", is(dots.B2, "n", 12.5) && is(dots.B3, "n", -0.5) && is(dots.C2, "s", "1.234"), dots);
 
   // 3. TSV (UTF-16 z Excela) i przecinek dziesiętny
   await open("tab.tsv", utf16("Lp\tKwota\tOpis\r\n1\t1,5\tŁódź, ul. 1\r\n2\t-0,25\t\"dwie\nlinie\"\r\n"));
@@ -207,6 +207,80 @@ async function main() {
     const diff = Object.keys({ ...first, ...again }).filter((ref) => JSON.stringify(first[ref]) !== JSON.stringify(again[ref]));
     check(`eksport (${sep}) → otwarcie: te same wartości`, diff.length === 0, diff.map((ref) => [ref, first[ref], again[ref]]));
   }
+
+  // 7. recenzja PR #57: każdy plik to [nazwa, treść, oczekiwane komórki]; tekst = string, data = „d:…”, godzina = „t:…”
+  const want = async (label, content, expected) => {
+    await open("r.csv", utf8(content));
+    const c = await cells();
+    const got = Object.fromEntries(Object.keys(expected).map((ref) => {
+      const cell = c[ref];
+      if (!cell) return [ref, null];
+      if (cell[0] === "d") return [ref, `d:${cell[1]}`];
+      if (cell[0] === "n" && typeof expected[ref] === "string" && expected[ref].startsWith("t:")) {
+        const min = Math.round(cell[1] * 1440);
+        return [ref, `t:${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`];
+      }
+      return [ref, cell[1]];
+    }));
+    check(label, JSON.stringify(got) === JSON.stringify(expected), got);
+  };
+  // separator kolumn
+  await want("separator: wiersze wstępne z przecinkami nad tabelą ze średnikiem",
+    "Klient: Jan Kowalski, Warszawa\nSaldo początkowe: 10 000,00\nSaldo końcowe: 12 345,67\nSuma uznań: 2 408,17\nSuma obciążeń: -62,50\nData;Opis;Kwota;Saldo\n01.12.2026;Przelew;-50,00;9 950,00\n02.12.2026;Sklep;-12,50;9 937,50\n03.12.2026;Wpływ;2 408,17;12 345,67\n",
+    { B6: "Opis", D6: "Saldo", B7: "Przelew", C7: -50, D7: 9950 });
+  await want("separator: średnik w tekście pliku z przecinkami",
+    "id,name,a;b,price,qty\n1,Widget,red;blue,10.50,3\n2,Gadget,green;yellow,20.00,1\n", { E1: "qty", C2: "red;blue", D2: 10.5, E3: 1 });
+  await want("separator: to samo bez nagłówka",
+    "1,Widget,red;blue,10.50,3\n2,Gadget,green;yellow,20.00,1\n3,Bolt,a;b,1.25,7\n", { B1: "Widget", C1: "red;blue", E3: 7 });
+  await want("separator: dwie kolumny samych liczb", "1,100\n2,200\n3,300\n", { A1: 1, B1: 100, A3: 3, B3: 300 });
+  await want("separator: jedna kolumna kwot bez nagłówka", "-50,00\n-12,50\n0,5\n", { A1: -50, A3: 0.5, B1: null });
+  await want("separator: dwie kolumny kwot bez nagłówka", "-50,00;9 950,00\n-12,50;9 937,50\n", { A1: -50, B1: 9950, B2: 9937.5 });
+  await want("separator: przecinki w adresach przy średniku", "Nazwa;Adres\nA;ul. X 1, 00-001, Łódź\nB;ul. Y 2, 00-002, Łódź\n", { B2: "ul. X 1, 00-001, Łódź" });
+  // dwukropek
+  await want("dwukropek: 08:30 i 10:00 to godziny, proporcje zostają tekstem",
+    "Godzina;Zapis\n08:30;16:9\n10:00;1:2\n23:59;2026:01\n9:05;14:99\n",
+    { A2: "t:08:30", A3: "t:10:00", A4: "t:23:59", A5: "t:09:05", B2: "16:9", B3: "1:2", B4: "2026:01", B5: "14:99" });
+  // data z godziną
+  await want("data z godziną wchodzi cała albo zostaje tekstem",
+    "Kiedy\n1 gru 2026 14:30\n05.12.2026 25:30\n05.12.2026 14:99\n05.12.2026 08:05\n2026-12-05T23:10\n",
+    { A2: "1 gru 2026 14:30", A3: "05.12.2026 25:30", A4: "05.12.2026 14:99", A5: "d:2026-12-05 08:05", A6: "d:2026-12-05 23:10" });
+  // znak dziesiętny
+  await want("dziesiętny: przecinki obok kolumny z kropkami zostają tekstem",
+    'id,price,pair\n1,12.50,"500,1000"\n2,19.99,"1,2345"\n3,5.00,"1,234"\n', { B2: 12.5, B4: 5, C2: "500,1000", C3: "1,2345", C4: "1,234" });
+  await want("dziesiętny: jedno pole „10,20” nie przestawia pliku z kropkami",
+    'id,name,price,ids\n1,Alpha,12.50,"10,20"\n2,Beta,19.99,"3,4"\n', { C2: 12.5, C3: 19.99, D2: "10,20", D3: "3,4" });
+  await want("dziesiętny: kolumna samych „1.234” przy średniku jest niejednoznaczna",
+    "Wersja;Liczba\n1.2;1.234\n1.3;2.500\n", { B2: "1.234", B3: "2.500" });
+  await want("dziesiętny: kolumna z czterema miejscami rozstrzyga też trzy",
+    "Wersja;Waluta;Kurs\n1.2;EUR;4,2345\n1.3;USD;3,987\n", { C2: 4.2345, C3: 3.987 });
+  await want("dziesiętny: kolumna mieszana zostaje tekstem, inne liczbami",
+    "A;B;C\n1,5;10,00;7,25\n2.5;20,00;8,00\n", { A2: "1,5", A3: "2.5", B2: 10, C3: 8 });
+  // angielskie tysiące i precyzja
+  await want("„1,234.56” w pliku z kropką jest liczbą",
+    'Item,Price\nPen,50.00\nLaptop,"1,234.56"\nMouse,25.50\nCar,"-1,234,567.5"\n', { B2: 50, B3: 1234.56, B4: 25.5, B5: -1234567.5 });
+  await open("p.csv", utf8("a;b;c;d;e\n1 234,567;0,001%;4,2345;12,500;1 000,1234 zł\n"));
+  const precise = () => page.evaluate(() => [0, 1, 2, 3, 4].map((i) => getDisplayValue(currentDisplayModel.rows[0], i).replace(/\u00a0/g, " ")));
+  const before = await precise();
+  check("wyświetlanie nie ucina cyfr z pliku", JSON.stringify(before) === JSON.stringify(["1 234,567", "0,001%", "4,2345", "12,500", "1 000,1234 zł"]), before);
+  const exact = await cells();
+  for (const sep of ["semicolon", "comma"]) {
+    const csv = await page.evaluate(async (sep) => {
+      let blob = null;
+      const real = window.deliverExportFile;
+      window.deliverExportFile = (b) => { blob = b; return Promise.resolve("test"); };
+      exportPrefs.sep = sep;
+      runCsvExport();
+      window.deliverExportFile = real;
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    }, sep);
+    await open("z-eksportu.csv", Buffer.from(csv));
+    // przy przecinku jako separatorze „12,500” w jednej kolumnie jest niejednoznaczne → tekst, ale cyfry zostają
+    const same = JSON.stringify(await precise()) === JSON.stringify(before);
+    check(`precyzja: eksport (${sep}) → otwarcie bez strat`, same && (sep === "comma" || JSON.stringify(await cells()) === JSON.stringify(exact)), await precise());
+  }
+  // drobiazgi
+  await want("TRUE/FALSE i PRAWDA/FAŁSZ są logiczne niezależnie od języka; „+” zostaje w numerze",
+    "a;b;c;d;e\nTRUE;false;PRAWDA;Fałsz;+12345678\n", { A2: true, B2: false, C2: true, D2: false, E2: "+12345678" });
 
   // 6. CSV bez uchwytu zapisu w miejscu + okno wyboru przyjmuje CSV/TSV
   const handle = await page.evaluate(async () => {
