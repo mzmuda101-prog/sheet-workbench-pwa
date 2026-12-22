@@ -30,7 +30,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function run() {
   const fails = [];
+  let last = "start";
   const check = (name, ok, detail) => {
+    last = name;
     console.log(`${ok ? "✅" : "❌"} ${name}${ok ? "" : ` — ${JSON.stringify(detail)}`}`);
     if (!ok) fails.push(name);
   };
@@ -42,7 +44,18 @@ async function run() {
     .filter(({ l }) => /\b(window\.)?(confirm|prompt|alert)\(/.test(l) && !/^\s*\/\//.test(l) && !/appConfirm|appPrompt|zamiast|function /.test(l));
   check("11. brak natywnych confirm()/prompt()/alert() w app/", native.length === 0, native.map((n) => `${n.f}:${n.i}`));
 
-  const browser = await ENGINE.launch({ headless: true });
+  let browser = null;
+  // raz na CI test stanął na zawsze i milczał do limitu 30 minut (PR #69): page.evaluate nie ma limitu czasu.
+  // Zwykle trwa do 20 s, więc po 3 minutach pada sam i mówi, za którym krokiem i czy strona jeszcze odpowiada.
+  setTimeout(async () => {
+    console.log(`❌ ZAWIS po kroku: ${last}${browser ? "" : " (przeglądarka nie wstała)"}`);
+    for (const p of browser?.contexts().flatMap((c) => c.pages()) || []) {
+      const state = p.evaluate(() => JSON.stringify({ widoczna: document.visibilityState, dymki: document.querySelectorAll(".toast").length, ruch: typeof toastRaf === "undefined" ? null : toastRaf })).catch((e) => e.message);
+      console.log(`   strona: ${await Promise.race([state, sleep(5000).then(() => "NIE odpowiada (zajęty wątek JavaScriptu)")])}`);
+    }
+    process.exit(1);
+  }, 180000).unref();
+  browser = await ENGINE.launch({ headless: true });
   const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   await ctx.addInitScript(() => sessionStorage.setItem("introPlayed", "true"));
   const page = await ctx.newPage();
