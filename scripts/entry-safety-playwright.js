@@ -1,0 +1,622 @@
+// entry-safety-playwright.js — Wpisywanie nie trafia w cudzy wiersz, nie zapisuje po cichu złej daty i nie gubi kartki.
+//
+// Każda część (A, B…) to osobny punkt raportu zwiadu z 2026-12-22 i dostaje świeżo wczytany plik.
+// ENGINE=chromium|webkit, MOBILE=1 (390 px, dotyk), ONLY=A,B — tylko wybrane części.
+const pw = require("playwright");
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const { spawnSync } = require("child_process");
+const { autoAnswerAppDialogs } = require("./app-dialog-auto");
+const settled = require("./table-settled");
+
+const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
+const MOBILE = process.env.MOBILE === "1";
+const ENGINE = process.env.ENGINE || (MOBILE ? "webkit" : "chromium");
+const ONLY = (process.env.ONLY || "").split(",").filter(Boolean);
+const VENV_PY = path.join(__dirname, "..", ".venv/bin/python");
+const PY = fs.existsSync(VENV_PY) ? VENV_PY : "python3";
+
+// Arkusz „Obieg” (Nr. + 3 cykle osoba/od/do) i „Lista” (klucz powtórzony, pusty i jedyny).
+// Wersja 2 tego samego pliku: bez wiersza 005 i bez pierwszej „Ewa Lis”. Wersja 3: daty liczone od 1904.
+// Wersja 4: te same numery u innych osób i zamienione kolumny Osoba/Miejsce. Wersja 5: bez 005, „Osoba2” już zajęta.
+function makeFiles(dir) {
+  const py = spawnSync(PY, ["-I", "-c", `
+import sys, os, datetime as d
+from openpyxl import Workbook
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
+def book(v):
+    wb = Workbook(); ws = wb.active; ws.title = "Obieg"
+    ws.append(["Nr.", "Osoba", "od", "do", "Osoba2", "od2", "do2", "Osoba3", "od3", "do3"])
+    for n in range(1, 25):
+        if v in (2, 5) and n == 5: continue
+        row = [n, "Osoba %02d" % n, d.datetime(2026, 3, n), None] + [None] * 6
+        if n % 4 == 0: row[3] = d.datetime(2026, 4, n)
+        if n % 6 == 0: row[1] = row[2] = row[3] = None
+        if v == 4: row[1] = "Inna %02d" % n
+        if v == 5: row[4] = "Cudza"
+        ws.append(row)
+    for r in range(2, ws.max_row + 1):
+        ws.cell(r, 1).number_format = "000"
+        for c in (3, 4, 6, 7, 9, 10): ws.cell(r, c).number_format = "dd\\\\.mm\\\\.yyyy"
+    li = wb.create_sheet("Lista"); li.append(["Osoba", "Ilość", "Data", "Miasto"])
+    rows = [("Jan Kowalski", 1, 1, "Opole"), ("Ewa Lis", 2, 2, "Opole"), (None, 3, 3, "Radom"), ("Ewa Lis", 4, 4, "Radom"),
+            ("Anna Nowak", 5, 5, None), ("Piotr Zając", 6, 6, "Opole"), ("Ola Maj", 7, 7, "Radom"), ("Iza Kos", 8, 8, "Opole")]
+    for i, (o, n, day, m) in enumerate(rows):
+        if v == 2 and i == 1: continue
+        li.append([o, n, d.datetime(2026, 5, day), m]); li.cell(li.max_row, 3).number_format = "dd\\\\.mm\\\\.yyyy"
+    nr = wb.create_sheet("Nowy rok"); nr.append(["Nr."]) # te same numery, ale bez 005, więc o wiersz wyżej
+    for n in range(1, 25):
+        if n != 5: nr.append([n]); nr.cell(nr.max_row, 1).number_format = "000"
+    wy = wb.create_sheet("Wydania"); kol = ["Miejsce", "Osoba"] if v == 4 else ["Osoba", "Miejsce"] # dwa pola danych w cyklu
+    wy.append(["Nr."] + [k + x for x in ("", "2", "3") for k in kol + ["od", "do"]])
+    for n in range(1, 6): wy.append([n, "x", "y", d.datetime(2026, 3, n), d.datetime(2026, 4, n)])
+    if v == 3: wb.epoch = CALENDAR_MAC_1904
+    os.makedirs(os.path.join(sys.argv[1], "v%d" % v), exist_ok=True)
+    wb.save(os.path.join(sys.argv[1], "v%d" % v, "obieg.xlsx"))
+for v in range(1, 6): book(v)
+`, dir], { encoding: "utf8" });
+  if (py.status !== 0) throw new Error("openpyxl: " + py.stderr);
+}
+
+const failures = [];
+const ok = (name, cond, got) => { if (!cond) failures.push(`${name} — dostałem: ${JSON.stringify(got)}`); };
+
+async function run() {
+  const dir = process.env.KEEP_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "swb-entry-safety-")); // KEEP_DIR: zostaw pliki do ręcznego sprawdzenia
+  makeFiles(dir);
+  const browser = await pw[ENGINE].launch({ headless: true });
+  const context = await browser.newContext(MOBILE
+    ? { serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { serviceWorkers: "block", viewport: { width: 1280, height: 860 } });
+  await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await autoAnswerAppDialogs(page);
+
+  // fresh = nowa strona (jak odświeżenie); inaczej plik wczytany w tej samej sesji
+  const load = async (sheet, { v = 1, fresh = true, keep = false } = {}) => {
+    if (fresh) {
+      await page.goto(APP_URL, { waitUntil: "load" });
+      await page.evaluate((k) => { if (!k) localStorage.removeItem("excel-workbench-entry"); document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); }, keep);
+    }
+    await page.evaluate(() => { window.__wbBefore = workbook; });
+    await page.setInputFiles("#fileInput", path.join(dir, `v${v}`, "obieg.xlsx"));
+    await page.waitForFunction(() => workbook && workbook !== window.__wbBefore && currentDisplayModel && document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
+    await showSheet(sheet);
+    await page.evaluate(() => { sheetEditUi.setMode("edit"); });
+    await settled(page);
+  };
+  const showSheet = async (sheet) => {
+    await page.evaluate((s) => { if (currentSheetName !== s) { sheetSelect.value = s; loadBtn.click(); } }, sheet);
+    await page.waitForFunction((s) => currentSheetName === s && currentDisplayModel && currentDisplayModel.mode === "wide", sheet);
+    await settled(page);
+  };
+  const st = () => page.evaluate(() => { const s = window.__entry.state(); return { step: s.step, row: s.target ? (s.target.newRow ? "new" : s.target.rowIndex0 + 1) : null, fields: s.fields, queue: s.queue }; });
+  const step = (s) => page.waitForFunction((x) => window.__entry.state().step === x, s);
+  // na wąskim telefonie dymek potrafi zasłonić dolne przyciski — człowiek go odrzuca, test też
+  const noToasts = () => page.evaluate((m) => { if (m) document.querySelectorAll(".toast").forEach((x) => x.remove()); }, MOBILE);
+  const openEntry = async (keyCol) => {
+    await noToasts();
+    await page.evaluate(() => window.__entry.open());
+    await page.waitForSelector("#entryOverlay:not(.hidden) #enStage > *");
+    if (keyCol !== undefined && (await page.evaluate(() => window.__entry.ui.keyCol)) !== keyCol) {
+      await page.evaluate(() => document.getElementById("enSettingsBtn").click());
+      await page.selectOption("#enKeyCol", String(keyCol));
+      await page.evaluate(() => document.getElementById("enSettingsBtn").click());
+    }
+  };
+  const closeEntry = () => page.evaluate(() => window.__entry.close());
+  // wybór wiersza po numerze Excela (gdy klucz się powtarza albo jest pusty)
+  const pickRow = async (q, row) => {
+    await noToasts();
+    await page.fill("#enTargetInput", q);
+    if (row) await page.click(`#enCandidates [data-en-row="${row - 1}"]`); else await page.press("#enTargetInput", "Enter");
+  };
+  const allFields = async () => { if (await page.$("#enSmartOff")) await page.click("#enSmartOff"); };
+  // wartość komórki po kluczu: { wiersz Excela: tekst } dla kolumny
+  const colOf = (ref) => page.evaluate((c) => {
+    const ws = workbook.Sheets[currentSheetName], out = {};
+    for (let r = 2; r < 40; r++) { const x = ws[c + r]; if (x && x.v != null && x.v !== "") out[r] = x.v instanceof Date ? `${x.v.getFullYear()}-${x.v.getMonth() + 1}-${x.v.getDate()}` : x.v; }
+    return out;
+  }, ref);
+  const rowOps = async (kind, row) => {
+    await page.evaluate(async ([k, r]) => { setFocusedCell(`wide:${r - 1}`, 0); await swbRowOpsUi.run(k, "row", "before"); }, [kind, row]);
+    await settled(page);
+  };
+  const undo = async (what) => { await page.evaluate((w) => { if (w === "undo") undoLast(); else redoLast(); }, what); await page.waitForFunction(() => !swbSheetOpsUi.isBusy()); await settled(page); };
+  const commitCard = async () => {
+    await page.click("#enReviewBtn"); await step(3);
+    for (const cb of await page.$$("#entryOverlay [data-en-overwrite]")) await cb.check();
+    await page.click("#enCommitBtn");
+  };
+  const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast .toast-msg")].map((e) => e.textContent).join(" | "));
+
+  const parts = {
+    // A. Otwarta kartka idzie za swoim wierszem: wstawienie, Cofnij, Ponów; usunięty wiersz = ponowny wybór.
+    async A() {
+      await load("Obieg"); await openEntry();
+      await pickRow("020"); await step(2); await allFields();
+      await page.fill("#enF4", "Moja Osoba"); await closeEntry();
+      const nr = async () => page.evaluate(() => { const s = window.__entry.state(); const r = s.target && window.__entry.rowAt(s.target.rowIndex0); return r ? r.values[0] : null; });
+      for (const [name, act] of [["wstawienie", () => rowOps("ins", 5)], ["Cofnij", () => undo("undo")], ["Ponów", () => undo("redo")], ["usunięcie wyżej", () => rowOps("del", 3)]]) {
+        await act(); await openEntry();
+        const s = await st();
+        ok(`A. ${name}: kartka nadal dla 020`, (await nr()) === 20 && s.fields[4] === "Moja Osoba", { nr: await nr(), s });
+        await closeEntry();
+      }
+      await openEntry();
+      if ((await st()).step === 2) await commitCard();
+      await step(1);
+      const e = await colOf("E");
+      const a = await colOf("A");
+      ok("A. wpis tylko przy 020", Object.keys(e).filter((r) => e[r] === "Moja Osoba").map((r) => a[r]).join() === "20", { e });
+
+      // wiersz kartki usunięty: nic nie zgadujemy, wpisane pola czekają na ponowny wybór
+      await pickRow("010"); await step(2); await allFields();
+      await page.fill("#enF7", "Do Zgubienia"); await closeEntry();
+      const gone = Object.keys(await colOf("A")).find((r) => a[r] === 10);
+      await rowOps("del", Number(gone)); await openEntry();
+      const lost = await st();
+      ok("A. usunięty wiersz: kartka stoi na wyborze", lost.step === 1 && lost.row === null, lost);
+      ok("A. usunięty wiersz: widać, co było wpisane", /010/.test(await page.textContent("#enStage")) && /Do Zgubienia/.test(await page.textContent("#enStage")), await page.textContent("#enStage"));
+      await page.press("#enTargetInput", "Enter");
+      ok("A. sam Enter nie wybiera za człowieka", (await st()).step === 1, await st());
+      if (lost.step === 1) {
+        await page.click("#enDraftResume");
+        await pickRow("011"); await step(2);
+        ok("A. po wyborze wracają wpisane pola", (await nr()) === 11 && (await st()).fields[7] === "Do Zgubienia", await st());
+      }
+    },
+
+    // B. Kolejka po wstawieniu i usunięciu: te same karty co na liście.
+    async B() {
+      await load("Obieg"); await openEntry();
+      await pickRow("010, 011, 012"); await step("queue"); await closeEntry();
+      await rowOps("ins", 4); await openEntry();
+      await page.click('[data-en-q-perrow="f7"]');
+      for (const i of [0, 1, 2]) await page.fill(`[data-en-q-val="${i}"]`, `K${i}`);
+      await page.click("#enQAll"); await step("queueReview"); await page.click("#enCommitBtn"); await step("queueAfter");
+      const a = await colOf("A"), h = await colOf("H");
+      ok("B. wartości przy 010, 011, 012", Object.entries(h).map(([r, v]) => `${a[r]}=${v}`).join() === "10=K0,11=K1,12=K2", { h, a });
+      await page.click("#enQAfterEnd"); await step(1);
+      // jedna pozycja znika: kolejka staje i pyta tylko o nią
+      await pickRow("013, 014, 015"); await step("queue"); await closeEntry();
+      await rowOps("del", Number(Object.keys(a).find((r) => a[r] === 14))); await openEntry();
+      const q = (await st()).queue.items.map((x) => (Number.isInteger(x.choice) ? "wiersz" : x.choice));
+      ok("B. usunięta pozycja bez wiersza, reszta zostaje", JSON.stringify(q) === '["wiersz",null,"wiersz"]', q);
+      ok("B. przyciski czekają na wybór", await page.$eval("#enQAll", (b) => b.disabled) && await page.$eval("#enQWalk", (b) => b.disabled), null);
+      await page.selectOption('[data-en-q-choose="1"]', "skip");
+      ok("B. po „Pomiń” można iść dalej", !(await page.$eval("#enQWalk", (b) => b.disabled)), null);
+    },
+
+    // C. Klucz powtórzony i pusty: wstawienie prowadzi kartkę za wierszem, a inna wersja pliku o tej samej nazwie — pyta.
+    async C() {
+      await load("Lista"); await openEntry(0);
+      for (const [name, q, row, at] of [["powtórzony klucz", "ewa lis", 5, 6], ["pusty klucz", "Miasto:Radom", 5, 6]]) {
+        await pickRow(q, row); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await rowOps("ins", 2); await openEntry();
+        ok(`C. ${name}: po wstawieniu wiersz ${at}`, (await st()).row === at, await st());
+        await page.click("#enChangeTarget"); await step(1);
+      }
+      // plik v2 nie ma pierwszej „Ewa Lis”: kartka dla niej nie może trafić do drugiej, tej jedynej
+      for (const fresh of [false, true]) {
+        const how = fresh ? "po odświeżeniu" : "w tej samej sesji";
+        await load("Lista"); await openEntry(0);
+        await pickRow("ewa lis", 3); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await load("Lista", { v: 2, fresh, keep: true }); await openEntry(0);
+        const s = await st();
+        const canResume = await page.evaluate(() => window.__entry.state().drafts?.some((d) => !d.lost) ?? !!document.querySelector("#enDraftResume"));
+        ok(`C. inna wersja pliku ${how}: nie zgaduje wiersza`, s.step === 1 && !canResume, { s, canResume });
+        // Piotr Zając: jedyny klucz, wiersz wyżej niż był — kartka idzie za nim
+        await load("Lista"); await openEntry(0);
+        await pickRow("piotr zając"); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await load("Lista", { v: 2, fresh, keep: true }); await openEntry(0);
+        if (await page.$("#enDraftResume")) await page.click("#enDraftResume");
+        ok(`C. inna wersja pliku ${how}: jedyny klucz odnaleziony`, (await st()).row === 6 && (await st()).fields[3] === "Kartka", await st());
+        await closeEntry();
+      }
+    },
+
+    // D. Zgoda na nadpisanie dotyczy tego, co było widać; Cofnij oddaje kartkę kolejce; szkic z obecnej wersji nie ginie.
+    async D() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF1", "70");
+      await page.click("#enReviewBtn"); await step(3); await page.check("[data-en-overwrite]"); await closeEntry();
+      await page.evaluate(() => { writeCellFromInput(currentDisplayModel, getRowByKey("wide:7"), 1, "99"); renderActiveTable(); });
+      await openEntry(0);
+      ok("D. zmieniona wartość: zgoda od nowa", !(await page.isChecked("[data-en-overwrite]")) && await page.$eval("#enCommitBtn", (b) => b.disabled), await page.textContent("#enStage"));
+      await page.check("[data-en-overwrite]"); await page.click("#enCommitBtn"); await step(1);
+      // kolejka po kolei: cofnięta kartka wraca do niewpisanych
+      await pickRow("jan kowalski, anna nowak"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enF1", "11"); await commitCard(); await page.waitForFunction(() => window.__entry.state().target?.rowIndex0 === 5);
+      await page.evaluate(() => undoLast());
+      const back = (await st()).queue.items.map((x) => x.state);
+      ok("D. cofnięta kartka kolejki znowu czeka", back.join() === "pending,pending", back);
+
+      // szkic zapisany przez v1.16.23 (bez informacji, czyj to wiersz)
+      const old = (rowIndex0, query) => page.evaluate(([r, q]) => {
+        const x = { options: {}, scopes: { "obieg.xlsx\tLista": { keyCol: 0, fieldOrder: [0, 1, 2, 3], selected: [0, 1, 2, 3], pinned: {}, at: Date.now(),
+          draft: { target: { rowIndex0: r }, fields: { 3: "Stara" }, notes: {}, query: q, savedAt: Date.now() }, queue: null } } };
+        localStorage.setItem("excel-workbench-entry", JSON.stringify(x));
+      }, [rowIndex0, query]);
+      await load("Lista"); await closeEntry(); await old(5, "anna nowak");
+      await openEntry(0);
+      ok("D. stary szkic zgodny z wierszem wraca od razu", await page.evaluate(() => window.__entry.state().drafts?.[0]?.lost === false), await page.textContent("#enStage"));
+      await load("Lista"); await old(2, "anna nowak"); await openEntry(0);
+      ok("D. stary szkic przy cudzym wierszu pyta o wiersz", await page.evaluate(() => window.__entry.state().drafts?.[0]?.lost === true) && /Stara/.test(await page.textContent("#enStage")), await page.textContent("#enStage"));
+    },
+
+    // E. Kolumna wstawiona obok i usunięta: pola idą za swoją kolumną; kartka kolejki wraca po odświeżeniu.
+    async E() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF3", "Kielce"); await closeEntry();
+      const col = async (kind, c) => { await page.evaluate(async ([k, x]) => { setFocusedCell("wide:3", x); await swbRowOpsUi.run(k, "col", "before"); }, [kind, c]); await settled(page); await openEntry(); };
+      await col("ins", 1);
+      ok("E. kolumna wstawiona: „Miasto” dalej w Mieście", (await st()).fields[4] === "Kielce" && Object.keys((await st()).fields).length === 1, await st());
+      await closeEntry(); await col("del", 4);
+      const s = await st();
+      ok("E. kolumna usunięta: wpis nie trafia do innej", !Object.values(s.fields).includes("Kielce") && /Kielce/.test(await toasts()), { s, t: await toasts() });
+      if (await page.$("#enChangeTarget")) await page.click("#enChangeTarget");
+
+      await load("Lista"); await openEntry(0);
+      await pickRow("jan kowalski, anna nowak"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enF1", "55"); await page.click('[data-en-q-jump="1"]'); await page.fill("#enF1", "66");
+      await closeEntry(); await load("Lista", { keep: true }); await openEntry(0);
+      await page.click("#enQueueDraftResume"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      const one = (await st()).fields[1]; await page.click('[data-en-q-jump="1"]');
+      ok("E. obie zaczęte kartki kolejki wracają", one === "55" && (await st()).fields[1] === "66", [one, await st()]);
+    },
+
+    // F. „5.12” w dacie: ostrzeżenie i ta sama poprawka jednym ruchem w karcie, Zdaj/Wydaj i kolejce.
+    async F() {
+      const Y = new Date().getFullYear(), full = `5.12.${Y}`, iso = `${Y}-12-5`;
+      const FIX = "#enStage .en-date-fix";
+      const oneFix = async (name) => ok(name, (await page.$$eval(FIX, (l) => l.map((b) => b.dataset.v))).join() === full, await page.textContent("#enStage"));
+      await load("Lista"); await openEntry(0);
+      await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "5.12"); await oneFix("F. karta: poprawka pod polem");
+      await page.click("#enReviewBtn"); await step(3); await page.check("[data-en-overwrite]"); await oneFix("F. karta: poprawka w podglądzie");
+      await page.click(FIX, { timeout: 1500 }).catch(() => {});
+      ok("F. karta: pełna data, zgoda od nowa", (await st()).fields[2] === full && !(await page.isChecked("[data-en-overwrite]")), await st());
+      await page.check("[data-en-overwrite]"); await page.click("#enCommitBtn"); await step(1);
+      ok("F. karta: w arkuszu 5 grudnia", (await colOf("C"))[2] === iso, await colOf("C"));
+      // kolejka zwykłych pól: wspólne i „inne w każdym wierszu”
+      await pickRow("piotr zając, ola maj"); await step("queue"); await page.fill("#enQF2", "5.12"); await oneFix("F. kolejka: poprawka pod polem wspólnym");
+      await page.click('[data-en-q-perrow="f2"]'); await page.fill('[data-en-q-val="0"]', "5.12"); await oneFix("F. kolejka: poprawka przy wierszu");
+      await page.click("#enQAll"); await step("queueReview"); await oneFix("F. kolejka: poprawka w podglądzie");
+      await page.click(FIX, { timeout: 1500 }).catch(() => {});
+      ok("F. kolejka: pełna data", (await page.evaluate(() => window.__entry.ui.queue.items[0].vals?.f2)) === full, null);
+
+      await load("Obieg"); await openEntry();
+      await pickRow("003"); await step(2); await page.fill("#enSmartDate", "5.12"); await oneFix("F. Zdaj: poprawka pod datą");
+      await page.press("#enSmartDate", "Enter"); await step(3); await oneFix("F. Zdaj: poprawka w podglądzie");
+      await page.keyboard.press("Enter"); // Enter tylko poprawia, dopiero następny zapisuje
+      ok("F. Zdaj: pierwszy Enter nie zapisuje", (await st()).step === 3 && !(await colOf("D"))[4], await st());
+      await page.keyboard.press("Enter"); await step(1);
+      ok("F. Zdaj: w arkuszu 5 grudnia", (await colOf("D"))[4] === iso, await colOf("D"));
+      await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]');
+      await page.fill("#enQSmartDate", "5.12"); await oneFix("F. kolejka Zdaj: poprawka pod datą");
+      await page.click("#enQAll"); await step("queueReview"); await oneFix("F. kolejka Zdaj: jedna poprawka dla wszystkich");
+      await page.keyboard.press("Enter"); await page.click("#enCommitBtn"); await step("queueAfter");
+      const d = await colOf("D");
+      ok("F. kolejka Zdaj: w arkuszu 5 grudnia", d[2] === iso && d[3] === iso, d);
+      // bez kroku „Sprawdź”: podejrzana data i tak zatrzymuje na podglądzie
+      await page.click("#enQAfterEnd"); await step(1);
+      await page.evaluate(() => { window.__entry.ui.options.confirmStep = false; });
+      await pickRow("007"); await step(2); await page.fill("#enSmartDate", "5.12"); await page.press("#enSmartDate", "Enter");
+      await page.waitForFunction(() => window.__entry.state().step !== 2);
+      ok("F. bez podglądu: zła data nie zapisuje się od razu", (await st()).step === 3 && !(await colOf("D"))[8], await st());
+    },
+
+    // G. Zdanie przed wydaniem i rok z pomyłki: ostrzeżenie w karcie i kolejce, zapis nadal możliwy.
+    async G() {
+      const warn = async (name, re, sel = "#enStage") => ok(name, re.test(await page.$$eval(`${sel} .en-warn`, (l) => l.filter((x) => x.offsetParent).map((x) => x.textContent).join(" | "))), await page.textContent("#enStage"));
+      const ORDER = /01\.02\.2026.*wcześniej/, YEAR = /Rok 2206/;
+      await load("Obieg"); await openEntry();
+      for (const [q, date, re, name] of [["003", "1.02.2026", ORDER, "zdanie przed wydaniem"], ["007", "5.04.2206", YEAR, "rok 2206"]]) {
+        await pickRow(q); await step(2); await page.fill("#enSmartDate", date); await warn(`G. Zdaj, ${name}: pod polem`, re);
+        await page.press("#enSmartDate", "Enter"); await step(3); await warn(`G. Zdaj, ${name}: w podglądzie`, re);
+        await page.keyboard.press("Enter"); await step(1);
+      }
+      const d = await colOf("D");
+      ok("G. zapis nie jest blokowany", d[4] === "2026-2-1" && d[8] === "2206-4-5", d);
+      await pickRow("009"); await step(2); await page.fill("#enSmartDate", "20.04.2026");
+      ok("G. zwykła data bez ostrzeżeń", !(await page.$("#enSmartNotes .en-warn")), await page.textContent("#enStage"));
+      await allFields(); await page.fill("#enF3", "1.02.2026"); await warn("G. zwykła karta: pod polem", ORDER);
+      await page.click("#enChangeTarget"); await step(1);
+      await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]');
+      await page.fill("#enQSmartDate", "1.02.2026"); await warn("G. kolejka: przy wierszu", ORDER, "#enQList");
+      await page.fill("#enQSmartDate", "5.04.2206"); await warn("G. kolejka: rok pod datą", YEAR);
+      await page.click("#enQAll"); await step("queueReview"); await warn("G. kolejka: rok w podglądzie", YEAR);
+      ok("G. kolejka: zapis nie jest blokowany", !(await page.$eval("#enCommitBtn", (b) => b.disabled)), null);
+    },
+
+    // H. Zaczęte Zdaj/Wydaj wraca po odświeżeniu: akcja, osoba i data; sama data domyślna to jeszcze nie kartka.
+    async H() {
+      await load("Obieg"); await openEntry();
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]');
+      await page.fill("#enSD0", "Zenon Test"); await page.fill("#enSmartDate", "2.06.2026");
+      const saved = () => page.evaluate(() => { const r = Object.values(JSON.parse(localStorage.getItem("excel-workbench-entry") || "{}").scopes || {})[0]; return !!(r && r.draft && r.draft.smart?.date === "2.06.2026"); });
+      await page.waitForFunction(() => /2\.06\.2026/.test(localStorage.getItem("excel-workbench-entry") || ""), null, { timeout: 2000 }).catch(() => {});
+      ok("H. szkic zapisuje się w trakcie pisania", await saved(), null);
+      await load("Obieg", { keep: true }); await openEntry(); // odświeżenie bez zamykania trybu
+      if (await page.$("#enDraftResume")) await page.click("#enDraftResume");
+      const got = (await st()).step === 2 ? await page.evaluate(() => [document.querySelector("#enSD0")?.value, document.querySelector("#enSmartDate")?.value, document.querySelector('[data-en-action="issue"]')?.getAttribute("aria-pressed")]) : [];
+      ok("H. wracają osoba, data i Wydaj", got.join() === "Zenon Test,2.06.2026,true", got);
+      if (got.length) { await commitCard(); await step(1); }
+      const e = await colOf("E"), f = await colOf("F");
+      ok("H. wpis przy 004", e[5] === "Zenon Test" && f[5] === "2026-6-2", { e, f });
+      await pickRow("001"); await step(2); await closeEntry(); await load("Obieg", { keep: true }); await openEntry();
+      ok("H. nietknięta karta nie zostawia szkicu", !(await page.$("#enDraft")), null);
+    },
+
+    // I. „Inny wiersz” nie kasuje wpisanych pól: kartka czeka i wraca, także gdy wybrać ten sam wiersz.
+    async I() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("ola maj"); await step(2); await page.fill("#enF3", "Kielce"); await page.click("#enChangeTarget"); await step(1);
+      ok("I. widać, że kartka czeka", /ola maj/i.test(await page.$eval("#enDraft", (e) => e.textContent).catch(() => "")), await page.textContent("#enStage"));
+      await pickRow("iza kos"); await step(2); await page.fill("#enF3", "Lublin"); await commitCard(); await step(1);
+      await pickRow("ola maj"); await step(2);
+      ok("I. ten sam wiersz: pola wracają", (await st()).fields[3] === "Kielce", await st());
+      await page.click("#enChangeTarget"); await step(1); await page.click("#enDraftDiscard", { timeout: 1500 }).catch(() => {});
+      ok("I. Odrzuć: znika", !(await page.$("#enDraft")), null);
+      await pickRow("ola maj"); await step(2);
+      ok("I. po Odrzuć czysta karta", !(await st()).fields[3], await st());
+      await page.click("#enChangeTarget"); await step(1);
+      ok("I. pusta karta nic nie zostawia", !(await page.$("#enDraft")), null);
+      await load("Obieg"); await openEntry();
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]'); await page.fill("#enSD0", "Zenon"); await page.click("#enChangeTarget"); await step(1);
+      await page.click("#enDraftResume", { timeout: 1500 }).catch(() => {});
+      ok("I. Wydaj też wraca", (await page.$eval("#enSD0", (e) => e.value).catch(() => "")) === "Zenon", null);
+    },
+
+    // J. Drobne: „Ostatnie wpisy” po Cofnij i Ponów, zgoda na nadpisanie z klawiatury.
+    async J() {
+      const log = () => page.$eval("#enLogBtn", (b) => Number(/\d+/.exec(b.textContent)[0]));
+      const waitLog = (n) => page.waitForFunction((x) => Number(/\d+/.exec(document.getElementById("enLogBtn").textContent)[0]) === x, n, { timeout: 1500 }).catch(() => {});
+      await load("Lista"); await openEntry(0);
+      for (const [q, v] of [["jan kowalski", "11"], ["anna nowak", "55"]]) { await pickRow(q); await step(2); await page.fill("#enF1", v); await commitCard(); await step(1); }
+      ok("J. dwa wpisy na liście", (await log()) === 2, await log());
+      await page.locator(".toast button", { hasText: "Cofnij" }).last().click(); await waitLog(1);
+      ok("J. Cofnij z dymka zdejmuje wpis z listy", (await log()) === 1, await log());
+      await page.evaluate(() => redoLast()); await waitLog(2);
+      ok("J. Ponów przywraca go na listę", (await log()) === 2, await log());
+      await page.click("#enLogBtn");
+      for (const n of [1, 0]) { await page.click("#enLogUndo", { timeout: 1500 }).catch(() => {}); await waitLog(n); }
+      const b = await colOf("B");
+      ok("J. „Cofnij ostatni” dwa razy cofa oba wpisy", (await log()) === 0 && b[2] === 1 && b[6] === 5, { n: await log(), b });
+      await page.click("#enLogBtn");
+
+      await pickRow("ola maj"); await step(2); await page.fill("#enF1", "70"); await page.fill("#enF3", "Kielce");
+      await page.click("#enReviewBtn"); await step(3);
+      const at = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.dataset.enOverwrite || a.tagName; });
+      ok("J. fokus na pierwszej zgodzie", (await at()) === "1", await at());
+      for (let k = 0; k < 3; k++) await page.keyboard.press("Enter");
+      ok("J. sam Enter nie zgadza się i nie cofa", (await st()).step === 3 && !(await page.$("[data-en-overwrite]:checked")) && (await colOf("B"))[8] === 7, await st());
+      if ((await at()) === "1") for (const key of ["Space", "Enter", "Space", "Enter"]) await page.keyboard.press(key);
+      ok("J. po obu zgodach fokus na „Wpisz”", (await at()) === "enCommitBtn", await at());
+      if ((await at()) === "enCommitBtn") { await page.keyboard.press("Enter"); await step(1); }
+      ok("J. nadpisane z klawiatury", (await colOf("B"))[8] === "70" || (await colOf("B"))[8] === 70, await colOf("B"));
+      // „naraz”: ta sama zasada
+      await pickRow("piotr zając, iza kos"); await step("queue"); await page.fill("#enQF1", "9"); await page.click("#enQAll"); await step("queueReview");
+      const first = await at(); await page.keyboard.press("Enter");
+      ok("J. kolejka: Enter bez zgody nic nie robi", first === "enQOverwrite" && (await st()).step === "queueReview" && !(await page.isChecked("#enQOverwrite")), [first, await st()]);
+      await page.keyboard.press("Space"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+      await step("queueAfter");
+    },
+
+    // K. Spisywanie: po odznaczeniu Enter idzie dalej, zamiast odhaczyć ten sam wiersz z powrotem.
+    async K() {
+      await load("Lista");
+      await page.evaluate(() => openTranscribe()); await page.waitForSelector("#trMarkChip", { state: "visible" });
+      const chip = () => page.$eval("#trMarkChip", (b) => b.getAttribute("aria-pressed"));
+      await page.click("#trMarkChip"); await page.focus("#trMarkChip"); await page.keyboard.press("Enter");
+      ok("K. odznaczone, fokus na „Spisane i dalej”", (await chip()) === "false" && await page.evaluate(() => document.activeElement.id) === "trMarkBtn", await page.evaluate(() => document.activeElement.id));
+      // „Ukryj spisane”: odhaczenie zdejmuje wiersz z ekranu, a fokus zostaje przy znaczniku
+      await page.evaluate(() => trSetHideDone(true));
+      await page.focus("#trMarkChip"); await page.keyboard.press("Enter");
+      ok("K. przy ukrywaniu spisanych fokus nie skacze", (await page.evaluate(() => document.activeElement.id)) === "trMarkChip", await page.evaluate(() => document.activeElement.id));
+      await page.evaluate(() => closeTranscribe());
+    },
+
+    // L. Wydaj: stuknięcie obok pola zamyka listę nazwisk, a wybór z listy działa jak dotąd.
+    async L() {
+      const tap = (sel, o) => (MOBILE ? page.tap(sel, o) : page.click(sel, o));
+      await load("Obieg"); await openEntry();
+      await page.evaluate(() => { for (let i = 1; i < 7; i++) rememberColumnValue(1, `Osoba 0${i}`); }); // nazwiska z tej sesji
+      await pickRow("004"); await step(2); await page.click('[data-en-action="issue"]');
+      const list = page.locator(".cell-suggest:not(.hidden)");
+      await tap("#enSD0"); await page.type("#enSD0", "Osoba"); await list.waitFor();
+      await tap(".en-target-name"); await page.waitForTimeout(0);
+      ok("L. stuknięcie obok zamyka listę", (await list.count()) === 0, null);
+      await tap("#enSD0"); await page.type("#enSD0", " 0"); await list.waitFor();
+      await tap(".cell-suggest:not(.hidden) > :first-child");
+      ok("L. wybór z listy", /^Osoba 0\d$/.test(await page.inputValue("#enSD0")), await page.inputValue("#enSD0"));
+    },
+
+    // M. Cofnij przy innym arkuszu i Ponów po wstawieniu wiersza nie przestawiają kolejki na sąsiednie wiersze.
+    async M() {
+      const who = async () => { const a = await colOf("A"), e = await colOf("E"); return Object.entries(e).map(([r, v]) => `${a[r]}=${v}`).join(); };
+      const all = async () => {
+        await page.click('[data-en-q-pickall="all"]'); await page.fill("#enQF4", "W"); await page.click("#enQAll"); await step("queueReview");
+        await page.click("#enCommitBtn"); await step("queueAfter"); await page.click("#enQAfterEnd"); await step(1);
+      };
+      await load("Obieg"); await openEntry();
+      await pickRow("010, 011, 012, 013"); await step("queue"); await page.click("#enQWalk"); await step(2); await allFields();
+      await page.fill("#enF4", "K10"); await commitCard(); await page.waitForFunction(() => window.__entry.state().queue.pos === 1); await closeEntry();
+      await showSheet("Nowy rok"); await undo("undo"); await showSheet("Obieg"); await openEntry();
+      if (await page.$("#enQBack")) await page.click("#enQBack");
+      await step("queue"); await all();
+      ok("M. Cofnij przy innym arkuszu: wpis przy 010–013", (await who()) === "10=W,11=W,12=W,13=W", await who());
+
+      // to samo, gdy w innym arkuszu otwarto Wpisywanie: cofnięta pozycja wraca do niewpisanych
+      await load("Obieg"); await openEntry();
+      await pickRow("010, 011"); await step("queue"); await page.click("#enQWalk"); await step(2); await allFields();
+      await page.fill("#enF4", "K10"); await commitCard(); await page.waitForFunction(() => window.__entry.state().queue.pos === 1); await closeEntry();
+      await showSheet("Nowy rok"); await openEntry(); await closeEntry(); await undo("undo"); await showSheet("Obieg"); await openEntry();
+      await page.click("#enQueueDraftResume"); await step("queue");
+      const back = (await st()).queue.items.map((x) => `${x.choice + 1}${x.state}`).join();
+      ok("M. cofnięta przy innym arkuszu znowu czeka", back === "11pending,12pending", back);
+
+      // cofnięte „naraz” i wiersz wstawiony tam: numery nadal śledzone, więc bez pytania o każdą pozycję
+      await load("Obieg"); await openEntry(); await pickRow("010, 011, 012"); await step("queue"); await page.fill("#enQF4", "W"); await page.click("#enQAll"); await step("queueReview");
+      await page.click("#enCommitBtn"); await step("queueAfter"); await closeEntry();
+      await showSheet("Nowy rok"); await undo("undo"); await openEntry(); await closeEntry(); await rowOps("ins", 3); await showSheet("Obieg"); await rowOps("ins", 3); await openEntry();
+      await page.click("#enQueueDraftResume"); await step("queue");
+      const kept = (await st()).queue.items.map((x) => x.choice + 1).join();
+      ok("M. cofnięte naraz przy innym arkuszu: pozycje znają swoje wiersze", kept === "12,13,14", kept);
+
+      await load("Obieg"); await rowOps("ins", 3); await openEntry();
+      await pickRow("005"); await step(2); await allFields(); await page.fill("#enF4", "K5"); await commitCard(); await step(1);
+      await pickRow("010, 011, 012"); await step("queue"); await closeEntry();
+      await undo("undo"); await undo("undo"); await openEntry(); await closeEntry();
+      await undo("redo"); await undo("redo"); await openEntry(); await step("queue"); await all();
+      ok("M. Ponów po wstawieniu wiersza: wpis przy 010–012", (await who()) === "5=K5,10=W,11=W,12=W", await who());
+    },
+
+    // N. Pozycja kolejki bez wiersza: widać, co wpisano, i da się wskazać dowolny wiersz — także w kolejce ze starszej wersji.
+    async N() {
+      const rescue = async (name, i, text) => {
+        ok(`N. ${name}: widać wpis`, (await page.$eval(`[data-en-q="${i}"]`, (e) => e.textContent)).includes(text), await page.textContent("#enStage"));
+        await page.selectOption(`[data-en-q-choose="${i}"]`, "find", { timeout: 1500 }); await step(1); await noToasts();
+        ok(`N. ${name}: przy wyborze widać, dla czego`, (await page.textContent(".en-draft")).includes(text), await page.textContent("#enStage"));
+        await page.fill("#enTargetInput", "nieistniejący"); await page.press("#enTargetInput", "Enter");
+        ok(`N. ${name}: tu nie powstaje nowy wiersz`, (await st()).step === 1 && !(await page.$("[data-en-new]")), await st());
+        await pickRow("anna nowak"); await step("queue");
+        ok(`N. ${name}: pozycja ma wskazany wiersz`, (await page.evaluate((k) => { const c = window.__entry.state().queue.items[k].choice; return Number.isInteger(c) && window.__entry.rowAt(c).values[0]; }, i)) === "Anna Nowak", (await st()).queue);
+      };
+      await load("Lista"); await openEntry(0);
+      await page.fill("#enTargetInput", "Miasto:Radom"); await page.click("[data-en-queue-all]"); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enF3", "Długi wpis"); await closeEntry(); await rowOps("del", 4); await openEntry(0); await step("queue");
+      await rescue("usunięty wiersz", 0, "Długi wpis").catch((e) => ok("N. usunięty wiersz: da się wskazać", false, e.message.split("\n")[0]));
+      if ((await st()).step === "queue" && !(await page.$eval("#enQWalk", (b) => b.disabled))) {
+        await page.click("#enQWalk"); await step(2);
+        const s = await st();
+        ok("N. karta z wpisem w nowym wierszu, z informacją skąd", s.fields[3] === "Długi wpis" && !!(await page.$("#enFrom")), s);
+      }
+      // kolejka zapisana przez v1.16.24: pusty klucz, bez informacji, czyj to wiersz
+      await load("Lista"); await closeEntry();
+      await page.evaluate(() => localStorage.setItem("excel-workbench-entry", JSON.stringify({ options: {}, scopes: { "obieg.xlsx\tLista": { keyCol: 0, fieldOrder: [0, 1, 2, 3], selected: [0, 1, 2, 3], pinned: {}, at: Date.now(), draft: null,
+        queue: { items: [{ text: "wiersz 4", status: "ok", rowIndex0: 3, options: null, choice: 3, state: "pending", vals: { f3: "Stary wpis" } }, { text: "Ola Maj", status: "ok", rowIndex0: 7, options: null, choice: 7, state: "pending" }],
+          pos: -1, mode: null, common: {}, perRow: ["f3"], dupes: [], done: 0, ow: false, action: "fields", smart: { date: null, data: {}, note: "" } } } } })));
+      await openEntry(0); await page.click("#enQueueDraftResume"); await step("queue");
+      await rescue("stara kolejka", 0, "Stary wpis").catch((e) => ok("N. stara kolejka: da się wskazać", false, e.message.split("\n")[0]));
+    },
+
+    // O. Pola zgubionej kartki nie wchodzą same do następnej — dopiero po „Wybierz wiersz”, z informacją, skąd są.
+    async O() {
+      await load("Obieg"); await openEntry();
+      await pickRow("010"); await step(2); await page.fill("#enSmartDate", "2.06.2026"); await closeEntry();
+      await rowOps("del", 11); await openEntry(); await step(1);
+      await pickRow("013"); await step(2);
+      ok("O. następna kartka jest czysta", (await page.inputValue("#enSmartDate")) !== "2.06.2026" && !(await page.$("#enFrom")), await page.textContent("#enStage"));
+      await page.click("#enChangeTarget"); await step(1);
+      ok("O. zgubiona dalej czeka", /010.*2\.06\.2026/.test(await page.textContent("#enDraft")), await page.textContent("#enStage"));
+      await page.click("#enDraftResume"); await closeEntry(); await openEntry(); await pickRow("013"); await step(2);
+      ok("O. „Wybierz wiersz” sprzed wyjścia już nie obowiązuje", (await page.inputValue("#enSmartDate")) !== "2.06.2026", await page.inputValue("#enSmartDate"));
+      await page.click("#enChangeTarget"); await step(1); await page.click("#enDraftResume"); await pickRow("013"); await step(2);
+      ok("O. po „Wybierz wiersz” pola wracają z informacją", (await page.inputValue("#enSmartDate")) === "2.06.2026" && /010/.test(await page.textContent("#enFrom")), await page.textContent("#enStage"));
+      await commitCard(); await step(1); await pickRow("014"); await step(2);
+      ok("O. informacja znika z kolejnej kartki", !(await page.$("#enFrom")), null);
+    },
+
+    // P. Poprawka w tym samym wierszu przy powtórzonym albo pustym kluczu nie pyta; zamiana wierszy treścią — pyta.
+    async P() {
+      const write = async (cells) => { await page.evaluate((l) => { l.forEach(([r, c, v]) => writeCellFromInput(currentDisplayModel, getRowByKey(`wide:${r - 1}`), c, v)); renderActiveTable(); }, cells); await settled(page); };
+      for (const [name, q, row] of [["powtórzony klucz", "ewa lis", 3], ["pusty klucz", "Miasto:Radom", 4]]) {
+        await load("Lista"); await openEntry(0); await pickRow(q, row); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+        await write([[row, 1, "77"]]); await openEntry(0);
+        ok(`P. ${name}: kartka zostaje otwarta`, (await st()).row === row && (await st()).fields[3] === "Kartka", await st());
+      }
+      await load("Lista"); await openEntry(0); await pickRow("ewa lis", 3); await step(2); await page.fill("#enF3", "Kartka"); await closeEntry();
+      await write([[3, 1, "4"], [3, 2, "4.05.2026"], [3, 3, "Radom"], [5, 1, "2"], [5, 2, "2.05.2026"], [5, 3, "Opole"]]); await openEntry(0);
+      const s = await st();
+      ok("P. wiersze zamienione treścią: kartka nie zostaje w cudzym", s.row !== 3, s);
+    },
+
+    // R. Drobiazgi: zgoda po zmianie wartości, usunięty wiersz na liście wpisów, plik 1904, opis starego szkicu, dymek nad przyciskami.
+    async R() {
+      await load("Lista"); await openEntry(0);
+      await pickRow("iza kos"); await step(2); await page.fill("#enF1", "900"); await page.fill("#enF3", "Kielce"); await page.click("#enReviewBtn"); await step(3);
+      for (const c of [1, 3]) await page.check(`[data-en-overwrite="${c}"]`);
+      await page.click("#enBackBtn"); await step(2); await page.fill("#enF1", "901"); await page.click("#enReviewBtn"); await step(3);
+      ok("R. zgoda znika tylko przy zmienionej wartości", !(await page.isChecked('[data-en-overwrite="1"]')) && await page.isChecked('[data-en-overwrite="3"]'), await page.textContent("#enStage"));
+      await page.check('[data-en-overwrite="1"]'); await noToasts(); await page.click("#enCommitBtn"); await step(1); await closeEntry();
+      await rowOps("del", 9); await openEntry(0); await noToasts(); await page.click("#enLogBtn");
+      ok("R. wpis z usuniętego wiersza", /wiersz usunięty/.test(await page.textContent("#enLog")) && !(await page.$("[data-en-log-row]")), await page.textContent("#enLog"));
+      await page.click("#enLogBtn");
+      // dymek o zmianie arkusza nie leży na przyciskach kolejki
+      await pickRow("jan kowalski, anna nowak"); await step("queue"); await closeEntry(); await rowOps("del", 6); await openEntry(0); await step("queue");
+      const over = await page.evaluate(async () => {
+        const c = document.querySelector(".toast-container"), bar = document.querySelector("#enBar");
+        await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+        return { toasts: c.childElementCount, gap: bar.getBoundingClientRect().top - c.getBoundingClientRect().bottom };
+      });
+      ok("R. dymek nad przyciskami kolejki", over.toasts > 0 && over.gap >= 0, over);
+      const low = await page.$$eval("#enQList select", (l) => l.map((x) => x.getBoundingClientRect().height).filter((h) => h < 36));
+      ok("R. lista „Wybierz wiersz” ma wysokość palca", !low.length, low);
+      // szkic i kolejka starszej wersji: opis mówi, co się stało
+      await load("Obieg"); await closeEntry();
+      await page.evaluate(() => localStorage.setItem("excel-workbench-entry", JSON.stringify({ options: {}, scopes: { "obieg.xlsx\tObieg": { keyCol: 0, fieldOrder: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], selected: [0, 4], pinned: {}, at: Date.now(), queue: null,
+        draft: { target: { rowIndex0: 10 }, fields: { 4: "S" }, notes: {}, query: "10" } } } })));
+      await openEntry();
+      ok("R. stary szkic nie mówi o zmianie arkusza", /poprzedniej wersji/.test(await page.textContent("#enDraft")), await page.textContent("#enDraft"));
+      await load("Lista", { v: 3 }); await openEntry(0);
+      await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "5.12");
+      const fix = await page.$$eval("#enStage .en-date-fix", (l) => l.map((b) => b.dataset.v));
+      ok("R. plik 1904: „5.12” ma poprawkę na pełną datę", fix.join() === `5.12.${new Date().getFullYear()}`, await page.textContent("#enStage"));
+    },
+
+    // S. Inny plik o tej samej nazwie: numer nie wystarcza, pola idą za nazwą kolumny, a zgoda na nadpisanie przepada.
+    async S() {
+      const swap = (v, sheet) => load(sheet, { v, fresh: false });
+      await load("Obieg"); await openEntry(); await pickRow("010"); await step(2); await allFields(); await page.fill("#enF4", "Kartka"); await page.click("#enChangeTarget"); await step(1); await closeEntry();
+      await swap(4, "Obieg");
+      for (let i = 0; i < 3; i++) { await openEntry(); await closeEntry(); }
+      const lost = await page.evaluate(() => window.__entry.state().drafts.map((d) => d.lost));
+      ok("S. kartka nie wraca do cudzego wpisu po kolejnych wejściach", lost.join() === "true", lost);
+
+      await load("Wydania"); await openEntry(); await pickRow("002"); await step(2);
+      await page.click('[data-en-action="issue"]'); await page.fill("#enSD0", "Zenon"); await page.fill("#enSD1", "Hala"); await page.click("#enChangeTarget"); await step(1);
+      await pickRow("003, 004"); await step("queue"); await page.click('[data-en-q-action="issue"]'); await page.fill("#enQSD1", "Magazyn");
+      await page.click('[data-en-q-perrow="d0"]'); await page.fill('[data-en-q-val="0"]', "Anna"); await page.fill('[data-en-q-val="1"]', "Piotr"); await closeEntry();
+      await swap(4, "Wydania"); await openEntry();
+      if (await page.$("#enQueueDraftResume")) await page.click("#enQueueDraftResume");
+      for (const i of [0, 1]) if ((await st()).queue.items[i].choice === null) await page.selectOption(`[data-en-q-choose="${i}"]`, String(3 + i));
+      ok("S. kolejka: osoba i miejsce przy swoich nazwach", (await page.inputValue("#enQSD0")) === "Magazyn" && (await page.$$eval('[data-en-q-val][data-key="d1"]', (l) => l.map((x) => x.value))).join() === "Anna,Piotr", await page.textContent("#enStage"));
+      await page.click("#enQCancel"); await step(1); await page.click("[data-en-resume]"); if ((await st()).step === 1) await pickRow("002"); await step(2);
+      const [a, b] = [await page.inputValue("#enSD0"), await page.inputValue("#enSD1")];
+      ok("S. kartka: osoba i miejsce przy swoich nazwach", a === "Hala" && b === "Zenon", [a, b]);
+
+      await load("Obieg"); await openEntry(); await pickRow("010, 015"); await step("queue"); await page.fill("#enQF1", "Nowa"); await page.fill("#enQF4", "W");
+      await page.click("#enQAll"); await step("queueReview"); await page.check("#enQOverwrite");
+      await swap(5, "Obieg"); await page.click("#enCommitBtn").catch(() => {}); await page.waitForTimeout(100);
+      const e = await colOf("E");
+      ok("S. zgoda sprzed podmiany pliku nie nadpisuje nowej treści", !Object.values(e).includes("W"), { e, st: (await st()).step });
+
+      // Ponów po „naraz”: znaczki i odznaczenie jak po zapisie
+      await load("Obieg"); await openEntry(); await pickRow("010, 011, 012"); await step("queue"); await page.uncheck('[data-en-q-pick="2"]'); await page.fill("#enQF4", "W"); await page.click("#enQAll"); await step("queueReview");
+      await page.click("#enCommitBtn"); await step("queueAfter"); await page.click("#enQAfterNext"); await step("queue");
+      const marks = async () => (await st()).queue.items.map((x) => `${(x.got || []).join("+")}/${x.pick}`).join();
+      const after = await marks(); await page.evaluate(() => undoLast()); const undone = await marks(); await page.evaluate(() => redoLast());
+      ok("S. Ponów po „naraz” przywraca znaczki", (await marks()) === after && undone !== after, [after, undone, await marks()]);
+    },
+  };
+  for (const [name, fn] of Object.entries(parts)) {
+    if (ONLY.length && !ONLY.includes(name)) continue;
+    const t0 = Date.now();
+    try { await fn(); } catch (e) { failures.push(`${name}. przerwane: ${String(e.message).split("\n").slice(0, process.env.DEBUG ? 12 : 3).join(" ")} · ${await toasts().catch(() => "")}`); }
+    if (process.env.DEBUG) console.log(name, Date.now() - t0, "ms");
+  }
+  ok("bez błędów JS", !errors.length, errors);
+  await browser.close();
+  if (!process.env.KEEP_DIR) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+run().catch((e) => failures.push(e.message)).then(() => {
+  const label = `entry-safety (${ENGINE}${MOBILE ? ", telefon" : ""})`;
+  if (failures.length) { console.log(`❌ ${label}`); failures.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
+  console.log(`✅ ${label}: wszystko przeszło`);
+});

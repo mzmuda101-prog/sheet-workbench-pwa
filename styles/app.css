@@ -6925,6 +6925,8 @@ body.en-active .toast-container {
   z-index: 210;
 }
 
+body.en-active .toast-container { bottom: calc(var(--en-bar, 87px) + 10px); }
+
 /* Tryb spisywania — automatyczny dobór pól z wiersza */
 .tr-auto-toggle {
   display: flex;
@@ -10012,6 +10014,7 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-preview:empty { display: none; }
 .en-will { color: var(--muted-strong); }
 .en-warn { color: var(--warning); }
+.en-change .en-date-fix { display: block; margin-top: 6px; }
 .en-over { color: var(--danger); }
 .en-err { color: var(--danger); font-size: 13px; font-weight: 600; }
 .en-review-title { font-size: 20px; font-weight: 700; margin: 4px 0 0; }
@@ -10034,6 +10037,12 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-panel { gap: 8px; }
 .en-panel-title { font-size: 15px; font-weight: 700; margin: 8px 0 0; }
 .en-select { min-height: 44px; padding: 6px 10px; font: inherit; font-size: 16px; color: var(--ink); background: var(--field); border: 1px solid var(--border); border-radius: var(--r); }
+/* bez własnego wyglądu Safari pomija min-height i lista ma 26 px; strzałkę rysujemy sami */
+.en-select {
+  -webkit-appearance: none; appearance: none; padding-inline-end: 32px; background-repeat: no-repeat; background-size: 6px 6px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 18px center, right 12px center;
+}
 .en-select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .en-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; }
 .en-check input { inline-size: 20px; block-size: 20px; flex: 0 0 auto; }
@@ -10068,6 +10077,7 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-q-vals { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .en-q-val { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--muted-strong); min-width: 0; }
 .en-q-val .en-input { min-height: 44px; }
+.en-q-kept { flex: 1 1 100%; font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
 .en-q-picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .en-q-picks .btn { min-height: 44px; }
 .en-q-cyc { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted-strong); min-width: 0; }
