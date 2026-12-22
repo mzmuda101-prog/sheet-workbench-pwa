@@ -1418,12 +1418,12 @@ function frozenColsCss(n) {
   for (let c = 3; c <= n + 1; c++) {
     const k = c - 2;
     const L = `left:var(--fz-left-${c})`;
-    css += `${W} tbody td${at(k)},${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)},${W} thead tr.pre-row>td${at(k)}{position:sticky;${L};background:var(--surface)}\n`
+    css += `${W} tbody td${at(k)},${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)},${W} thead tr.pre-row>td${at(k)}{position:sticky;${L};background:var(--cell-base)}\n`
       + `${W} tbody td${at(k)}{z-index:4}${W} thead tr.guide-row>th:nth-child(${c}),${W} thead tr.header-row>th${at(k)}{z-index:9}${W} thead tr.pre-row>td${at(k)}{z-index:5}\n`
       // szyba (freeze-pane.js): prawdziwe komórki i kopia bez sticky — jak .fz-off w app.css
       + `${W} tbody td.fz-off${at(k)},${W} .fz-clone tbody td${at(k)}{position:relative;left:auto}\n`
       // „duchy” pod danymi (row-grow.js) — ta sama blokada, żeby nie odjeżdżały spod nagłówka
-      + `${W} #dataTable tbody.ghost-body td[data-ghost-col="${k}"]{position:sticky;${L};z-index:4;background:var(--surface)}\n`;
+      + `${W} #dataTable tbody.ghost-body td[data-ghost-col="${k}"]{position:sticky;${L};z-index:4;background:var(--cell-base)}\n`;
   }
   const all = Array.from({ length: n }, (_, k) => at(k)).join(",");
   css += `${W} #dataTable tbody tr:not(.vr-spacer)>td:is(${all}):not(.fz-off),${W} #dataTable thead tr.pre-row>td:is(${all}){position:sticky}\n`; // jak w app.css (notatka/uchwyt)

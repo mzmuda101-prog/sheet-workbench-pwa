@@ -10,6 +10,7 @@
 //   5. data pokazuje się cała, gdy kolumna ma ≥ 4 px zapasu, a ### dopiero w węższej (wyrocznia Excela, cell-spill.js).
 //   6. między zamrożonymi kolumnami nie ma szpary, przez którą widać biały spód tabeli.
 //   7. numer wiersza nagłówka nie odjeżdża przy przewijaniu w bok (zostawała jasna dziura w ciemnym pasie).
+//   8. zamrożone kolumny i nagłówek bez wypełnienia są białe jak zwykłe komórki (były kremowe), wypełnienia zostają.
 // Próbkę robi openpyxl z .venv (scripts/check.sh go przygotowuje).
 
 const { execFileSync } = require("child_process");
@@ -160,6 +161,35 @@ wb.save(sys.argv[1])
       return out;
     });
     ok("6. zamrożone kolumny stykają się bez szpary", gaps.frozen === 2 && gaps.widths.some((w) => w % 1 > 0.05) && gaps.gaps.every((g) => Math.abs(g) < 0.1), gaps);
+
+    // 8. komórka bez wypełnienia jest po zamrożeniu tak samo biała jak sąsiednie, a wypełnienie z pliku zostaje
+    for (const theme of ["light", "dark"]) {
+      const c = await p.evaluate(async (theme) => {
+        applyThemePref(theme, false);
+        setFrozenColCount(2);
+        freezeFirstColEl.checked = freezeHeadersEl.checked = true;
+        applyFreezeFirstColumn(); applyFreezeHeaders();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+        tableWrapEl.getAnimations({ subtree: true }).forEach((a) => { if (a.effect.getComputedTiming().endTime !== Infinity) a.finish(); });
+        const cx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+        // kolor widoczny na ekranie: tła od arkusza do komórki, jedno na drugim
+        const seen = (sel) => {
+          const up = [];
+          for (let el = document.querySelector(`#dataTable ${sel}`); el; el = el === tableWrapEl ? null : el.parentElement) up.unshift(getComputedStyle(el).backgroundColor);
+          for (const x of up) { cx.fillStyle = x; cx.fillRect(0, 0, 1, 1); }
+          return [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const at = (r, col) => `tbody tr[data-row-index="${r}"] td[data-col-index="${col}"]`;
+        const out = { frozen: getFrozenColCount(), plain: seen(at(8, 5)), first: seen(at(8, 0)), second: seen(at(8, 1)), head: seen('tr.header-row th[data-col-index="1"]'), headFar: seen('tr.header-row th[data-col-index="4"]'), fillA: seen(at(9, 0)), fillB: seen(at(3, 1)) };
+        freezeFirstColEl.checked = false;
+        setFrozenColCount(1);
+        applyFreezeFirstColumn();
+        return out;
+      }, theme);
+      const same = (x) => x.every((v, i) => Math.abs(v - c.plain[i]) <= 1);
+      ok(`8. ${theme}: zamrożone kolumny i nagłówek bez wypełnienia białe jak zwykłe komórki`, c.frozen === 2 && Math.min(...c.plain) >= 250 && [c.first, c.second, c.head, c.headFar].every(same), c);
+      ok(`8. ${theme}: wypełnienia z pliku w zamrożonych kolumnach zostają`, c.fillA.join() === "217,217,217" && c.fillB.join() === "255,255,0", c);
+    }
 
     const headNo = await p.evaluate(async () => {
       freezeHeadersEl.checked = false;
