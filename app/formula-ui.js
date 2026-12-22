@@ -113,7 +113,8 @@ let swbFormulaPointingUntil = 0;
   function onPointDown(e) {
     const input = activeFormulaInput();
     if (!input) return;
-    const td = e.target.closest && /** @type {HTMLElement | null} */ (e.target.closest("#dataTable tbody td"));
+    const at = swbTouchEl(e); // palec obok pola formuły: Chrome przyciąga go do pola, adres miał być spod palca
+    const td = at.closest && /** @type {HTMLElement | null} */ (at.closest("#dataTable tbody td"));
     if (!td || td.classList.contains("row-head") || td.contains(input)) return;
     const cell = refFromTd(td);
     if (!cell) return;

@@ -521,7 +521,7 @@ body:is(.rb-on, .ph-on) .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetB
 }
 /* tablet (palec, bez kart — app.css chowa .sheet-tabs): przycisk pokazuje nazwę bieżącego arkusza */
 @media (pointer: coarse) {
-  body.rb-on .table-foot > #heroSheetBtn, body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn { block-size: 36px; inline-size: auto; padding: 0 12px; max-inline-size: 220px; font-size: 13px; touch-action: manipulation; }
+  body.rb-on .table-foot > #heroSheetBtn, body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn { block-size: 36px; flex: 0 1 auto; inline-size: auto; min-inline-size: 72px; padding: 0 12px; max-inline-size: 220px; font-size: 13px; touch-action: manipulation; }
   body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn > .hero-sheet-name { display: block; }
   body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn > .hero-sheet-caret { display: inline; }
   body.rb-on .table-foot:has(> #sheetTabs:not(.hidden)) > #heroSheetBtn::before { content: none; }

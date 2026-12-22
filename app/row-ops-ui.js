@@ -252,6 +252,7 @@ const swbRowOpsUi = (() => {
   }
   function closeMenu(refocus) {
     if (!menuEl || menuEl.hidden) return;
+    swbMenuGuard = null;
     menuEl.hidden = true;
     if (menuFrom && menuFrom.getAttribute && menuFrom.hasAttribute("aria-expanded")) menuFrom.setAttribute("aria-expanded", "false");
     if (refocus && menuFrom && menuFrom.focus) menuFrom.focus({ preventScroll: true });
@@ -261,10 +262,10 @@ const swbRowOpsUi = (() => {
   function openMenu(which, at, { from = null, keyboard = false } = {}) {
     const list = items(which);
     if (!list.length || typeof workbook === "undefined" || !workbook) return false;
-    const restoreSelection = swbKeepSelection();
     const m = ensureMenu();
     if (!m.hidden && menuFrom === (from || at) && at instanceof Element) { closeMenu(false); return false; }
     closeMenu(false);
+    const restoreSelection = swbKeepSelection(() => closeMenu(true));
     m.setAttribute("aria-label", t(which === "del" || which === "delKey" ? "roMenuDelAria" : "roMenuInsAria"));
     m.replaceChildren(...list.map((it) => {
       const b = document.createElement("button");
@@ -331,7 +332,7 @@ const swbRowOpsUi = (() => {
     const tableEl = document.getElementById("dataTable");
     if (!tableEl) return;
     tableEl.addEventListener("contextmenu", (e) => {
-      const h = headTarget(e.target);
+      const h = headTarget(swbTouchEl(e));
       if (!h || !canEdit()) return;
       e.preventDefault();
       selectForHead(h);

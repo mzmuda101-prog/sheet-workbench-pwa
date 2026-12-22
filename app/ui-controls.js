@@ -4606,7 +4606,7 @@ tableEl.addEventListener("pointerdown", (e) => { lastTbodyPointerType = e.pointe
 document.addEventListener("pointerdown", (e) => {
   if (!activeCellEditor || !activeCellEditor.td) return;
   if (e.target === activeCellEditor.input) return;      // normalne wejście w pole
-  if (activeCellEditor.td.contains(e.target)) lastPointerInEditedCell = Date.now();
+  if (activeCellEditor.td.contains(swbTouchEl(e))) lastPointerInEditedCell = Date.now();
 }, true);
 
 // Komórka siatki pod zdarzeniem: dane (tbody) albo wiersz nad nagłówkiem (thead tr.pre-row).
