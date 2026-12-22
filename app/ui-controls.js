@@ -556,6 +556,7 @@ function resetFilterInputs() {
   if (filterOperators2El) filterOperators2El.checked = false;
   onlyNonEmptyEl.checked = false;
   if (typeof swbSetNotesOnly === "function") swbSetNotesOnly(false, { rerun: false });
+  if (typeof swbSetChangedOnly === "function") swbSetChangedOnly("", { rerun: false });
   if (highlightMatchCellsEl) highlightMatchCellsEl.checked = false;
   if (highlightMatchCellsDateEl) highlightMatchCellsDateEl.checked = false;
   highlightMatchedCells = false;
@@ -1132,6 +1133,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     pendingLayout = {}; // (po operacji na arkuszu układ jest już w pliku — też od zera)
     if (typeof swbNotesOnly !== "undefined") swbNotesOnly = false; // filtr notatek nie przechodzi na inny plik
     if (!opts.reopen && typeof swbChangedReset === "function") swbChangedReset(); // nowy plik: „zmienione od otwarcia” od zera
+    if (!opts.reopen) swbViews.clear();
     let wasmParsed = null;
     const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
     if (!isCsv && wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
@@ -2436,6 +2438,7 @@ async function buildOutputBytes(ext) {
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
+  if (typeof swbChangedBuilt === "function") swbChangedBuilt();
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
   if (originalFileBytes && typeof buildPatchedXlsx === "function" && (typeof JSZip !== "undefined" || wasmPatchReady)) {
@@ -2777,6 +2780,7 @@ loadBtn.addEventListener("click", () => {
         log("Brak arkusza.", "error");
         return;
       }
+      swbViews.save(); // zanim zmieni się bieżący arkusz
       applyAutoHeaderRowIfEnabled();
       const headerRow = Math.max(1, parseInt(headerRowEl.value || "1", 10));
       currentHeaderRow = headerRow;
@@ -2839,6 +2843,7 @@ loadBtn.addEventListener("click", () => {
       populateEditColumnSelect();
       resetValidationUi(); // nowy arkusz → zacznij walidację od zera (nie filtruj po starej regule)
       populateValidationColumns();
+      swbViews.load(sheetName); // szukanie, filtry i sortowanie TEGO arkusza (filter-bar.js), zanim cokolwiek się narysuje
       withSceneTransition(() => {
         // Zwiń wysoki panel „Plik i arkusz" W TYM SAMYM przebiegu co render tabeli.
         // Wcześniej robił to setTimeout(…,100) PO paint → otwarty sidebar skakał o ~400px
@@ -2884,6 +2889,7 @@ applyFilterBtn.addEventListener("click", () => {
   quickSearchCellsMode = false;
   quickSearchFilterCellsMode = false;
   filtersCommitted = true;
+  swbPinnedRows = null; // świadome filtrowanie: wstawione puste wiersze już nie wiszą
   applyFilters();
   sortRows();
   scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
@@ -2923,6 +2929,7 @@ function applyQuickSearch() {
   if (quickSearchEl) quickSearchEl.value = value;
   searchQueryEl.value = value;
   if (typeof rememberQsQuery === "function") rememberQsQuery(value);
+  swbPinnedRows = null;
   applyFilters();
   sortRows();
   // Delikatny feedback przeliczenia: filtrowanie przestawia/odsłania wiersze → FLIP;
@@ -3181,7 +3188,7 @@ function qsEvidenceForRow(row, f, indexes, flags) {
     const want = f.noteRules.find((r) => !r.negated && r.text);
     for (const col of cols) {
       const n = swbNoteOf(currentSheetName, XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col }));
-      if (n && (!want || n.text.toLowerCase().includes(want.text))) return at(col, n.text.replace(/\s+/g, " "), true);
+      if (n && (!want || swbSearchFold(n.text).includes(swbSearchFold(want.text)))) return at(col, n.text.replace(/\s+/g, " "), true);
     }
   }
   let cols = flags.negated ? new Set() : collectMatchingCellsForRow(row, f.criteria, f.dateFilter);
@@ -3249,10 +3256,9 @@ function appendTypedRestLabel(parent, text, query) {
   const sv = String(text ?? "");
   const q = String(query ?? "").trim();
   if (q) {
-    const lower = sv.toLowerCase();
-    const qLower = q.toLowerCase();
-    let idx = lower.startsWith(qLower) ? 0 : lower.indexOf(qLower);
-    if (idx >= 0) {
+    const span = swbSearchSpan(sv, q);
+    if (span) {
+      const [idx, end] = span;
       if (idx > 0) {
         const before = document.createElement("span");
         before.className = "cell-suggest-rest";
@@ -3261,12 +3267,12 @@ function appendTypedRestLabel(parent, text, query) {
       }
       const typed = document.createElement("span");
       typed.className = "cell-suggest-typed";
-      typed.textContent = sv.slice(idx, idx + q.length);
+      typed.textContent = sv.slice(idx, end);
       parent.appendChild(typed);
-      if (idx + q.length < sv.length) {
+      if (end < sv.length) {
         const rest = document.createElement("span");
         rest.className = "cell-suggest-rest";
-        rest.textContent = sv.slice(idx + q.length);
+        rest.textContent = sv.slice(end);
         parent.appendChild(rest);
       }
       return;
@@ -3314,6 +3320,9 @@ function qsApplyOnSheet(sheetName, value) {
   if (quickSearchEl) quickSearchEl.value = value;
   if (quickSearchPopupInput) quickSearchPopupInput.value = value;
   if (sheetName && sheetName !== currentSheetName) {
+    // wczytany arkusz przychodzi z własnym widokiem — to szukanie (z trybem i akcją) zastępuje jego pierwszy filtr
+    const opsEl = quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden") ? quickSearchPopupOperatorsEl : quickSearchOperatorsEl;
+    const flags = { mode: filterModeEl.value, neg: filterNegateEl.checked, ops: !!opsEl?.checked, action: quickSearchActionEl?.value || "filter" };
     sheetSelect.value = sheetName;
     sheetLoadedName = null;
     loadBtn.click(); // odbudowa arkusza jest asynchroniczna (setLoading + setTimeout)
@@ -3324,6 +3333,13 @@ function qsApplyOnSheet(sheetName, value) {
       if (sheetLoadedName === sheetName || Date.now() > deadline) {
         if (quickSearchEl) quickSearchEl.value = value;
         if (quickSearchPopupInput) quickSearchPopupInput.value = value;
+        filterModeEl.value = flags.mode;
+        filterNegateEl.checked = flags.neg;
+        columnSelections.filter1.clear();
+        updateColumnSummary();
+        [quickSearchOperatorsEl, quickSearchPopupOperatorsEl].forEach((el) => { if (el) el.checked = flags.ops; });
+        [quickSearchActionEl, quickSearchPopupActionEl].forEach((el) => { if (el) el.value = flags.action; });
+        syncQuickSearchModeControls();
         applyQuickSearch();
       } else setTimeout(waitLoaded, 50);
     })();
@@ -4291,6 +4307,7 @@ if (quickSearchPopupEl) {
 
 resetFiltersBtn.addEventListener("click", () => {
   resetFilterInputs();
+  swbPinnedRows = null;
   viewRows = baseRows.slice();
   sortRows();
   scheduleViewRefresh({ table: true, analyses: true });

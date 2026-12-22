@@ -663,7 +663,6 @@ const swbRowGrow = (() => {
   let quiet = false;
   async function reloadStructure({ shift = null, focusCol = null, focusRowKey = null } = {}) {
     if (typeof loadBtn === "undefined" || !loadBtn || typeof sheetSelect === "undefined") return;
-    const vs = typeof captureViewState === "function" ? captureViewState() : null;
     const widths = {};
     Object.entries(typeof manualColumnWidths !== "undefined" ? manualColumnWidths : {}).forEach(([k, w]) => {
       const i = Number(k);
@@ -687,7 +686,7 @@ const swbRowGrow = (() => {
       quiet = false;
       if (auto) autoHeaderRowEl.checked = true;
     }
-    if (vs && typeof applyViewState === "function") applyViewState(vs);
+    if (swbViews.lost.length) toast(swbViews.lostText(), "warning"); // filtry i sortowanie wróciły przy wczytaniu
     if (typeof manualColumnWidths !== "undefined") { Object.keys(manualColumnWidths).forEach((k) => delete manualColumnWidths[k]); Object.assign(manualColumnWidths, widths); }
     renderActiveTable();
     if (wrap && scroll) { wrap.scrollTop = scroll.top; wrap.scrollLeft = scroll.left; }

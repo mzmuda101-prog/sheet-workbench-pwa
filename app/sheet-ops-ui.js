@@ -56,8 +56,9 @@ const swbSheetOpsUi = (() => {
     return true;
   }
 
-  function openSheet(name) {
-    if (autoHeaderRowEl) autoHeaderRowEl.checked = true;
+  function openSheet(name, headerRow = 0) {
+    if (autoHeaderRowEl) autoHeaderRowEl.checked = !headerRow;
+    if (headerRow) headerRowEl.value = String(headerRow);
     sheetSelect.value = name;
     loadBtn.click();
   }
@@ -73,7 +74,17 @@ const swbSheetOpsUi = (() => {
   }
   // Wczytanie pliku od nowa (po operacji albo przy Cofnij/Ponów kroku „cały plik”) z zachowaniem
   // nazwy, uchwytu, trybu i stanu „niezapisane”; arkusz `sheet` na wierzchu.
-  async function reopen(bytes, sheet, { model = false } = {}) {
+  // keep = { view, ops, anchor }: widok, z którym arkusz ma wrócić (filter-bar.js, swbViews); shift: zmiany
+  // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`.
+  async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "" } = {}) {
+    const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
+    swbViews.save();
+    if (typeof swbChangedCarry === "function") swbChangedCarry();
+    if (renamed) {
+      swbViews.rename(renamed, sheet);
+      if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
+    }
+    if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
     const name = currentFileName;
     const handle = currentFileHandle;
     const mode = typeof swbEditMode !== "undefined" ? swbEditMode : null;
@@ -89,17 +100,28 @@ const swbSheetOpsUi = (() => {
       workbook.SheetNames.forEach((sn) => { const ws = workbook.Sheets[sn]; Object.keys(ws).forEach((ref) => { if (ref[0] !== "!" && ws[ref] && ws[ref].f && ws[ref].f.includes("#REF!")) keys.push(`${sn}\u0000${ref}`); }); });
       swbFormulaRecalcCells(keys);
     }
-    openSheet(sheet);
+    if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
+    // wiersz nagłówka zostaje ten sam (z nim nazwy kolumn, do których odwołują się filtry); usunięty → wykrywanie
+    openSheet(sheet, keep ? swbShiftIndex(keep.view.headerRow - 1, "row", keep.ops) + 1 : 0);
     // dymek po wczytaniu arkusza — inaczej „Wczytano …” przychodzi później i go zastępuje. Czekamy też
     // na model tabeli: bez niego kolejna operacja (np. „Tylko zaznaczenie” zaraz po Cofnij) widziała
     // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
     const t0 = performance.now();
     await /** @type {Promise<void>} */ (new Promise((resolve) => {
-      // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma
-      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!model || !!currentDisplayModel);
+      // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
+      // i usunięciu wierszy też, bo zaraz ustawiamy w nim zaznaczenie (chyba że nie ma czego pokazać)
+      const need = () => model || (shift.length > 0 && viewRows.length > 0);
+      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel);
       const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
       setTimeout(tick, 80);
     }));
+    if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
+  }
+  // Jeden dymek: osobne ostrzeżenie zasłaniałoby przycisk „Cofnij”.
+  function toastDone(text, type, opts) {
+    const gone = swbViews.lostText();
+    if (!gone) toast(text, type, opts);
+    else toast(`${text}. ${gone}`, "warning", opts);
   }
 
   // Poprawki do pliku → operacja na ZIP → ponowne wczytanie, arkusz `target` na wierzchu.
@@ -115,12 +137,15 @@ const swbSheetOpsUi = (() => {
       const zip = await JSZip.loadAsync(base);
       const target = await op(zip);
       const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
-      await reopen(bytes, target);
+      const view = swbViews.get(opts.renamed || target);
+      const ops = opts.shift || [];
+      await reopen(bytes, target, { keep: view && { view, ops, anchor: opts.anchor || null }, shift: ops, renamed: opts.renamed });
       undoStack = [];
       redoStack = [];
-      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes, undoKey: opts.undoKey, redoKey: opts.redoKey });
+      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes, undoKey: opts.undoKey, redoKey: opts.redoKey,
+        shift: swbShiftInverse(ops), view, seen: view && swbViews.get(target) });
       if (typeof updateUndoButtons === "function") updateUndoButtons();
-      toast(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
+      toastDone(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
       return true;
     } catch (err) {
       // err.i18nKey (+ i18nParams): odmowa z powodem (row-ops-ui.js), plik bez zmian
@@ -138,13 +163,22 @@ const swbSheetOpsUi = (() => {
   // (same kroki „cały plik” — kroki komórek zniknęły przy operacji) zostaje. Zwraca krok odwrotny od
   // razu; wczytanie biegnie potem (undoRedo kończy się synchronicznie, kolejne Cofnij czeka na isBusy).
   function fileStep(step) {
-    const inverse = { ...step, bytes: step.other, other: step.bytes };
+    // Widok nieruszony od operacji → wraca dokładnie ten sprzed niej (także filtr usuniętej kolumny);
+    // zmieniony w międzyczasie → zostaje bieżący, przesunięty razem z wierszami i kolumnami.
+    const now = swbViews.get(step.sheet);
+    const keep = !now ? null : swbViewSame(now, step.seen) ? { view: step.view, ops: [] } : { view: now, ops: step.shift };
+    // „Zmienione wiersze” wracają z Cofnij także po wyłączeniu (ustalone w recenzji PR #59)
+    const changed = step.view && step.view.vs.filter && step.view.vs.filter.changed;
+    if (keep && changed && !(keep.view.vs.filter && keep.view.vs.filter.changed)) {
+      keep.view = { ...keep.view, vs: { ...keep.view.vs, filter: { ...keep.view.vs.filter, changed } } };
+    }
+    const inverse = { ...step, bytes: step.other, other: step.bytes, shift: swbShiftInverse(step.shift), view: now, seen: null };
     busy = true;
     inverse.done = Promise.resolve().then(async () => {
       const u = undoStack;
       const r = redoStack;
       let ok = true;
-      try { await reopen(step.bytes, step.sheet, { model: true }); } catch (err) {
+      try { await reopen(step.bytes, step.sheet, { model: true, keep, shift: step.shift }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
         ok = false;
         toast(t("sheetOpFailed"), "error");
         log(`Cofnij/Ponów operacji na pliku nie powiodło się: ${(err && err.message) || err}`, "error");
@@ -159,7 +193,7 @@ const swbSheetOpsUi = (() => {
       }
       if (!ok) return false;
       const undone = r.includes(inverse);
-      toast(t(undone ? (step.undoKey || "fileStepUndone") : (step.redoKey || "fileStepRedone"), { name: step.label }), "info", {
+      toastDone(t(undone ? (step.undoKey || "fileStepUndone") : (step.redoKey || "fileStepRedone"), { name: step.label }), "info", {
         action: t(undone ? "redoAction" : "undoAction"),
         onAction: () => (undone ? redoLast() : undoLast()),
       });
@@ -185,7 +219,7 @@ const swbSheetOpsUi = (() => {
       validate: (v) => { const k = swbSheetOps.nameProblem(v, names, from); return k ? t(k) : ""; },
     });
     if (raw == null || raw === from) return false;
-    return apply((zip) => swbSheetOps.renameSheet(zip, { from, to: raw }), (n) => t("sheetRenamed", { name: n }));
+    return apply((zip) => swbSheetOps.renameSheet(zip, { from, to: raw }), (n) => t("sheetRenamed", { name: n }), { renamed: from });
   }
 
   async function deleteSheet(name = currentSheetName) {

@@ -211,7 +211,8 @@ function swbNoteMatchesTerm(row, i, q, mode) {
     const re = typeof compileSearchRegex === "function" ? compileSearchRegex(q) : null;
     return re ? re.test(note.text) : false;
   }
-  const text = note.text.toLowerCase();
+  const text = swbSearchFold(note.text);
+  q = swbSearchFold(q);
   if (mode === "equals") return text.trim() === q;
   if (mode === "starts_with") return text.startsWith(q);
   return text.includes(q);
@@ -300,7 +301,7 @@ function swbRowPassesNoteRules(row, rules) {
     if (!rule.text) hit = !!cols;
     else hit = !!cols && cols.some((col) => {
       const note = swbNoteOf(currentSheetName, XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col }));
-      return !!note && note.text.toLowerCase().includes(rule.text);
+      return !!note && swbSearchFold(note.text).includes(swbSearchFold(rule.text));
     });
     return rule.negated ? !hit : hit;
   });

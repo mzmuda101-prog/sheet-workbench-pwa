@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.14", pl: [
+    "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać. Każdy arkusz pamięta własny filtr i sortowanie, gdy przełączasz zakładki.",
+    "Szukanie działa bez polskich znaków: „prad” znajduje „Prąd”, a „lodz” znajduje „Łódź”.",
+    "Filtr dat patrzy tylko na daty (także z formuł), nie na kwoty, a „do 5.12” obejmuje cały dzień. Pasek sum i grupowanie nie doliczają wierszy z podsumowaniem (SUMA, SUMY.CZĘŚCIOWE).",
+  ], en: [
+    "Search, filters and sorting stay in place when you insert, delete or move rows and columns, create a table, or use Undo and Redo. A filter follows its column, and a new row is visible right away. Each sheet keeps its own filter and sorting when you switch tabs.",
+    "Search works without Polish accents: “prad” finds “Prąd” and “lodz” finds “Łódź”.",
+    "The date filter looks only at dates (including those from formulas), not amounts, and “to 5 Dec” covers the whole day. The totals bar and grouping no longer count total rows (SUM, SUBTOTAL) twice.",
+  ] },
   { v: "v1.16.13", pl: [
     "Kopiuj i wklej działa jak w Excelu: skopiowana formuła wkleja się jako formuła z dopasowanymi adresami (te z $ zostają). Sam wynik wklejasz poleceniem „Wklej same wartości” (⌘⇧V / Ctrl+Shift+V).",
     "Tabela z Excela, banku lub strony internetowej wklejona do nowego arkusza albo pod danymi trafia do osobnych komórek, a brakujące wiersze i kolumny dokładają się same. Jedno Cofnij zdejmuje całość.",

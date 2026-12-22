@@ -1207,6 +1207,7 @@ function getDateRange() {
   }
   const from = parseDateFlexible(dateFromEl.value);
   const to = parseDateFlexible(dateToEl.value);
+  if (to) to.setHours(23, 59, 59, 999); // „do 5.12” to cały 5.12, także 14:30
   if (mode === "before") return { from: null, to };
   if (mode === "after") return { from, to: null };
   return { from, to };
@@ -1262,6 +1263,32 @@ function compileSearchRegex(pattern) {
 // Czy pojedyncza komórka (row, kolumna i) dopasowuje zapytanie q w danym trybie.
 // Wyłuskane z rowMatchesSingleTerm, by współdzielić tę samą logikę kandydatów
 // (m.in. warianty dat dd-mm-yy / dd-mm-yyyy) z podświetlaniem pasujących komórek.
+// Szukanie nie rozróżnia polskich znaków ani wielkości liter („prad” = „Prąd”); wyjątki: regex i „Kolumna:=wartość”.
+// Zwykły tekst ASCII idzie szybką ścieżką, reszta przez nlqFold (nl-query.js) z pamięcią.
+const _searchFoldCache = new Map();
+function swbSearchFold(text) {
+  const s = String(text ?? "");
+  if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase();
+  let out = _searchFoldCache.get(s);
+  if (out === undefined) {
+    out = nlqFold(s);
+    if (_searchFoldCache.size >= 100000) _searchFoldCache.clear();
+    if (s.length <= 200) _searchFoldCache.set(s, out);
+  }
+  return out;
+}
+// Gdzie w ORYGINALNYM tekście leży trafienie: [początek, koniec] albo null (uproszczony tekst bywa krótszy).
+function swbSearchSpan(text, q) {
+  const needle = swbSearchFold(q);
+  const low = swbSearchFold(text);
+  const at = needle ? low.indexOf(needle) : -1;
+  if (at < 0) return null;
+  if (low.length === text.length) return [at, at + needle.length];
+  const pos = [];
+  for (let i = 0; i < text.length; i++) for (let k = swbSearchFold(text[i]).length; k > 0; k--) pos.push(i);
+  return [pos[at], pos[at + needle.length] ?? text.length];
+}
+
 function cellMatchesTerm(row, i, q, mode) {
   const values = row.values;
   if (i >= values.length) return false;
@@ -1270,7 +1297,9 @@ function cellMatchesTerm(row, i, q, mode) {
     return re ? re.test(getDisplayValue(row, i)) : false;
   }
   const display = getDisplayValue(row, i);
-  const text = display.toLowerCase();
+  const exact = mode === "exact";
+  const text = exact ? display.toLowerCase() : swbSearchFold(display);
+  if (!exact) q = swbSearchFold(q);
   const candidates = [text];
   // Kandydaci-daty (dd-mm-yy / dd-mm-yyyy) dokładamy TYLKO dla komórek, które faktycznie
   // wyglądają jak data. Goła liczba (np. kolumna „Nr." 4, 8, 190…) NIE jest datą — inaczej
@@ -1290,7 +1319,7 @@ function cellMatchesTerm(row, i, q, mode) {
     candidates.push(`${dd}-${mm}-${yy}`);
     candidates.push(`${dd}-${mm}-${yyyy}`);
   }
-  if (mode === "equals") return candidates.some((c) => c === q);
+  if (exact || mode === "equals") return candidates.some((c) => c === q);
   if (mode === "starts_with") return candidates.some((c) => c.startsWith(q));
   if (mode === "contains") return candidates.some((c) => c.includes(q));
   return false;
@@ -1445,7 +1474,7 @@ function scopedTermMatcher(term, criterion) {
     const want = scoped.term.trim().toLowerCase();
     scoped.cellHit = want
       ? (row, i) => i < row.values.length
-        && (String(getDisplayValue(row, i)).trim().toLowerCase() === want || cellMatchesTerm(row, i, want, "equals"))
+        && (String(getDisplayValue(row, i)).trim().toLowerCase() === want || cellMatchesTerm(row, i, want, "exact"))
       : (row, i) => i >= row.values.length || String(getDisplayValue(row, i)).trim() === "";
     return scoped;
   }
@@ -1671,6 +1700,21 @@ function rowMatchesTextFilter(row, criteria, onlyNonEmpty) {
   return true;
 }
 
+// Data z komórki dla filtra dat albo null. Liczba (kwota 96) to nie 5.04.1900, a sama godzina to nie 1899 rok.
+// shortcut: czas trwania dłuższy niż rok ([h]:mm ponad 8784 h) wygląda tu jak data z 1901; poprawić, gdy ktoś takie ma.
+function swbCellDate(row, idx) {
+  let raw = (row.rawValues || row.values)[idx];
+  if (typeof raw === "number") { // liczba, której dopiero w tej sesji nadano format daty
+    const ws = workbook && workbook.Sheets[currentSheetName];
+    const cell = ws && ws[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + idx })];
+    if (!cell || !cell.z || cell.z === "General" || !isDateFormatCode(cell.z)) return null;
+    raw = excelSerialToLocalDate(raw);
+  }
+  if (typeof raw === "string" ? /^\s*\d+(\.\d+)?\s*$/.test(raw) : !(raw instanceof Date)) return null;
+  const d = parseDateFlexible(raw);
+  return d && d.getFullYear() > 1900 ? d : null;
+}
+
 function rowMatchesDateFilter(row, filter) {
   const indexes = filter.indexes || [];
   const dateRange = filter.range || { from: null, to: null };
@@ -1684,8 +1728,7 @@ function rowMatchesDateFilter(row, filter) {
     rangeMatched = false;
     for (const idx of indexes) {
       if (idx >= row.values.length) continue;
-      const raw = row.rawValues ? row.rawValues[idx] : row.values[idx];
-      const d = parseDateFlexible(raw ?? getDisplayValue(row, idx));
+      const d = swbCellDate(row, idx);
       if (!d) continue;
       if (dateRange.from && d < dateRange.from) continue;
       if (dateRange.to && d > dateRange.to) continue;
@@ -1970,8 +2013,7 @@ function collectMatchingCellsForRow(row, criteria, dateFilter) {
   if (dateFilter && !dateFilter.negated && range && (range.from || range.to)) {
     for (const idx of dateFilter.indexes) {
       if (idx >= row.values.length) continue;
-      const raw = row.rawValues ? row.rawValues[idx] : row.values[idx];
-      const d = parseDateFlexible(raw ?? getDisplayValue(row, idx));
+      const d = swbCellDate(row, idx);
       if (!d) continue;
       if (range.from && d < range.from) continue;
       if (range.to && d > range.to) continue;
@@ -2117,10 +2159,13 @@ function applyFilters() {
   if (shouldFilterRows) {
     // Tryb „filtruj": tylko pasujące wiersze (po kliknięciu Filtruj lub równoważnej akcji)
     matchedRowIndexes = new Set();
-    viewRows = baseRows.filter(rowPasses);
+    const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
+    if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
+    viewRows = baseRows.filter((row) => rowPasses(row) || (pinned && pinned.has(row.rowIndex0)));
     viewRows.forEach(collectCells);
   } else {
     // Podgląd / zaznacz: wszystkie wiersze widoczne; opcjonalnie podświetl trafienia
+    swbPinnedRows = null;
     viewRows = baseRows.slice();
     matchedRowIndexes = new Set();
     baseRows.forEach((row) => {
