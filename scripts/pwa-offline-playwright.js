@@ -16,9 +16,8 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.join(__dirname, "..");
-const PORT = 4190;
 const HOST = "pwa.localhost"; // *.localhost = bezpieczny kontekst (SW działa), ale nie „localhost" z sw.js
-const ORIGIN = `http://${HOST}:${PORT}`;
+let ORIGIN = `http://${HOST}`; // port dopisuje run(): system daje wolny, więc dwie bramki naraz się nie zderzają
 const FILE = path.join(__dirname, "stress-test-workbench.xlsx");
 // SLEEP_SCALE (run-tests.mjs): skraca przerwy „odczekaj po kroku” w szybkim przebiegu;
 // powtórka porażki idzie ze skalą 1 (pełne przerwy). sleepFixed = przerwa, która MUSI
@@ -44,7 +43,8 @@ const server = http.createServer((req, res) => {
 });
 
 async function run() {
-  await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  ORIGIN += `:${server.address().port}`;
   const browser = await chromium.launch({
     headless: true,
     args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`],

@@ -457,7 +457,10 @@ function swbDatesAsSerials(wb) {
       const c = ws[ref];
       const d = ref[0] !== "!" && c ? c.v : null;
       if (!(d instanceof Date)) continue;
-      ws[ref] = { ...c, t: "n", v: swbSerialFromDate(d) - (fcIs1904() ? 1462 : 0), z: c.z || "dd.mm.yyyy" };
+      // data wpisana w komórkę Ogólną starego .xls ma format „General” i wychodziła jako goła liczba; zapis .xlsx
+      // daje takiej komórce krótką datę (format 14), więc tu tak samo
+      const z = !c.z ? "dd.mm.yyyy" : swbIsDateFormat(c.z) ? c.z : "m/d/yy";
+      ws[ref] = { ...c, t: "n", v: swbSerialFromDate(d) - (fcIs1904() ? 1462 : 0), z };
     }
     Sheets[name] = ws;
   }

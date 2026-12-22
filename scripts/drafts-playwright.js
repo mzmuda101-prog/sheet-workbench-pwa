@@ -16,6 +16,7 @@ const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const FILE = path.join(__dirname, "stress-test-workbench.xlsx");
 const ENGINE_NAME = process.env.ENGINE === "webkit" ? "webkit" : "chromium";
 const ENGINE = ENGINE_NAME === "webkit" ? webkit : chromium;
+const settled = require("./table-settled");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail });
@@ -204,6 +205,77 @@ async function run() {
   await page.evaluate(() => document.getElementById("heroSplash")?.remove());
   c = await cards(page);
   check("szkic starszy niż 7 dni: brak karty i sam się usuwa", c.length === 0 && (await dbCount(page)) === 0, JSON.stringify(c));
+  await page.close();
+
+  // ── 7b. „Przywróć” oddaje też widok: filtr z nagłówka kolumny i sortowanie ──
+  page = await openPage(context);
+  await loadFile(page);
+  await editCell(page, 1, "FILTR");
+  const editAt = Date.now();
+  // czekamy na szkic zapisany po `after` (baza, nie zegar: na zajętym serwerze zapis przychodzi później)
+  const draftAfter = async (after) => {
+    for (const end = Date.now() + 15000; Date.now() < end; await sleep(250)) {
+      const last = await page.evaluate(() => new Promise((resolve) => {
+        const r = indexedDB.open("swb-drafts", 1);
+        r.onsuccess = () => { const q = r.result.transaction("drafts").objectStore("drafts").getAll(); q.onsuccess = () => { r.result.close(); resolve(Math.max(0, ...q.result.map((d) => d.savedAt))); }; };
+      }));
+      if (last > after) return true;
+    }
+    return false;
+  };
+  await draftAfter(editAt); // szkic po samym wpisie już jest, filtr przychodzi później
+  const viewNow = () => page.evaluate(() => ({ values: [...columnValueFilters].map(([n, c]) => [n, c.neg, [...c.vals.keys()].sort()]), sort: multiSortState.map((r) => [r.col, r.dir]), rows: currentDisplayModel.rows.map((r) => r.rowIndex0) }));
+  const filtered = await page.evaluate(() => {
+    const name = currentHeaders[2];
+    const { list } = swbColumnValues(name);
+    multiSortState = [{ col: currentHeaders[0], dir: "desc" }];
+    swbSetValueFilter(name, { neg: false, vals: new Map(list.filter((e) => e.key).slice(0, 2).map((e) => [e.key, e.label])) }, searchQueryEl.value);
+    return { all: baseRows.length, at: Date.now() };
+  });
+  // przy nagłym padzie przeglądarki nie ma „ukryto stronę”, więc szkic z filtrem musi już leżeć w bazie
+  await page.waitForFunction((n) => currentDisplayModel.rows.length < n, filtered.all);
+  check("filtr bez nowych wpisów: szkic zapisuje się ponownie", await draftAfter(filtered.at));
+  await settled(page);
+  const viewBefore = await viewNow();
+  await page.close({ runBeforeUnload: false });
+  page = await openPage(context);
+  await cards(page);
+  await page.click("#draftRecovery .btn.primary");
+  await page.waitForFunction(() => currentDisplayModel && document.querySelector("tbody tr[data-row-key]") && document.body.getAttribute("aria-busy") !== "true");
+  await settled(page);
+  const viewAfter = await viewNow();
+  check("„Przywróć”: filtr wartości, sortowanie i te same wiersze", viewBefore.values.length === 1 && viewBefore.rows.length > 0 && viewBefore.rows.length < filtered.all && JSON.stringify(viewAfter) === JSON.stringify(viewBefore), JSON.stringify([viewBefore, viewAfter].map((v) => ({ ...v, n: v.rows.length, rows: v.rows.slice(0, 8) }))));
+  await page.close({ runBeforeUnload: false });
+
+  // ── 7c. pięć szkiców nie mieści się w oknie: każdy przycisk da się kliknąć ──
+  page = await openPage(context);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open("swb-drafts", 1);
+    r.onsuccess = () => {
+      const tr = r.result.transaction("drafts", "readwrite");
+      const s = tr.objectStore("drafts");
+      s.clear();
+      for (let i = 0; i < 5; i++) s.put({ id: `t${i}`, fileName: `Plik ${i}.xlsx`, savedAt: Date.now() - i * 60000, data: { edits: {}, changes: 3, sheet: "Dane" } });
+      tr.oncomplete = () => { r.result.close(); resolve(); };
+    };
+  }));
+  await page.evaluate(() => swbDrafts.renderRecovery());
+  await page.waitForFunction(() => document.querySelectorAll("#draftRecovery .draft-card").length === 5);
+  const reach = await page.evaluate(() => {
+    const box = document.getElementById("emptyState");
+    // początek treści musi być osiągalny przewijaniem, a nie leżeć nad krawędzią
+    box.scrollTop = 0;
+    const above = box.getBoundingClientRect().top - box.querySelector(".empty-icon").getBoundingClientRect().top;
+    const missed = [...document.querySelectorAll("#emptyState button")].filter((b) => {
+      if (!b.offsetWidth) return false;
+      b.scrollIntoView({ block: "nearest" });
+      const q = b.getBoundingClientRect();
+      return !b.contains(document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2));
+    }).map((b) => b.textContent.trim().slice(0, 30));
+    return { above: Math.round(above), missed, icon: box.querySelector(".empty-icon").offsetHeight };
+  });
+  check("5 szkiców, 1280x860: początek ekranu widać, wszystkie przyciski da się kliknąć", reach.above <= 0 && !reach.missed.length && reach.icon === 56, JSON.stringify(reach));
   await page.close();
 
   // ── 8. bez IndexedDB aplikacja działa normalnie ───────────────────────────

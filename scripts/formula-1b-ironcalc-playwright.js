@@ -479,23 +479,22 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as zout:
 }
 
 async function runOffline() {
-  const PORT = 4192;
   const HOST = "pwa.localhost";
-  const ORIGIN = `http://${HOST}:${PORT}`;
   const TYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
     ".json": "application/json", ".png": "image/png", ".webp": "image/webp",
     ".woff2": "font/woff2", ".mp4": "video/mp4", ".svg": "image/svg+xml", ".wasm": "application/wasm",
   };
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, ORIGIN);
+    const url = new URL(req.url, `http://${HOST}`);
     let file = path.join(ROOT, decodeURIComponent(url.pathname));
     if (url.pathname === "/") file = path.join(ROOT, "index.html");
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
     fs.createReadStream(file).pipe(res);
   });
-  await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r)); // wolny port: dwie bramki naraz się nie zderzają
+  const ORIGIN = `http://${HOST}:${server.address().port}`;
 
   const browser = await chromium.launch({
     headless: true,

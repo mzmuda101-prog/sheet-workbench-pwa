@@ -178,6 +178,19 @@ async function run() {
     await context.close();
   }
 
+  // ── pierwszy otwarty panel: ten, który stuknięto ──
+  {
+    const { context, page, errors } = await open(browser, phone, touch);
+    const btn = page.locator('#rbCmds [data-rb-panel="panel-edit-tools"]').first();
+    await btn.scrollIntoViewIfNeeded();
+    await btn.tap();
+    await sleep(700); // spóźnione „toggle” sekcji filtrów podmieniało panel tuż po otwarciu
+    const pane = await page.evaluate(() => ({ title: document.getElementById("rbPaneTitle").textContent, open: [...document.querySelectorAll(".sidebar details.panel")].filter((d) => d.getBoundingClientRect().height > 0).map((d) => d.id) }));
+    check("9. „Narzędzia edycji” jako pierwszy panel to nie „Filtry”", pane.title === "Narzędzia edycji" && pane.open.join() === "panel-edit-tools", pane);
+    check("brak błędów strony (pierwszy panel)", errors.length === 0, errors.join(" | "));
+    await context.close();
+  }
+
   // ── telefon bez pliku ──
   {
     const { context, page, errors } = await open(browser, phone, touch, { load: false });
