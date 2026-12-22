@@ -17,6 +17,17 @@ const SWB_WHATS_NEW = [
     "A notification stays as long as you hold it or keep it open. Throwing away one with “Undo” does not undo anything.",
     "On a computer, the arrow opens a long message and every notification has a close button. With the keyboard, F6 moves to the notification and Esc closes it.",
   ] },
+  { v: "v1.16.19", pl: [
+    "„Przywróć” niezapisaną pracę oddaje też szukanie, filtry i sortowanie arkusza, który był otwarty. Gdy szkiców jest dużo, ekran startowy się przewija i każdy przycisk da się kliknąć.",
+    "Szukanie, filtr i sortowanie w środku długiego arkusza pokazują wyniki od góry. Wcześniej widok potrafił zostać na końcu listy.",
+    "Seria z jednej godziny (np. 8:30 albo czas trwania 36:00) dodaje godzinę, jak w Excelu. Wcześniej czas trwania i godziny w plikach ze starszego Excela na Maca dostawały dzień.",
+    "Data wpisana w starym pliku .xls zostaje po zapisie datą, a nie liczbą. Na telefonie „Narzędzia edycji” otwierają się za pierwszym razem, bez „Filtrów” zamiast nich.",
+  ], en: [
+    "“Restore” for unsaved work also brings back the search, filters and sorting of the sheet you were on. With many drafts the start screen scrolls, so every button can be clicked.",
+    "Searching, filtering and sorting in the middle of a long sheet show the results from the top. Before, the view could stay at the end of the list.",
+    "A series from a single time (e.g. 8:30 or a duration of 36:00) adds an hour, as in Excel. Before, durations, and times in files from older Excel for Mac, moved by a whole day.",
+    "A date typed into an old .xls file stays a date after saving instead of becoming a number. On a phone, “Edit tools” opens the first time, without “Filters” in its place.",
+  ] },
   { v: "v1.16.18", pl: [
     "Filtr z listy wartości, jak w Excelu: kliknij nagłówek kolumny prawym przyciskiem (na telefonie i iPadzie przytrzymaj) i wybierz „Filtruj wartości…”. Lista pokazuje każdą wartość z liczbą wierszy i ma własne szukanie, także bez polskich znaków. „Tylko” zostawia jedną wartość, a kolejne dołożysz ptaszkami.",
     "Możesz filtrować kilka kolumn naraz, razem z szukaniem i sortowaniem. Następna lista pokazuje tylko to, co zostało po wcześniejszych filtrach. Filtrowaną kolumnę poznasz po lejku w nagłówku, a filtr zdejmiesz z tego samego menu albo z paska nad tabelą.",

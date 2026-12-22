@@ -252,6 +252,64 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
     await page.close();
   }
 
+  // ── seria z jednej godziny: +1 h, nie +1 dzień (wyrocznia Excela 2026-12-22, pliki 1904 i 1900) ──
+  for (const name of ["1904", "1900"]) {
+    page = await open(path.join(tmp, `${name}.xlsx`));
+    await page.evaluate(() => {
+      for (const c of [4, 5]) {
+        for (const r of [3, 4]) window.__type(XLSX.utils.encode_cell({ r: r - 1, c }), "");
+        setFocusedCell(getRowSelectionKey(window.__ref("E2")[0]), c);
+        setSelectedCell(getRowSelectionKey(window.__ref("E4")[0]), c);
+        swbFillSeriesSelection();
+      }
+    });
+    const refs = ["E2", "E3", "E4", "F2", "F3", "F4"];
+    const want = ["8:30", "9:30", "10:30", "36:00", "37:00", "38:00"];
+    same(`${name}. seria godzin i czasu trwania na ekranie`, await see(page, ...refs), want);
+    bytes = await save(page);
+    same(`${name}. seria godzin w pliku`, read(bytes, refs).map((x) => x[0]), ["08:30:00", "09:30:00", "10:30:00", "1 day, 12:00:00", "1 day, 13:00:00", "1 day, 14:00:00"]);
+    await page.close();
+    page = await reopen(bytes);
+    same(`${name}. seria godzin po ponownym otwarciu`, await see(page, ...refs), want);
+    await page.close();
+  }
+
+  // godzina z pliku i godzina wpisana to jeden ciąg
+  for (const name of ["1904", "1900"]) {
+    page = await open(path.join(tmp, `${name}.xlsx`));
+    await page.evaluate(() => {
+      window.__type("E3", "9:30");
+      const row = (ref) => currentDisplayModel.rows.indexOf(window.__ref(ref)[0]);
+      swbFillRange(currentDisplayModel, { rowStart: row("E2"), rowEnd: row("E3"), colMin: 4, colMax: 4 }, "down", row("E5"));
+    });
+    same(`${name}. seria z godziny z pliku i wpisanej`, await see(page, "E2", "E3", "E4", "E5"), ["8:30", "9:30", "10:30", "11:30"]);
+    await page.close();
+  }
+
+  // ── stary .xls: wpisy w komórkach Ogólnych zostają sobą po zapisie ──────────
+  page = await blank();
+  await page.evaluate(() => ensureXlsxLibs(true));
+  const xls = await page.evaluate(() => {
+    const ws = XLSX.utils.aoa_to_sheet([["Data", "Kwota", "Nowe", "Inne"], [46000, 1234.5, "x", 5], [46001, 7, "y", 6], [46002, 8, "z", 7]]);
+    for (const r of [2, 3, 4]) { ws[`A${r}`].z = "dd.mm.yyyy"; ws[`B${r}`].z = "0.00"; }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Dane");
+    return Array.from(new Uint8Array(XLSX.write(wb, { bookType: "xls", type: "array" })));
+  });
+  await page.close();
+  fs.writeFileSync(path.join(tmp, "stary.xls"), Buffer.from(xls));
+  page = await open(path.join(tmp, "stary.xls"));
+  await page.evaluate(() => { [["C2", "24.12.2026"], ["C3", "24.12.2026 14:30"], ["C4", "8:30"], ["D2", "12,50 zł"], ["D3", "15%"], ["B3", "5.12.2026"]].forEach(([r, x]) => window.__type(r, x)); });
+  const xlsRefs = ["A2", "B2", "C2", "C3", "C4", "D2", "D3", "D4"];
+  const xlsSeen = await see(page, ...xlsRefs);
+  same("xls. na ekranie po wpisaniu", xlsSeen, ["09.12.2025", "1234,50", "24.12.2026", "24.12.2026 14:30", "8:30", "12,50 zł", "15%", "7"]);
+  bytes = await save(page);
+  same("xls. w zapisanym pliku daty są datami", read(bytes, ["A2", "C2", "C3", "C4", "B3"]).map((x) => x[0]), ["2025-12-09 00:00:00", "2026-12-24 00:00:00", "2026-12-24 14:30:00", "08:30:00", "2026-12-05 00:00:00"]);
+  await page.close();
+  page = await reopen(bytes);
+  same("xls. po zapisie i otwarciu tak samo jak przed", await see(page, ...xlsRefs), xlsSeen);
+  await page.close();
+
   // ── kwoty z PLN i € ────────────────────────────────────────────────────────
   const AMOUNTS = [["1 234,56 PLN", 1234.56], ["12,50 €", 12.5], ["€ 12,50", 12.5], ["-5,00 PLN", -5], ["-€12,50", -12.5], ["1 000 000 PLN", 1000000]];
   const TEXTS = ["PLN 2026", "PLN", "€", "12 PLN/szt.", "600 100 200", "0012 PLN"];

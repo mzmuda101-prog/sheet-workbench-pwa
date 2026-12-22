@@ -2002,6 +2002,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
 let swbViewLayout = { src: null, sig: "", resorted: false };
 
 function renderActiveTable() {
+  const before = currentDisplayModel?.rows;
   currentDisplayModel = getDisplayModel();
   const layoutSig = JSON.stringify(multiSortState);
   currentDisplayModel.keepScroll = swbViewLayout.src === viewRows && swbViewLayout.sig === layoutSig && !swbViewLayout.resorted;
@@ -2010,6 +2011,12 @@ function renderActiveTable() {
   if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
   if (swbRowOrderHold) currentDisplayModel.rows = swbRowsInHeldOrder(currentDisplayModel.rows, currentDisplayModel.headers, swbRowOrderHold.pos);
   else sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
+  // inne wiersze albo inna kolejność niż przed chwilą (filtr, szukanie, sortowanie) — od góry listy (renderTable)
+  const rows = currentDisplayModel.rows;
+  currentDisplayModel.toTop = !currentDisplayModel.keepScroll && !!before
+    && (before.length !== rows.length || before.some((r, i) => r.rowIndex0 !== rows[i].rowIndex0));
+  // sam widok też ma być w szkicu: nagłe zamknięcie po filtrowaniu nie wysyła „ukryto stronę” (bez zmian w pliku nic nie robi)
+  if (!currentDisplayModel.keepScroll && typeof swbDrafts !== "undefined") swbDrafts.save();
   swbDropWidenedRange();
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {
@@ -3380,7 +3387,11 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Opróżnienie <tbody> na chwilę skraca tabelę i przeglądarka ucina scrollTop do 0; nowy silnik
   // (virt-rows.js) budował wtedy okno od góry, więc Wyczyść, Wklej czy przeliczenie formuł w połowie
   // długiego arkusza przewijało widok na początek. Sortowanie, filtr, inny arkusz albo plik — od góry, jak dotąd.
-  const sameSheet = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName && !!model.keepScroll;
+  // Samo opróżnienie nie wystarcza, żeby wrócić na górę: przy aktywnej komórce przewinięcie zostawało i po szukaniu
+  // w połowie arkusza było widać koniec listy wyników. Dlatego zerujemy je wprost.
+  const sameTable = _renderedSheet.wb === workbook && _renderedSheet.name === currentSheetName;
+  if (sameTable && model.toTop && tableWrapEl) tableWrapEl.scrollTop = 0;
+  const sameSheet = sameTable && !!model.keepScroll;
   const keepScrollTop = sameSheet && tableWrapEl ? tableWrapEl.scrollTop : null;
   const keepView = sameSheet && typeof swbVirt !== "undefined" && swbVirt.isActive() ? swbVirt.viewAnchor() : null;
   _renderedSheet = { wb: workbook, name: currentSheetName };
