@@ -18,6 +18,7 @@
     <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=20261114-logo" />
     <link rel="preload" as="font" type="font/woff2" href="assets/fonts/space-grotesk-latin.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="assets/fonts/space-grotesk-latin-ext.woff2" crossorigin />
+    <link rel="stylesheet" href="styles/toast-stack.css?v=v1.16.18" />
     <link rel="stylesheet" href="styles/app.css?v=v1.16.18" />
     <link rel="stylesheet" href="styles/ribbon.css?v=v1.16.18" />
     <link rel="stylesheet" href="styles/quick-wheel.css?v=v1.16.18" />
@@ -2142,6 +2143,7 @@
          Dogrywa je leniwie ensureXlsxLibs() (app/workbook.js) przy pierwszym wczytaniu/zapisie
          pliku — apka bootuje bez ~512K JS. SW i tak je precache'uje (offline OK). -->
     <!-- defer: skrypty pobierają się równolegle i wykonują po sparsowaniu HTML, z zachowaniem kolejności -->
+    <script defer src="app/toast-stack.js?v=v1.16.18"></script>
     <script defer src="app/core.js?v=v1.16.18"></script>
     <script defer src="app/nf-engine.js?v=v1.16.18"></script>
     <script defer src="app/nf-bridge.js?v=v1.16.18"></script>

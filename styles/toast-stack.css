@@ -1,0 +1,75 @@
+/* toast-stack.css — układ i ruch dymków (app/toast-stack.js). Wspólny plik Sheet Workbench + Documents Workbench:
+   ma być identyczny w obu repo. Kolory i położenie na ekranie są w app.css każdej aplikacji.
+   Dymki leżą absolutnie od krawędzi, przy której stoją (.is-top = góra); `translate`, `scale` i wysokości pisze skrypt. */
+.toast-container { pointer-events: none; touch-action: none; }
+.toast-container.is-open { pointer-events: auto; } /* także szczeliny, żeby stos nie składał się między dymkami */
+.toast {
+  position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px;
+  pointer-events: auto; touch-action: none; /* cały gest należy do dymka, nic pod spodem się nie przewija */
+  transform-origin: 50% 100%;
+  transition: opacity 200ms var(--ease-out), scale 300ms var(--ease-out);
+}
+@starting-style { .toast { opacity: 0; } }
+.toast-container.is-top .toast { top: 0; bottom: auto; transform-origin: 50% 0; }
+.toast-container.is-pulling .toast { transition: none; }
+/* schowany w stosie: widać tylko jego brzeg — treść znika, nie da się w nią trafić */
+.toast > * { transition: opacity 200ms var(--ease-out); }
+.toast.is-behind { overflow: hidden; }
+.toast.is-behind > * { opacity: 0; pointer-events: none; }
+.toast.is-hidden { opacity: 0; pointer-events: none; }
+.toast.out { opacity: 0; pointer-events: none; }
+.toast.out.is-catchable { pointer-events: auto; } /* znikający sam i wyrzucony da się jeszcze złapać */
+.toast.is-flying { transition: none; }
+
+.toast-body { box-sizing: border-box; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast-msg { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* szczegóły są w dymku od początku (czytnik czyta całość raz), oko widzi je po rozwinięciu */
+.toast-details { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.toast-details:empty { display: none; }
+/* długi tekst obok przycisków ściskałby się do wąskiej kolumny: przyciski idą do drugiego rzędu, pod tekst
+   (.toast-stack = od razu tak, na życzenie aplikacji) */
+.toast:is(.is-wide, .toast-stack) { flex-wrap: wrap; row-gap: 8px; }
+.toast:is(.is-wide, .toast-stack) .toast-body { flex: 1 1 calc(100% - 130px); }
+.toast:is(.is-wide, .toast-stack) .toast-action { order: 1; }
+.toast:is(.is-wide, .toast-stack) .toast-action:not(.toast-action-2) { margin-inline-start: 32px; } /* ikona + odstęp */
+.toast.is-more { align-items: flex-start; }
+.toast.is-more .toast-body { padding-block: 5px; } /* pierwszy wiersz w osi przycisków */
+.toast.is-more .toast-icon { margin-top: 3px; }
+.toast.is-expanded .toast-body { overflow: hidden; }
+.toast.is-expanded .toast-msg { display: block; }
+.toast.is-expanded .toast-details {
+  position: static; width: auto; height: auto; clip-path: none;
+  margin-top: 6px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: pre-line;
+}
+.toast.is-scroll .toast-body { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+
+.toast-more, .toast-close {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0; padding: 0;
+  border: 0; border-radius: var(--r-full); background: none; color: var(--muted);
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.toast-more[hidden] { display: none; }
+.toast-more + .toast-close { margin-left: -8px; }
+/* strzałka pokazuje, w którą stronę dymek się wyciąga */
+.toast-more svg { transition: rotate 200ms var(--ease-out); rotate: 180deg; }
+.is-top .toast-more svg, .toast-more[aria-expanded="true"] svg { rotate: 0deg; }
+.is-top .toast-more[aria-expanded="true"] svg { rotate: 180deg; }
+.toast-more:focus-visible, .toast-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .toast-more:hover, .toast-close:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+}
+@media (pointer: coarse) {
+  .toast { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } /* przytrzymanie nie zaznacza tekstu */
+  .toast-more, .toast-close { width: 36px; height: 36px; }
+  .toast.is-more .toast-body { padding-block: 9px; }
+  .toast.is-more .toast-icon { margin-top: 7px; }
+}
+/* samo potwierdzenie na ekranie dotykowym: ✕ tylko dla czytnika i klawiatury, palcem się wyrzuca */
+@media not all and (any-pointer: fine) {
+  .toast-close.is-quiet:not(:focus-visible) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition-property: opacity; }
+  .toast-more svg { transition: none; }
+}

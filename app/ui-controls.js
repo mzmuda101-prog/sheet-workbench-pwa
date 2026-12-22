@@ -1247,7 +1247,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     }
     return true;
   } catch (err) {
-    toast(describeFileLoadError(err, file), "error");
+    toast(describeFileLoadError(err, file), "error", { details: err?.message });
     log(`Blad przy wczytywaniu pliku "${file.name}": ${(err && err.message) || err}`, "error");
     return false;
   } finally {
@@ -1707,7 +1707,7 @@ async function loadSampleFile() {
   try {
     buffer = await buildSampleWorkbookArrayBuffer();
   } catch (err) {
-    toast(t("sampleLoadFailed"), "error");
+    toast(t("sampleLoadFailed"), "error", { details: err?.message });
     log("Blad przy generowaniu przykladowego pliku.", "error");
     return;
   }
@@ -2515,7 +2515,7 @@ async function tryDownloadFallback(ext) {
       toastType: "warning",
     });
   } catch (err) {
-    toast(t("saveFailed"), "error");
+    toast(t("saveFailed"), "error", { details: err?.message });
     log("Blad przy zapisie pliku.", "error");
   }
 }

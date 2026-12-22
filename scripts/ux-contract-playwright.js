@@ -74,12 +74,12 @@ async function run() {
     const i = toast("Info testowe", "info");
     let hit = 0;
     const a = toast("Z akcją", "success", { action: "Cofnij", onAction: () => { hit++; } });
-    const r = { eRole: e.el.getAttribute("role"), eClose: !!e.el.querySelector(".toast-close"), iRole: i.el.getAttribute("role"), iClose: !!i.el.querySelector(".toast-close"), aBtn: a.el.querySelector(".toast-action")?.textContent, aClose: !!a.el.querySelector(".toast-close") };
+    const r = { eRole: e.el.getAttribute("role"), eClose: !!e.el.querySelector(".toast-close"), iRole: i.el.getAttribute("role"), iClose: !!i.el.querySelector(".toast-close:not(.is-quiet)"), aBtn: a.el.querySelector(".toast-action")?.textContent, aClose: !!a.el.querySelector(".toast-close") };
     a.el.querySelector(".toast-action").click();
     r.hit = hit;
     return r;
   });
-  check("2. błąd: role=alert + ✕; info: role=status bez ✕; akcja działa", ts.eRole === "alert" && ts.eClose && ts.iRole === "status" && !ts.iClose && ts.aBtn === "Cofnij" && ts.aClose && ts.hit === 1, ts);
+  check("2. błąd: role=alert + ✕; info: role=status, ✕ tylko dla myszy i klawiatury; akcja działa", ts.eRole === "alert" && ts.eClose && ts.iRole === "status" && !ts.iClose && ts.aBtn === "Cofnij" && ts.aClose && ts.hit === 1, ts);
 
   // 2b. stos dymków (jak Sonner, to samo co Documents Workbench): złożony — przedni na wierzchu,
   // starsze wystają; najechanie rozkłada bez nakładania i wstrzymuje znikanie; zjechanie składa

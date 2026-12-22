@@ -1043,69 +1043,21 @@ const CELL_ACTIONS_ENABLED = (() => {
 // Ostrzeżenia i błędy zostają osobno — każde niesie inną informację, której nie wolno zgubić.
 //
 // Wspólny kontrakt UX z Documents Workbench (2026-11-07, wzorzec: Smart Kalkulator):
-//   toast(msg, type, { action, onAction, duration })
+//   toast(msg, type, { action, onAction, duration, details })
 //   - czas wg rodzaju: info/success 2,8 s, warning/error 5 s, z akcją ≥ 6 s;
 //   - opts.action + opts.onAction → przycisk w dymku (np. „Cofnij”, „Pokaż”);
-//   - ✕ przy ostrzeżeniu/błędzie i przy dymku z akcją;
+//   - opts.details → szczegóły (np. treść błędu), widoczne po rozwinięciu dymka;
+//   - ✕ zawsze; przy samym info/success na dotyku schowany (palcem dymek się wyrzuca);
 //   - role="status" (info/success) albo role="alert" (błąd/ostrzeżenie); ikona ma opis dla czytnika;
 //   - najechanie myszą / fokus w dymku wstrzymuje znikanie (żeby zdążyć kliknąć akcję).
 // Fokus NIE przeskakuje sam do dymku (zabrałby go z tabeli w trakcie pracy) — przycisk akcji
 // jest zwykłym przyciskiem, osiągalnym Tabem; dymek bez akcji nie jest w kolejności Tab.
+// Stos, gest palcem, rozwijanie, ✕ i zegar znikania: app/toast-stack.js (wspólny z Documents Workbench).
 const TOAST_MERGE_TYPES = new Set(["success", "info"]);
 let _lastMergeToast = null; // { el, type, at, api }
 const TOAST_MERGE_MS = 2000;
 const TOAST_MS = { info: 2800, success: 2800, warning: 5000, error: 5000 };
 const TOAST_ACTION_MS = 6000;
-
-// ── stos dymków jak Sonner (Emil Kowalski; to samo co Documents Workbench v1.00.59) ──────────
-// Kilka naraz: najnowszy z przodu, dwa starsze wystają spod niego pomniejszone (treść schowana),
-// dalsze ukryte. Najechanie / fokus / stuknięcie rozkłada stos w listę i wstrzymuje znikanie
-// wszystkich; zjechanie / stuknięcie obok składa (dymki wracają z resztą czasu, ≥ 1,6 s).
-// Dymki leżą absolutnie, transform z --ty/--ts. Kontener u góry (telefon, spisywanie) —
-// starsze wystają w dół. Pierwszy stos w sesji raz lekko rozsuwa brzegi (podpowiedź).
-const TOAST_GAP = 8, TOAST_PEEK = 10, TOAST_VISIBLE = 3;
-let toastStackOpen = false;
-let toastNudge = false, toastNudged = false;
-const liveToasts = () => /** @type {any[]} */ ([...toastContainerEl.children]).filter((el) => el.classList.contains("toast") && !el.classList.contains("out")).reverse(); // najnowszy pierwszy
-function layoutToasts() {
-  const list = liveToasts();
-  const top = toastContainerEl.getBoundingClientRect().top < innerHeight / 2; // u góry: telefon, tryb spisywania
-  toastContainerEl.classList.toggle("is-top", top);
-  const lift = top ? 1 : -1;
-  list.forEach((el) => { el.style.height = ""; });
-  const hs = list.map((el) => el.offsetHeight);
-  let y = 0;
-  list.forEach((el, i) => {
-    const open = toastStackOpen;
-    const off = open ? y : i * (toastNudge ? TOAST_PEEK * 2 : TOAST_PEEK);
-    el.style.setProperty("--ty", `${lift * off}px`);
-    el.style.setProperty("--ts", open ? "1" : String(Math.max(0, 1 - i * 0.05)));
-    el.style.height = !open && i > 0 ? `${hs[0]}px` : ""; // schowany = rozmiar przedniego, jak w Sonnerze
-    el.style.zIndex = String(list.length - i);
-    el.classList.toggle("is-behind", !open && i > 0);
-    el.classList.toggle("is-hidden", !open && i >= TOAST_VISIBLE);
-    y += hs[i] + TOAST_GAP;
-  });
-  toastContainerEl.style.height = list.length ? `${toastStackOpen ? y - TOAST_GAP : hs[0]}px` : "";
-  toastContainerEl.classList.toggle("is-open", toastStackOpen);
-}
-function setToastStack(open) {
-  if (open === toastStackOpen) return;
-  if (open && liveToasts().length < 2) return; // jeden dymek — pauzę robi on sam (pointermove / fokus)
-  toastStackOpen = open;
-  liveToasts().forEach((el) => (open ? el._toastPause?.() : el._toastResume?.()));
-  layoutToasts();
-}
-new MutationObserver(layoutToasts).observe(toastContainerEl, { childList: true }); // także testy usuwające dymki
-addEventListener("resize", () => { if (toastContainerEl.childElementCount) layoutToasts(); });
-// RUCH myszy nad stosem, nie samo wejście: dymek, który pojawił się pod nieruchomym kursorem, też
-// dostaje „enter” — rozłożony stos nie znika, więc wisiałby bez końca nad przyciskami pod spodem
-toastContainerEl.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") setToastStack(true); });
-toastContainerEl.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") setToastStack(false); });
-toastContainerEl.addEventListener("focusin", () => setToastStack(true));
-toastContainerEl.addEventListener("focusout", (e) => { if (!toastContainerEl.contains(/** @type {Node} */ (e.relatedTarget))) setToastStack(false); });
-toastContainerEl.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && !toastStackOpen && liveToasts().length > 1) setToastStack(true); });
-document.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && toastStackOpen && !toastContainerEl.contains(/** @type {Node} */ (e.target))) setToastStack(false); }, true);
 
 function toastDuration(type, opts, hasAction) {
   if (opts && Number(opts.duration) > 0) return Number(opts.duration);
@@ -1144,31 +1096,8 @@ function toast(msg, type = "info", opts = null) {
   body.append(kind, label);
   toastEl.append(icon, body);
 
-  let timer = 0;
-  let closed = false;
-  let duration = 0;
   let actionBtn = null;
-  let closeBtn = null;
-
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    clearTimeout(timer);
-    toastEl.classList.add("out");
-    setTimeout(() => toastEl.remove(), 200);
-    if (_lastMergeToast && _lastMergeToast.el === toastEl) _lastMergeToast = null;
-    if (liveToasts().length < 2) toastStackOpen = false; // ostatni zostaje sam — znów zwykły dymek
-    layoutToasts(); // reszta stosu dosuwa się od razu
-  };
-  let endAt = 0, left = 0;
-  const arm = (ms) => {
-    clearTimeout(timer);
-    if (toastStackOpen) { left = ms; return; } // rozłożony stos — czas stoi
-    endAt = performance.now() + ms;
-    timer = setTimeout(close, ms);
-  };
-  toastEl._toastPause = () => { clearTimeout(timer); left = Math.max(0, endAt - performance.now()); };
-  toastEl._toastResume = () => { if (!closed && !hold) arm(Math.max(left, 1600)); };
+  const close = () => toastClose(toastEl);
 
   const render = (text, o, withAction) => {
     label.textContent = text;
@@ -1184,7 +1113,7 @@ function toast(msg, type = "info", opts = null) {
         close();
         try { o.onAction(); } catch (err) { console.error(err); }
       }, { once: true });
-      toastEl.insertBefore(actionBtn, closeBtn);
+      toastEl.insertBefore(actionBtn, toastEl.querySelector(".toast-close"));
       // drugi przycisk (np. „Cofnij uzupełnienie” + „Nie uzupełniaj automatycznie”)
       if (o.action2 && typeof o.onAction2 === "function") {
         const b2 = document.createElement("button");
@@ -1196,57 +1125,21 @@ function toast(msg, type = "info", opts = null) {
           close();
           try { o.onAction2(); } catch (err) { console.error(err); }
         }, { once: true });
-        toastEl.insertBefore(b2, closeBtn);
+        actionBtn.after(b2);
         actionBtn._second = b2;
       }
     }
-    const needClose = withAction || type === "warning" || type === "error";
-    if (needClose && !closeBtn) {
-      closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "toast-close";
-      closeBtn.setAttribute("aria-label", t("toastClose"));
-      closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-      closeBtn.addEventListener("click", (e) => { e.stopPropagation(); close(); });
-      toastEl.appendChild(closeBtn);
-    } else if (!needClose && closeBtn) {
-      closeBtn.remove();
-      closeBtn = null;
-    }
     toastEl.classList.toggle("has-action", withAction);
-    duration = toastDuration(type, o, withAction);
-    arm(duration);
+    toastEl.querySelector(".toast-close")?.classList.toggle("is-quiet", !withAction);
   };
-
-  // wstrzymanie znikania pod kursorem / przy fokusie w dymku (np. Tab do „Cofnij”).
-  // Kursor: dopiero RUCH nad dymkiem, nie mouseenter — dymek, który pojawił się pod
-  // nieruchomym kursorem, też dostaje mouseenter i wisiał wtedy bez końca, zasłaniając
-  // przyciski pod spodem (transcribe-view, 2026-11-09).
-  let hold = 0;
-  let pointerHold = false;
-  const holdOn = () => { hold++; clearTimeout(timer); };
-  const holdOff = () => { hold = Math.max(0, hold - 1); if (!hold && !closed) arm(Math.min(duration, 2000)); };
-  toastEl.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !pointerHold) { pointerHold = true; holdOn(); } });
-  toastEl.addEventListener("mouseleave", () => { if (pointerHold) { pointerHold = false; holdOff(); } });
-  toastEl.addEventListener("focusin", holdOn);
-  toastEl.addEventListener("focusout", holdOff);
 
   const api = {
     el: toastEl,
     close,
-    update(text, o, withAction) { if (!closed) { render(text, o, withAction); layoutToasts(); } },
+    update(text, o, withAction) { render(text, o, withAction); toastTouched(toastEl, toastDuration(type, o, withAction), o?.details); },
   };
   render(msg, opts, hasAction);
-  toastContainerEl.appendChild(toastEl);
-  // pierwszy stos w sesji: brzegi pod spodem raz się lekko rozchodzą i wracają (sam transform)
-  if (!toastNudged && liveToasts().length === 2 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    toastNudged = true;
-    setTimeout(() => {
-      if (toastStackOpen || liveToasts().length < 2) return;
-      toastNudge = true; layoutToasts();
-      setTimeout(() => { toastNudge = false; layoutToasts(); }, 260);
-    }, 450);
-  }
+  toastAdd(toastEl, toastDuration(type, opts, hasAction), { details: opts?.details, plain: !hasAction && TOAST_MERGE_TYPES.has(type) });
   if (TOAST_MERGE_TYPES.has(type)) _lastMergeToast = { el: toastEl, type, at: performance.now(), api };
   return api;
 }

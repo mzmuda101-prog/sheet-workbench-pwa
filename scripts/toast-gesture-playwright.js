@@ -1,0 +1,241 @@
+// toast-gesture-playwright.js — dymki palcem, myszą i klawiaturą (app/toast-stack.js, wspólny moduł Sheet + Docs;
+// ten test też jest wspólny, różni je tylko otwarcie edytora na początku).
+// Czeka na stan, nie na czas. ENGINE=webkit — Safari (tam dotyk jest udawany zdarzeniami, w Chromium prawdziwy z CDP).
+const pw = require("playwright");
+const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
+const ENGINE = process.env.ENGINE || "chromium";
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
+const LONG = "Nic nie wklejono: filtr ukrywa część wierszy, a w schowku jest o 12 wierszy więcej, niż widać. Wyczyść filtr lub szukanie i wklej ponownie, a potem sprawdź wynik i zapisz.";
+let failed = 0;
+const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? "✓" : "✗"} [${ENGINE}] ${name}${ok ? "" : ` ${JSON.stringify(info)}`}`); };
+
+/** Aplikacja z otwartym edytorem: fokus w polu, które ma go zachować. */
+async function openEditor(page) {
+  await page.evaluate(async () => { if (typeof loadSampleFile === "function") await loadSampleFile(); });
+  await page.waitForSelector("#dataTable tbody td[data-col-index]");
+  await page.evaluate(() => {
+    const i = Object.assign(document.createElement("input"), { id: "probe", value: "abcdef" });
+    i.style.cssText = "position:fixed;left:0;top:50%;z-index:9";
+    document.body.append(i);
+    i.focus();
+    i.setSelectionRange(2, 4);
+  });
+}
+
+/** Miejsce, z którego F6 prowadzi prosto do dymka. */
+const startRegion = (page) => page.click("#dataTable tbody td[data-col-index]");
+
+async function finger(page) {
+  const cdp = ENGINE === "chromium" ? await page.context().newCDPSession(page) : null;
+  const names = { down: "touchStart", move: "touchMove", up: "touchEnd" };
+  const send = (type, x, y) => cdp
+    ? cdp.send("Input.dispatchTouchEvent", { type: names[type], touchPoints: type === "up" ? [] : [{ x, y }] })
+    : page.evaluate(([type, x, y]) => {
+      if (type === "down") window.__hit = document.elementFromPoint(x, y);
+      const o = { pointerId: 7, pointerType: "touch", bubbles: true, cancelable: true, clientX: x, clientY: y };
+      window.__hit.dispatchEvent(new PointerEvent(`pointer${type}`, o));
+    }, [type, x, y]);
+  // przeglądarka oddaje ruch palca raz na klatkę: pomiar dopiero po niej
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  let at = [0, 0];
+  return {
+    down: (x, y) => { at = [x, y]; return send("down", x, y); },
+    by: (dy) => { at[1] += dy; return send("move", ...at); },
+    up: () => send("up", ...at),
+    async to(dy) { await this.by(dy); await frame(); },
+    /** Szybki ruch: trzy kroki pod rząd. */
+    async flick(x, y, dy) { await this.down(x, y); for (let i = 0; i < 3; i++) await this.by(dy / 3); await this.up(); },
+  };
+}
+const clear = (page) => page.evaluate(() => { document.querySelectorAll(".toast").forEach((x) => x.remove()); _lastMergeToast = null; toastNudged = true; });
+/** Nic się nie rusza. */
+const still = (page) => page.waitForFunction(() => !toastRaf && !document.getElementById("toastContainer").getAnimations({ subtree: true }).length);
+const live = (page) => page.evaluate(() => liveToasts().length);
+const box = (page, n = 0) => page.evaluate((n) => { const r = liveToasts()[n]?.getBoundingClientRect(); return r && { x: r.left + 60, y: r.top + r.height / 2, top: r.top, bottom: r.bottom, h: r.height }; }, n);
+const show = async (page, msg, type, opts) => { await page.evaluate(([m, t, o]) => { window.undone = 0; toast(m, t, { duration: 60000, ...o, onAction: () => { window.undone++; } }); }, [msg, type, opts || {}]); await still(page); };
+const gone = (page, n = 0) => page.waitForFunction((n) => document.querySelectorAll(".toast").length === n, n, { timeout: 4000 }).then(() => true, () => false);
+
+async function touchPart(browser) {
+  const ctx = await browser.newContext({ ...PHONE, locale: "pl-PL", serviceWorkers: "block" });
+  await ctx.addInitScript(() => sessionStorage.setItem("introPlayed", "true"));
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => check("bez błędów JavaScriptu", false, e.message));
+  await page.goto(APP_URL, { waitUntil: "load" });
+  await page.evaluate(() => document.getElementById("heroSplash")?.remove());
+  await openEditor(page);
+  await clear(page);
+  const f = await finger(page);
+  const keep = () => page.evaluate(() => { const a = /** @type {any} */ (document.activeElement); return JSON.stringify([a.id || a.className, a.selectionStart ?? getSelection().anchorOffset, a.selectionEnd ?? getSelection().focusOffset, scrollX, scrollY, ...[...document.querySelectorAll(".table-wrap, .doc-viewport")].map((e) => e.scrollTop)]); });
+  const before = await keep();
+  const keeps = (name, now) => check(`${name}: kursor, zaznaczenie, przewinięcie i fokus bez zmian`, now === before, { before, now });
+
+  // u góry: w górę wyrzucam, w dół wyciągam. up = w stronę krawędzi
+  for (const [edge, up] of [["góra", -1], ["nad dolnym paskiem", 1]]) {
+    if (up > 0) await page.addStyleTag({ content: ".toast-container { top: auto !important; bottom: 90px !important; }" });
+    const n = (s) => `${edge}: ${s}`;
+
+    await show(page, "Zapisano plik", "success", { action: "Cofnij" });
+    let a = await box(page);
+    await f.down(a.x, a.y); await f.by(6 * up); await f.to(10 * up);
+    const b1 = await box(page); await f.to(17 * up); const b2 = await box(page);
+    check(n("dymek idzie za palcem 1:1"), Math.abs(b2.top - b1.top - 17 * up) < 0.6 && Math.abs(b1.top - a.top - 10 * up) < 0.6, { a, b1, b2 });
+    await f.by(-15 * up); await f.by(-12 * up); await f.up(); await still(page);
+    check(n("niedociągnięty wraca na miejsce"), Math.abs((await box(page))?.top - a.top) < 0.6, await box(page));
+
+    await f.down(a.x, a.y); for (let i = 0; i < 6; i++) await f.by(-20 * up); await f.to(0);
+    const r = await box(page);
+    check(n("bez niczego więcej do pokazania stawia opór"), Math.abs(r.top - a.top) > 5 && Math.abs(r.top - a.top) < 60 && Math.abs(r.h - a.h) < 1, { a, r });
+    await f.up(); await still(page);
+    check(n("i wraca, nic nie rozwijając"), Math.abs((await box(page)).top - a.top) < 0.6 && !(await page.evaluate(() => !!document.querySelector(".is-expanded"))), await box(page));
+
+    await f.flick(a.x, a.y, 30 * up);
+    const fly = await page.evaluate(() => { const t = document.querySelector(".toast"); return !t || t.classList.contains("out"); });
+    check(n("krótki szybki ruch wyrzuca, „Cofnij” się nie wykonuje"), fly && await gone(page) && (await page.evaluate(() => window.undone)) === 0, { fly });
+
+    // złapanie w locie: dymek wyrzucany, zatrzymany w pół drogi
+    await show(page, "Zapisano plik", "success");
+    const home = await box(page);
+    const caught = await page.evaluate(([x, y, up]) => new Promise((done) => {
+      const el = liveToasts()[0];
+      const ev = (t, dy) => el.dispatchEvent(new PointerEvent(`pointer${t}`, { pointerId: 3, pointerType: "touch", bubbles: true, clientX: x, clientY: y + dy }));
+      ev("down", 0); ev("move", 8 * up); ev("move", 30 * up);
+      setTimeout(() => {
+        ev("move", 34 * up); ev("up", 34 * up);
+        const t0 = el.getBoundingClientRect().top;
+        requestAnimationFrame(() => {
+          const out = el.classList.contains("out");
+          ev("down", 34 * up);
+          const t1 = el.getBoundingClientRect().top;
+          setTimeout(() => { const t2 = el.getBoundingClientRect().top; ev("up", 34 * up); done({ out, alive: el.isConnected && !el.classList.contains("out"), hold: Math.abs(t2 - t1) < 0.6, on: (t1 - t0) * up >= 0 }); }, 60);
+        });
+      }, 20);
+    }), [a.x, a.y, up]);
+    await still(page);
+    check(n("wyrzucony da się złapać w locie i zostaje"), caught.alive && caught.hold && caught.on && Math.abs((await box(page))?.top - home.top) < 0.6, caught);
+    await clear(page);
+
+    // długi tekst + szczegóły
+    await show(page, LONG, "warning", { action: "Cofnij", details: "Wiersze 14–25" });
+    a = await box(page);
+    const cut = () => page.evaluate(() => { const m = document.querySelector(".toast-msg"), d = document.querySelector(".toast-details"); return { cut: m.scrollHeight > m.clientHeight + 2, details: d.getBoundingClientRect().height > 10, open: document.querySelector(".toast-more").getAttribute("aria-expanded") }; });
+    const c0 = await cut();
+    const free = await page.evaluate(() => { const r = document.querySelector(".toast-icon").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const far = (r) => up < 0 ? r.bottom : r.top;
+    await f.down(free.x, free.y); await f.by(-6 * up); await f.to(-20 * up); const g1 = await box(page); await f.to(-15 * up); const g2 = await box(page);
+    check(n("rozwijany brzeg idzie za palcem 1:1"), Math.abs(far(g2) - far(g1) + 15 * up) < 0.6 && Math.abs(far(g1) - far(a) + 20 * up) < 0.6, { a, g1, g2 });
+    await f.by(-15 * up); await f.up(); await still(page);
+    const c1 = await cut();
+    check(n("pociągnięcie pokazuje pełny tekst i szczegóły"), c0.cut && !c0.details && c0.open === "false" && !c1.cut && c1.details && c1.open === "true", { c0, c1 });
+    const e = await page.evaluate(() => { const r = document.querySelector(".toast-icon").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await f.flick(e.x, e.y, 36 * up);
+    check(n("rozwinięty też wylatuje od szybkiego ruchu"), await gone(page), await live(page));
+
+    // stos
+    for (const [m, t] of [["A", "warning"], ["B", "error"], ["C", "warning"]]) await show(page, m, t);
+    a = await box(page);
+    await f.down(a.x, a.y); await f.by(-6 * up); await f.to(-30 * up);
+    const last = await page.evaluate(() => liveToasts().map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; }));
+    await f.by(-30 * up); await f.up(); await still(page);
+    const list = await page.evaluate(() => liveToasts().map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; }));
+    check(n("stos rośnie za palcem i rozkłada się bez nakładania"), Math.abs(far({ top: Math.min(...last.map((x) => x[0])), bottom: Math.max(...last.map((x) => x[1])) }) - far(a)) > 30 && list.length === 3 && list.every((x, i) => !i || (up < 0 ? x[0] >= list[i - 1][1] : x[1] <= list[i - 1][0])), { last, list });
+    const mid = await box(page, 1);
+    await f.flick(mid.x, mid.y, 30 * up);
+    check(n("z rozłożonego stosu wylatuje tylko ten pod palcem"), await gone(page, 2) && (await page.evaluate(() => liveToasts().map((x) => x.querySelector(".toast-msg").textContent).join(""))) === "CA", await live(page));
+    await still(page);
+    keeps(n("wyrzucanie i rozwijanie"), await keep());
+    await f.down(200, 600); await f.up(); await still(page);
+    check(n("stuknięcie obok składa stos"), await page.evaluate(() => !toastStackOpen && liveToasts()[1].classList.contains("is-behind")), null);
+    await page.evaluate(() => { const i = /** @type {any} */ (document.getElementById("probe")); i.focus(); i.setSelectionRange(2, 4); }); // tamto stuknięcie trafiło w komórkę
+    a = await box(page);
+    await f.down(a.x, a.y); await f.up(); await still(page);
+    check(n("stuknięcie w stos rozkłada go"), await page.evaluate(() => toastStackOpen), null);
+    await clear(page);
+
+    // przyciski
+    for (const [m, t] of [["A", "warning"], ["B", "error"]]) await show(page, m, t, { action: "Cofnij" });
+    const btn = await page.evaluate(() => { const r = liveToasts()[0].querySelector(".toast-action").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await f.down(btn.x, btn.y); await f.by(8 * up); await f.by(3 * up); await f.by(-8 * up); await f.up(); await still(page);
+    check(n("ruch zaczęty na przycisku go nie klika"), (await page.evaluate(() => window.undone)) === 0 && (await live(page)) === 2, await page.evaluate(() => window.undone));
+    await page.waitForFunction(() => performance.now() - toastDragEnd > 360);
+    await page.touchscreen.tap(btn.x, btn.y);
+    await gone(page, 1);
+    check(n("przycisk działa od pierwszego stuknięcia, także na złożonym stosie"), (await page.evaluate(() => window.undone)) === 1 && (await live(page)) === 1, await page.evaluate(() => window.undone));
+    await clear(page);
+  }
+
+  // trzymany nie znika; puszczony wraca do odliczania
+  await page.evaluate(() => toast("Krótki", "warning", { duration: 250 }));
+  const s = await box(page);
+  await f.down(s.x, s.y); await page.waitForTimeout(700);
+  check("trzymany palcem nie znika", (await live(page)) === 1, await live(page));
+  await f.up();
+  check("puszczony znika sam", await gone(page), await live(page));
+  await page.evaluate((m) => toast(m, "warning", { duration: 250 }), LONG);
+  await page.evaluate(() => document.querySelector(".toast-more").click());
+  await page.waitForTimeout(700);
+  check("rozwinięty nie znika", (await live(page)) === 1, await live(page));
+  await clear(page);
+
+  keeps("przyciski i przytrzymanie", await keep());
+
+  for (let i = 0; i < 14; i++) await page.evaluate(([m, i]) => toast(m + i, "warning", { duration: 60000 }), [LONG, i]);
+  await page.evaluate(() => setToastStack(true)); await still(page);
+  const fit = await page.evaluate(() => liveToasts().every((x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+  check("14 dymków naraz mieści się na ekranie", fit, null);
+  await clear(page);
+  await show(page, LONG.repeat(12), "error"); await page.evaluate(() => document.querySelector(".toast-more").click()); await still(page);
+  const huge = await page.evaluate(() => { const r = document.querySelector(".toast").getBoundingClientRect(), b = document.querySelector(".toast-body"); return { in: r.top >= 0 && r.bottom <= innerHeight, scroll: b.scrollHeight > b.clientHeight && getComputedStyle(b).overflowY === "auto" }; });
+  check("bardzo długi tekst mieści się i przewija w środku", huge.in && huge.scroll, huge);
+  await clear(page);
+
+  // ogranicz ruch: samo przenikanie
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await show(page, "Spokojnie", "success");
+  {
+    const a = await box(page);
+    await f.flick(a.x, a.y, 40);
+    const x = await page.evaluate(async () => { const el = document.querySelector(".toast"); if (!el) return { ok: true }; const y = el.getBoundingClientRect().top; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return { ok: !el.isConnected || Math.abs(el.getBoundingClientRect().top - y) < 0.6 }; });
+    check("ogranicz ruch: dymek przenika bez lotu", x.ok && await gone(page), x);
+  }
+  await ctx.close();
+}
+
+async function mousePart(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "pl-PL", serviceWorkers: "block" });
+  await ctx.addInitScript(() => sessionStorage.setItem("introPlayed", "true"));
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => check("bez błędów JavaScriptu", false, e.message));
+  await page.goto(APP_URL, { waitUntil: "load" });
+  await page.evaluate(() => document.getElementById("heroSplash")?.remove());
+  await openEditor(page);
+  await clear(page);
+  await show(page, LONG, "info", { details: "Wiersze 14–25" });
+  await page.click(".toast-more"); await still(page);
+  check("mysz: strzałka rozwija", await page.evaluate(() => { const m = document.querySelector(".toast-msg"); return m.scrollHeight <= m.clientHeight + 2 && document.querySelector(".toast-details").offsetHeight > 10; }), null);
+  await page.click(".toast-close");
+  check("mysz: ✕ zamyka także zwykłą informację", await gone(page), null);
+  check("mysz: fokus zostaje w polu", await page.evaluate(() => document.activeElement?.id === "probe"), null);
+
+  await startRegion(page);
+  await show(page, LONG, "info", { duration: 3000 });
+  await page.keyboard.press("F6");
+  check("klawiatura: F6 wchodzi do dymka", await page.evaluate(() => document.activeElement?.className === "toast-more"), await page.evaluate(() => document.activeElement?.className));
+  await page.keyboard.press("Enter"); await still(page);
+  check("klawiatura: Enter rozwija", await page.evaluate(() => document.querySelector(".toast-more")?.getAttribute("aria-expanded") === "true"), null);
+  await page.keyboard.press("Escape");
+  check("klawiatura: Esc zamyka, fokus wraca do pracy", await gone(page) && await page.evaluate(() => document.activeElement !== document.body && !toastBox.contains(document.activeElement)), await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+
+  await show(page, "Jeden", "error");
+  const regions = await page.evaluate(() => { const el = document.querySelector(".toast"); let n = 0; for (let x = el; x; x = x.parentElement) if (x.matches("[aria-live], [role=alert], [role=status], [role=log]")) n++; return n + el.querySelectorAll("[aria-live], [role=alert], [role=status]").length; });
+  check("czytnik: jeden obszar „na żywo” na dymek", regions === 1, regions);
+  await ctx.close();
+}
+
+(async () => {
+  const browser = await pw[ENGINE].launch();
+  await touchPart(browser);
+  await mousePart(browser);
+  await browser.close();
+  console.log(failed ? `✗ ${failed} niezaliczonych` : "wszystko przeszło");
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error("✗", e); process.exit(1); });

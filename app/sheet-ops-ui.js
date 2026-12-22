@@ -151,7 +151,7 @@ const swbSheetOpsUi = (() => {
       // err.i18nKey (+ i18nParams): odmowa z powodem (row-ops-ui.js), plik bez zmian
       const failKey = opts.failKey || "sheetOpFailed";
       const key = err && (err.i18nKey || (/^sheet[A-Z]/.test(err.message) ? err.message : null)) || failKey;
-      toast(t(key, err && err.i18nParams), key === failKey ? "error" : "warning");
+      toast(t(key, err && err.i18nParams), key === failKey ? "error" : "warning", key === failKey ? { details: err?.message } : null);
       log(`Operacja na arkuszu nie powiodła się: ${(err && err.message) || err}`, "error");
       return false;
     } finally {
@@ -180,7 +180,7 @@ const swbSheetOpsUi = (() => {
       let ok = true;
       try { await reopen(step.bytes, step.sheet, { model: true, keep, shift: step.shift }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
         ok = false;
-        toast(t("sheetOpFailed"), "error");
+        toast(t("sheetOpFailed"), "error", { details: err?.message });
         log(`Cofnij/Ponów operacji na pliku nie powiodło się: ${(err && err.message) || err}`, "error");
       } finally {
         undoStack = u;
@@ -374,7 +374,7 @@ const swbSheetOpsUi = (() => {
                 if (!inv || !(await inv.done)) return;
                 await formatAsTable(offer);
               } catch (err) {
-                toast(t("sheetOpFailed"), "error");
+                toast(t("sheetOpFailed"), "error", { details: err?.message });
                 log(`Tylko zaznaczenie: ${(err && err.message) || err}`, "error");
               }
             },

@@ -572,7 +572,7 @@ if (headerRowEl && autoHeaderRowEl) {
 // dla desktopu. Rozpoznajemy po e.code (fizyczny klawisz) — e.key przy Alt potrafi
 // zwrócić złożony znak (macOS: Option+s → "ß"), a na polskim układzie AltGr+litera
 // to ą/ó/ś, więc litery pod Altem odpadają z definicji.
-const APP_REGIONS = ["panel", "toolbar", "grid"];
+const APP_REGIONS = ["panel", "toolbar", "grid", "toasts"]; // dymki: tylko gdy jakiś jest
 const REGION_DIGIT_CODES = { Digit1: "panel", Digit2: "toolbar", Digit3: "grid" };
 
 function firstFocusableIn(container) {
@@ -593,6 +593,7 @@ function currentAppRegion() {
   if (!active || active === document.body) return null;
   if (sidebarEl && sidebarEl.contains(active)) return "panel";
   if (tbodyEl && tbodyEl.contains(active)) return "grid";
+  if (toastBox.contains(active)) return "toasts";
   const toolbar = document.querySelector(".table-toolbar");
   if (toolbar && toolbar.contains(active)) return "toolbar";
   // wstążka (ribbon.js, komputer) to region „pasek” — jest w niej Szukaj i polecenia
@@ -613,6 +614,7 @@ function focusIfPossible(el) {
 }
 
 function focusAppRegion(region) {
+  if (region === "toasts") return focusToasts();
   if (region === "panel") {
     if (typeof isSidebarOpen === "function" && !isSidebarOpen()) setSidebarOpen(true);
     // setSidebarOpen zdejmuje inert synchronicznie, więc focus łapie od razu —

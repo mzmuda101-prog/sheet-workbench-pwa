@@ -35,7 +35,7 @@ function swbInitFileLaunch() {
         await swbOpenExternal(await handle.getFile(), handle);
       } catch (e) {
         log(String(e?.message || e), "error");
-        toast(t("openExternalFailed"), "error");
+        toast(t("openExternalFailed"), "error", { details: e?.message });
       }
     });
   }
@@ -65,7 +65,7 @@ async function swbOpenSharedFile() {
     await swbOpenExternal(new File([blob], name, { type: blob.type || XLSX_MIME }));
   } catch (e) {
     log(String(e?.message || e), "error");
-    toast(t("openExternalFailed"), "error");
+    toast(t("openExternalFailed"), "error", { details: e?.message });
   }
 }
 

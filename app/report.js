@@ -3235,7 +3235,7 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     return { blob, name, pages: images.length };
   } catch (e) {
     console.warn("PDF", e);
-    toast(t("rpPdfFailed"), "error");
+    toast(t("rpPdfFailed"), "error", { details: e?.message });
     return null;
   } finally {
     rpPageEl.style.transform = transformBefore;
