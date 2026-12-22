@@ -67,3 +67,5 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: test "${{ needs.testy.result }}" = success
+      - uses: actions/checkout@v4
+      - run: node scripts/ci/podzial-bramki.mjs # żadna część nie wypadła z listy
