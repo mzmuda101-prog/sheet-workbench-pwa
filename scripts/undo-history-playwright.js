@@ -18,6 +18,7 @@
 
 const { chromium, webkit } = require("playwright");
 const path = require("path");
+const tableSettled = require("./table-settled");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const FILE = path.join(__dirname, "stress-test-workbench.xlsx");
@@ -43,11 +44,11 @@ async function run() {
   await page.evaluate(() => { try { ensureXlsxLibs && ensureXlsxLibs(false); } catch {} });
   await page.setInputFiles("#fileInput", FILE);
   await page.waitForFunction(() => document.getElementById("sheetSelect")?.options?.length > 0, null, { timeout: 15000 });
-  await sleep(300);
+  await tableSettled(page);
   await page.evaluate(() => loadBtn.click());
-  await sleep(1200);
+  await tableSettled(page);
   await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); });
-  await sleep(300);
+  await tableSettled(page);
 
   const failures = [];
   const report = {};
@@ -79,7 +80,7 @@ async function run() {
     await page.waitForSelector("input.cell-editor");
     await page.fill("input.cell-editor", text);
     await page.keyboard.press("Enter");
-    await sleep(150);
+    await tableSettled(page);
     await page.evaluate(() => { document.activeElement?.blur?.(); giveGridDomFocus && giveGridDomFocus(); });
   };
 
@@ -98,7 +99,7 @@ async function run() {
   ok("6. przycisk ↶ pojawia się po zmianie", btnAfterEdit, btnAfterEdit);
 
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(250);
+  await tableSettled(page);
   const undone = await cellState(target.rowIndex0, target.col);
   report.undone = undone;
   ok("1. Ctrl+Z przywraca wartość i typ", undone.v === before.v && undone.t === before.t, { undone, before });
@@ -107,19 +108,19 @@ async function run() {
 
   // 2. ponów
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await sleep(250);
+  await tableSettled(page);
   const redone = await cellState(target.rowIndex0, target.col);
   ok("2. Ctrl+Shift+Z ponawia", redone.v === "ZZZ-test" && redone.pending && redone.td === "ZZZ-test", redone);
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(200);
+  await tableSettled(page);
   // Ctrl+Y = Ponów tylko poza Makiem (na Macu ⌘⇧Z; Control jest tam wolny — mac-keys-playwright)
   await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+y");
-  await sleep(200);
+  await tableSettled(page);
   const redoneY = await cellState(target.rowIndex0, target.col);
   ok("2. Ctrl+Y (poza Makiem) / ⌘⇧Z też ponawia", redoneY.v === "ZZZ-test", redoneY);
   // przycisk ↶ = to samo co skrót
   await page.click("#undoBtn");
-  await sleep(250);
+  await tableSettled(page);
   const viaBtn = await cellState(target.rowIndex0, target.col);
   ok("6. przycisk ↶ cofa", viaBtn.v === before.v, viaBtn);
 
@@ -134,12 +135,12 @@ async function run() {
     fillSelection("down");
     return { col, idx: rows.map((r) => r.rowIndex0), beforeVals };
   });
-  await sleep(250);
+  await tableSettled(page);
   const filled = await page.evaluate(({ idx, col }) => idx.map((i) => String(getDisplayValue(baseRows.find((r) => r.rowIndex0 === i), col) ?? "")), fill);
   ok("wypełnienie zadziałało (warunek testu)", filled.every((v) => v === fill.beforeVals[0]), { filled, fill });
   await page.evaluate(() => giveGridDomFocus && giveGridDomFocus());
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(250);
+  await tableSettled(page);
   const unfilled = await page.evaluate(({ idx, col }) => idx.map((i) => String(getDisplayValue(baseRows.find((r) => r.rowIndex0 === i), col) ?? "")), fill);
   ok("3. „Wypełnij w dół” cofa się JEDNYM Ctrl+Z", JSON.stringify(unfilled) === JSON.stringify(fill.beforeVals), { unfilled, before: fill.beforeVals });
 
@@ -152,7 +153,7 @@ async function run() {
   const beforeInput = await cellState(target.rowIndex0, target.col);
   await page.evaluate(() => { const i = document.getElementById("quickSearch"); document.getElementById("quickSearchWrap").classList.remove("hidden"); i.focus(); });
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(200);
+  await tableSettled(page);
   const afterInput = await cellState(target.rowIndex0, target.col);
   ok("5. Ctrl+Z w polu tekstowym nie cofa arkusza", afterInput.v === beforeInput.v && afterInput.v === "nowe", afterInput);
   await page.evaluate(() => { document.activeElement.blur(); document.getElementById("quickSearchWrap").classList.add("hidden"); });
@@ -167,7 +168,7 @@ async function run() {
   await editCell(other.rowIndex0, other.col, "DO-COFNIECIA");
   await page.evaluate(() => giveGridDomFocus && giveGridDomFocus());
   await page.keyboard.press("ControlOrMeta+z");
-  await sleep(250);
+  await tableSettled(page);
   const saved = await page.evaluate(async ({ a, b }) => {
     const bytes = await buildOutputBytes("xlsx");
     const wb = XLSX.read(bytes, { cellDates: true });
