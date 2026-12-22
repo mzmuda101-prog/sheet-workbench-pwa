@@ -109,8 +109,10 @@ const swbSheetOpsUi = (() => {
     // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
     const t0 = performance.now();
     await /** @type {Promise<void>} */ (new Promise((resolve) => {
-      // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma
-      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!model || !!currentDisplayModel);
+      // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
+      // i usunięciu wierszy też, bo zaraz ustawiamy w nim zaznaczenie (chyba że nie ma czego pokazać)
+      const need = () => model || (shift.length > 0 && viewRows.length > 0);
+      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel);
       const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
       setTimeout(tick, 80);
     }));
