@@ -817,9 +817,9 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 @media (prefers-reduced-motion: reduce) { .ph-tab-btn { transition: none; } .ph-tab-btn:active { transform: none; } }
 
 /* dymki na telefonie są u góry ekranu — z paskiem telefonu stają POD nim, nie na nim
-   (inaczej przykrywały Tryb i ⋯, a stuknięcie trafiało w dymek) */
+   (inaczej przykrywały Tryb i ⋯, a stuknięcie trafiało w dymek); w Spisywaniu i Wpisywaniu nad dolnym paskiem (app.css) */
 @media (max-width: 768px) and (pointer: coarse) {
-  body.ph-on .toast-container { top: calc(env(safe-area-inset-top, 0px) + 52px); }
+  body.ph-on:not(.tr-active, .en-active) .toast-container { top: calc(env(safe-area-inset-top, 0px) + 52px); }
 }
 
 /* odstęp od kreski iPhone'a (ok. 14 px, bez kreski 6 px) ma ten element, który stoi najniżej:

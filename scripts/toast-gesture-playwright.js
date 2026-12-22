@@ -28,13 +28,15 @@ const startRegion = (page) => page.click("#dataTable tbody td[data-col-index]");
 async function finger(page) {
   const cdp = ENGINE === "chromium" ? await page.context().newCDPSession(page) : null;
   const names = { down: "touchStart", move: "touchMove", up: "touchEnd" };
-  const send = (type, x, y) => cdp
-    ? cdp.send("Input.dispatchTouchEvent", { type: names[type], touchPoints: type === "up" ? [] : [{ x, y }] })
-    : page.evaluate(([type, x, y]) => {
+  const send = (type, x, y, at) => cdp
+    ? cdp.send("Input.dispatchTouchEvent", { type: names[type], touchPoints: type === "up" ? [] : [{ x, y }], ...(at && { timestamp: at / 1000 }) })
+    : page.evaluate(([type, x, y, at]) => {
       if (type === "down") window.__hit = document.elementFromPoint(x, y);
       const o = { pointerId: 7, pointerType: "touch", bubbles: true, cancelable: true, clientX: x, clientY: y };
-      window.__hit.dispatchEvent(new PointerEvent(`pointer${type}`, o));
-    }, [type, x, y]);
+      const ev = new PointerEvent(`pointer${type}`, o);
+      if (at) Object.defineProperty(ev, "timeStamp", { value: at });
+      window.__hit.dispatchEvent(ev);
+    }, [type, x, y, at]);
   // przeglądarka oddaje ruch palca raz na klatkę: pomiar dopiero po niej
   const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   let at = [0, 0];
@@ -43,8 +45,13 @@ async function finger(page) {
     by: (dy) => { at[1] += dy; return send("move", ...at); },
     up: () => send("up", ...at),
     async to(dy) { await this.by(dy); await frame(); },
-    /** Szybki ruch: trzy kroki pod rząd. */
-    async flick(x, y, dy) { await this.down(x, y); for (let i = 0; i < 3; i++) await this.by(dy / 3); await this.up(); },
+    /** Szybki ruch: trzy kroki co 16 ms. Czas niosą zdarzenia, więc zajęty serwer go nie spowolni. */
+    async flick(x, y, dy) {
+      const t0 = Date.now();
+      await send("down", x, y, t0);
+      for (let i = 1; i <= 3; i++) await send("move", x, y + dy * i / 3, t0 + 16 * i);
+      await send("up", x, y + dy, t0 + 50);
+    },
   };
 }
 const clear = (page) => page.evaluate(() => { document.querySelectorAll(".toast").forEach((x) => x.remove()); _lastMergeToast = null; toastNudged = true; });
@@ -177,6 +184,17 @@ async function touchPart(browser) {
   await clear(page);
 
   keeps("przyciski i przytrzymanie", await keep());
+
+  // Sheet: w Spisywaniu na telefonie dymek stoi nad dolnym paskiem, nie na nim ani u góry
+  if (await page.evaluate(() => typeof openTranscribe === "function")) {
+    await page.evaluate(() => openTranscribe());
+    await page.waitForSelector(".tr-bar", { state: "visible" });
+    await clear(page); await show(page, "Komunikat", "warning");
+    const t = await page.evaluate(() => [liveToasts()[0].getBoundingClientRect().bottom, document.querySelector(".tr-bar").getBoundingClientRect().top, toastLift]);
+    check("Spisywanie: dymek nad dolnym paskiem, wyrzuca się w dół", t[0] <= t[1] && t[1] - t[0] < 40 && t[2] === -1, t);
+    await page.evaluate(() => closeTranscribe());
+    await clear(page);
+  }
 
   for (let i = 0; i < 14; i++) await page.evaluate(([m, i]) => toast(m + i, "warning", { duration: 60000 }), [LONG, i]);
   await page.evaluate(() => setToastStack(true)); await still(page);
