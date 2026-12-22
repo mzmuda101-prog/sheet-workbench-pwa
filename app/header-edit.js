@@ -224,8 +224,10 @@ function swbFlushHeaderEditor() { if (swbHeaderEditorDone) swbHeaderEditorDone()
 
 // opts.blank: pole startuje puste (nie z zastępczą nazwą „A”), puste przy wyjściu = bez zmian i bez komunikatu
 function swbOpenHeaderEditor(col, opts = {}) {
+  if (swbHeaderTh(col)?.querySelector("input.hdr-editor")) return;
+  swbFlushHeaderEditor(); // poprzednie pole zamyka się PRZED otwarciem nowego, inaczej jego spóźnione wyjście przejmie zaznaczenie
   const th = swbHeaderTh(col);
-  if (!th || th.querySelector("input.hdr-editor")) return;
+  if (!th) return;
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
   const reason = swbHeaderRenameBlocker(col);
   if (reason) { toast(reason, "info"); return; }
@@ -238,6 +240,7 @@ function swbOpenHeaderEditor(col, opts = {}) {
   th.classList.add("hdr-editing");
   th.appendChild(input);
   swbBlankHeader = null;
+  syncRangeHighlightInDom();
   const kept = focusedCellState; // komórka wybrana w międzyczasie (klik obok) ma pierwszeństwo
   let done = false;
   const close = () => {

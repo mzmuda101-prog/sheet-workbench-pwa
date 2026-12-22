@@ -319,6 +319,20 @@ function budgetFile() {
     await a.clip("w1\tw2");
     await a.paste();
     ok("I. zatwierdzony nagłówek zostaje, wklejenie w zaznaczoną komórkę", eq(await a.get("A1", "A2", "B2"), ["Nazwa", "w1", "w2"]), await a.get("A1", "B1", "A2", "B2"));
+    // szybkie przejście między pustymi nagłówkami (stuknięcie: wszystkie zdarzenia naraz, zanim stare pole się zamknie)
+    const hop = await a.page.evaluate(async () => {
+      const th = (c) => /** @type {HTMLElement} */ (document.querySelector(`#dataTable tr.header-row th[data-col-index="${c}"]`));
+      const sel = () => [...document.querySelectorAll("#dataTable tr.header-row th.hdr-sel")].map((x) => x.dataset.colIndex).join();
+      // zaznaczona komórka przed wejściem w nagłówki
+      setFocusedCell(getRowSelectionKey(baseRows.find((x) => x.rowIndex0 === 1)), 0, { scroll: false });
+      th(4).click(); th(5).click();
+      await new Promise((r) => setTimeout(r, 100));
+      const open = [sel(), swbBlankHeader?.col ?? null];
+      document.activeElement.blur();
+      await new Promise((r) => setTimeout(r, 100));
+      return [...open, sel(), swbBlankHeader?.col ?? null];
+    });
+    ok("I. szybkie przejście do innego pustego nagłówka: zaznaczony jest ostatni", eq(hop, ["", null, "5", 5]), hop);
     // pusty nagłówek opuszczony bez wpisu: jedno widoczne zaznaczenie i „Wklej” trafia w nie
     await a.click("D1");
     await a.clip("n1\tn2\tn3");
