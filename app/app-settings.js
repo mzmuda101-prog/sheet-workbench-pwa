@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.22", pl: [
+    "Ciemny motyw przyciemnia tylko aplikację, a arkusz zostaje biały i ma dokładnie te kolory co w pliku, jak w Excelu. Znika mocna zebra, a czarne ramki są znowu czarne.",
+    "Data w wąskiej kolumnie pokazuje się cała, gdy mieści się w Excelu. Wcześniej część takich dat zamieniała się w #######.",
+    "Podpowiedzi z listy pod edytowaną komórką są czytelne także w ciemnym motywie.",
+  ], en: [
+    "Dark theme now darkens only the app. The sheet stays white with exactly the colors from the file, as in Excel. The heavy striping is gone and black borders are black again.",
+    "A date in a narrow column is shown in full whenever it fits in Excel. Before, some of these dates turned into #######.",
+    "List suggestions under the cell you are editing are readable in the dark theme too.",
+  ] },
   { v: "v1.16.19", pl: [
     "„Przywróć” niezapisaną pracę oddaje też szukanie, filtry i sortowanie arkusza, który był otwarty. Gdy szkiców jest dużo, ekran startowy się przewija i każdy przycisk da się kliknąć.",
     "Szukanie, filtr i sortowanie w środku długiego arkusza pokazują wyniki od góry. Wcześniej widok potrafił zostać na końcu listy.",

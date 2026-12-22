@@ -84,7 +84,9 @@ wb.save(sys.argv[1])
         cx.clearRect(0, 0, 1, 1);
         for (const c of layers) { cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); }
         const [r, , , a] = cx.getImageData(0, 0, 1, 1).data;
-        return { cls: `${el.className} ${el.parentElement.className}`, r, a, opacity: +s.opacity };
+        cx.fillStyle = s.color;
+        cx.fillRect(0, 0, 1, 1);
+        return { cls: `${el.className} ${el.parentElement.className}`, r, a, opacity: +s.opacity, text: cx.getImageData(0, 0, 1, 1).data[0] };
       });
       return { cells: [getComputedStyle(tableWrapEl).backgroundColor].concat(cells.map((el) => `${el.className} ${look(el)} ${look(el, "::after")}`)), heads };
     }, theme);
@@ -93,8 +95,8 @@ wb.save(sys.argv[1])
       const dark = await read("dark");
       const at = light.cells.findIndex((v, i) => v !== dark.cells[i]);
       ok(`1. ${name}: komórki takie same w obu motywach (${light.cells.length})`, light.cells.length > 50 && light.cells.length === dark.cells.length && at < 0, [light.cells[at], dark.cells[at]]);
-      const bad = dark.heads.filter((h) => h.r > 90 || h.a < 250 || h.opacity < 1);
-      ok(`2. ${name}: litery i numery ciemne i kryjące (${dark.heads.length})`, dark.heads.length > 10 && !bad.length, bad.slice(0, 3));
+      const bad = dark.heads.filter((h) => h.r > 90 || h.a < 250 || h.opacity < 1 || h.text < h.r + 35);
+      ok(`2. ${name}: litery i numery ciemne, kryjące i czytelne (${dark.heads.length})`, dark.heads.length > 10 && !bad.length, bad.slice(0, 3));
     };
     const select = (kind, r0, c0, r1, c1) => p.evaluate(([kind, r0, c0, r1, c1]) => {
       const key = (i) => getRowSelectionKey(viewRows[i]);

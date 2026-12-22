@@ -5114,7 +5114,7 @@ tbody tr.row-matched td {
 tbody tr.row-matched .row-head {
   background: color-mix(in srgb, var(--accent) 12%, var(--sel-base)) !important;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--ink);
 }
 tbody tr.row-unmatched td:not(.row-head) { opacity: 0.35; }
 tbody tr.row-unmatched .row-head { color: color-mix(in srgb, var(--table-num) 45%, var(--sel-base)); }
