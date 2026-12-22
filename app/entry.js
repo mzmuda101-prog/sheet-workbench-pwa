@@ -1322,7 +1322,7 @@ const swbEntry = (() => {
     const p = swbEntry.smartPlan(at, s.action, smartOpts(s, null));
     const role = s.action === "close" ? "end" : "start";
     const writes = p.status === "ok" ? p.writes : { [src.first + src.roles.indexOf(role)]: s.date };
-    const notes = [...dateNotes(writes, at)].filter(([c]) => dateRole(c)).flatMap(([, n]) => n);
+    const notes = [...dateNotes(writes, at)].filter(([c]) => dateRole(c)).flatMap(([, n]) => n).filter((n) => p.status === "ok" || n.kind !== "order");
     drawNotes(overlay.querySelector("#enSmartNotes"), overlay.querySelector("#enSmartDate"), notes);
   }
 
@@ -1457,9 +1457,27 @@ const swbEntry = (() => {
     const p = full ? parseCellInput(full, refIdx, col) : null;
     return p && p.type === "date" ? full : null;
   }
+  // „Zwykłe” lata: te z kolumny (bez skrajnych 5%, bo tam siedzą stare pomyłki) i bieżący, z małym zapasem
+  function yearRange(col) {
+    const role = dateRole(col), id = role ? "years" : `years${col}`;
+    if (!ui.profiles.has(id)) {
+      const cols = role ? headers().map((_, c) => c).filter((c) => dateRole(c)) : [col];
+      const count = new Map();
+      let n = 0;
+      swbEntry.candidates().forEach((r) => cols.forEach((c) => {
+        const v = r.values[c];
+        if (v instanceof Date) { const y = v.getFullYear(); count.set(y, (count.get(y) || 0) + 1); n++; }
+      }));
+      const years = [...count.keys()].sort((a, b) => a - b);
+      const at = (share) => { let k = 0; return years.find((y) => (k += count.get(y)) > n * share) ?? years[years.length - 1]; };
+      const now = new Date().getFullYear();
+      ui.profiles.set(id, [Math.min(now, at(0.05) ?? now) - 2, Math.max(now, at(0.95) ?? now) + 1]);
+    }
+    return ui.profiles.get(id);
+  }
   // Uwagi do dat wpisywanych w jeden wiersz (null = nowy): kolumna → [{ kind, text, fix }]
   function dateNotes(fields, rowIndex0) {
-    const out = new Map();
+    const out = new Map(), typed = new Map();
     const row = Number.isInteger(rowIndex0) ? swbEntry.rowAt(rowIndex0) : null;
     const refIdx = row ? rowIndex0 : lastRef();
     const add = (col, note) => out.set(col, [...(out.get(col) || []), note]);
@@ -1467,7 +1485,21 @@ const swbEntry = (() => {
       const raw = String(fields[col] ?? "").trim();
       const p = raw ? parseCellInput(raw, refIdx, col) : null;
       if (!p) return;
+      typed.set(col, p.value);
       if (notDate(col, p.type, refIdx)) add(col, { kind: "type", text: t("entryTypeWarnDate"), fix: dateFix(col, raw, refIdx) });
+      else if (p.value instanceof Date) {
+        const y = p.value.getFullYear(), [lo, hi] = yearRange(col);
+        if (y < lo || y > hi) add(col, { kind: "year", text: t("entryWarnYear", { y }), fix: null });
+      }
+    });
+    const src = row && typed.size ? cycleSrc() : null;
+    if (src) C.cyclesOfRow(row.values, src).forEach((c) => {
+      if (!typed.has(c.end.col) && !typed.has(c.start.col)) return;
+      const from = typed.has(c.start.col) ? typed.get(c.start.col) : c.start.v;
+      const to = typed.has(c.end.col) ? typed.get(c.end.col) : c.end.v;
+      if (from instanceof Date && to instanceof Date && to < from) {
+        add(typed.has(c.end.col) ? c.end.col : c.start.col, { kind: "order", text: t("entryWarnOrder", { from: C.todayText(from), to: C.todayText(to), start: src.labels[src.roles.indexOf("start")], end: src.labels[src.roles.indexOf("end")] }), fix: null });
+      }
     });
     return out;
   }
@@ -1832,7 +1864,8 @@ const swbEntry = (() => {
         ${opts.map((v) => `<option value="${v}" ${it.resolve === v ? "selected" : ""}>${esc(label(v))}</option>`).join("")}</select></label>`;
     }
     const p = d.p;
-    if (p.status === "ok") return `<span class="en-q-st is-ok" data-en-q-smart="${i}">${rowN} ${esc(t("entrySmartQOk", { col: headers()[smartCol(p, ui.queue.action)], n: p.cycle }))}</span>${cycleSelectHtml(it, i, d)}`;
+    const order = p.status === "ok" ? [...dateNotes(p.writes, it.choice).values()].flat().filter((n) => n.kind === "order") : [];
+    if (p.status === "ok") return `<span class="en-q-st is-ok" data-en-q-smart="${i}">${rowN} ${esc(t("entrySmartQOk", { col: headers()[smartCol(p, ui.queue.action)], n: p.cycle }))}</span>${cycleSelectHtml(it, i, d)}${order.length ? `<div class="en-q-vals">${notesHtml(order)}</div>` : ""}`;
     const why = p.status === "not-out" ? t("entrySmartQNotOut") : p.status === "full" ? t("entrySmartQFull") : t("entrySmartQNeedDate");
     return `<span class="en-q-st is-miss" data-en-q-smart="${i}">${rowN} · ${esc(why)}</span>${d.manual ? cycleSelectHtml(it, i, d) : ""}`;
   }
@@ -2054,7 +2087,7 @@ const swbEntry = (() => {
         updateQueueButtons(); persistSoon();
       });
     });
-    // uwagi do dat pod polami wspólnymi 
+    // uwagi do dat pod polami wspólnymi (kolejność „od”/„do” zależy od wiersza — jest przy wierszu i w podglądzie)
     stage.querySelectorAll("[data-en-qf], [data-en-q-smart-data], #enQSmartDate").forEach((input) => {
       const col = input.id === "enQSmartDate" ? src.first + src.roles.indexOf(q.action === "close" ? "end" : "start") : Number(input.dataset.enQf ?? input.dataset.col);
       const draw = () => drawNotes(input.nextElementSibling, input, dateNotes({ [col]: input.value }, null).get(col));

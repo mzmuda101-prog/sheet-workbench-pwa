@@ -291,6 +291,29 @@ async function run() {
       await page.waitForFunction(() => window.__entry.state().step !== 2);
       ok("F. bez podglądu: zła data nie zapisuje się od razu", (await st()).step === 3 && !(await colOf("D"))[8], await st());
     },
+
+    // G. Zdanie przed wydaniem i rok z pomyłki: ostrzeżenie w karcie i kolejce, zapis nadal możliwy.
+    async G() {
+      const warn = async (name, re, sel = "#enStage") => ok(name, re.test(await page.$$eval(`${sel} .en-warn`, (l) => l.filter((x) => x.offsetParent).map((x) => x.textContent).join(" | "))), await page.textContent("#enStage"));
+      const ORDER = /01\.02\.2026.*wcześniej/, YEAR = /Rok 2206/;
+      await load("Obieg"); await openEntry();
+      for (const [q, date, re, name] of [["003", "1.02.2026", ORDER, "zdanie przed wydaniem"], ["007", "5.04.2206", YEAR, "rok 2206"]]) {
+        await pickRow(q); await step(2); await page.fill("#enSmartDate", date); await warn(`G. Zdaj, ${name}: pod polem`, re);
+        await page.press("#enSmartDate", "Enter"); await step(3); await warn(`G. Zdaj, ${name}: w podglądzie`, re);
+        await page.keyboard.press("Enter"); await step(1);
+      }
+      const d = await colOf("D");
+      ok("G. zapis nie jest blokowany", d[4] === "2026-2-1" && d[8] === "2206-4-5", d);
+      await pickRow("009"); await step(2); await page.fill("#enSmartDate", "20.04.2026");
+      ok("G. zwykła data bez ostrzeżeń", !(await page.$("#enSmartNotes .en-warn")), await page.textContent("#enStage"));
+      await allFields(); await page.fill("#enF3", "1.02.2026"); await warn("G. zwykła karta: pod polem", ORDER);
+      await page.click("#enChangeTarget"); await step(1);
+      await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]');
+      await page.fill("#enQSmartDate", "1.02.2026"); await warn("G. kolejka: przy wierszu", ORDER, "#enQList");
+      await page.fill("#enQSmartDate", "5.04.2206"); await warn("G. kolejka: rok pod datą", YEAR);
+      await page.click("#enQAll"); await step("queueReview"); await warn("G. kolejka: rok w podglądzie", YEAR);
+      ok("G. kolejka: zapis nie jest blokowany", !(await page.$eval("#enCommitBtn", (b) => b.disabled)), null);
+    },
   };
   for (const [name, fn] of Object.entries(parts)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
