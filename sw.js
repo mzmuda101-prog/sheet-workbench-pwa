@@ -93,6 +93,7 @@ const SHELL_ASSETS = [
   `./app/sheet-ops-ui.js?v=${ASSET_V}`,
   `./app/row-ops-ui.js?v=${ASSET_V}`,
   `./app/move-cells.js?v=${ASSET_V}`,
+  `./app/csv-import.js?v=${ASSET_V}`,
   `./app/ui-controls.js?v=${ASSET_V}`,
   `./app/offline-status.js?v=${ASSET_V}`,
   `./app/transcribe.js?v=${ASSET_V}`,
