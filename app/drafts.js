@@ -78,6 +78,9 @@ const swbDrafts = (() => {
   const allRecs = () => tx("readonly", (s) => reqP(s.getAll()));
   const delRec = (id) => tx("readwrite", (s, b) => { s.delete(id); b.delete(id); }).catch(() => {});
 
+  /** @type {{ wb: any, seq: number, data: any } | null} */
+  let restoring = null; // „Przywróć” w toku: arkusz jeszcze się wczytuje
+
   // ── zapis szkicu ───────────────────────────────────────────────────────────
   async function writeNow() {
     clearTimeout(timer);
@@ -93,12 +96,16 @@ const swbDrafts = (() => {
     // szukanie, filtry i sortowanie otwartego arkusza; błąd widoku nie może zabrać szkicu
     let view = null;
     try { view = structuredClone(swbViews.get(currentSheetName)); } catch (_) { /* szkic bez widoku */ }
+    // „Przywróć” dopiero wczytuje arkusz: jego nazwa i widok są na razie tylko w poprzednim szkicu
+    const wait = restoring && restoring.wb === workbook && sheetViewSeq < restoring.seq ? restoring.data : null;
+    if (!wait) restoring = null;
     const rec = {
       id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
         view, edits: pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
         isNew: currentFileIsNew, headerRow: headerRowEl?.value || "", autoHeader: !!autoHeaderRowEl?.checked,
+        ...(wait && { view: wait.view, sheet: wait.sheet, headerRow: wait.headerRow, autoHeader: wait.autoHeader }),
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
         anon: typeof swbAnon !== "undefined" ? swbAnon.draftState() : null,
       },
@@ -248,6 +255,7 @@ const swbDrafts = (() => {
       if (headerRowEl && rec.data.headerRow) headerRowEl.value = rec.data.headerRow;
       if (rec.data.view) swbViews.set(sheetName, rec.data.view); // starsze szkice go nie mają
       loadBtn?.click();
+      restoring = { wb: workbook, seq: sheetLoadSeq, data: rec.data };
     }
     toast(t("draftRestored", { name: rec.fileName }), "success");
     saveImmediately();

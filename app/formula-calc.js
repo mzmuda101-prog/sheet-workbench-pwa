@@ -29,7 +29,7 @@ function fcTables() {
     const names = Array.isArray(t.colNames) && t.colNames.length
       ? t.colNames
       : Object.entries(t.columns || {}).sort((a, b) => a[1] - b[1]).map(([n]) => n);
-    out[key] = { sheet: t.sheetName, r1: rng.s.r, c1: rng.s.c, r2: rng.e.r, c2: rng.e.c, columns: names, headerRows: t.headerRows ?? 1, totalsRows: t.totalsRows || 0 };
+    out[key] = { sheet: t.sheetName, r1: rng.s.r, c1: rng.s.c, r2: rng.e.r, c2: rng.e.c, columns: names, headerRows: t.headerRows ?? 1, totalsRows: t.totalsRows || 0, filtered: !!t.filtered };
   });
   fcTablesCache = { src, out };
   return out;
@@ -80,14 +80,19 @@ function fcContext(sheetName, r, c) {
         }
         return b;
       },
-      // SUMY.CZĘŚCIOWE / AGREGUJ: 0 widoczny, 1 ukryty ręcznie, 2 ukryty filtrem (wiersz w zakresie autofiltru)
+      // SUMY.CZĘŚCIOWE / AGREGUJ: 0 widoczny, 1 ukryty ręcznie, 2 ukryty filtrem. Wyrocznia Excela (2026-12-22): przy
+      // filtrze z warunkiem, także w tabeli, ręcznie ukryty wiersz jego zakresu liczy się jak odfiltrowany.
       rowHidden: (sh, rr) => {
         const ws = workbook.Sheets[sh];
         const row = ws && ws["!rows"] && ws["!rows"][rr];
-        if (!row || !row.hidden) return 0;
+        const hidden = !!(row && row.hidden);
+        const own = fcFilterOff || fcFilter.wb !== workbook ? null : fcFilter.rows.get(sh);
+        if (own && (hidden || own.has(rr))) return 2;
+        if (!hidden) return 0;
+        // shortcut: autofiltr arkusza bez warunku też daje 2 (czytnik podaje sam zakres), do zmiany z xlsx_read.rs
         const af = ws["!autofilter"] && ws["!autofilter"].ref;
         if (af) { try { const g = XLSX.utils.decode_range(af); if (rr > g.s.r && rr <= g.e.r) return 2; } catch { /* zły ref */ } }
-        return 1;
+        return Object.values(fcTables()).some((tb) => tb.filtered && tb.sheet === sh && rr >= tb.r1 + tb.headerRows && rr <= tb.r2 - tb.totalsRows) ? 2 : 1;
       },
       // operator zakresu rozlanego A1# — zwraca pełny zakres { r1, c1, r2, c2 } kotwicy rozlania
       spillRange: (sh, rr, cc) => {
@@ -206,9 +211,10 @@ function fcParseFile(f, r, c) {
         const dynamicRef = fns.some((n) => FC_DYNAMIC_REF_FNS.has(n));
         const hasTextFn = fns.includes("TEXT");
         const hasAggregate = fns.includes("AGGREGATE");
-        e = { ast, ok, wasm, hasUnknown, dynamicRef, hasTextFn, hasAggregate };
+        const seesHidden = hasAggregate || fns.includes("SUBTOTAL");
+        e = { ast, ok, wasm, hasUnknown, dynamicRef, hasTextFn, hasAggregate, seesHidden };
       } catch {
-        e = { ast: null, ok: false, wasm: false, hasUnknown: false, dynamicRef: false, hasTextFn: false, hasAggregate: false };
+        e = { ast: null, ok: false, wasm: false, hasUnknown: false, dynamicRef: false, hasTextFn: false, hasAggregate: false, seesHidden: false };
       }
       if (r != null) fcShapeRemember(f, r, c, e);
     }
@@ -302,6 +308,7 @@ function fcFromShape(f, r, c) {
     dynamicRef: base.e.dynamicRef,
     hasTextFn: base.e.hasTextFn,
     hasAggregate: base.e.hasAggregate,
+    seesHidden: base.e.seesHidden,
   };
 }
 
@@ -367,6 +374,7 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
     frozen: false,
     spill, deps, tables: tables.length ? tables : null,
   });
+  if (p.seesHidden) idx.subs.add(key);
   if (p.wasm && (!cell.F || spill)) idx.wasmCount = (idx.wasmCount || 0) + 1;
   if (spill) {
     if (!idx.spills) idx.spills = new Set();
@@ -383,6 +391,7 @@ function fcIndexRemove(key) {
   if (!e) return;
   if (e.wasm) fcIndex.wasmCount = Math.max(0, (fcIndex.wasmCount || 0) - 1);
   fcIndex.entries.delete(key);
+  fcIndex.subs.delete(key);
   if (fcIndex.spills) fcIndex.spills.delete(key);
   new Set(e.deps.map((d) => d.sheet)).forEach((sh) => {
     const list = fcIndex.bySheet.get(sh);
@@ -420,10 +429,12 @@ function fcFinishBuild() {
   const b = fcIndexBuild;
   fcIndexBuild = null;
   fcIndex = b.idx;
+  // filtr założony, zanim indeks był gotowy (np. widok przywrócony razem z arkuszem)
+  if (fcIndex.subs.size && fcFilter.wb === workbook && fcFilter.rows.size) queueMicrotask(() => { if (!fcPending && fcFilterRefresh()) fcFilterPaint(); });
   if (typeof log === "function" && fcIndex.entries.size) log(`Formuły: indeks zależności ${fcIndex.entries.size} kom. (${Math.round(b.ms)} ms)`, "info");
 }
 function fcStartBuild() {
-  fcIndexBuild = { wb: workbook, idx: { wb: workbook, entries: new Map(), bySheet: new Map(), wasmCount: 0 }, sheets: workbook.SheetNames.slice(), sheetI: 0, refs: null, refI: 0, ms: 0 };
+  fcIndexBuild = { wb: workbook, idx: { wb: workbook, entries: new Map(), bySheet: new Map(), subs: new Set(), wasmCount: 0 }, sheets: workbook.SheetNames.slice(), sheetI: 0, refs: null, refI: 0, ms: 0 };
 }
 
 function fcWorkbookNeedsWasm(idx) {
@@ -473,7 +484,11 @@ function swbFormulaCellChanged(sheet, ref) {
   fcIndexRemove(key);
   const ws = workbook.Sheets[sheet];
   const cell = ws && ws[ref];
-  if (cell && cell.f) fcIndexAdd(sheet, ref, cell);
+  if (cell && cell.f) {
+    fcIndexAdd(sheet, ref, cell);
+    // Wpisana albo cofnięta przy filtrze: jej wynik może być „z filtrem”, a do pliku ma iść bez niego.
+    if (fcIndex.subs.size && fcFilter.wb === workbook) fcForce = (fcForce || []).concat(key);
+  }
   if (hadSpill && ws && !(cell && cell.f && cell.F)) {
     // Formuła rozlewana została usunięta albo zastąpiona inną — wyczyść jej osierocone komórki _spill
     let clearedAny = false;
@@ -550,49 +565,129 @@ function swbFormulaRowHiddenChanged(sheet, row0, hidden) {
   swbFormulaTouched(sheet, row0, 0);
 }
 
-// Synchronizuje stan ukrytych/odfiltrowanych wierszy z aktywnym Workerem (dla SUBTOTAL(109;...)).
+// ── filtr aplikacji a SUMY.CZĘŚCIOWE / AGREGUJ ──────────────────────────────
+// Filtr nie trafia do pliku, więc wyniki „z filtrem” są tylko na ekranie. rows: arkusz → wiersze schowane filtrem;
+// base: wyniki bez filtra komórek, które filtr zmienił — wracają po jego zdjęciu i to one idą do zapisu.
+/** @type {{ wb: any, rows: Map<string, Set<number>>, base: Map<string, any>, warned: boolean }} */
+let fcFilter = { wb: null, rows: new Map(), base: new Map(), warned: false };
+let fcFilterOff = false; // true = liczymy wyniki do pliku, jakby filtra nie było
+const FC_FILTER_MAX_CELLS = 4e6;
+
+// Wołane na końcu applyFilters, przed rysowaniem.
 function swbFormulaSyncHiddenRows(sheet) {
-  if (!fcBackend || !fcBackend.isActive() || fcWasmWb !== workbook || !workbook || !sheet) return;
-  const si = workbook.SheetNames.indexOf(sheet);
-  if (si < 0) return;
-  const ws = workbook.Sheets[sheet];
-  if (!ws) return;
-  const want = new Set();
-  const rowsMeta = ws["!rows"];
-  if (Array.isArray(rowsMeta)) {
-    for (let r = 0; r < rowsMeta.length; r++) {
-      if (rowsMeta[r] && rowsMeta[r].hidden) want.add(r);
-    }
+  if (!FC || !workbook || !sheet || sheet !== currentSheetName) return;
+  if (fcFilter.wb !== workbook) fcFilter = { wb: workbook, rows: new Map(), base: new Map(), warned: false };
+  const prev = fcFilter.rows.get(sheet);
+  /** @type {Set<number>|null} */
+  let next = null;
+  if (lastAppliedFilters && lastAppliedFilters.filtering) {
+    next = new Set();
+    let i = 0; // viewRows to tu baseRows bez schowanych, w tej samej kolejności
+    for (const row of baseRows) { if (row === viewRows[i]) i++; else next.add(row.rowIndex0); }
   }
-  if (sheet === currentSheetName && typeof lastAppliedFilters !== "undefined" && lastAppliedFilters && lastAppliedFilters.filtering
-    && typeof baseRows !== "undefined" && Array.isArray(baseRows) && typeof viewRows !== "undefined" && Array.isArray(viewRows)) {
-    const visible = new Set();
-    for (let i = 0; i < viewRows.length; i++) {
-      if (viewRows[i] && Number.isFinite(viewRows[i].rowIndex0)) visible.add(viewRows[i].rowIndex0);
-    }
-    for (let i = 0; i < baseRows.length; i++) {
-      const r0 = baseRows[i] && baseRows[i].rowIndex0;
-      if (Number.isFinite(r0) && !visible.has(r0)) want.add(r0);
-    }
+  if (!next && !prev) return;
+  if (next && prev && next.size === prev.size && [...next].every((r) => prev.has(r))) return;
+  if (next) fcFilter.rows.set(sheet, next); else fcFilter.rows.delete(sheet);
+  if (fcPending || !fcIndex || fcIndex.wb !== workbook) return; // policzy to zaległe przeliczenie albo koniec budowy indeksu
+  if (fcFilterRefresh()) bumpSheetDataStamp();
+}
+
+// Formuły, które przy tych filtrach mają inny wynik: czytające ukryte wiersze i wszystko, co od nich zależy.
+// shortcut: listy (rozlane) i funkcje liczone tylko przez Workera zostają z wynikiem bez filtra
+function fcFilterKeys(idx) {
+  const out = new Set();
+  if (!idx.subs.size || fcFilter.wb !== workbook || !fcFilter.rows.size) return out;
+  let front = [];
+  let cells = 0;
+  const add = (key) => {
+    const e = idx.entries.get(key);
+    if (out.has(key) || !e || !e.ok || e.spill) return;
+    out.add(key);
+    front.push(e);
+  };
+  idx.subs.forEach((key) => {
+    const e = idx.entries.get(key);
+    const deps = e.deps.filter((d) => fcFilter.rows.has(d.sheet));
+    if (!deps.length && !e.dynamicRef) return;
+    deps.forEach((d) => { cells += (Math.min(d.r2, fcContext(d.sheet, 0, 0).bounds(d.sheet).r2) - d.r1 + 1) * (Math.min(d.c2, 16383) - d.c1 + 1); });
+    add(key);
+  });
+  // numeracja „=SUMY.CZĘŚCIOWE(3;$B$2:B2)” w dziesiątkach tysięcy wierszy zatrzymałaby filtrowanie na długo
+  if (cells > FC_FILTER_MAX_CELLS) {
+    if (!fcFilter.warned) { fcFilter.warned = true; toast(t("formulaFilterTooBig"), "warning"); }
+    return new Set();
   }
-  let prev = fcWasmHiddenRowsBySheet.get(sheet);
-  if (!prev) { prev = new Set(); fcWasmHiddenRowsBySheet.set(sheet, prev); }
+  while (front.length) {
+    const at = new Map(); // arkusz → kolumna → wiersze (rosnąco)
+    front.forEach((e) => {
+      if (!at.has(e.sheet)) at.set(e.sheet, new Map());
+      const cols = at.get(e.sheet);
+      if (!cols.has(e.c)) cols.set(e.c, []);
+      cols.get(e.c).push(e.r);
+    });
+    front = [];
+    at.forEach((cols, sheet) => {
+      cols.forEach((rows) => rows.sort((a, b) => a - b));
+      for (const d of idx.bySheet.get(sheet) || []) {
+        for (const [c, rows] of cols) {
+          if (c < d.c1 || c > d.c2) continue;
+          let lo = 0, hi = rows.length;
+          while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m] < d.r1) lo = m + 1; else hi = m; }
+          if (rows[lo] <= d.r2) { add(d.key); break; }
+        }
+      }
+    });
+  }
+  return out;
+}
+
+// Wraca do wyników bez filtra. true = coś na ekranie się zmieniło.
+function fcFilterRestore() {
   let changed = false;
-  for (const r of want) {
-    if (!prev.has(r)) {
-      prev.add(r);
-      fcBackend.setRowHidden(si, r, true).catch(() => {});
-      changed = true;
-    }
-  }
-  for (const r of [...prev]) {
-    if (!want.has(r)) {
-      prev.delete(r);
-      fcBackend.setRowHidden(si, r, false).catch(() => {});
-      changed = true;
-    }
-  }
-  if (changed) swbFormulaTouched(sheet, 0, 0);
+  fcFilter.base.forEach((b) => {
+    const ws = fcFilter.wb === workbook && workbook.Sheets[b.sheet];
+    const cell = ws && ws[b.ref];
+    if (cell !== b.cell || cell.f !== b.f) return; // komórkę w międzyczasie nadpisano
+    const same = String(cell.v) === String(b.v) && cell.w === b.w;
+    Object.assign(cell, { t: b.t, v: b.v, w: b.w, _calc: b.calc });
+    if (same) return;
+    changed = true;
+    fcRefreshRow(b.sheet, b.r, b.c);
+  });
+  fcFilter.base.clear();
+  return changed;
+}
+
+function fcFilterApply(idx) {
+  const keys = fcFilterKeys(idx);
+  if (!keys.size) return false;
+  keys.forEach((key) => {
+    const e = idx.entries.get(key);
+    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    if (cell && cell.f) fcFilter.base.set(key, { sheet: e.sheet, ref: e.ref, r: e.r, c: e.c, cell, f: cell.f, t: cell.t, v: cell.v, w: cell.w, calc: cell._calc });
+  });
+  return fcEvalOrder(fcTopoOrder([...keys], idx), idx).changedCount > 0;
+}
+function fcFilterRefresh() {
+  const back = fcFilterRestore();
+  return fcFilterApply(fcIndex) || back;
+}
+function fcFilterPaint() {
+  bumpSheetDataStamp();
+  renderActiveTable();
+  if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
+}
+// Praca na wynikach bez filtra (zlecenie dla Workera), potem ekran wraca do wyników z filtrem.
+function fcWithoutFilter(idx, fn) {
+  const back = fcFilterRestore();
+  fcFilterOff = true;
+  try { fn(); } finally { fcFilterOff = false; }
+  return fcFilterApply(idx) || back;
+}
+// Komórka w postaci do pliku
+function fcSavedCell(key, cell) {
+  const b = fcFilter.wb === workbook && fcFilter.base.get(key);
+  return b && b.cell === cell && b.f === cell.f ? { ...cell, t: b.t, v: b.v, w: b.w, _calc: b.calc } : cell;
 }
 function fcIndexBaseReset() { fcBaseCtx = null; } // resolwer tabel w kontekście czyta currentTables od nowa
 
@@ -1080,15 +1175,6 @@ function fcBuildWasmSnapshot(wb, idx) {
         if (rowsMeta[r] && rowsMeta[r].hidden) hiddenSet.add(r);
       }
     }
-    if (sn === currentSheetName && typeof lastAppliedFilters !== "undefined" && lastAppliedFilters && lastAppliedFilters.filtering
-      && typeof baseRows !== "undefined" && Array.isArray(baseRows) && typeof viewRows !== "undefined" && Array.isArray(viewRows)) {
-      const visible = new Set();
-      for (let i = 0; i < viewRows.length; i++) if (viewRows[i] && Number.isFinite(viewRows[i].rowIndex0)) visible.add(viewRows[i].rowIndex0);
-      for (let i = 0; i < baseRows.length; i++) {
-        const r0 = baseRows[i] && baseRows[i].rowIndex0;
-        if (Number.isFinite(r0) && !visible.has(r0)) hiddenSet.add(r0);
-      }
-    }
     fcWasmHiddenRowsBySheet.set(sn, hiddenSet);
     hiddenSet.forEach((r) => hiddenRows.push({ sheet: si, row: r, hidden: true }));
 
@@ -1401,7 +1487,9 @@ function fcApplyWasmResults(wb, idx, results, t0) {
 }
 
 function fcRunWasmEval(wb, idx) {
-  if (!fcBackend) return;
+  if (fcBackend) fcWithoutFilter(idx, () => fcRunWasmEvalNow(wb, idx)); // Worker nie zna filtra: liczy wyniki do pliku
+}
+function fcRunWasmEvalNow(wb, idx) {
   const version = ++fcWasmVersion;
   const t0 = performance.now();
   const sheetsNow = wb.SheetNames || [];
@@ -1448,7 +1536,7 @@ function fcRunWasmEval(wb, idx) {
   const wrapped = job.then((res) => {
     if (!res || res.stale || wb !== workbook || version !== fcWasmVersion) return;
     if (fcFreezeUncomputable(wb, idx, res.results)) { fcRunWasmEval(wb, idx); return; }
-    fcApplyWasmResults(wb, idx, res.results, t0);
+    if (fcWithoutFilter(idx, () => fcApplyWasmResults(wb, idx, res.results, t0))) fcFilterPaint();
   }).catch((err) => {
     // Bezpieczny fallback: zachowujemy ostatnie cached values z pliku, nie zawieszamy apki
     if (err && err.message === "disposed") return;
@@ -1624,7 +1712,7 @@ function swbFormulaSaveEdits(edits) {
   };
   fcIndex.entries.forEach((e, key) => {
     const ws = workbook.Sheets[e.sheet];
-    const cell = ws && ws[e.ref];
+    const cell = fcSavedCell(key, ws && ws[e.ref]);
     if (!cell || !cell.f || !cell._calc) return;
     const pe = edits[e.sheet] && edits[e.sheet][e.ref];
     const res = fcResultPayload(cell);
@@ -1741,6 +1829,77 @@ function fcTopoOrder(keys, idx) {
   return order;
 }
 
+// Liczy podane formuły po kolei (order z fcTopoOrder) i wpisuje wyniki do komórek.
+function fcEvalOrder(order, idx) {
+  const d1904 = fcIs1904();
+  let renderNeeded = false;
+  let rebuildNeeded = false; // rozlanie weszło w wiersze, których tabela nie rysuje
+  let changedCount = 0;
+  const spillTouched = []; // komórki rozlanego wyniku — ich zależne liczymy w następnym przebiegu
+  fcRecalcing = true;
+  // wspólna pamięć zakresów dla wszystkich formuł tego przeliczenia (zrzut Mateusza
+  // 2026-10-25: Enter/Wklej w arkuszu z ~300 LICZ.JEŻELI po całych kolumnach = 2 s blokady,
+  // bo każda formuła budowała od nowa ten sam zakres komórka po komórce)
+  fcContext(currentSheetName, 0, 0);
+  const matrixCache = FC.makeMatrixCache ? FC.makeMatrixCache() : null;
+  fcBaseCtx.matrixCache = matrixCache;
+  try {
+    // kolejność jest topologiczna, więc zwykle wystarcza jeden przebieg; następne tylko dla formuł, których
+    // zależności nie znamy do końca (ADR.POŚR, PRZESUNIĘCIE, nazwy z formułą) albo które się rozlewają
+    const passes = order.some((key) => { const e = idx.entries.get(key); return e && (e.inexact || e.spill); }) ? 3 : 1;
+    for (let pass = 0; pass < passes; pass++) {
+      let changedThisPass = false;
+      for (const key of order) {
+        const e = idx.entries.get(key);
+        if (!e || !e.ok || !e.ast) continue;
+        const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+        if (!cell || !cell.f) continue;
+        if (e.unresolved && fcHasSavedResult(cell, e)) continue; // nie umiemy policzyć — zapisany wynik zostaje
+        let v;
+        if ((e.spill || (e.ast && FC.isSpillFormula(e.ast))) && cell.F) {
+          let m;
+          try { m = FC.evaluateArray(e.ast, fcContext(e.sheet, e.r, e.c)); } catch { continue; }
+          if (m === FC.UNSUPPORTED) continue;
+          const res = fcSpill(e.sheet, e.r, e.c, cell, m);
+          res.changed.forEach(([rr, cc]) => {
+            if (matrixCache) matrixCache.invalidate(e.sheet, rr, cc);
+            changedCount++;
+            changedThisPass = true;
+            spillTouched.push([e.sheet, rr, cc]);
+            if (fcRefreshRow(e.sheet, rr, cc)) renderNeeded = true;
+            else if (e.sheet === currentSheetName) rebuildNeeded = true;
+          });
+          if (res.anchorChanged) {
+            if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
+            changedThisPass = true;
+            changedCount++;
+            if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
+          } else if (res.changed.length) {
+            // formuły z operatorem A1# zależą od kotwicy — przelicz także gdy zmienił się tylko ogon rozlania
+            spillTouched.push([e.sheet, e.r, e.c]);
+          }
+          continue;
+        }
+        try { v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c)); } catch { continue; }
+        if (v === FC.UNSUPPORTED) continue;
+        // system dat 1904: silnik liczy od 1900, więc goła liczba-data różni się o 1462 dni — zostaje ta z pliku
+        if (d1904 && cell.t === "n" && Math.abs(v - cell.v) === 1462) continue;
+        if (fcStore(cell, v)) {
+          if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
+          changedThisPass = true;
+          changedCount++;
+          if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
+        }
+      }
+      if (!changedThisPass) break;
+    }
+  } finally {
+    fcRecalcing = false;
+    if (fcBaseCtx) fcBaseCtx.matrixCache = null; // poza przeliczeniem komórki zmienia edycja — bez pamięci
+  }
+  return { changedCount, renderNeeded, rebuildNeeded, spillTouched };
+}
+
 function fcFlush() {
   const pending = fcPending;
   fcPending = null;
@@ -1830,7 +1989,7 @@ function fcFlush() {
     fcDependents(e.sheet, e.r, e.c).forEach((k2) => { if (!seen.has(k2)) { seen.add(k2); queue.push(k2); } });
     if (order.length > 200000) break; // bezpiecznik
   }
-  if (!order.length) return;
+  if (!order.length) { if (fcFilterRefresh()) fcFilterPaint(); return; }
   if (needsWasmWorkbook && uncachedOnly) {
     const orderNeedsWasm = order.some((key) => {
       const e = idx.entries.get(key);
@@ -1841,76 +2000,19 @@ function fcFlush() {
       return;
     }
   }
-  order = fcTopoOrder(order, idx);
-  const d1904 = fcIs1904();
-  let renderNeeded = false;
-  let rebuildNeeded = false; // rozlanie weszło w wiersze, których tabela nie rysuje
-  let changedCount = 0;
-  const spillTouched = []; // komórki rozlanego wyniku — ich zależne liczymy w następnym przebiegu
-  fcRecalcing = true;
-  // wspólna pamięć zakresów dla wszystkich formuł tego przeliczenia (zrzut Mateusza
-  // 2026-10-25: Enter/Wklej w arkuszu z ~300 LICZ.JEŻELI po całych kolumnach = 2 s blokady,
-  // bo każda formuła budowała od nowa ten sam zakres komórka po komórce)
-  fcContext(currentSheetName, 0, 0);
-  const matrixCache = FC.makeMatrixCache ? FC.makeMatrixCache() : null;
-  fcBaseCtx.matrixCache = matrixCache;
-  try {
-    // kolejność jest topologiczna, więc zwykle wystarcza jeden przebieg; następne tylko dla formuł, których
-    // zależności nie znamy do końca (ADR.POŚR, PRZESUNIĘCIE, nazwy z formułą) albo które się rozlewają
-    const passes = order.some((key) => { const e = idx.entries.get(key); return e && (e.inexact || e.spill); }) ? 3 : 1;
-    for (let pass = 0; pass < passes; pass++) {
-      let changedThisPass = false;
-      for (const key of order) {
-        const e = idx.entries.get(key);
-        if (!e || !e.ok || !e.ast) continue;
-        const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
-        if (!cell || !cell.f) continue;
-        if (e.unresolved && fcHasSavedResult(cell, e)) continue; // nie umiemy policzyć — zapisany wynik zostaje
-        let v;
-        if ((e.spill || (e.ast && FC.isSpillFormula(e.ast))) && cell.F) {
-          let m;
-          try { m = FC.evaluateArray(e.ast, fcContext(e.sheet, e.r, e.c)); } catch { continue; }
-          if (m === FC.UNSUPPORTED) continue;
-          const res = fcSpill(e.sheet, e.r, e.c, cell, m);
-          res.changed.forEach(([rr, cc]) => {
-            if (matrixCache) matrixCache.invalidate(e.sheet, rr, cc);
-            changedCount++;
-            changedThisPass = true;
-            spillTouched.push([e.sheet, rr, cc]);
-            if (fcRefreshRow(e.sheet, rr, cc)) renderNeeded = true;
-            else if (e.sheet === currentSheetName) rebuildNeeded = true;
-          });
-          if (res.anchorChanged) {
-            if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
-            changedThisPass = true;
-            changedCount++;
-            if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
-          } else if (res.changed.length) {
-            // formuły z operatorem A1# zależą od kotwicy — przelicz także gdy zmienił się tylko ogon rozlania
-            spillTouched.push([e.sheet, e.r, e.c]);
-          }
-          continue;
-        }
-        try { v = FC.evaluate(e.ast, fcContext(e.sheet, e.r, e.c)); } catch { continue; }
-        if (v === FC.UNSUPPORTED) continue;
-        // system dat 1904: silnik liczy od 1900, więc goła liczba-data różni się o 1462 dni — zostaje ta z pliku
-        if (d1904 && cell.t === "n" && Math.abs(v - cell.v) === 1462) continue;
-        if (fcStore(cell, v)) {
-          if (matrixCache) matrixCache.invalidate(e.sheet, e.r, e.c);
-          changedThisPass = true;
-          changedCount++;
-          if (fcRefreshRow(e.sheet, e.r, e.c)) renderNeeded = true;
-        }
-      }
-      if (!changedThisPass) break;
-    }
-  } finally {
-    fcRecalcing = false;
-    if (fcBaseCtx) fcBaseCtx.matrixCache = null; // poza przeliczeniem komórki zmienia edycja — bez pamięci
-  }
+  // Najpierw wyniki do pliku (bez filtra), potem to samo na ekran, z filtrem.
+  // Zmiana, od której nie zależy nic liczonego z filtrem, zostawia jego wyniki w spokoju.
+  const live = fcFilterKeys(idx);
+  const touches = order.some((key) => live.has(key) || fcFilter.base.has(key) || (live.size && /** @type {any} */ (idx.entries.get(key) || {}).spill));
+  let done = { changedCount: 0, renderNeeded: false, rebuildNeeded: false, spillTouched: [] };
+  const run = () => { done = fcEvalOrder(fcTopoOrder(order, idx), idx); };
+  let filtered = false;
+  if (touches) filtered = fcWithoutFilter(idx, run); else run();
+  const { changedCount, rebuildNeeded, spillTouched } = done;
+  const renderNeeded = done.renderNeeded || filtered;
   // formuły czytające komórki rozlanego wyniku (np. LICZ.JEŻELI po liście R4:R38) — kolejny przebieg
   spillTouched.forEach(([sh, rr, cc]) => swbFormulaTouched(sh, rr, cc));
-  if (changedCount) {
+  if (changedCount || filtered) {
     bumpSheetDataStamp();
     if (rebuildNeeded && typeof rebuildCurrentSheetData === "function") {
       rebuildCurrentSheetData(); // nowe/zniknięte wiersze z rozlania — dane od nowa (filtry i sort zostają)
@@ -2225,7 +2327,7 @@ function swbTotalCells() {
   } else {
     const letters = Array.from({ length: swbRealHeaderCount() }, (_, i) => XLSX.utils.encode_col(currentStartCol + i));
     baseRows.forEach((row) => letters.forEach((col, i) => {
-      if (typeof row.values[i] !== "number") return;
+      if (typeof row.values[i] !== "number" && !(row.values[i] instanceof Date)) return;
       const cell = ws[col + (row.rowIndex0 + 1)];
       if (cell && cell.f) see(cell.f, row.rowIndex0, currentStartCol + i);
     }));

@@ -756,6 +756,7 @@ function parseTablesFromEntries(entries) {
       totalsRowShown: /\btotalsRowShown="1"/.test(xml),
       headerRows: Number((xml.match(/\bheaderRowCount="(\d+)"/) || [])[1] ?? 1),
       totalsRows: Number((xml.match(/\btotalsRowCount="(\d+)"/) || [])[1] ?? 0),
+      filtered: /<filterColumn\b/.test(xml), // filtr z warunkiem: ukryte wiersze pomija też SUBTOTAL(1–11)
       // styl tabeli (paski wierszy) — table.js tableBandColorAt
       styleName: ((xml.match(/<tableStyleInfo\b[^>]*\bname="([^"]+)"/) || [])[1]) || "",
       rowStripes: /<tableStyleInfo\b[^>]*\bshowRowStripes="1"/.test(xml),

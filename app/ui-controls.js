@@ -2765,6 +2765,7 @@ if (removeFilter2Btn) {
 }
 
 let sheetLoadSeq = 0;
+let sheetViewSeq = 0; // ostatnie wczytanie, po którym arkusz ma już swój widok (drafts.js)
 let sheetLoadedName = null; // arkusz, którego wczytanie DOBIEGŁO końca (qsApplyOnSheet)
 loadBtn.addEventListener("click", () => {
   if (!isXlsxAvailable(true)) return;
@@ -2850,6 +2851,7 @@ loadBtn.addEventListener("click", () => {
       populateEditColumnSelect();
       resetValidationUi(); // nowy arkusz → zacznij walidację od zera (nie filtruj po starej regule)
       populateValidationColumns();
+      sheetViewSeq = loadSeq;
       swbViews.load(sheetName); // szukanie, filtry i sortowanie TEGO arkusza (filter-bar.js), zanim cokolwiek się narysuje
       withSceneTransition(() => {
         // Zwiń wysoki panel „Plik i arkusz" W TYM SAMYM przebiegu co render tabeli.
