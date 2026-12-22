@@ -317,6 +317,7 @@ function swbOpenHeaderMenu(th, point) {
     } });
     if (frozenNow) items.push({ id: "hdr-unfreeze", label: t("hdrUnfreeze"), run: () => { setSheetFrozenCols(0); toast(t("freezeColsOff"), "info"); } });
   }
+  const stillSame = swbKeepSelection(() => closeCellMenu()); // numer kolumny po Cofnij albo zmianie kolumn wskazuje inną
   const frag = document.createDocumentFragment();
   frag.appendChild(head);
   items.forEach((item, i) => {
@@ -330,7 +331,7 @@ function swbOpenHeaderMenu(th, point) {
     btn.addEventListener("click", () => {
       closeCellMenu({ restoreFocus: false });
       if (item.disabled) { if (blocker) toast(blocker, "info"); return; }
-      item.run();
+      if (stillSame()) item.run();
     });
     frag.appendChild(btn);
     if (item.disabled && blocker) {
@@ -372,7 +373,7 @@ if (theadEl) {
     return th && !target.closest("input") ? th : null;
   };
   theadEl.addEventListener("contextmenu", (e) => {
-    const th = thFrom(e.target);
+    const th = thFrom(swbTouchEl(e));
     if (!th || !workbook) return;
     e.preventDefault();
     swbOpenHeaderMenu(th, { x: e.clientX, y: e.clientY });
@@ -386,7 +387,7 @@ if (theadEl) {
   theadEl.addEventListener("touchstart", (e) => {
     lpCancel();
     if (e.touches.length !== 1 || !workbook) return;
-    const th = thFrom(e.target);
+    const th = thFrom(swbTouchEl(e));
     if (!th) return;
     lpX = e.touches[0].clientX;
     lpY = e.touches[0].clientY;

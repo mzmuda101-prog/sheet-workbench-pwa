@@ -411,6 +411,7 @@ function setFocusedCell(rowKey, colIndex0, options = {}) {
     return;
   }
   focusedCellState = { rowKey, colIndex0 };
+  if (options.keepSelection) swbRememberRangeRows();
   // Nowa aktywna komórka (kotwica) = świeży start: wyczyść poprzedni zakres,
   // chyba że jawnie go rozszerzamy (Shift → options.keepSelection). Dzięki temu
   // zwykły klik / strzałka daje pojedynczą komórkę, a nie zakres od starego końca.
@@ -433,6 +434,7 @@ function setSelectedCell(rowKey, colIndex0, options = {}) {
     return;
   }
   selectedCellState = { rowKey, colIndex0 };
+  swbRememberRangeRows();
   syncSelectedCellInDom(options);
   // Zaznaczenie mogło zwinąć się do 1×1 (lub rozszerzyć) — odśwież podświetlenie
   // wiersza, by przy pojedynczej komórce nie świecił cały wiersz.
@@ -440,6 +442,27 @@ function setSelectedCell(rowKey, colIndex0, options = {}) {
   syncRangeHighlightInDom();
   updateCellStats();
 }
+
+// Zakres to dwa rogi, a wiersze między nimi bierze z bieżącego widoku. Po zmianie filtra albo sortowania
+// te same rogi obejmowały inne wiersze i Usuń, Wyczyść czy Wytnij ruszały to, czego nikt nie zaznaczył.
+// Dlatego zakres pamięta swoje wiersze; gdy doszedłby choć jeden obcy, zostaje sama aktywna komórka.
+function swbRememberRangeRows() {
+  if (selectedCellState) selectedCellState.rows = getSelectionRectangle()?.rowKeys || null;
+}
+// Klucze wierszy od rogu do rogu, w kolejności widoku. Wprost z modelu: indeks nowego silnika
+// (swbVirt.indexOfKey) jest aktualny dopiero po narysowaniu tabeli.
+function swbRangeRowKeys(focus, end) {
+  const rows = (focus && swbSelView()?.rows) || [];
+  const at = (key) => rows.findIndex((row) => getRowSelectionKey(row) === key);
+  const a = focus ? at(focus.rowKey) : -1;
+  const b = end ? at(end.rowKey) : a;
+  return a < 0 || b < 0 ? [] : rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(getRowSelectionKey);
+}
+function swbDropWidenedRange() {
+  const known = selectedCellState?.rows;
+  if (known && swbRangeRowKeys(focusedCellState, selectedCellState).some((key) => !known.has(key))) selectedCellState = null;
+}
+let swbMenuGuard = null; // { same, close } otwartego menu (swbKeepSelection w filter-bar.js)
 
 function moveFocusedCell(rowDelta, colDelta, opts = {}) {
   if (!focusedCellState || !currentDisplayModel?.rows?.length || !currentDisplayModel?.headers?.length) return false;
@@ -1928,6 +1951,7 @@ function renderActiveTable() {
   if (hold && (hold.src !== viewRows || hold.sig !== JSON.stringify(multiSortState) || currentDisplayModel.mode !== "wide")) swbRowOrderHold = null;
   if (swbRowOrderHold) currentDisplayModel.rows = swbRowsInHeldOrder(currentDisplayModel.rows, currentDisplayModel.headers, swbRowOrderHold.pos);
   else sortRowsForHeaders(currentDisplayModel.rows, currentDisplayModel.headers);
+  swbDropWidenedRange();
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {
     flipNextRender = false;
@@ -1935,6 +1959,7 @@ function renderActiveTable() {
   } else {
     doRender();
   }
+  if (swbMenuGuard && !swbMenuGuard.same()) swbMenuGuard.close(); // menu mówi o wierszach, których widok już tak nie pokazuje
   updateWideLongToggle();
   if (typeof sheetEditUi !== "undefined") sheetEditUi.sync(); // paski edycji: pokaż po wczytaniu, odśwież po zmianie
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi(); // notatki w panelu filtrów (arkusz mógł się zmienić)

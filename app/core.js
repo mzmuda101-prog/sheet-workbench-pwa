@@ -791,6 +791,7 @@ let cfEvalCache = new Map(); // Map<sheetName, Map<cellRef, {fontColor?, fillCol
 let currentTables = {};
 let quickSearchOperatorsEnabled = false; // true = &&/|| traktowane jako operatory
 let currentFileName = "";
+let currentFileIsNew = false; // „Nowy skoroszyt” (nie plik z dysku) — „Zapisz jako” bez dopisku _edited
 let swbFileId = 0; // rośnie przy każdym otwarciu pliku (nazwa nie wystarcza: dwa pliki mogą się nazywać tak samo)
 // Oryginalne bajty wczytanego pliku (Uint8Array). Służą do zapisu metodą ZIP-patch:
 // podmieniamy tylko wartości edytowanych komórek w sheet.xml, zachowując tabele,
@@ -895,7 +896,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.15";
+const APP_BUILD_VERSION = "v1.16.16";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;

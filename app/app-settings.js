@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.16", pl: [
+    "iPhone i iPad: stuknięcie zaznacza dokładnie tę komórkę, w którą trafisz, także przy niskich wierszach z Excela. Menu komórki, wiersza i kolumny zawsze działa na tym, dla czego je otwarto, więc „Usuń wiersz” usuwa wiersz z tytułu menu. Gdy filtr lub sortowanie zmieni widok, menu się zamyka, a zaznaczenie nie obejmie wierszy, których nie zaznaczono.",
+    "iPad: na dolnym pasku widać nazwę bieżącego arkusza (stuknij, żeby przejść do innego), a przyciski górnego paska są większe. Przyciski „Odznacz” i „Do góry” nie zasłaniają już paska pod tabelą.",
+    "Shift+Spacja, a potem ⌘+ lub ⌘− (Ctrl na Windows) od razu wstawia lub usuwa zaznaczony wiersz. Nowy skoroszyt zapisuje się pod swoją nazwą, bez dopisku „_edited”.",
+  ], en: [
+    "iPhone and iPad: a tap selects exactly the cell you hit, even with low rows from Excel. The cell, row and column menus always act on what they were opened for, so “Delete row” removes the row in the menu title. When a filter or sorting changes the view, the menu closes and the selection never takes in rows you did not select.",
+    "iPad: the bottom bar shows the name of the current sheet (tap it to switch), and the top bar buttons are larger. The “Deselect” and “To top” buttons no longer cover the bar below the table.",
+    "Shift+Space followed by ⌘+ or ⌘− (Ctrl on Windows) inserts or deletes the selected row right away. A new workbook is saved under its own name, without the “_edited” suffix.",
+  ] },
   { v: "v1.16.15", pl: [
     "Szukanie z klawiatury: strzałka w dół wchodzi na pierwszy wynik, także od razu po wpisaniu słowa, a kolejne strzałki idą po liście po jednym wyniku.",
   ], en: [

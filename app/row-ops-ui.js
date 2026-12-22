@@ -74,7 +74,8 @@ const swbRowOpsUi = (() => {
       c0: currentStartCol + v0,
       c1: currentStartCol + Math.min(v1, real - 1),
       derived: v0 > real - 1,
-      wholeRows: !!rect && rect.colMin === 0 && rect.colMax >= last,
+      // bez zakresu: Shift+Spacja podświetla cały wiersz samym trybem zaznaczenia (table.js)
+      wholeRows: rect ? rect.colMin === 0 && rect.colMax >= last : !isCellSelectionMode() && !isPreRowKey(focusedCellState.rowKey),
       wholeCols: !!rect && rect.rowStart === 0 && rect.rowEnd === rect.model.rows.length - 1 && rect.model.rows.length > 1,
       viewCol: v0,
     };
@@ -251,6 +252,7 @@ const swbRowOpsUi = (() => {
   }
   function closeMenu(refocus) {
     if (!menuEl || menuEl.hidden) return;
+    swbMenuGuard = null;
     menuEl.hidden = true;
     if (menuFrom && menuFrom.getAttribute && menuFrom.hasAttribute("aria-expanded")) menuFrom.setAttribute("aria-expanded", "false");
     if (refocus && menuFrom && menuFrom.focus) menuFrom.focus({ preventScroll: true });
@@ -263,6 +265,7 @@ const swbRowOpsUi = (() => {
     const m = ensureMenu();
     if (!m.hidden && menuFrom === (from || at) && at instanceof Element) { closeMenu(false); return false; }
     closeMenu(false);
+    const restoreSelection = swbKeepSelection(() => closeMenu(true));
     m.setAttribute("aria-label", t(which === "del" || which === "delKey" ? "roMenuDelAria" : "roMenuInsAria"));
     m.replaceChildren(...list.map((it) => {
       const b = document.createElement("button");
@@ -278,7 +281,7 @@ const swbRowOpsUi = (() => {
       txt.className = "app-menu-item-text";
       txt.textContent = it.label;
       b.append(s, txt);
-      b.addEventListener("click", () => { closeMenu(false); it.run(); });
+      b.addEventListener("click", () => { closeMenu(false); if (restoreSelection()) it.run(); });
       return b;
     }));
     m.hidden = false;
@@ -329,7 +332,7 @@ const swbRowOpsUi = (() => {
     const tableEl = document.getElementById("dataTable");
     if (!tableEl) return;
     tableEl.addEventListener("contextmenu", (e) => {
-      const h = headTarget(e.target);
+      const h = headTarget(swbTouchEl(e));
       if (!h || !canEdit()) return;
       e.preventDefault();
       selectForHead(h);
@@ -341,7 +344,7 @@ const swbRowOpsUi = (() => {
     tableEl.addEventListener("touchstart", (e) => {
       cancel();
       if (e.touches.length !== 1) return;
-      const h = headTarget(e.target);
+      const h = headTarget(swbTouchEl(e));
       if (!h || !canEdit()) return;
       sx = e.touches[0].clientX; sy = e.touches[0].clientY;
       timer = window.setTimeout(() => {

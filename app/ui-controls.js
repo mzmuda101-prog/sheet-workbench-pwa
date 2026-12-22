@@ -1219,7 +1219,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     multiSortState = [];
     sortState = { col: "", dir: "asc" };
     currentFileName = file.name;
-    if (!opts.reopen) swbFileId += 1;
+    if (!opts.reopen) { swbFileId += 1; currentFileIsNew = !!opts.isNew; }
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;
@@ -2666,7 +2666,7 @@ async function saveWorkbookAs() {
   }
 
   // Fallback bez FSA: zapytaj o nazwę (własny modal, nie window.prompt) i pobierz kopię.
-  const nameRaw = await promptSaveAsName(`${base}_edited.xlsx`);
+  const nameRaw = await promptSaveAsName(`${base}${currentFileIsNew ? "" : "_edited"}.xlsx`);
   if (!nameRaw) return;
   let name = nameRaw.trim();
   if (!name) return;
@@ -3693,6 +3693,16 @@ function updateScrollTopFab() {
   scrollTopFabEl.classList.toggle("is-visible", show);
 }
 
+// „Do góry” i „Odznacz” stoją nad dolną krawędzią TABELI, nie panelu — pod tabelą są paski o zmiennej
+// wysokości (karty arkuszy, Σ, polecenia na telefonie) i przyciski zasłaniały ich prawy koniec.
+if (tableWrapEl && typeof ResizeObserver === "function") {
+  new ResizeObserver(() => {
+    const host = tableWrapEl.parentElement;
+    if (!host || !tableWrapEl.clientHeight) return;
+    host.style.setProperty("--below-table", `${Math.max(0, Math.round(host.getBoundingClientRect().bottom - tableWrapEl.getBoundingClientRect().bottom))}px`);
+  }).observe(tableWrapEl);
+}
+
 if (scrollTopFabEl && tableWrapEl) {
   scrollTopFabEl.addEventListener("click", () => {
     tableWrapEl.scrollTo({ top: 0, behavior: prefersReducedMotion ? "auto" : "smooth" });
@@ -4596,7 +4606,7 @@ tableEl.addEventListener("pointerdown", (e) => { lastTbodyPointerType = e.pointe
 document.addEventListener("pointerdown", (e) => {
   if (!activeCellEditor || !activeCellEditor.td) return;
   if (e.target === activeCellEditor.input) return;      // normalne wejście w pole
-  if (activeCellEditor.td.contains(e.target)) lastPointerInEditedCell = Date.now();
+  if (activeCellEditor.td.contains(swbTouchEl(e))) lastPointerInEditedCell = Date.now();
 }, true);
 
 // Komórka siatki pod zdarzeniem: dane (tbody) albo wiersz nad nagłówkiem (thead tr.pre-row).
@@ -4645,7 +4655,7 @@ function onGridCellClick(e) {
   //   • przytrzymanie dalej otwiera to samo menu (filter-bar.js) — nasz dodatek.
   // Dawniej drugie stuknięcie od razu edytowało, a menu było tylko pod przytrzymaniem.
   if (lastTbodyPointerType === "touch" && !activeCellEditor) {
-    const now = (typeof swbForwardedTapAt === "number" && swbForwardedTapAt) || Date.now();
+    const now = Date.now();
     const tapKey = `${rowKey}:${colIndex0}`;
     const dbl = lastCellTap.key === tapKey && now - lastCellTap.at < 420;
     lastCellTap = { key: tapKey, at: now };

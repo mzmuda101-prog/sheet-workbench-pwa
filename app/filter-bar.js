@@ -267,6 +267,55 @@ function swbMenuOpenedByLongPress() {
 }
 document.addEventListener("touchstart", () => { swallowLongPressMenuClick = false; }, { capture: true, passive: true });
 
+// Safari i Chrome „przyciągają” palec do pobliskiego klikalnego elementu, a w siatce jedynym takim jest
+// aktywna komórka (tabindex=0). Przy wierszach ~20 px stuknięcie wiersz niżej trafiało w nią i otwierało
+// jej menu, a „Usuń wiersz” usuwał nie ten wiersz. Liczy się to, co leży pod palcem.
+const swbIsFinger = (e) => e.pointerType === "touch" || e.pointerType === "pen";
+function swbTouchEl(e) {
+  if (!e.touches && !swbIsFinger(e)) return e.target; // mysz i klawisz menu wskazują dokładnie
+  const p = e.touches ? e.touches[0] : e;
+  return (p && document.elementFromPoint(p.clientX, p.clientY)) || e.target;
+}
+let touchTap = null; // { el, x, y } ostatniego dotknięcia
+document.addEventListener("pointerdown", (e) => {
+  touchTap = swbIsFinger(e) ? { el: swbTouchEl(e), x: e.clientX, y: e.clientY } : null;
+}, true);
+document.addEventListener("pointercancel", () => { touchTap = null; }, true);
+// przeciągnięcie rysikiem też może skończyć się „click” — to nie stuknięcie
+document.addEventListener("pointerup", (e) => { if (touchTap && Math.hypot(e.clientX - touchTap.x, e.clientY - touchTap.y) > 10) touchTap = null; }, true);
+window.addEventListener("click", (e) => {
+  if (!e.isTrusted || !touchTap || !tableEl) return;
+  const tap = touchTap;
+  touchTap = null;
+  const target = /** @type {Element} */ (e.target);
+  if (!tableEl.contains(target)) return;
+  const real = tap.el.isConnected ? tap.el : document.elementFromPoint(tap.x, tap.y); // wiersz mógł się przerysować
+  const cell = real?.closest("td, th");
+  if (!cell || !tableEl.contains(cell) || cell === target.closest("td, th")) return;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+  real.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: e.detail, clientX: tap.x, clientY: tap.y }));
+}, true);
+
+// Menu działa na tym, dla czego je otwarto — także gdy zaznaczenie zmieni się, zanim wybierze się pozycję.
+// Zwraca funkcję: przywróć tamto zaznaczenie; false = to już inny arkusz, plik wczytany od nowa, inne kolumny
+// albo inne wiersze w zaznaczeniu (filtr, sortowanie). Taka zmiana od razu zamyka menu (renderActiveTable).
+function swbKeepSelection(close) {
+  const [focus, end, kind, wb, sheet] = [focusedCellState, selectedCellState, selectionKind, workbook, currentSheetName];
+  const seen = () => JSON.stringify([currentDisplayModel?.mode, currentDisplayModel?.headers, swbRangeRowKeys(focus, end)]);
+  const before = seen();
+  const same = () => wb === workbook && sheet === currentSheetName && seen() === before;
+  swbMenuGuard = { same, close };
+  return () => {
+    if (!same()) return false;
+    if (focus === focusedCellState && end === selectedCellState && kind === selectionKind) return true;
+    setSelectionKind(kind, { repaint: false });
+    setFocusedCell(focus ? focus.rowKey : "", focus ? focus.colIndex0 : -1, { scroll: false });
+    if (end) setSelectedCell(end.rowKey, end.colIndex0, { scroll: false });
+    return true;
+  };
+}
+
 // Wartość komórki w składni szybkiego szukania. null = nie da się jej wyrazić
 // (&&, ||, { } rozbiłyby zapytanie na części; „ !” parser bierze za wykluczenie słowa,
 // a cudzysłów w środku zamknąłby frazę — „Uwaga !pilne” dawało dwa warunki).
@@ -562,6 +611,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
   cellMenuReturnFocus = viaKeyboard ? td : null;
   head.append(h, v);
 
+  const restoreSelection = swbKeepSelection(() => closeCellMenu());
   const frag = document.createDocumentFragment();
   frag.appendChild(head);
   cellMenuItems(cellMenuTarget).forEach((item, i) => {
@@ -571,7 +621,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
     btn.setAttribute("role", "menuitem");
     btn.tabIndex = i === 0 ? 0 : -1;
     btn.textContent = item.label;
-    btn.addEventListener("click", item.run);
+    btn.addEventListener("click", () => { if (restoreSelection()) item.run(); else closeCellMenu({ restoreFocus: false }); });
     frag.appendChild(btn);
   });
   cellMenuEl.replaceChildren(frag);
@@ -607,6 +657,7 @@ function openCellMenu(td, point, { viaKeyboard = false } = {}) {
 
 function closeCellMenu({ restoreFocus = true } = {}) {
   if (!cellMenuEl || cellMenuEl.classList.contains("hidden")) return;
+  swbMenuGuard = null;
   cellMenuEl.classList.add("hidden");
   cellMenuEl.replaceChildren();
   const back = cellMenuReturnFocus;
@@ -627,7 +678,7 @@ function cellMenuTd(target) {
 if (cellMenuEl && tbodyEl) {
   // Mysz: prawy klik. (Android przy przytrzymaniu też wysyła contextmenu.)
   tableEl.addEventListener("contextmenu", (e) => {
-    const td = cellMenuTd(e.target);
+    const td = cellMenuTd(swbTouchEl(e));
     if (!td || !workbook) return;
     e.preventDefault();
     openCellMenu(td, { x: e.clientX, y: e.clientY });
@@ -643,7 +694,7 @@ if (cellMenuEl && tbodyEl) {
   tableEl.addEventListener("touchstart", (e) => {
     lpCancel();
     if (e.touches.length !== 1 || !workbook) return;
-    const td = cellMenuTd(e.target);
+    const td = cellMenuTd(swbTouchEl(e));
     if (!td) return;
     const touch = e.touches[0];
     lpX = touch.clientX;
