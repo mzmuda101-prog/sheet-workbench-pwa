@@ -416,6 +416,24 @@ function budgetFile() {
     await a.settled();
     await colsMatch(a, "J. Ponów przy filtrze, potem bez filtra", [7, "g3", "g3", "g3"], "G6");
   });
+  // to samo bez zmiany arkusza: po Cofnij dołożone wiersze znikają z tabeli, więc Ponów przy filtrze musi je odtworzyć
+  parts.push(async (start) => {
+    const a = await start(file);
+    const filter = async (q) => { await a.page.evaluate((x) => { searchQueryEl.value = x; applyFilterBtn.click(); }, q); await a.settled(); };
+    await a.clip("n1\tx\t1\nn2\tstały\t2");
+    await a.click("A6");
+    await a.paste();
+    await a.key(`${MOD}+z`);
+    await a.key("Escape");
+    await a.click("A2");
+    await filter("stały");
+    await a.key(`${MOD}+Shift+z`);
+    ok("J. wiersze pod danymi, Ponów przy filtrze: widać tylko pasujący", (await a.shown("A6")) === null && (await a.shown("A7")) === "n2", [await a.shown("A6"), await a.shown("A7")]);
+    await filter("");
+    const file2 = (await a.saved()).Sheets.Dane;
+    const got = [await a.shown("A6"), await a.shown("C7"), ...(await a.get("A6", "C7")), file2.A6?.v ?? null, file2.C7?.v ?? null];
+    ok("J. wiersze pod danymi, Ponów przy filtrze, potem bez filtra", eq(got, ["n1", "2", "n1", 2, "n1", 2]), got);
+  });
 
   parts.push(async (start) => {
     const a = await start(file);
