@@ -995,8 +995,7 @@ body.splashing {
 [data-theme="dark"] .scroll-top-fab,
 [data-theme="dark"] .clear-sel-fab {
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--panel) 80%, transparent) 0%, color-mix(in srgb, var(--panel) 90%, transparent) 100%);
+  background: linear-gradient(var(--panel), var(--panel)), var(--surface); /* kryjące: przycisk leży na białym arkuszu */
 }
 
 /* Przycisk „Odznacz" (dotykowy zamiennik Esc, gdy aktywne zaznaczenie/fokus).
@@ -4004,6 +4003,8 @@ thead tr.header-row th {
   transition: background var(--t-fast);
   position: relative;
 }
+/* numer wiersza nagłówka zostaje po lewej jak pozostałe numery (reguła wyżej go odklejała) */
+thead tr.header-row th:first-child { position: sticky; }
 
 @media (hover: hover) {
   thead th:hover { background: rgba(47,111,92,.06); }
@@ -8902,8 +8903,8 @@ body.rp-active { overflow: hidden; }
 /* za wąska liczba / data / PRAWDA → ### jak w Excelu (cell-spill.js); sam tekst komórki zostaje w DOM */
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash { font-size: 0 !important; text-overflow: clip; }
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash::before { content: attr(data-hash); font-size: var(--hash-fs); }
-/* data / liczba mieści się tylko bez odstępów po bokach (cell-spill.js) — cała, jak w Excelu, zamiast ### */
-:is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-fit { padding-left: 0; padding-right: 0; text-overflow: clip; }
+/* data mieści się tylko bez odstępów po bokach (cell-spill.js) — cała, jak w Excelu, zamiast ### */
+:is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-fit { padding-left: calc(1px * var(--table-zoom)); padding-right: calc(1px * var(--table-zoom)); text-overflow: clip; }
 
 /* wyskakujące: kolory i obramowania */
 .fmt-pop { width: 248px; padding: 6px; }
