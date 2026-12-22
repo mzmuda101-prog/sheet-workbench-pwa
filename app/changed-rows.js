@@ -12,6 +12,8 @@
 let swbChangedOnly = "";
 /** @type {Map<string, Set<number>>} arkusz → numery wierszy (od 0) zmienione od otwarcia pliku */
 const swbChangedSinceOpen = new Map();
+/** Zmiany wpisane już do pliku w pamięci przez operację na arkuszu, ale jeszcze niezapisane na dysk. @type {Map<string, Set<number>>} */
+const swbChangedCarried = new Map();
 const swbChangedOnlyEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("changedOnly"));
 
 /** Wiersz (od 0) z adresu komórki „C7” → 6. */
@@ -34,7 +36,7 @@ function swbChangedRowSet() {
   if (!swbChangedOnly) return null;
   // @ts-ignore — globalne z core.js
   const sheet = typeof currentSheetName === "string" ? currentSheetName : "";
-  const out = new Set(swbChangedOnly === "all" ? (swbChangedSinceOpen.get(sheet) || []) : []);
+  const out = new Set(swbChangedOnly === "all" ? (swbChangedSinceOpen.get(sheet) || []) : (swbChangedCarried.get(sheet) || []));
   // @ts-ignore — globalne z core.js
   const pend = (typeof pendingEdits !== "undefined" && pendingEdits && pendingEdits[sheet]) || {};
   Object.keys(pend).forEach((ref) => { const r = swbRowFromRef(ref); if (r >= 0) out.add(r); });
@@ -58,9 +60,28 @@ function swbSetChangedOnly(/** @type {string} */ mode, { rerun = true } = {}) {
   if (rerun && typeof swbRerunFilters === "function") swbRerunFilters();
 }
 
+/** Zmienione wiersze przed wczytaniem pliku od nowa (pendingEdits zaraz się wyzerują). */
+function swbChangedCarry() {
+  // @ts-ignore — globalne z core.js
+  Object.entries(pendingEdits || {}).forEach(([sheet, cells]) => {
+    const set = swbChangedCarried.get(sheet) || new Set();
+    Object.keys(cells || {}).forEach((ref) => { const r = swbRowFromRef(ref); if (r >= 0) set.add(r); });
+    swbChangedCarried.set(sheet, set);
+  });
+}
+/** Wstawione / usunięte wiersze przesuwają numery zapamiętanych. */
+function swbChangedShift(/** @type {string} */ sheet, /** @type {any[]} */ ops) {
+  [swbChangedSinceOpen, swbChangedCarried].forEach((m) => {
+    const set = m.get(sheet);
+    // @ts-ignore — filter-bar.js
+    if (set) m.set(sheet, new Set([...set].map((r) => swbShiftIndex(r, "row", ops)).filter((r) => r >= 0)));
+  });
+}
+
 /** Nowy plik: zmiany i filtr od zera (ponowne wczytanie po operacji na arkuszu — bez zmian). */
 function swbChangedReset() {
   swbChangedSinceOpen.clear();
+  swbChangedCarried.clear();
   swbChangedOnly = "";
   swbChangedSyncUi();
 }

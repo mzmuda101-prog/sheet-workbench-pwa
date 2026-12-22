@@ -129,6 +129,8 @@ const swbRowOpsUi = (() => {
         return sheet;
       }, () => t(`roDone${key}`, { n: total }), {
         undo: t(`roStep${key}`, { n: total }),
+        shift: ops.map((o) => ({ axis, kind, at: o.at, count: o.count })),
+        anchor: kind === "ins" && axis === "row" ? { row: side === "after" ? tg.rows[tg.rows.length - 1] : tg.rows[0], after: side === "after" } : null,
         undoKey: "roUndone",
         redoKey: "roRedone",
         failKey: "roFailed",
@@ -157,6 +159,8 @@ const swbRowOpsUi = (() => {
       const view = typeof swbSelView === "function" ? swbSelView() : currentDisplayModel;
       if (!view || !view.rows || !view.rows.length) return;
       const keyAt = (r0) => {
+        const exact = view.rows.find((row) => row.rowIndex0 === r0); // w widoku posortowanym „pierwszy dalszy” to inny wiersz
+        if (exact) return getRowSelectionKey(exact);
         let best = null;
         for (const row of view.rows) {
           if (!Number.isFinite(row.rowIndex0)) continue;

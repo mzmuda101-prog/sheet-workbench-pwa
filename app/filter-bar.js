@@ -729,9 +729,9 @@ if (cellMenuEl && tbodyEl) {
 // SAMO jak parser (resolveScopedTerm): prefiks jest kolumną tylko, gdy równa się nazwie
 // nagłówka. Zapisujemy je, bo przy braku kolumny parser po cichu szukałby tekstu
 // „Status:=W toku” w całym wierszu — i filtr dawałby zero wierszy bez słowa wyjaśnienia.
-function vsQueryColumns(query, opsEnabled) {
+function vsQueryColumns(query, opsEnabled, headers = currentHeaders) {
   if (!opsEnabled || !String(query || "").includes(":")) return [];
-  const known = new Set(currentHeaders.map((h) => normalizeHeaderKey(h)).filter(Boolean));
+  const known = new Set(headers.map((h) => normalizeHeaderKey(h)).filter(Boolean));
   const out = new Set();
   String(query).split(/&&|\|\||[{}]/).forEach((raw) => {
     const q = raw.trim().replace(/^!\s*/, "");
@@ -773,11 +773,8 @@ function vsDatePart() {
   return { mode, from, to, days, empty, neg: !!dateNegateEl.checked, cols: Array.from(columnSelections.date).sort() };
 }
 
-function captureViewState() {
-  const snap = lastAppliedFilters;
-  const filtering = !!(snap && snap.filtering);
-  let filter = null;
-  if (filtering) {
+// Filtr z kontrolek (bez pytania, czy został zatwierdzony) albo null.
+function vsFilterPart() {
     const f = {};
     const f1 = vsTextPart(searchQueryEl, filterModeEl, filterNegateEl, filterEmptyModeEl, filterOperatorsEl, columnSelections.filter1);
     if (f1) f.f1 = f1;
@@ -797,8 +794,14 @@ function captureViewState() {
     if (validationState && validationState.showOnly) f.validation = true;
     if (typeof swbNotesOnly !== "undefined" && swbNotesOnly) f.notes = true;
     if (typeof swbChangedOnly !== "undefined" && swbChangedOnly) f.changed = swbChangedOnly;
-    if (Object.keys(f).length) filter = f;
-  }
+    return Object.keys(f).length ? f : null;
+}
+
+// marking: także szukanie w trybie „zaznacz” / „podświetl”, które niczego nie ukrywa.
+function captureViewState({ marking = false } = {}) {
+  const snap = lastAppliedFilters;
+  const filtering = !!(snap && snap.filtering);
+  const filter = filtering || (marking && snap && snap.marking) ? vsFilterPart() : null;
   normalizeSortState();
   const total = Array.isArray(baseRows) ? baseRows.length : 0;
   return {
@@ -929,7 +932,7 @@ function vsSetText(p, queryEl, modeEl, negateEl, emptyEl, opsEl, colSet) {
   if (modeEl) modeEl.value = p ? p.mode || "contains" : "contains";
   if (negateEl) negateEl.checked = !!(p && p.neg);
   if (emptyEl) emptyEl.value = p ? p.empty || "all" : "all";
-  if (opsEl) opsEl.checked = !!(p && p.ops);
+  if (opsEl && p) opsEl.checked = !!p.ops; // bez filtra zostaje to, co ustawił resetFilterInputs (zapamiętany wybór)
   colSet.clear();
   // Nazwy z zapisu mapujemy na DOKŁADNĄ pisownię nagłówków tego pliku (resolveIndexes
   // porównuje dosłownie, a sprawdzenie brakujących kolumn szło bez wielkości liter).
@@ -941,7 +944,8 @@ function vsSetText(p, queryEl, modeEl, negateEl, emptyEl, opsEl, colSet) {
 }
 
 // { ok: true, shown } albo { ok: false, problems } — w tym drugim przypadku NIC nie zmieniono.
-function applyViewState(vs) {
+// order: numery wierszy w kolejności, w jakiej mają stać (posortowany widok); render: false = rysuje wywołujący.
+function applyViewState(vs, { order = null, render = true } = {}) {
   const problems = viewStateProblems(vs);
   if (problems.length) return { ok: false, problems };
   const f = (vs && vs.filter) || null;
@@ -990,11 +994,163 @@ function applyViewState(vs) {
   updateColumnSummary();
   updateDateChipsActive();
   filtersCommitted = !!f;
+  if (vs && vs.look) {
+    const { action, cells, cellsDate } = vs.look;
+    quickSearchHighlightMode = action === "highlight";
+    quickSearchCellsMode = action === "cells";
+    quickSearchFilterCellsMode = action === "filter-cells";
+    [quickSearchActionEl, quickSearchPopupActionEl].forEach((el) => { if (el) el.value = action; });
+    if (highlightMatchCellsEl) highlightMatchCellsEl.checked = cells;
+    if (highlightMatchCellsDateEl) highlightMatchCellsDateEl.checked = cellsDate;
+  }
   applyFilters();
   sortRows();
+  if (order && multiSortState.length) {
+    swbRowOrderHold = { src: viewRows, sig: JSON.stringify(multiSortState), pos: new Map(order.map((r, i) => [r, i])) };
+  }
   if (typeof updateSortControls === "function") updateSortControls();
   if (typeof renderSmartFilterUi === "function") renderSmartFilterUi();
   // Synchronicznie: wywołujący (spisywanie) od razu czyta nowy model widoku.
-  scheduleViewRefresh({ table: true, analyses: true, filterBadge: true, immediate: true });
+  if (render) scheduleViewRefresh({ table: true, analyses: true, filterBadge: true, immediate: true });
   return { ok: true, shown: viewRows.length };
+}
+
+// ── Widok po operacji, która wczytuje plik od nowa ──────────────────────────────
+// Wstawianie i usuwanie wierszy / kolumn, „Formatuj jako tabelę” oraz ich Cofnij i Ponów (sheet-ops-ui.js):
+// szukanie, filtry i sortowanie zostają, a warunki idą za SWOJĄ kolumną, także gdy zmieniła nazwę (kolumna bez
+// nazwy nazywa się literą, powtórzona ma numer).
+
+// Wiersze pokazywane mimo filtra: wstawione przed chwilą (puste, więc do niczego nie pasują). Jak w Excelu
+// znikają dopiero przy następnym filtrowaniu.
+/** @type {{ wb: any, sheet: string, key: string, rows: Set<number> } | null} */
+let swbPinnedRows = null;
+function swbPinnedNow() {
+  const p = swbPinnedRows;
+  return p && p.wb === workbook && p.sheet === currentSheetName && p.key === JSON.stringify(vsFilterPart()) ? p.rows : null;
+}
+
+/** Zmiana układu arkusza; `at` od 1, w kolejności wykonania. @typedef {{ axis: "row"|"col", kind: "ins"|"del", at: number, count: number }} SwbShift */
+
+/** Nowe miejsce wiersza / kolumny (od 0) po operacjach; -1 = usunięte. */
+function swbShiftIndex(/** @type {number} */ i, /** @type {"row"|"col"} */ axis, /** @type {SwbShift[]} */ ops) {
+  for (const o of ops) {
+    if (o.axis !== axis || i < o.at - 1) continue;
+    if (o.kind === "ins") i += o.count;
+    else if (i < o.at - 1 + o.count) return -1;
+    else i -= o.count;
+  }
+  return i;
+}
+/** @returns {SwbShift[]} */
+function swbShiftInverse(/** @type {SwbShift[]} */ ops) {
+  return ops.map((o) => /** @type {SwbShift} */ ({ ...o, kind: o.kind === "ins" ? "del" : "ins" })).reverse();
+}
+
+function swbGrabView() {
+  const pinned = swbPinnedNow();
+  const wide = currentDisplayModel && currentDisplayModel.mode === "wide";
+  return {
+    vs: {
+      ...captureViewState({ marking: true }),
+      look: { action: quickSearchActionEl ? quickSearchActionEl.value : "filter", cells: !!highlightMatchCellsEl?.checked, cellsDate: !!highlightMatchCellsDateEl?.checked },
+    },
+    heads: currentHeaders.slice(0, swbRealHeaderCount()),
+    startCol: currentStartCol,
+    headerRow: currentHeaderRow,
+    order: wide && multiSortState.length ? currentDisplayModel.rows.map((r) => r.rowIndex0) : null,
+    pinned: pinned ? [...pinned] : [],
+    validation: validationState.showOnly ? { ...validationState } : null,
+  };
+}
+function swbViewSame(a, b) {
+  const key = (v) => JSON.stringify([v.vs.filter, v.vs.sort, v.vs.look]);
+  return !!a && !!b && key(a) === key(b);
+}
+
+// Zapytanie bez warunków na usunięte kolumny. Tylko proste „a && b”; przy „lub” i odwróceniu wycięcie
+// jednej części zmieniłoby sens reszty, więc znika całe.
+function vsDropConditions(p, uses) {
+  if (p.neg || /\|\|(?![^{]*\})/.test(p.q)) return "";
+  return p.q.split(/&&(?![^{]*\})/).map((x) => x.trim()).filter((x) => x && !uses(x)).join(" && ");
+}
+
+// Odtworzenie widoku `v` (swbGrabView sprzed operacji) w świeżo wczytanym arkuszu, przed rysowaniem.
+// anchor: wiersz (od 0, sprzed operacji), przy którym stoją wstawione. Zwraca nazwy kolumn, których
+// filtr albo sortowanie zniknęły razem z nimi.
+function swbRestoreView(v, /** @type {SwbShift[]} */ ops = [], /** @type {{ row: number, after: boolean } | null} */ anchor = null) {
+  const real = swbRealHeaderCount();
+  const colOf = (i) => {
+    const abs = swbShiftIndex(v.startCol + i, "col", ops);
+    const c = abs < 0 ? -1 : abs - currentStartCol;
+    return c >= 0 && c < real ? c : -1;
+  };
+  const to = new Map(); // stara nazwa → nowa albo null
+  v.heads.forEach((name, i) => { const c = colOf(i); to.set(name, c < 0 ? null : currentHeaders[c]); });
+  const byKey = new Map(v.heads.map((h) => [normalizeHeaderKey(h), h]));
+  const renames = [...to].filter(([a, b]) => b != null && a !== b);
+  const lost = new Set();
+  const nameOf = (n) => {
+    const old = to.has(n) ? n : byKey.get(normalizeHeaderKey(n));
+    if (old === undefined) return n; // kolumna wyliczana — stoi za arkuszem, nazwa bez zmian
+    if (to.get(old) == null) lost.add(old);
+    return to.get(old);
+  };
+  const cols = (list) => list.map(nameOf).filter((n) => n != null);
+  const isGone = (n) => nameOf(n) == null;
+  const text = (p) => {
+    if (!p) return undefined;
+    const kept = cols(p.cols);
+    if (p.cols.length && !kept.length) return undefined;
+    const uses = (part) => vsQueryColumns(part, p.ops, v.heads).some(isGone);
+    const q = uses(p.q) ? vsDropConditions(p, uses) : p.q;
+    if (!q && p.empty === "all") return undefined;
+    return { ...p, q: swbRenameInQuery(q, p.ops ? renames : []), cols: kept, qcols: [] };
+  };
+
+  const f = v.vs.filter ? { ...v.vs.filter } : null;
+  if (f) {
+    f.f1 = text(f.f1);
+    f.f2 = text(f.f2);
+    if (f.date) {
+      const kept = cols(f.date.cols);
+      f.date = f.date.cols.length && !kept.length ? undefined : { ...f.date, cols: kept };
+    }
+    if (f.smart && !getSmartModel()) { delete f.smart; toast(t("vsProblemSmart"), "warning"); }
+    if (f.validation) {
+      const c = colOf(v.validation.colIdx);
+      if (c < 0) { lost.add(v.heads[v.validation.colIdx]); delete f.validation; }
+      else {
+        validationState = { ...v.validation, colIdx: c };
+        if (validationColumnEl) validationColumnEl.value = String(c);
+        if (validationShowOnlyWrapEl) validationShowOnlyWrapEl.classList.remove("hidden");
+      }
+    }
+  }
+  const filter = f && Object.values(f).some(Boolean) ? f : null;
+  const sort = v.vs.sort.map((r) => ({ col: nameOf(r.col), dir: r.dir })).filter((r) => r.col != null);
+
+  // nowe wiersze: numery po wszystkich operacjach
+  let fresh = [];
+  ops.forEach((o) => {
+    if (o.axis !== "row") return;
+    fresh = fresh.map((r) => swbShiftIndex(r, "row", [o])).filter((r) => r >= 0);
+    if (o.kind === "ins") for (let k = 0; k < o.count; k++) fresh.push(o.at - 1 + k);
+  });
+  const rowOf = (r) => swbShiftIndex(r, "row", ops);
+  let order = v.order && sort.length === v.vs.sort.length ? v.order.map(rowOf).filter((r) => r >= 0) : null;
+  if (order && fresh.length) {
+    const at = anchor ? order.indexOf(rowOf(anchor.row)) : -1;
+    if (at >= 0) order.splice(at + (anchor.after ? 1 : 0), 0, ...fresh);
+    else order = null; // nie wiadomo, gdzie je postawić — zwykłe sortowanie
+  }
+  if (!filter && !sort.length) return [...lost];
+  applyViewState({ ...v.vs, filter, sort }, { order, render: false });
+  const pinned = [...v.pinned.map(rowOf).filter((r) => r >= 0), ...fresh];
+  if (filter && pinned.length) {
+    swbPinnedRows = { wb: workbook, sheet: currentSheetName, key: JSON.stringify(vsFilterPart()), rows: new Set(pinned) };
+    applyViewState({ ...v.vs, filter, sort }, { order, render: false });
+  }
+  flipNextRender = false; // świeżo wczytana tabela: bez animacji przestawiania
+  updateFilterBadge();
+  return [...lost];
 }

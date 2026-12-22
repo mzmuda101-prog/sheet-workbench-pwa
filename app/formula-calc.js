@@ -2047,3 +2047,43 @@ function swbAutoSumFormula(fnName, rowIndex0, absCol) {
   }
   return `=${name}()`;
 }
+
+// ── Wiersze podsumowań (pasek sum pod tabelą, grupowanie) ─────────────────────
+// Podsumowanie = formuła, która zbiera SWOJĄ kolumnę z innych wierszy (=SUMA(C2:C9) pod kwotami, SUMY.CZĘŚCIOWE,
+// SUMA.JEŻELI…) albo liczy wyłącznie z takich komórek (=SUMA(C10:D10) w wierszu „Razem”, =C10*23%).
+// =SUMA(C2:D2) w wierszu z danymi zbiera swój wiersz, nie kolumnę — to zwykła dana.
+const SWB_TOTAL_FN_RE = /\b(?:SUM|SUMIFS?|SUBTOTAL|AGGREGATE|SUMPRODUCT)\(|^(?:AVERAGE|AVERAGEA|AVERAGEIFS?|COUNT|COUNTA|COUNTIFS?|MIN|MINIFS|MAX|MAXIFS|MEDIAN|PRODUCT)\(/i;
+function swbIsTotalCell(sheetName, r, c, depth = 0) {
+  const ws = workbook && workbook.Sheets[sheetName];
+  const cell = ws && ws[XLSX.utils.encode_cell({ r, c })];
+  if (!FC || !cell || !cell.f || depth > 4) return false;
+  const deps = fcDepsOf(fcParseFile(cell.f, r, c).ast, sheetName, r, c);
+  if (SWB_TOTAL_FN_RE.test(cell.f) && deps.some((d) => d.sheet === sheetName && d.c1 <= c && d.c2 >= c && (d.r1 !== r || d.r2 !== r))) return true;
+  // z samych podsumowań: najpierw tanie pytanie, czy wśród źródeł jest zwykła liczba
+  const src = [];
+  for (const d of deps) {
+    if (d.sheet !== sheetName || (d.r2 - d.r1 + 1) * (d.c2 - d.c1 + 1) > 50) return false;
+    for (let y = d.r1; y <= d.r2; y++) for (let x = d.c1; x <= d.c2; x++) {
+      const s = ws[XLSX.utils.encode_cell({ r: y, c: x })];
+      if (!s || (typeof s.v !== "number" && !(s.v instanceof Date))) continue;
+      if (!s.f) return false;
+      src.push([y, x]);
+    }
+  }
+  return src.length > 0 && src.every(([y, x]) => swbIsTotalCell(sheetName, y, x, depth + 1));
+}
+// Cały wiersz: ma podsumowanie i żadnej wpisanej liczby ani daty (te znaczą, że to też wiersz z danymi,
+// obok którego stoi druga, mniejsza tabela).
+function swbIsTotalRow(row, startCol = currentStartCol) {
+  if (!row || !Array.isArray(row.values) || !Number.isFinite(row.rowIndex0)) return false;
+  const ws = workbook && workbook.Sheets[currentSheetName];
+  const nums = [];
+  for (let i = 0; i < row.values.length; i++) {
+    const v = row.values[i];
+    if (typeof v !== "number" && !(v instanceof Date)) continue;
+    const cell = ws && ws[XLSX.utils.encode_cell({ r: row.rowIndex0, c: startCol + i })];
+    if (!cell || !cell.f) return false;
+    nums.push(startCol + i);
+  }
+  return nums.some((c) => swbIsTotalCell(currentSheetName, row.rowIndex0, c));
+}

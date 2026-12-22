@@ -83,15 +83,14 @@ const swbEscapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function swbRenameInQuery(query, renames) {
   const q = String(query || "");
   if (!q || !renames.length) return q;
+  const map = new Map(renames.map(([from, to]) => [from.toLowerCase(), to]));
+  // jedno przejście po wszystkich nazwach: przy D→E i E→F „D:” nie może skończyć jako „F:”
+  const names = [...map.keys()].sort((a, b) => b.length - a.length).map(swbEscapeRe).join("|");
+  const re = new RegExp(`(^|[\\s{(!&|])(${names})(\\s*:)`, "gi");
   const parts = q.split(/("[^"]*")/);
   return parts.map((part, i) => {
     if (i % 2 === 1) return part; // wartość w cudzysłowie — nie ruszamy
-    let out = part;
-    renames.forEach(([from, to]) => {
-      const re = new RegExp(`(^|[\\s{(!&|])${swbEscapeRe(from)}(\\s*:)`, "gi");
-      out = out.replace(re, (m, pre, colon) => `${pre}${to}${colon}`);
-    });
-    return out;
+    return part.replace(re, (m, pre, name, colon) => `${pre}${map.get(name.toLowerCase())}${colon}`);
   }).join("");
 }
 

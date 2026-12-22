@@ -2358,6 +2358,7 @@ function collectColumnProfiles() {
       minDate: null,
       maxDate: null,
       sum: 0,
+      sumCount: 0, // liczby w sumie: bez wierszy podsumowań
       unique: new Map(),
     };
 
@@ -2374,7 +2375,10 @@ function collectColumnProfiles() {
       if (typeof value === "string" && value.startsWith("=")) stats.formulaCount += 1;
       if (typeof value === "number") {
         stats.numericCount += 1;
-        stats.sum += value;
+        if (!swbIsTotalCell(currentSheetName, row.rowIndex0, currentStartCol + colIdx)) {
+          stats.sum += value;
+          stats.sumCount += 1;
+        }
         stats.minValue = stats.minValue == null ? value : Math.min(stats.minValue, value);
         stats.maxValue = stats.maxValue == null ? value : Math.max(stats.maxValue, value);
       }
@@ -2438,6 +2442,7 @@ function collectColumnProfiles() {
       uniqueCount,
       numericCount: stats.numericCount,
       sum: stats.sum,
+      sumCount: stats.sumCount,
       type,
       topValues,
       rangeLabel: formatColumnProfileRange({

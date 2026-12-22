@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.14", pl: [
+    "Szukanie, filtry i sortowanie zostają, gdy wstawiasz, usuwasz lub przenosisz wiersze i kolumny, robisz tabelę albo używasz Cofnij i Ponów. Filtr trzyma się swojej kolumny, a nowy wiersz od razu widać.",
+    "Szukanie działa bez polskich znaków: „prad” znajduje „Prąd”, a „lodz” znajduje „Łódź”.",
+    "Filtr dat patrzy tylko na daty, nie na kwoty, a pasek sum i grupowanie nie doliczają wierszy z podsumowaniem (SUMA, SUMY.CZĘŚCIOWE).",
+  ], en: [
+    "Search, filters and sorting stay in place when you insert, delete or move rows and columns, create a table, or use Undo and Redo. A filter follows its column, and a new row is visible right away.",
+    "Search works without Polish accents: “prad” finds “Prąd” and “lodz” finds “Łódź”.",
+    "The date filter looks only at dates, not amounts, and the totals bar and grouping no longer count total rows (SUM, SUBTOTAL) twice.",
+  ] },
   { v: "v1.16.12", pl: [
     "Polski plik CSV i TSV (np. wyciąg z banku) otwiera się poprawnie: „-50,00” i „3 500,00” to prawdziwe kwoty, daty dd.mm.rrrr są datami z działającym filtrem, a polskie litery są czytelne także w plikach z Excela (Windows-1250).",
     "Kody pocztowe, numery z zerami na początku, numery kont i telefonów zostają dokładnie takie jak w pliku. CSV można wybrać w oknie otwierania, także na iPhonie i iPadzie, a „Zapisz” tworzy nowy plik .xlsx i nie rusza oryginału.",

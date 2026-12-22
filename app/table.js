@@ -1248,7 +1248,7 @@ function isNonSummableHeader(header) {
 }
 
 // Totale CAŁEGO przefiltrowanego widoku (status bar w stylu ERP): liczba wierszy
-// + suma każdej kolumny liczbowej. Reużywa zmemoizowanych profili kolumn
+// + suma każdej kolumny liczbowej, bez wierszy podsumowań (swbIsTotalCell — „Razem” liczyłoby się drugi raz). Reużywa zmemoizowanych profili kolumn
 // (ensureColumnProfilesFresh liczy po viewRows raz na turę), więc jest niemal darmowe.
 function computeViewTotals() {
   if (!currentHeaders.length || !viewRows.length) return null;
@@ -1261,7 +1261,7 @@ function computeViewTotals() {
     .filter(
       (p) =>
         p &&
-        p.numericCount > 0 &&
+        p.sumCount > 0 &&
         p.nonEmpty > 0 &&
         p.numericCount / p.nonEmpty >= 0.8 &&
         !isNonSummableHeader(p.header)
@@ -1662,6 +1662,7 @@ function getAggregationHeaderSourceData(headerRow = currentHeaderRow, scopeMode 
 
 function collectAggregationContextForHeaderRow(headerRow, sourceMode = aggregationWorkbenchState.sourceMode, scopeMode = aggregationWorkbenchState.scopeMode) {
   const source = getAggregationHeaderSourceData(headerRow, scopeMode);
+  source.rows = source.rows.filter((row) => !swbIsTotalRow(row, source.startCol)); // „Razem” to nie rekord
   const normalizedSource = sourceMode === "auto"
     ? (source.longAvailable ? "long" : "wide")
     : sourceMode;

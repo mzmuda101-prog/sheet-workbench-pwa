@@ -2838,6 +2838,7 @@ loadBtn.addEventListener("click", () => {
       populateEditColumnSelect();
       resetValidationUi(); // nowy arkusz → zacznij walidację od zera (nie filtruj po starej regule)
       populateValidationColumns();
+      if (typeof swbViewAfterLoad === "function") swbViewAfterLoad(sheetName); // widok sprzed operacji (sheet-ops-ui.js), zanim cokolwiek się narysuje
       withSceneTransition(() => {
         // Zwiń wysoki panel „Plik i arkusz" W TYM SAMYM przebiegu co render tabeli.
         // Wcześniej robił to setTimeout(…,100) PO paint → otwarty sidebar skakał o ~400px
@@ -2883,6 +2884,7 @@ applyFilterBtn.addEventListener("click", () => {
   quickSearchCellsMode = false;
   quickSearchFilterCellsMode = false;
   filtersCommitted = true;
+  swbPinnedRows = null; // świadome filtrowanie: wstawione puste wiersze już nie wiszą
   applyFilters();
   sortRows();
   scheduleViewRefresh({ table: true, analyses: true, filterBadge: true });
@@ -2922,6 +2924,7 @@ function applyQuickSearch() {
   if (quickSearchEl) quickSearchEl.value = value;
   searchQueryEl.value = value;
   if (typeof rememberQsQuery === "function") rememberQsQuery(value);
+  swbPinnedRows = null;
   applyFilters();
   sortRows();
   // Delikatny feedback przeliczenia: filtrowanie przestawia/odsłania wiersze → FLIP;
@@ -3180,7 +3183,7 @@ function qsEvidenceForRow(row, f, indexes, flags) {
     const want = f.noteRules.find((r) => !r.negated && r.text);
     for (const col of cols) {
       const n = swbNoteOf(currentSheetName, XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col }));
-      if (n && (!want || n.text.toLowerCase().includes(want.text))) return at(col, n.text.replace(/\s+/g, " "), true);
+      if (n && (!want || swbSearchFold(n.text).includes(swbSearchFold(want.text)))) return at(col, n.text.replace(/\s+/g, " "), true);
     }
   }
   let cols = flags.negated ? new Set() : collectMatchingCellsForRow(row, f.criteria, f.dateFilter);
@@ -3248,10 +3251,9 @@ function appendTypedRestLabel(parent, text, query) {
   const sv = String(text ?? "");
   const q = String(query ?? "").trim();
   if (q) {
-    const lower = sv.toLowerCase();
-    const qLower = q.toLowerCase();
-    let idx = lower.startsWith(qLower) ? 0 : lower.indexOf(qLower);
-    if (idx >= 0) {
+    const span = swbSearchSpan(sv, q);
+    if (span) {
+      const [idx, end] = span;
       if (idx > 0) {
         const before = document.createElement("span");
         before.className = "cell-suggest-rest";
@@ -3260,12 +3262,12 @@ function appendTypedRestLabel(parent, text, query) {
       }
       const typed = document.createElement("span");
       typed.className = "cell-suggest-typed";
-      typed.textContent = sv.slice(idx, idx + q.length);
+      typed.textContent = sv.slice(idx, end);
       parent.appendChild(typed);
-      if (idx + q.length < sv.length) {
+      if (end < sv.length) {
         const rest = document.createElement("span");
         rest.className = "cell-suggest-rest";
-        rest.textContent = sv.slice(idx + q.length);
+        rest.textContent = sv.slice(end);
         parent.appendChild(rest);
       }
       return;
