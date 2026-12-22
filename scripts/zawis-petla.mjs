@@ -1,11 +1,17 @@
-// Diagnostyka: ux-contract w kółko przez MIN minut; zawis = strażnik zapisuje stos i ostatnie wywołania Playwrighta.
-import { spawnSync } from "node:child_process";
-const end = Date.now() + 9 * 60e3; let n = 0, bad = 0, slow = 0; const rates = [1, 1, 3];
+// Diagnostyka 2: zimny start (pusta pamięć podręczna dysku) i cztery ux-contract naraz.
+import { spawn, spawnSync } from "node:child_process";
+const end = Date.now() + 9 * 60e3; let n = 0, bad = 0, slow = 0, red = 0;
+const one = (rate) => new Promise((done) => {
+  const t = Date.now(); let out = "", err = "";
+  const p = spawn("node", ["-r", "./scripts/straz.cjs", "scripts/ux-contract-playwright.js"], { env: { ...process.env, DEBUG: "pw:api", LIMIT: "140", RATE: String(rate) } });
+  p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { err += d; });
+  const k = setTimeout(() => p.kill("SIGKILL"), 170e3);
+  p.on("close", (c) => { clearTimeout(k); n++; slow = Math.max(slow, Date.now() - t); if (c === 1) red++;
+    if (c === 99 || c === null) { bad++; console.log(`ZAWIS rate ${rate}\n${out.split("\n").slice(-12).join("\n")}\n${err.split("\n").slice(-14).join("\n")}`); } done(); });
+});
 while (Date.now() < end) {
-  const t = Date.now();
-  const r = spawnSync("node", ["-r", "./scripts/straz.cjs", "scripts/ux-contract-playwright.js"], { encoding: "utf8", timeout: 150e3, env: { ...process.env, DEBUG: "pw:api", LIMIT: "90", RATE: String(rates[n % 3]) } });
-  n++; slow = Math.max(slow, Date.now() - t);
-  if (r.status === 99 || r.status === null) { bad++; console.log(`ZAWIS w przebiegu ${n}, rate ${rates[(n - 1) % 3]}`); console.log(r.stdout.split("\n").slice(-12).join("\n")); console.log(r.stderr.split("\n").slice(-14).join("\n")); }
+  const d = spawnSync("sudo", ["-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]); if (d.status) console.log("bez czyszczenia pamięci");
+  await Promise.all([1, 1, 1, 2].map(one));
 }
-console.log(`PODSUMOWANIE: ${n} przebiegów, zawisów ${bad}, najdłuższy ${Math.round(slow / 1000)} s`);
-process.exit(1); // zawsze czerwone: log kroku ma się wypisać
+console.log(`PODSUMOWANIE: ${n} przebiegów, zawisów ${bad}, czerwonych z innych powodów ${red}, najdłuższy ${Math.round(slow / 1000)} s`);
+process.exit(1);
