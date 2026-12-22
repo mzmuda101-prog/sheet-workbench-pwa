@@ -10009,6 +10009,7 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .en-preview:empty { display: none; }
 .en-will { color: var(--muted-strong); }
 .en-warn { color: var(--warning); }
+.en-change .en-date-fix { display: block; margin-top: 6px; }
 .en-over { color: var(--danger); }
 .en-err { color: var(--danger); font-size: 13px; font-weight: 600; }
 .en-review-title { font-size: 20px; font-weight: 700; margin: 4px 0 0; }

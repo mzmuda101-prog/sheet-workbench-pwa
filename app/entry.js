@@ -1266,6 +1266,7 @@ const swbEntry = (() => {
       <div class="tr-field en-field">
         <label class="tr-field-label" for="enSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
         <input class="en-input" id="enSmartDate" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" value="${esc(s.date)}">
+        <div class="en-preview" id="enSmartNotes"></div>
       </div>
       <p class="en-warn" id="enSmartMsg" role="status" hidden></p>
       <button class="btn btn-xs ghost en-smart-toggle" id="enSmartOff" type="button">${esc(t("entrySmartAllFields"))}</button>
@@ -1285,7 +1286,7 @@ const swbEntry = (() => {
     inputs.forEach((input, i) => {
       const isDate = input.id === "enSmartDate";
       const k = isDate ? -1 : Number(input.dataset.enSmartData);
-      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
       if (!isDate) {
         let sug = null;
         input.addEventListener("focus", () => {
@@ -1309,9 +1310,20 @@ const swbEntry = (() => {
         else focusField(inputs, i + 1);
       });
     });
+    smartNotes();
     // Zdaj: data już jest (dziś) — fokus na przycisku, bez klawiatury na telefonie; Wydaj: pierwsze pole danych
     const first = s.action === "issue" ? inputs[0] : (s.date ? bar.querySelector("#enReviewBtn") : stage.querySelector("#enSmartDate"));
     first?.focus();
+  }
+
+  // uwagi do daty pod polem Zdaj/Wydaj — w kolumnie cyklu, do którego trafi (nieznany: pierwszy cykl)
+  function smartNotes() {
+    const s = ui.smart, at = ui.target.rowIndex0, src = smartSrc();
+    const p = swbEntry.smartPlan(at, s.action, smartOpts(s, null));
+    const role = s.action === "close" ? "end" : "start";
+    const writes = p.status === "ok" ? p.writes : { [src.first + src.roles.indexOf(role)]: s.date };
+    const notes = [...dateNotes(writes, at)].filter(([c]) => dateRole(c)).flatMap(([, n]) => n);
+    drawNotes(overlay.querySelector("#enSmartNotes"), overlay.querySelector("#enSmartDate"), notes);
   }
 
   function smartMsg(text) {
@@ -1418,13 +1430,59 @@ const swbEntry = (() => {
     }, 0));
   }
 
-  // Wpis innego typu niż reszta kolumny (daty / liczby): ostrzeżenie, nie blokada — pod polem i w podglądzie.
-  function typeWarn(col, parsedType) {
-    if (!ui.options.typeHints || parsedType === "formula") return [];
-    const p = profile(col);
-    if (p.type === "date" && parsedType !== "date") return ["entryTypeWarnDate"];
-    if (p.type === "number" && parsedType !== "number") return ["entryTypeWarnNumber"];
-    return [];
+  // Liczba w kolumnie liczb: ostrzeżenie, nie blokada — pod polem i w podglądzie (daty: dateNotes).
+  const numberWarn = (col, parsedType) => ui.options.typeHints && parsedType !== "formula" && parsedType !== "number" && profile(col).type === "number";
+
+  // ── Daty: pomyłki łatwe do przeoczenia ──
+  // „5.12” to dla Excela liczba, więc kolumna dat pokaże 5.01.1900. Ostrzegamy wszędzie tak samo
+  // (karta, Zdaj/Wydaj, kolejka, podgląd) i nigdy nie blokujemy zapisu.
+  const cycleSrc = () => (swbEntry.ready() ? swbEntry.cycleSource(cfg().roles) : null);
+  function dateRole(col) {
+    const s = cycleSrc(), p = s ? col - s.first : -1;
+    const role = s && p >= 0 && p < s.count * s.span ? s.roles[p % s.span] : "";
+    return role === "start" || role === "end" ? role : null;
+  }
+  const lastRef = () => (swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow;
+  // czy wpis tego typu nie pasuje do kolumny dat (kolumna bez dat, ale w formacie daty: tylko liczba)
+  function notDate(col, type, refIdx) {
+    if (type === "date" || type === "formula") return false;
+    const byData = profile(col).type === "date" || !!dateRole(col);
+    if (type !== "number") return ui.options.typeHints && byData;
+    const code = typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(refIdx, col) : "";
+    return byData || (fcIsDateFormat(code) && !swbFillIsTimeFmt(code));
+  }
+  function dateFix(col, raw, refIdx) {
+    const m = /^(\d{1,2})[.,](\d{1,2})$/.exec(raw);
+    const full = m ? `${m[1]}.${m[2]}.${new Date().getFullYear()}` : null;
+    const p = full ? parseCellInput(full, refIdx, col) : null;
+    return p && p.type === "date" ? full : null;
+  }
+  // Uwagi do dat wpisywanych w jeden wiersz (null = nowy): kolumna → [{ kind, text, fix }]
+  function dateNotes(fields, rowIndex0) {
+    const out = new Map();
+    const row = Number.isInteger(rowIndex0) ? swbEntry.rowAt(rowIndex0) : null;
+    const refIdx = row ? rowIndex0 : lastRef();
+    const add = (col, note) => out.set(col, [...(out.get(col) || []), note]);
+    Object.keys(fields || {}).map(Number).forEach((col) => {
+      const raw = String(fields[col] ?? "").trim();
+      const p = raw ? parseCellInput(raw, refIdx, col) : null;
+      if (!p) return;
+      if (notDate(col, p.type, refIdx)) add(col, { kind: "type", text: t("entryTypeWarnDate"), fix: dateFix(col, raw, refIdx) });
+    });
+    return out;
+  }
+  const fixBtn = (v, attrs = "") => `<button class="btn btn-xs ghost en-date-fix" type="button" ${attrs} data-v="${esc(v)}">${esc(t("entryTypoFix", { v }))}</button>`;
+  // opcja „ostrzegaj, gdy data nie wygląda na datę” wycisza to pod polem; podgląd przed zapisem ostrzega zawsze
+  const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
+  // Uwagi pod polem (kolejka, Zdaj/Wydaj); „Popraw” wpisuje pełną datę i wraca do pola
+  function drawNotes(box, input, notes) {
+    if (!box) return;
+    box.innerHTML = notesHtml(notes);
+    box.querySelectorAll(".en-date-fix").forEach((b) => b.addEventListener("click", () => {
+      input.value = /** @type {HTMLElement} */ (b).dataset.v;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+    }));
   }
 
   // Podpowiedź pod polem: jak się zapisze, ostrzeżenie o typie, literówka, nadpisanie.
@@ -1439,16 +1497,10 @@ const swbEntry = (() => {
     const parts = [];
     if (ui.options.typeHints && parsed && parsed.type !== "formula") {
       parts.push(`<span class="en-will">${esc(t("entryWillSave", { v: swbEntry.previewText(parsed, refIdx, col, raw) }))}</span>`);
-      if (typeWarn(col, parsed.type).includes("entryTypeWarnDate")) {
-        // „12.03” z kartki to w kolumnie dat prawie na pewno dzień i miesiąc — proponujemy pełną datę
-        const m = /^(\d{1,2})[.,](\d{1,2})$/.exec(raw);
-        const full = m ? `${m[1]}.${m[2]}.${new Date().getFullYear()}` : null;
-        const fp = full ? parseCellInput(full, refIdx, col) : null;
-        const fix = fp && fp.type === "date" ? ` <button class="btn btn-xs ghost en-date-fix" type="button" data-v="${esc(full)}">${esc(t("entryTypoFix", { v: full }))}</button>` : "";
-        parts.push(`<span class="en-warn">${esc(t("entryTypeWarnDate"))}${fix}</span>`);
-      }
-      if (typeWarn(col, parsed.type).includes("entryTypeWarnNumber")) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
+      if (numberWarn(col, parsed.type)) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
     }
+    const notes = dateNotes(ui.fields, row ? row.rowIndex0 : null).get(col);
+    if (notes) parts.push(notesHtml(notes));
     if (ui.options.typoHints) {
       const p = profile(col);
       const sug = p.dictionary ? C.typoSuggest(raw, p.known) : null;
@@ -1464,7 +1516,7 @@ const swbEntry = (() => {
       const input = overlay.querySelector(`#enF${col}`);
       ui.fields[col] = v;
       if (input) { /** @type {HTMLInputElement} */ (input).value = v; /** @type {HTMLElement} */ (input).focus(); }
-      hint(col);
+      hint(col); persistSoon();
     }));
   }
 
@@ -1480,7 +1532,8 @@ const swbEntry = (() => {
   }
   function reviewNow() {
     ui.lastPlan = swbEntry.plan(planInput());
-    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
+    const notes = dateNotes(ui.fields, ui.target.rowIndex0);
+    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && notes.has(c.col))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
     if (!ui.options.confirmStep && !needsLook) { doCommit(); return; }
     ui.step = 3;
     render();
@@ -1494,13 +1547,15 @@ const swbEntry = (() => {
     const p = ui.lastPlan = swbEntry.plan(planInput());
     const row = ui.target.newRow ? null : swbEntry.rowAt(ui.target.rowIndex0);
     const head = ui.target.newRow ? t("entryNewRow") : t("entryTargetExisting", { n: excelRow(ui.target.rowIndex0), key: keyText(row) });
+    const notes = dateNotes(ui.fields, ui.target.rowIndex0);
     const kindOf = (e) => e.kind || "value";
     const errsOf = (c) => p.errors.filter((e) => e.col === c.col && kindOf(e) === c.kind && !GATE.has(e.reason));
     const items = p.changes.map((c) => {
       const isNote = c.kind === "note";
       const errs = errsOf(c).map((e) => `<div class="en-err" role="alert">${esc(t(ERR[e.reason] || "entryErrNotReal"))}</div>`).join("");
       const warns = isNote ? "" : p.warnings.filter((w) => w.col === c.col).map(() => `<div class="en-warn">${esc(t("entryWarnDv"))}</div>`).join("")
-        + typeWarn(c.col, c.parsedType).map((k) => `<div class="en-warn">${esc(t(k))}</div>`).join("");
+        + (numberWarn(c.col, c.parsedType) ? `<div class="en-warn">${esc(t("entryTypeWarnNumber"))}</div>` : "")
+        + (notes.get(c.col) || []).map((n) => `<div class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix, `data-en-fix="${c.col}"`)}` : ""}</div>`).join("");
       const gateAttr = isNote ? "data-en-overwrite-note" : "data-en-overwrite";
       const gateOn = isNote ? ui.overwriteNotes.has(c.col) : ui.overwrite.has(c.col);
       const ow = c.overwrite ? `<label class="en-ow"><input type="checkbox" ${gateAttr}="${c.col}" ${gateOn ? "checked" : ""}> ${esc(t("entryOverwriteOk"))}</label>` : "";
@@ -1535,7 +1590,28 @@ const swbEntry = (() => {
       ui.lastPlan = q;
       bar.querySelector("#enCommitBtn").disabled = !(q.ok && q.changes.length);
     }));
-    (bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
+    stage.querySelectorAll("[data-en-fix]").forEach((b) => b.addEventListener("click", () => fixInReview(Number(b.dataset.enFix), b.dataset.v)));
+    // zła data: Enter poprawia ją jednym ruchem, dopiero następny zapisuje
+    (stage.querySelector("[data-en-fix]") || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
+    live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).map((n) => n.text).join(" "));
+  }
+
+  function fixInReview(col, v) {
+    ui.overwrite.delete(col); // zgoda dotyczyła poprzedniej wartości
+    const sl = smartActive() && ui.smartLast;
+    if (!sl || sl.note) ui.fields[col] = v;
+    else {
+      const s = ui.smart;
+      if (dateRole(col)) s.date = v;
+      else {
+        const src = smartSrc(), pos = (col - src.first) % src.span;
+        s.data[src.roles.slice(0, pos).filter((r) => r === "data").length] = v;
+      }
+      sl.opts = { ...sl.opts, date: s.date, data: s.data };
+      sl.writes = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts).writes;
+      ui.fields = { ...sl.writes };
+    }
+    render(); persistSoon();
   }
 
   // Zgoda na nadpisanie dotyczyła konkretnych wartości w konkretnym wierszu — po zmianie arkusza pytamy od nowa.
@@ -1771,7 +1847,7 @@ const swbEntry = (() => {
     const src = smartSrc();
     const keyLabel = (k) => (k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k);
     const valsHtml = (it, i) => (!pickable(it) || !keys.length ? "" : `<div class="en-q-vals">${keys.map((k) => `<label class="en-q-val"><span>${esc(keyLabel(k))}</span><span class="visually-hidden"> ${esc(it.text)}</span>
-      <input class="en-input" data-en-q-val="${i}" data-key="${k}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc((it.vals && it.vals[k]) ?? "")}"></label>`).join("")}</div>`);
+      <input class="en-input" data-en-q-val="${i}" data-key="${k}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc((it.vals && it.vals[k]) ?? "")}"></label><div class="en-preview"></div>`).join("")}</div>`);
     ul.innerHTML = q.items.map((it, i) => {
       const head = pickable(it)
         ? `<label class="en-q-pick"><input type="checkbox" data-en-q-pick="${i}" ${it.pick !== false ? "checked" : ""}><span class="en-q-text">${esc(it.text)}</span>${gotHtml(it)}</label>`
@@ -1797,8 +1873,10 @@ const swbEntry = (() => {
       const set = (v) => {
         const it = q.items[Number(el.dataset.enQVal)];
         it.vals = { ...(it.vals || {}), [el.dataset.key]: v };
-        updateQueueButtons(); persistSoon();
+        notes(); updateQueueButtons(); persistSoon();
       };
+      const notes = () => drawNotes(el.closest("label")?.nextElementSibling, el, dateNotes({ [dataCol(el.dataset.key)]: el.value }, null).get(dataCol(el.dataset.key)));
+      notes();
       // Enter = to samo pole w następnym wierszu (szybkie wpisywanie w dół listy)
       const go = (back) => {
         const same = valInputs.filter((x) => /** @type {HTMLElement} */ (x).dataset.key === el.dataset.key);
@@ -1898,7 +1976,7 @@ const swbEntry = (() => {
     return `<div class="tr-field en-field"${col !== undefined ? ` data-en-qcol="${col}"` : ""}>
       <div class="en-q-fhead"><label class="tr-field-label" ${on ? "" : `for="${id}"`}>${esc(label)}</label>
       <button class="btn btn-xs ghost en-q-perrow" type="button" data-en-q-perrow="${key}" aria-pressed="${on}">${esc(t("entryQPerRow"))}</button></div>
-      ${on ? `<p class="en-hint">${esc(t("entryQPerRowHint"))}</p>` : inputHtml}</div>`;
+      ${on ? `<p class="en-hint">${esc(t("entryQPerRowHint"))}</p>` : `${inputHtml}<div class="en-preview"></div>`}</div>`;
   }
 
   function renderQueue(stage, bar) {
@@ -1916,7 +1994,7 @@ const swbEntry = (() => {
       commonHtml = (q.action === "issue" ? dataPos.map((p, i) => perRowField(`d${i}`, src.labels[p], `enQSD${i}`,
           `<input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}">`)).join("") : "")
         + `<div class="tr-field en-field"><label class="tr-field-label" for="enQSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
-          <input class="en-input" id="enQSmartDate" data-en-q-smart-date type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(sm.date)}"></div>
+          <input class="en-input" id="enQSmartDate" data-en-q-smart-date type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(sm.date)}"><div class="en-preview"></div></div>
         <div class="tr-field en-field" id="enQNoteField" ${q.items.some((it) => it.resolve === "note") ? "" : "hidden"}><label class="tr-field-label" for="enQNote">${esc(t("entrySmartQNote"))}</label>
           <input class="en-input" id="enQNote" type="text" autocomplete="off" value="${esc(sm.note || "")}"></div>`;
     } else {
@@ -1975,6 +2053,13 @@ const swbEntry = (() => {
         if (input.id !== "enQNote") drawQueueList();
         updateQueueButtons(); persistSoon();
       });
+    });
+    // uwagi do dat pod polami wspólnymi 
+    stage.querySelectorAll("[data-en-qf], [data-en-q-smart-data], #enQSmartDate").forEach((input) => {
+      const col = input.id === "enQSmartDate" ? src.first + src.roles.indexOf(q.action === "close" ? "end" : "start") : Number(input.dataset.enQf ?? input.dataset.col);
+      const draw = () => drawNotes(input.nextElementSibling, input, dateNotes({ [col]: input.value }, null).get(col));
+      input.addEventListener("input", draw);
+      draw();
     });
     bar.innerHTML = `<button class="btn ghost" id="enQCancel" type="button">${esc(t("entryQCancel"))}</button>
       <button class="btn ghost en-q-walk" id="enQWalk" type="button"></button>
@@ -2113,8 +2198,17 @@ const swbEntry = (() => {
     const p = swbEntry.planMany(qi.input);
     ui.queuePlan = p;
     ui.queueMeta = qi.meta;
+    const fixes = new Map(); // ta sama zła data w wielu wierszach = jeden przycisk na górze
+    const fieldsAt = new Map((qi.input.items || []).map((x) => [x.rowIndex0, x.fields]));
+    const heard = new Set();
     const rowsHtml = p.rows.map((r) => {
       const row = swbEntry.rowAt(r.rowIndex0);
+      const notes = dateNotes(fieldsAt.get(r.rowIndex0) || qi.input.fields, r.rowIndex0);
+      const warns = r.plan.changes.filter((c) => c.kind === "value").flatMap((c) => (notes.get(c.col) || []).map((n) => {
+        if (n.fix) fixes.set(`${qSmartOn() && dateRole(c.col) ? "date" : c.col}\t${c.raw}`, { col: c.col, raw: c.raw, v: n.fix });
+        heard.add(n.text);
+        return `<div class="en-warn">${esc(headers()[c.col])}: ${esc(n.text)}</div>`;
+      })).join("");
       const changes = r.plan.changes.map((c) => `<div class="en-diff en-q-diff"><span class="tr-field-label">${esc(headers()[c.col])}</span>
         <span class="en-before${c.before ? "" : " is-empty"}">${esc(c.before || t("entryEmptyVal"))}</span><span aria-hidden="true">→</span><span class="en-after">${esc(c.after)}</span></div>`).join("");
       const errs = r.plan.errors.filter((e) => !GATE.has(e.reason)).map((e) => `<div class="en-err" role="alert">${esc(headers()[e.col] || "")}: ${esc(t(ERR[e.reason] || "entryErrNotReal"))}</div>`).join("");
@@ -2122,7 +2216,7 @@ const swbEntry = (() => {
       const mt = qi.meta && qi.meta[r.rowIndex0];
       const cyc = !mt ? "" : `<div class="en-smart-state">${esc(mt.note ? t("entrySmartNoteLine") : t("entrySmartCycleLine", { action: smartName(q.action), n: mt.cycle }) + (mt.closeCycle ? t("entrySmartCloseLine", { n: mt.closeCycle }) : ""))}</div>`;
       return `<li class="en-change en-q-row${ow ? " is-overwrite" : ""}"><div class="en-target-name">${esc(t("entryTargetExisting", { n: excelRow(r.rowIndex0), key: keyText(row) }))}</div>${cyc}
-        ${changes || `<div class="en-hint">${esc(t("entryQNoChange"))}</div>`}${errs}</li>`;
+        ${changes || `<div class="en-hint">${esc(t("entryQNoChange"))}</div>`}${errs}${warns}</li>`;
     }).join("");
     const inSet = new Set(targets);
     const skipped = q.items.filter((it) => it.state !== "done" && !it.got && !(Number.isInteger(it.choice) && inSet.has(it.choice))).map((it) => it.text);
@@ -2131,6 +2225,7 @@ const swbEntry = (() => {
       <h2 class="en-review-title">${esc(tn("entryQReviewTitle", targets.length))}</h2>
       ${skipped.length ? `<p class="en-hint">${esc(t("entryQSkippedNote", { list: skipped.join(", ") }))}</p>` : ""}
       ${owCount ? `<label class="en-ow"><input type="checkbox" id="enQOverwrite" ${q.ow ? "checked" : ""}> ${esc(tn("entryQOverwrite", owCount))}</label>` : ""}
+      ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc(t("entryTypeWarnDate"))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
       <ul class="en-changes">${rowsHtml}</ul>
     </div>`;
     bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button>
@@ -2142,7 +2237,21 @@ const swbEntry = (() => {
       const pp = swbEntry.planMany({ ...queueInput().input, overwriteAll: q.ow });
       bar.querySelector("#enCommitBtn").disabled = !pp.ok;
     });
-    (bar.querySelector("#enCommitBtn:not([disabled])") || stage.querySelector("#enQOverwrite") || bar.querySelector("#enBackBtn")).focus();
+    stage.querySelectorAll("[data-en-q-fix]").forEach((b) => b.addEventListener("click", () => {
+      const f = fixes.get(b.dataset.enQFix);
+      const same = (v) => String(v ?? "").trim() === f.raw;
+      const swap = (obj, k) => { if (obj && same(obj[k])) obj[k] = f.v; };
+      if (qSmartOn()) {
+        const pos = (f.col - smartSrc().first) % smartSrc().span;
+        const k = smartSrc().roles.slice(0, pos).filter((r) => r === "data").length;
+        if (dateRole(f.col)) q.smart.date = f.v;
+        else { swap(q.smart.data, k); q.items.forEach((it) => swap(it.vals, `d${k}`)); }
+      } else { swap(q.common, f.col); q.items.forEach((it) => swap(it.vals, `f${f.col}`)); }
+      q.ow = false;
+      render(); persistSoon();
+    }));
+    live([...heard].join(" "));
+    (stage.querySelector("[data-en-q-fix]") || bar.querySelector("#enCommitBtn:not([disabled])") || stage.querySelector("#enQOverwrite") || bar.querySelector("#enBackBtn")).focus();
   }
 
   // Po „Wpisz wszystkim naraz”: zakończyć (domyślnie, Enter) albo uzupełnić resztę po kolei.
