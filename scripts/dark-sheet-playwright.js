@@ -8,6 +8,7 @@
 //   3. kolory z pliku są dokładne: czarna ramka czarna, granatowy tekst granatowy;
 //   4. podpowiedź z listy pod edytowaną komórką jest czytelna w ciemnym motywie;
 //   5. data pokazuje się cała, gdy kolumna ma ≥ 4 px zapasu, a ### dopiero w węższej (wyrocznia Excela, cell-spill.js).
+//   6. między zamrożonymi kolumnami nie ma szpary, przez którą widać biały spód tabeli.
 // Próbkę robi openpyxl z .venv (scripts/check.sh go przygotowuje).
 
 const { execFileSync } = require("child_process");
@@ -138,6 +139,26 @@ wb.save(sys.argv[1])
     ok("4. podpowiedź z listy czytelna w ciemnym motywie (≥ 4,5:1)", ratio >= 4.5, ratio);
     await p.keyboard.press("Escape");
     await p.keyboard.press("Escape");
+
+    // ułamkowe szerokości: przez szparę między zamrożonymi kolumnami prześwitywał biały spód tabeli
+    const gaps = await p.evaluate(async () => {
+      [90.4, 100.4, 110.4].forEach((w, i) => { manualColumnWidths[i] = w; });
+      for (const i of [3, 4, 5]) manualColumnWidths[i] = 400;
+      setFrozenColCount(2);
+      freezeFirstColEl.checked = true;
+      applyFreezeFirstColumn();
+      scheduleViewRefresh({ table: true, immediate: true });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+      tableWrapEl.scrollLeft = 150;
+      const boxes = [...document.querySelectorAll("#dataTable .guide-row th")].slice(0, 3).map((el) => el.getBoundingClientRect());
+      const out = { frozen: getFrozenColCount(), widths: boxes.map((b) => b.width), gaps: boxes.slice(1).map((b, i) => b.left - boxes[i].right) };
+      tableWrapEl.scrollLeft = 0;
+      freezeFirstColEl.checked = false;
+      setFrozenColCount(1);
+      applyFreezeFirstColumn();
+      return out;
+    });
+    ok("6. zamrożone kolumny stykają się bez szpary", gaps.frozen === 2 && gaps.widths.some((w) => w % 1 > 0.05) && gaps.gaps.every((g) => Math.abs(g) < 0.1), gaps);
 
     // zapas mierzony od szerokości tekstu, więc test nie zależy od czcionek systemu
     const spare = async (px) => {
