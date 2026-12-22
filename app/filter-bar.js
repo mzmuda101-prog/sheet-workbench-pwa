@@ -853,6 +853,7 @@ function vsFilterPart() {
 
 // marking: także szukanie w trybie „zaznacz” / „podświetl”, które niczego nie ukrywa.
 function captureViewState({ marking = false } = {}) {
+  swbValuesFollowFormat();
   const snap = lastAppliedFilters;
   const filtering = !!(snap && snap.filtering);
   /** @type {any} */

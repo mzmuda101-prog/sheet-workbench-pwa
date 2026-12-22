@@ -589,6 +589,7 @@ function resetFilterInputs() {
   updateColumnSummary();
   lastAppliedFilters = null;
   if (typeof renderActiveFilters === "function") renderActiveFilters();
+  if (typeof syncEditFilterScope === "function") syncEditFilterScope();
   updateDateChipsActive();
   updateFilterBadge();
   if (typeof setSecondFilterVisible === "function") setSecondFilterVisible(false);

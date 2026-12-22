@@ -2170,6 +2170,7 @@ function applyFilters() {
   // Filtrowanie i reset sortowania (przez applyCurrentSort) przechodzą tędy —
   // następny render ma animować odsłonięcie/przestawienie wierszy (FLIP).
   flipNextRender = true;
+  swbValuesFollowFormat();
   const { rowPasses, valuesPass, criteria, dateFilter, notesOnly, changedOnly, smartScoped } = swbBuildRowFilter();
   // Podświetlanie komórek: checkbox z filtra tekstowego LUB dat (zsynchronizowane),
   // ALBO tryby szybkiego szukania „Podświetl pasujące" (cells) / „Filtruj + podświetl" (filter-cells).
@@ -2185,18 +2186,17 @@ function applyFilters() {
   };
 
   const shouldFilterRows = (filtersCommitted || validationState.showOnly || notesOnly || changedOnly) && !quickSearchHighlightMode && !quickSearchCellsMode;
+  const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
+  if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
   if (shouldFilterRows) {
     // Tryb „filtruj": tylko pasujące wiersze (po kliknięciu Filtruj lub równoważnej akcji)
     matchedRowIndexes = new Set();
-    const pinned = swbPinnedNow(); // świeżo wstawione wiersze (filter-bar.js)
-    if (!pinned) swbPinnedRows = null; // filtr się zmienił: nie wracają, gdy ktoś ustawi go znowu tak samo
     viewRows = baseRows.filter((row) => rowPasses(row) || (pinned && pinned.has(row.rowIndex0)));
     viewRows.forEach(collectCells);
   } else {
     // Podgląd / zaznacz: wszystkie wiersze widoczne; opcjonalnie podświetl trafienia
     // (filtr wartości kolumny chowa wiersze także wtedy — szukanie tylko wyróżnia wśród nich)
-    swbPinnedRows = null;
-    viewRows = valuesPass ? baseRows.filter(valuesPass) : baseRows.slice();
+    viewRows = valuesPass ? baseRows.filter((row) => valuesPass(row) || (pinned && pinned.has(row.rowIndex0))) : baseRows.slice();
     matchedRowIndexes = new Set();
     viewRows.forEach((row) => {
       if (!rowPasses(row)) return;
@@ -2213,6 +2213,7 @@ function applyFilters() {
     total: baseRows.length,
   };
   if (typeof renderActiveFilters === "function") renderActiveFilters();
+  if (typeof syncEditFilterScope === "function") syncEditFilterScope();
   if (typeof swbNotesSyncFilterUi === "function") swbNotesSyncFilterUi();
   if (typeof swbFormulaSyncHiddenRows === "function" && currentSheetName) swbFormulaSyncHiddenRows(currentSheetName);
 }

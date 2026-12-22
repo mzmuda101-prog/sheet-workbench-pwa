@@ -162,6 +162,7 @@ const swbRowOpsUi = (() => {
       const keyAt = (r0) => {
         const exact = view.rows.find((row) => row.rowIndex0 === r0); // w widoku posortowanym „pierwszy dalszy” to inny wiersz
         if (exact) return getRowSelectionKey(exact);
+        if (sel.kind === "ins") return null; // nowego wiersza nie widać: sąsiad to cudze dane, pisanie by je nadpisało
         let best = null;
         for (const row of view.rows) {
           if (!Number.isFinite(row.rowIndex0)) continue;
@@ -175,9 +176,9 @@ const swbRowOpsUi = (() => {
       if (sel.axis === "row") {
         const k1 = keyAt(first.at - 1);
         const k2 = sel.kind === "ins" ? keyAt(first.at - 1 + first.count - 1) : k1;
-        if (!k1) return;
-        if (sel.wholeRows && typeof swbSelectWholeRows === "function") swbSelectWholeRows(k1, k2 || k1);
-        else { setFocusedCell(k1, Math.min(sel.viewCol, lastCol), { scroll: true }); if (k2 && k2 !== k1) setSelectedCell(k2, Math.min(sel.viewCol, lastCol), { scroll: false }); }
+        if (!k1 || !k2) { setSelectedCell("", -1); setFocusedCell("", -1); return; }
+        if (sel.wholeRows && typeof swbSelectWholeRows === "function") swbSelectWholeRows(k1, k2);
+        else { setFocusedCell(k1, Math.min(sel.viewCol, lastCol), { scroll: true }); if (k2 !== k1) setSelectedCell(k2, Math.min(sel.viewCol, lastCol), { scroll: false }); }
       } else {
         const c = Math.max(0, Math.min(lastCol, first.at - 1 - currentStartCol));
         const c2 = sel.kind === "ins" ? Math.min(lastCol, c + first.count - 1) : c;

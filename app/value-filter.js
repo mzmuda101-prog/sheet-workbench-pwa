@@ -14,6 +14,7 @@
 
 /** @typedef {{ neg: boolean, vals: Map<string, string> }} SwbValueCond */
 
+const SWB_VALUE_TAIL = 11; // tyle ostatnich znaków długiej wartości widać zawsze: nimi często się różnią
 const swbValueLabel = (/** @type {any} */ shown) => String(shown ?? "").replace(/\s+/g, " ").trim();
 const swbValueKey = (/** @type {any} */ shown) => swbValueLabel(shown).toLowerCase();
 
@@ -46,10 +47,11 @@ function swbValueRowTest(except = "") {
 
 // ── Warunki z „Pokaż tylko takie / Ukryj takie” w polu szukania ─────────────────
 
-/** Części zapytania połączone „&&”; te, które są prostym warunkiem na jedną kolumnę, mają `name` i `cond`. */
-function swbQueryValueParts() {
+/** Części zapytania połączone „&&”; te, które są prostym warunkiem na jedną kolumnę, mają `name` i `cond`.
+ * `typed` = także zapytanie wpisane, ale jeszcze niezatwierdzone. */
+function swbQueryValueParts({ typed = false } = {}) {
   const q = searchQueryEl.value;
-  if (!lastAppliedFilters?.filtering || lastAppliedFilters.marking || !filterOperatorsEl?.checked || filterNegateEl.checked
+  if ((!typed && !lastAppliedFilters?.filtering) || quickSearchHighlightMode || quickSearchCellsMode || !filterOperatorsEl?.checked || filterNegateEl.checked
     || getNormalizedSelectValue(filterEmptyModeEl) !== "all" || /\|\|(?![^{]*\})/.test(q)) return [];
   return q.split(/&&(?![^{]*\})/).map((x) => x.trim()).filter(Boolean).map((text) => {
     const terms = (/^\{[^{}]*\}$/.test(text) ? text.slice(1, -1).split("||") : [text]).map((x) => x.trim().match(/^([^"]+?):(!?)="([^"]*)"$/));
@@ -65,6 +67,71 @@ function swbFilteredColumns() {
   return new Set([...columnValueFilters.keys(), ...swbQueryValueParts().flatMap((p) => p.name || [])]);
 }
 
+// Filtr pamięta tekst z tabeli, więc zmiana samego formatu (2 → 2,00) zostawiłaby go bez pasujących wierszy.
+// Dlatego pamiętamy, w których wierszach stały wybrane wartości: ta sama liczba pod innym tekstem = ta sama
+// wartość, a filtr dostaje nowy tekst. Działa dla każdej drogi zmiany formatu, także Cofnij i malarza formatów.
+// shortcut: format, który skleja dwie wartości (2 i 2,001 → 2,00), zostawia po Cofnij obie w filtrze; da się to
+// rozdzielić dopiero, gdy filtr będzie pamiętał liczby, a nie teksty.
+/** @type {Map<string, Map<any, { shown: any, raw: any }>>} kolumna → wiersz → co w nim było */
+let swbValueSeen = new Map();
+function swbValuesFollowFormat() {
+  const parts = swbQueryValueParts({ typed: true });
+  const names = new Set([...columnValueFilters.keys(), ...parts.flatMap((p) => p.name || [])]);
+  const seen = new Map();
+  const pinned = swbPinnedNow();
+  let moved = false;
+  for (const name of names) {
+    const col = currentHeaders.indexOf(name);
+    if (col < 0) continue;
+    const rawOf = (/** @type {any} */ row) => { const v = row.values?.[col]; return v instanceof Date ? v.getTime() : v; };
+    const was = swbValueSeen.get(name);
+    /** @type {Map<string, Map<string, string>>} */
+    const to = new Map(); // dawny klucz → nowe klucze z tekstem
+    if (was) for (const [row, x] of was) {
+      const shown = getDisplayValue(row, col);
+      if (shown === x.shown || !Object.is(rawOf(row), x.raw)) continue;
+      const [a, b] = [swbValueKey(x.shown), swbValueKey(shown)];
+      if (a !== b) to.set(a, (to.get(a) || new Map()).set(b, swbValueLabel(shown)));
+    }
+    const mine = parts.filter((p) => p.name === name);
+    if (to.size) {
+      const left = new Set(baseRows.map((row) => swbValueKey(getDisplayValue(row, col))));
+      const follow = (/** @type {SwbValueCond} */ cond) => {
+        const vals = new Map(cond.vals);
+        to.forEach((next, a) => {
+          if (!cond.vals.has(a)) return;
+          next.forEach((label, b) => vals.set(b, label));
+          if (!left.has(a)) vals.delete(a);
+        });
+        return { neg: cond.neg, vals };
+      };
+      const own = columnValueFilters.get(name);
+      const gone = mine.filter((p) => [...p.cond.vals.keys()].some((k) => to.has(k)));
+      // warunek z pola szukania przechodzi do filtra kolumny, tak jak po otwarciu listy
+      if (gone.length) {
+        const query = swbQueryWithout(parts, gone);
+        gone.forEach((p) => parts.splice(parts.indexOf(p), 1));
+        searchQueryEl.value = query;
+        syncQuickSearchInputs();
+      }
+      columnValueFilters.set(name, [...(own ? [own] : []), ...gone.map((p) => p.cond)].map(follow).reduce(swbValueAnd));
+      moved = true;
+    }
+    const known = new Set([columnValueFilters.get(name), ...mine.map((p) => p.cond)].flatMap((c) => (c ? [...c.vals.keys()] : [])));
+    const byText = new Map();
+    const now = new Map();
+    baseRows.forEach((row) => {
+      const shown = getDisplayValue(row, col);
+      let hit = byText.get(shown);
+      if (hit === undefined) byText.set(shown, hit = known.has(swbValueKey(shown)));
+      if (hit) now.set(row, { shown, raw: rawOf(row) });
+    });
+    seen.set(name, now);
+  }
+  swbValueSeen = seen;
+  if (moved && pinned && swbPinnedRows) swbPinnedRows.key = JSON.stringify(vsFilterPart()); // te same wartości, więc wstawione wiersze zostają
+}
+
 /** Nowy filtr wartości kolumny; `cond` null = zdejmij. `query` = zapytanie bez przejętych warunków. */
 function swbSetValueFilter(/** @type {string} */ name, /** @type {SwbValueCond | null} */ cond, /** @type {string} */ query) {
   if (cond && !(cond.neg && !cond.vals.size)) columnValueFilters.set(name, cond);
@@ -75,13 +142,13 @@ function swbSetValueFilter(/** @type {string} */ name, /** @type {SwbValueCond |
 const swbQueryWithout = (/** @type {any[]} */ parts, /** @type {any[]} */ gone) => (gone.length ? parts.filter((p) => !gone.includes(p)).map((p) => p.text).join(" && ") : searchQueryEl.value);
 
 function swbClearColumnFilter(/** @type {string} */ name) {
-  const parts = swbQueryValueParts();
+  const parts = swbQueryValueParts({ typed: true });
   swbSetValueFilter(name, null, swbQueryWithout(parts, parts.filter((p) => p.name === name)));
 }
 
 /** „Kategoria = Jedzenie, Transport +3” — pasek filtrów i opis widoku. */
 function swbValueFilterText(/** @type {string} */ name, /** @type {boolean} */ neg, /** @type {string[]} */ labels) {
-  const shown = labels.slice(0, 3).map((x) => afShort(x, 24) || t("cellMenuEmptyValue")).join(", ");
+  const shown = labels.slice(0, 3).map((x) => (x.length > 24 ? `${x.slice(0, 12)}…${x.slice(-SWB_VALUE_TAIL)}` : x) || t("cellMenuEmptyValue")).join(", ");
   return `${afShort(name, 28)} ${neg ? "≠" : "="} ${shown}${labels.length > 3 ? ` +${labels.length - 3}` : ""}`;
 }
 
@@ -89,8 +156,9 @@ function swbValueFilterText(/** @type {string} */ name, /** @type {boolean} */ n
 
 /** Wartości kolumny w wierszach, które przepuszczają POZOSTAŁE filtry, w kolejności sortowania (puste na końcu). */
 function swbColumnValues(/** @type {string} */ name) {
+  swbValuesFollowFormat();
   const col = currentHeaders.indexOf(name);
-  const parts = swbQueryValueParts();
+  const parts = swbQueryValueParts({ typed: true });
   /** @type {Map<string, { key: string, label: string, fold: string, n: number, sort: any }>} */
   const byKey = new Map();
   const byText = new Map();
@@ -117,8 +185,9 @@ function swbColumnValues(/** @type {string} */ name) {
   let cond = columnValueFilters.get(name) || { neg: true, vals: new Map() };
   mine.forEach((p) => { cond = swbValueAnd(cond, p.cond); });
 
-  const marking = lastAppliedFilters?.marking; // „Zaznacz” i „Podświetl” nie chowają wierszy, więc nie zawężają listy
-  const pass = lastAppliedFilters?.filtering && !marking && vsFilterPart()
+  // „Zaznacz” i „Podświetl” nie chowają wierszy, więc nie zawężają listy. Filtry panelu liczą się też przed
+  // „Filtruj”, bo „Filtruj” na liście włącza je razem z nią.
+  const pass = !quickSearchHighlightMode && !quickSearchCellsMode && vsFilterPart()
     ? swbBuildRowFilter({ query1: query, preview: true, exceptValues: name }).rowPasses : swbValueRowTest(name);
   data.forEach((row) => { if (!pass || pass(row)) entryOf(row).n++; });
   const list = [...byKey.values()].filter((e) => e.n).sort((a, b) => swbCompareSortKeys(a.sort, b.sort));
@@ -219,6 +288,10 @@ function swbOpenValueFilter(/** @type {string} */ name, { keyboard = false } = {
       row.style.height = `${rowH}px`;
       const label = e ? e.label || t("vfEmpty") : t(shown === list ? "vfAll" : "vfAllFound");
       const text = make("span", `vf-text${e && !e.label ? " is-empty" : ""}`, label);
+      if (label.length > 2 * SWB_VALUE_TAIL) { // za długi tekst ucina się w środku, więc widać początek i końcówkę
+        text.classList.add("is-long");
+        text.replaceChildren(make("span", "vf-head", label.slice(0, -SWB_VALUE_TAIL)), make("span", "vf-tail", label.slice(-SWB_VALUE_TAIL)));
+      }
       text.dataset.hint = label.length > 30 ? label : "";
       row.append(make("span", "vf-box"), text);
       if (e) {

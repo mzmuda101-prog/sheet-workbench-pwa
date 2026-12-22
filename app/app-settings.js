@@ -11,10 +11,12 @@ const SWB_WHATS_NEW = [
   { v: "v1.16.18", pl: [
     "Filtr z listy wartości, jak w Excelu: kliknij nagłówek kolumny prawym przyciskiem (na telefonie i iPadzie przytrzymaj) i wybierz „Filtruj wartości…”. Lista pokazuje każdą wartość z liczbą wierszy i ma własne szukanie, także bez polskich znaków. „Tylko” zostawia jedną wartość, a kolejne dołożysz ptaszkami.",
     "Możesz filtrować kilka kolumn naraz, razem z szukaniem i sortowaniem. Następna lista pokazuje tylko to, co zostało po wcześniejszych filtrach. Filtrowaną kolumnę poznasz po lejku w nagłówku, a filtr zdejmiesz z tego samego menu albo z paska nad tabelą.",
+    "Narzędzia edycji, także „Znajdź i zamień”: przy włączonym filtrze zmieniają domyślnie tylko widoczne wiersze i mówią, ile ich obejmą. Żeby objąć też ukryte, odznacz „Tylko przefiltrowane wiersze”.",
     "Wytnij i wklej: przeniesiona wartość od razu znika ze starego miejsca, także w komórkach bez formatu.",
   ], en: [
     "Filter from a list of values, as in Excel: right-click a column header (press and hold on a phone or iPad) and choose “Filter values…”. The list shows every value with its row count and has its own search. “Only” keeps a single value, and you can tick more.",
     "Filter several columns at once, together with search and sorting. The next list shows only what the earlier filters left. A filtered column has a funnel in its header, and you can remove the filter from the same menu or from the bar above the table.",
+    "Edit tools, including “Find and replace”: with a filter on, they change only the visible rows by default and tell you how many rows they cover. To include hidden rows, untick “Filtered rows only”.",
     "Cut and paste: a moved value disappears from its old place right away, also in cells without formatting.",
   ] },
   { v: "v1.16.17", pl: [

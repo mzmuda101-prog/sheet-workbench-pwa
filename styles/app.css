@@ -6217,6 +6217,7 @@ html.low-power .loading-overlay.is-file {
   margin-bottom: 6px;
 }
 .monthly-note { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+@media (pointer: coarse) { #editFilteredOnlyField { min-height: 36px; } }
 .field-note { font-size: 11px; line-height: 1.4; color: var(--muted); margin: 2px 0 0; }
 /* Narzędzia edycji — lista grup „Ujednolić warianty" + podgląd zmian */
 .unify-list:empty { display: none; }
@@ -7482,6 +7483,9 @@ body.en-active .toast-container {
 }
 .vf-row[aria-checked="mixed"] .vf-box::after { content: ""; width: 8px; height: 2px; background: var(--on-accent); }
 .vf-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-text.is-long { display: flex; }
+.vf-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.vf-tail { flex: none; white-space: pre; }
 .vf-text.is-empty { color: var(--muted); font-style: italic; }
 .vf-n { flex-shrink: 0; min-width: 24px; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .vf-only {

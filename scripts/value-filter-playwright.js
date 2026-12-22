@@ -246,6 +246,178 @@ setTimeout(() => { console.error(`✗ value-filter (${ENGINE}): przekroczony cza
   });
   eq("zapisany widok pamięta filtr wartości", back, [true, 5, true, "Kategoria ≠ Mieszkanie", 1]);
 
+  // ── wstawiony wiersz przy szukaniu, które tylko wyróżnia: widać go, a wpis nie rusza sąsiadów ──
+  const AB = [["Kat", "Opis", "N"], ...["a", "b", "a", "b", "a", "b", "a"].map((k, i) => [k, `o${i + 2}`, i + 2])];
+  const onlyValues = async (name, ...vals) => {
+    await openList(name);
+    await tick("(Zaznacz wszystko)");
+    for (const v of vals) await tick(v);
+    await okBtn();
+  };
+  const filled = async (fn) => (await t("cells", fn)).filter(Boolean);
+  for (const mode of ["highlight", "cells"]) {
+    await open(AB);
+    await onlyValues("Kat", "b");
+    await page.evaluate((m) => { quickSearchActionEl.value = m; quickSearchEl.value = "o"; commitQuickSearch(); }, mode);
+    await calm();
+    await page.evaluate(async () => { setFocusedCell("wide:2", 1, { scroll: true }); await swbRowOpsUi.run("ins", "row", "after"); });
+    await calm();
+    eq(`${mode}: wstawiony wiersz widać i ma kursor`, [await t("rows"), await page.evaluate(() => focusedCellState)], [[3, 4, 6, 8], { rowKey: "wide:3", colIndex0: 1 }]);
+    await page.keyboard.type("NOWE");
+    await page.keyboard.press("Enter");
+    await calm();
+    eq(`${mode}: wpis trafia do nowego wiersza`, await t("cells", 1), ["o2", "o3", "NOWE", "o4", "o5", "o6", "o7", "o8"]);
+  }
+  // gdyby nowego wiersza jednak nie było w widoku: żadna komórka nie jest aktywna, więc pisanie nic nie nadpisze
+  await open(AB);
+  await onlyValues("Kat", "b");
+  await page.evaluate(async () => {
+    const real = swbPinnedNow;
+    /** @type {any} */ (window).swbPinnedNow = () => null;
+    try { setFocusedCell("wide:2", 1, { scroll: true }); await swbRowOpsUi.run("ins", "row", "after"); } finally { /** @type {any} */ (window).swbPinnedNow = real; }
+  });
+  await calm();
+  await page.keyboard.type("NOWE");
+  await page.keyboard.press("Enter");
+  await calm();
+  eq("nowy wiersz poza widokiem: pisanie nie rusza sąsiadów", [await t("rows"), await filled(1)], [[3, 6, 8], ["o2", "o3", "o4", "o5", "o6", "o7", "o8"]]);
+
+  // ── wpisany, niezatwierdzony filtr panelu: licznik = to, co będzie widać ──
+  for (const [field, text, want] of [["searchQuery2El", "o3", ["x (Zaznacz wszystko)", "x b 1"]], ["searchQueryEl", 'Opis:="o4"', ["x (Zaznacz wszystko)", "x a 1"]]]) {
+    await open(AB);
+    await page.evaluate(([f, x]) => { filterOperatorsEl.checked = true; ({ searchQueryEl, searchQuery2El })[f].value = x; }, [field, text]);
+    await openList("Kat");
+    eq(`lista liczy niezatwierdzony filtr (${field})`, await t("list"), want);
+    await page.locator(".vf-list").focus();
+    await cancel();
+  }
+  await page.evaluate(() => { searchQueryEl.value = ""; searchQuery2El.value = "o"; });
+  await onlyValues("Kat", "b");
+  eq("po „Filtruj” widać tyle, ile liczyła lista", await t("rows"), [3, 5, 7]);
+
+  // ── zmiana formatu liczb: filtr wskazuje te same wartości ──
+  const format = async (code) => {
+    await page.evaluate((c) => { swbSelectWholeCols(currentHeaders.indexOf("N"), currentHeaders.indexOf("N")); cfmtApply({ numFmt: c }); }, code);
+    await calm();
+  };
+  for (const [how, set] of /** @type {[string, () => Promise<any>][]} */ ([
+    ["lista", () => onlyValues("N", "2", "4")],
+    ["pole szukania", async () => { await page.evaluate(() => { filterOperatorsEl.checked = true; searchQueryEl.value = '{N:="2" || N:="4"}'; applyFilterBtn.click(); }); await calm(); }],
+  ])) {
+    await open(AB);
+    await set();
+    eq(`format (${how}): przed zmianą`, await t("rows"), [2, 4]);
+    await format("0.00");
+    await page.evaluate(() => afRerun());
+    await calm();
+    eq(`format (${how}): te same wiersze pod nowym tekstem`, [await t("rows"), await t("cells", 2)].map((x) => x.slice(0, 2)), [[2, 4], ["2,00", "3"]]);
+    await undo("undoLast");
+    await page.evaluate(() => afRerun());
+    await calm();
+    eq(`format (${how}): Cofnij`, [await t("rows"), await t("chips")], [[2, 4], ["N = 2, 4"]]);
+    await format("0.00");
+    await op("ins", "col", 2, 0);
+    eq(`format (${how}): po wstawieniu kolumny`, [await t("rows"), await t("chips")], [[2, 4], ["N = 2,00, 4,00"]]);
+    await undo("undoLast");
+    eq(`format (${how}): po Cofnij wstawienia`, await t("rows"), [2, 4]);
+  }
+  // nowa liczba o innym tekście to nie zmiana formatu: filtr jej nie dokłada
+  await open(AB);
+  await onlyValues("N", "2", "4");
+  await page.evaluate(() => { updateSheetCell(1, 2, { value: 99, type: "number" }); baseRows[0].values[2] = 99; cfmtRefreshDisplay(baseRows[0], 2); afRerun(); });
+  await calm();
+  eq("wpisana inna liczba: filtr bez zmian", await t("rows"), [4]);
+
+  // ── przeniesiona kolumna (wytnij i wklej): filtr i sortowanie idą za nią, Cofnij i Ponów też ──
+  const AABB = [AB[0], ...["a", "a", "a", "b", "b", "b", "b"].map((k, i) => [k, `o${i + 2}`, i + 2])];
+  const moveKat = async (to) => {
+    await page.evaluate(async (c) => {
+      setSelectionKind("cell", { repaint: false });
+      setFocusedCell("wide:1", 0, { scroll: true });
+      setSelectedCell("wide:7", 0, { scroll: false });
+      await cutSelectionToClipboard();
+      if (c < currentHeaders.length) { setFocusedCell("wide:1", c, { scroll: true }); await pasteClipboardToSelection({ source: "app" }); }
+      else swbPasteCut({ row: baseRows[0], col: c }); // pusta kolumna za tabelą
+    }, to);
+    await calm();
+  };
+  const state = () => page.evaluate(() => [[...columnValueFilters.keys()], multiSortState.map((r) => r.col), (applyFilters(), sortRows(), viewRows.length)]);
+  for (const [where, to, name] of /** @type {[string, number, string][]} */ ([["poza tabelę", 4, "E"], ["na inną kolumnę", 1, "Opis"]])) {
+    await open(AABB);
+    await page.evaluate(() => { swbSetValueFilter("Kat", { neg: false, vals: new Map([["a", "a"], ["b", "b"]]) }, ""); setPrimarySort("Kat", "asc"); applyCurrentSort(); });
+    await calm();
+    await moveKat(to);
+    eq(`kolumna ${where}: filtr i sortowanie za nią`, await state(), [[name], [name], 7]);
+    await undo("undoLast");
+    eq(`kolumna ${where}: Cofnij`, await state(), [["Kat"], ["Kat"], 7]);
+    await undo("redoLast");
+    eq(`kolumna ${where}: Ponów`, await state(), [[name], [name], 7]);
+  }
+  await open(AABB);
+  await page.evaluate(() => swbSetValueFilter("Opis", { neg: true, vals: new Map([["x", "x"]]) }, ""));
+  await calm();
+  await moveKat(1);
+  eq("filtr kolumny przykrytej inną znika, z komunikatem", [await state(), await page.evaluate(() => document.body.textContent.includes("Usunięto filtr lub sortowanie kolumny „Opis”"))], [[[], [], 7], true]);
+
+  // ── długie wartości różniące się końcówką: widać ją na liście i na pasku ──
+  const LONG = "Bardzo długa nazwa projektu, która nie mieści się na liście, etap ";
+  await open([["Projekt", "N"], ...["2026/01", "2026/02", "2026/03"].map((x, i) => [LONG + x, i])]);
+  await openList("Projekt");
+  const ends = await page.evaluate(() => [...document.querySelectorAll(".vf-row:not(.vf-all) .vf-text")].map((el) => {
+    const box = el.getBoundingClientRect();
+    const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (node.nextNode()) last = node.currentNode;
+    const r = document.createRange();
+    r.setStart(last, last.length - 7);
+    r.setEnd(last, last.length);
+    const end = r.getBoundingClientRect();
+    return { end: r.toString(), seen: end.width > 0 && end.right <= box.right + 1 && end.left >= box.left };
+  }));
+  eq("długie wartości: końcówkę widać bez najeżdżania", ends, ["2026/01", "2026/02", "2026/03"].map((end) => ({ end, seen: true })));
+  await page.evaluate(() => Promise.all(document.querySelector(".vf-panel").getAnimations().map((a) => a.finished)));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/dlugie-${ENGINE}${MOBILE ? "-390" : ""}.png` });
+  await tick("(Zaznacz wszystko)");
+  await tick(`${LONG}2026/02`);
+  await okBtn();
+  eq("długa wartość na pasku: początek i końcówka", (await t("chips"))[0].endsWith("2026/02"), true);
+
+  // ── „Znajdź i zamień” przy filtrze ──
+  await open(AB);
+  const scope = () => page.evaluate(() => {
+    const plan = planEditChanges();
+    const note = document.getElementById("editScopeCount");
+    return [editFilteredOnlyEl.checked, plan.changes.map((c) => c.row.rowIndex0 + 1), note && !note.classList.contains("hidden") ? note.textContent : ""];
+  });
+  await page.evaluate(() => {
+    editScopeEl.value = "column"; editOpEl.value = "replace"; editColumnSelectEl.value = "1"; editFindEl.value = "o"; editReplaceEl.value = "X";
+    syncEditToolFields();
+  });
+  eq("zamiana bez filtra: wszystkie wiersze", await scope(), [false, [2, 3, 4, 5, 6, 7, 8], ""]);
+  await onlyValues("Kat", "b");
+  eq("zamiana przy filtrze: tylko widoczne, z liczbą", await scope(), [true, [3, 5, 7], "Obejmie wiersze: 3 z 7. Ukryte przez filtr zostaną bez zmian."]);
+  // pierwsze otwarcie panelu bocznego bywa przejęte przez Filtry (rail.js, zdarzenie „toggle”): czekamy, aż ustoi
+  await page.waitForFunction(() => {
+    const w = /** @type {any} */ (window);
+    const r = document.getElementById("editFilteredOnlyField").getBoundingClientRect();
+    const good = swbRail.current()?.panels.includes("panel-edit-tools") && r.width > 0 && r.left >= 8;
+    w.__steady = good ? (w.__steady || 0) + 1 : 0;
+    if (!good && !swbRail.current()?.panels.includes("panel-edit-tools")) swbRibbon.openPanel("panel-edit-tools");
+    return w.__steady > 5;
+  }, null, { polling: 100 });
+  eq("cel dotykowy przełącznika", await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? document.getElementById("editFilteredOnlyField").getBoundingClientRect().height >= 36 : true), true);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/zamien-${ENGINE}${MOBILE ? "-390" : ""}.png` });
+  await press("#editFilteredOnlyField");
+  eq("odznaczone: wszystkie wiersze i jasna informacja", await scope(), [false, [2, 3, 4, 5, 6, 7, 8], "Obejmie wszystkie wiersze: 7, także ukryte przez filtr: 4."]);
+  await page.evaluate(() => { applyFilters(); sortRows(); });
+  eq("odznaczenie zostaje, dopóki filtr jest ten sam", (await scope())[0], false);
+  await page.evaluate(() => { setSidebarOpen(false); swbSetValueFilter("Kat", { neg: false, vals: new Map([["a", "a"]]) }, ""); });
+  await calm();
+  eq("nowy filtr: znowu tylko widoczne", (await scope()).slice(0, 2), [true, [2, 4, 6, 8]]);
+  await page.evaluate(() => resetFiltersBtn.click());
+  await calm();
+  eq("bez filtra: jak dawniej", await scope(), [false, [2, 3, 4, 5, 6, 7, 8], ""]);
+
   // ── klawiatura ──
   if (!MOBILE) {
     await budget();

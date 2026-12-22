@@ -950,6 +950,18 @@ function swbHeaderWritable(c1, c2) {
   return true;
 }
 
+// Czy blok zabiera wszystkie dane swoich kolumn (wiersz sumy może zostać pod spodem).
+function swbWholeColumnData(s) {
+  const totals = swbTotalRowSet();
+  let any = false;
+  for (const row of baseRows) {
+    const inside = row.rowIndex0 >= s.r1 && row.rowIndex0 <= s.r2;
+    if (!inside && totals.has(row.rowIndex0)) continue;
+    for (let c = s.c1; c <= s.c2; c++) if (swbCellFilled(row, c)) { if (!inside) return false; any = true; }
+  }
+  return any;
+}
+
 // PRZENIESIENIE bloku arkusza s = { r1, r2, c1, c2 } o (dr, dc): wartości/formuły + format do
 // celu, źródło puste, formuły zależne przepięte (wyrocznia Excela — patrz Wytnij wyżej).
 // Jeden krok Cofnij. Zwraca false, gdy blok się nie mieści.
@@ -963,6 +975,10 @@ function swbMoveBlock(s, dr, dc) {
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
+  if (dr === 0 && swbWholeColumnData(s)) { // całe kolumny: filtry i sortowanie idą za nimi, także przy Cofnij (undo.js)
+    undoOpenStep.colMove = { c1: s.c1, c2: s.c2, dc };
+    swbMoveColumnRefs(undoOpenStep.colMove);
+  }
   const model = swbSelView();
   const sheet = workbook.Sheets[currentSheetName];
   const lang = typeof currentLang === "string" ? currentLang : "pl";

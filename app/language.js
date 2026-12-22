@@ -871,6 +871,7 @@ const I18N = {
     vsSmart: "Tryby auto",
     vsSmartDays: "dłużej niż {n} dni",
     vsProblemColumns: "w tym pliku brakuje kolumn {names}.",
+    viewFilterCovered: "Usunięto filtr lub sortowanie kolumny {names}, bo jej dane zastąpiła przeniesiona kolumna",
     viewFilterGone: "Usunięto też filtr lub sortowanie, bo nie ma już kolumny {names}",
     vsProblemSmart: "tryby auto nie działają w tym arkuszu.",
     vsProblemValidation: "nie jest ustawiona kolumna walidacji (filtr „tylko niezgodne”).",
@@ -1179,6 +1180,8 @@ const I18N = {
     editConvertDate: "Data",
     editConvertText: "Tekst",
     editFilteredOnlyLabel: "Tylko przefiltrowane wiersze",
+    editScopeFiltered: "Obejmie wiersze: {n} z {total}. Ukryte przez filtr zostaną bez zmian.",
+    editScopeAll: "Obejmie wszystkie wiersze: {total}, także ukryte przez filtr: {hidden}.",
     editErrNoPattern: "Podaj wzorzec (np. Gr*= albo =#)",
     editErrNoFind: "Podaj tekst do znalezienia",
     editErrBadRegex: "Niepoprawne wyrażenie regularne",
@@ -2935,6 +2938,7 @@ const I18N = {
     vsSmart: "Auto modes",
     vsSmartDays: "longer than {n} days",
     vsProblemColumns: "this file is missing columns {names}.",
+    viewFilterCovered: "The filter or sort on column {names} was removed, because a moved column replaced its data",
     viewFilterGone: "The filter or sort was removed too, because column {names} is gone",
     vsProblemSmart: "auto modes are not available on this sheet.",
     vsProblemValidation: "no validation column is set (the “only non-matching” filter).",
@@ -3243,6 +3247,8 @@ const I18N = {
     editConvertDate: "Date",
     editConvertText: "Text",
     editFilteredOnlyLabel: "Filtered rows only",
+    editScopeFiltered: "Rows covered: {n} of {total}. Rows hidden by the filter stay unchanged.",
+    editScopeAll: "All rows covered: {total}, including rows hidden by the filter: {hidden}.",
     editErrNoPattern: "Enter a pattern (e.g. Gr*= or =#)",
     editErrNoFind: "Enter text to find",
     editErrBadRegex: "Invalid regular expression",
@@ -5409,6 +5415,7 @@ function applyStaticTranslations() {
   setText("#previewEditToolBtn", copy.editPreview);
   setFieldLabel("editCaseMode", copy.editCaseLabel);
   setCheckboxText("editFilteredOnly", copy.editFilteredOnlyLabel);
+  syncEditScopeCount();
   setFieldLabel("editTrimMode", copy.editTrimModeLabel);
   setFieldLabel("editPrefix", copy.editPrefixLabel);
   setFieldLabel("editSuffix", copy.editSuffixLabel);
