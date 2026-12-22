@@ -11,9 +11,11 @@ const SWB_WHATS_NEW = [
   { v: "v1.16.25", pl: [
     "Formuły, które korzystają z wyniku AGREGUJ albo TEKST, przeliczają się od razu także w plikach z rzadszymi funkcjami, takimi jak LET czy XIRR. Wcześniej mogły zostać ze starą liczbą, również w zapisanym pliku.",
     "Zamrożone kolumny i nagłówek tabeli są białe jak reszta arkusza, w jasnym i ciemnym motywie. Kolory z pliku zostają bez zmian.",
+    "Dłuższe dymki wiszą dłużej, żeby dało się je przeczytać, ale najwyżej 20 sekund. Krótkie zostają krótkie.",
   ], en: [
     "Formulas that use the result of AGGREGATE or TEXT now update right away, also in files with less common functions such as LET or XIRR. Before, they could keep an old number, even in the saved file.",
     "Frozen columns and the table header are white like the rest of the sheet, in both the light and dark theme. Colors from the file stay as they are.",
+    "Longer notifications stay on screen longer so you can read them, but no more than 20 seconds. Short ones stay short.",
   ] },
   { v: "v1.16.24", pl: [
     "Długi dymek pokazuje miękką mgłą przy brzegu, że jest w nim jeszcze coś do przewinięcia. Po dojechaniu do końca mgła znika.",

@@ -83,6 +83,11 @@ async function run() {
 
   // 2b. stos dymków (jak Sonner, to samo co Documents Workbench): złożony — przedni na wierzchu,
   // starsze wystają; najechanie rozkłada bez nakładania i wstrzymuje znikanie; zjechanie składa
+  const times = await page.evaluate(() => {
+    const T = (type, n, opts, action) => toastDuration(type, "x".repeat(n), opts, !!action);
+    return [T("info", 12), T("success", 70), T("error", 12), T("info", 170), T("warning", 170), T("info", 12, null, true), T("info", 170, null, true), T("error", 5000), T("info", 12, { duration: 9000 }), T("info", 12, { duration: 60000 })].join();
+  });
+  check("2a. czas dymka rośnie z długością tekstu, najwyżej 20 s", times === "2800,2800,5000,6300,8500,6000,9500,20000,9000,20000", times);
   await page.evaluate(() => {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
     toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 3500 });

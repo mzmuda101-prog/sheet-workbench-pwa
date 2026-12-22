@@ -1058,11 +1058,13 @@ let _lastMergeToast = null; // { el, type, at, api }
 const TOAST_MERGE_MS = 2000;
 const TOAST_MS = { info: 2800, success: 2800, warning: 5000, error: 5000 };
 const TOAST_ACTION_MS = 6000;
+const TOAST_MAX_MS = 20000;
 
-function toastDuration(type, opts, hasAction) {
-  if (opts && Number(opts.duration) > 0) return Number(opts.duration);
-  const base = TOAST_MS[type] || TOAST_MS.info;
-  return hasAction ? Math.max(base, TOAST_ACTION_MS) : base;
+// Czas zależy od długości tekstu; ta sama zasada w Sheet i Documents Workbench.
+function toastDuration(type, msg, opts, hasAction) {
+  if (opts && Number(opts.duration) > 0) return Math.min(TOAST_MAX_MS, Number(opts.duration));
+  const base = Math.max(TOAST_MS[type] || TOAST_MS.info, hasAction ? TOAST_ACTION_MS : 0);
+  return Math.min(TOAST_MAX_MS, base + Math.max(0, String(msg ?? "").length - 70) * 35);
 }
 
 function toast(msg, type = "info", opts = null) {
@@ -1136,10 +1138,10 @@ function toast(msg, type = "info", opts = null) {
   const api = {
     el: toastEl,
     close,
-    update(text, o, withAction) { render(text, o, withAction); toastTouched(toastEl, toastDuration(type, o, withAction), o?.details); },
+    update(text, o, withAction) { render(text, o, withAction); toastTouched(toastEl, toastDuration(type, text, o, withAction), o?.details); },
   };
   render(msg, opts, hasAction);
-  toastAdd(toastEl, toastDuration(type, opts, hasAction), { details: opts?.details, plain: !hasAction && TOAST_MERGE_TYPES.has(type) });
+  toastAdd(toastEl, toastDuration(type, msg, opts, hasAction), { details: opts?.details, plain: !hasAction && TOAST_MERGE_TYPES.has(type) });
   if (TOAST_MERGE_TYPES.has(type)) _lastMergeToast = { el: toastEl, type, at: performance.now(), api };
   return api;
 }
