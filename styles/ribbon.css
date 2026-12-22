@@ -174,6 +174,8 @@ body.rb-on .rb-search > .quick-search .qs-field { flex: 1 1 120px; min-inline-si
 /* Palec (iPad): przyciski górnego paska 36 px, rząd 38 → 44 px. Mysz zostaje przy 28 px. */
 @media (pointer: coarse) {
   .rb-r1, .rb-r1 > .rb-strip { block-size: 44px; }
+  /* telefon poziomo: nad tabelą stoi 97 px (rząd 44 + polecenia 50 + odstęp), pod nią 12 px — inaczej strona wystaje */
+  body.rb-on .table-panel { min-height: min(420px, calc(100dvh - 110px)); }
   .rb-file, .rb-r1 .rb-mode,
   body.rb-on .rb-act :is(.hero-save, .panel-toggle, .app-update-btn),
   .rb-slot.rb-search { block-size: 36px; }
