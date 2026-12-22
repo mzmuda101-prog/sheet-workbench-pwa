@@ -256,9 +256,9 @@ async function run() {
       const q = b.getBoundingClientRect();
       return !b.contains(document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2));
     }).map((b) => b.textContent.trim().slice(0, 30));
-    return { above: Math.round(above), missed };
+    return { above: Math.round(above), missed, icon: box.querySelector(".empty-icon").offsetHeight };
   });
-  check("5 szkiców, 1280x860: początek ekranu widać, wszystkie przyciski da się kliknąć", reach.above <= 0 && !reach.missed.length, JSON.stringify(reach));
+  check("5 szkiców, 1280x860: początek ekranu widać, wszystkie przyciski da się kliknąć", reach.above <= 0 && !reach.missed.length && reach.icon === 56, JSON.stringify(reach));
   await page.close();
 
   // ── 8. bez IndexedDB aplikacja działa normalnie ───────────────────────────

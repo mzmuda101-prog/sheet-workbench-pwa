@@ -3526,7 +3526,7 @@ details.panel[open] > summary {
 /* Ekran startowy (etap 8, 2026-11-20) — jak w Documents Workbench: kafelek z ikoną, tytuł wyraźnie większy
    niż tekst (28 px wobec 14 px), jedno zdanie o prywatności. Komunikaty „w pliku” (in-file) zostają spokojne. */
 .empty-icon {
-  inline-size: 56px; block-size: 56px; border-radius: 16px; display: grid; place-items: center;
+  flex: none; inline-size: 56px; block-size: 56px; border-radius: 16px; display: grid; place-items: center;
   background: var(--accent-light); color: var(--accent); margin-bottom: 6px;
 }
 .empty-title { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -0.01em; font-weight: 700; color: var(--ink); }
