@@ -217,6 +217,7 @@ function rpProfileColumns(rows) {
     name: rpColName(c),
     nonEmpty: 0,
     nums: [],
+    times: 0, // ile z nums to godziny (doby)
     dates: [],
     counts: new Map(),
     groups: new Map(),
@@ -236,8 +237,10 @@ function rpProfileColumns(rows) {
       g.n += 1;
       g.spell.set(shown, (g.spell.get(shown) || 0) + 1);
       const value = row.values ? row.values[col.c] : shown;
-      const kind = rpClassifyCell(value, shown);
-      if (kind === "num") col.nums.push(value);
+      const time = row.values ? swbTimeValue(row, col.c, value, shown) : null;
+      const kind = time != null ? "time" : rpClassifyCell(value, shown);
+      if (kind === "time") { col.nums.push(time); col.times += 1; }
+      else if (kind === "num") col.nums.push(value);
       else if (kind === "date") {
         const d = parseDateFlexible(value);
         if (d instanceof Date) col.dates.push(d);
@@ -246,6 +249,7 @@ function rpProfileColumns(rows) {
   });
   cols.forEach((col) => {
     col.unique = col.counts.size;
+    col.time = col.times > 0 && col.times === col.nums.length;
     col.uniqueGroups = col.groups.size;
     col.fill = rows.length ? col.nonEmpty / rows.length : 0;
     col.kind = !col.nonEmpty ? "empty"
@@ -323,7 +327,7 @@ function rpNumStats(col) {
 const RP_NOT_MEASURE_RE = /kontroln|checksum|hash|\bcrc\b|\bpesel\b|\bnip\b|\bregon\b|telefon|\bphone\b|kod poczt|zip/i;
 const RP_YEAR_RE = /^(rok|year|lata)\b/i;
 function rpNotAMeasure(col) {
-  if (RP_NOT_MEASURE_RE.test(col.name) || RP_YEAR_RE.test(col.name)) return true;
+  if (RP_NOT_MEASURE_RE.test(col.name) || RP_YEAR_RE.test(col.name) || (col.time && SWB_CLOCK_HEADER_RE.test(col.name.trim()))) return true;
   // Same liczby całkowite z zakresu lat i mało różnych wartości = rok, nie ilość.
   return col.nums.length >= 3 && col.unique <= 60 && col.nums.every((n) => Number.isInteger(n) && n >= 1900 && n <= 2100);
 }
@@ -352,6 +356,7 @@ function rpNumericFamilies(cols) {
       members: f.members,
       name: t("rpFamilyName", { base: f.pretty, n: f.members.length }),
       nums: f.members.flatMap((m) => m.nums),
+      time: f.members.every((m) => m.time),
       fill: f.members.reduce((s2, m) => s2 + m.fill, 0) / f.members.length,
       unique: Infinity,
     }));
@@ -840,7 +845,11 @@ function rpAggProbe() {
   });
 }
 
+// Miara w swojej formie: kolumna godzin jako 31:00, reszta jako liczba.
+const rpVal = (/** @type {any} */ col, /** @type {number} */ n, digits = 2) => (col.time ? swbTimeText(n) : rpNum(n, digits));
+
 function rpFmtKind(value, kind) {
+  if (kind === "time") return swbTimeText(value);
   if (kind === "duration" && typeof formatDurationDays === "function") return formatDurationDays(value);
   return rpNum(value);
 }
@@ -863,8 +872,8 @@ function rpAutoAggregations(d) {
       let rowSum = 0;
       let has = false;
       fam.members.forEach((m) => {
-        const v = row.values ? row.values[m.c] : undefined;
-        if (typeof v === "number" && Number.isFinite(v)) { rowSum += v; has = true; }
+        const v = rpCellNum(row, m);
+        if (v != null) { rowSum += v; has = true; }
       });
       if (!has) return;
       const shown = String(getDisplayValue(row, catC) ?? "").trim() || t("rpEmptyGroup");
@@ -883,7 +892,7 @@ function rpAutoAggregations(d) {
     })).sort((a, b) => b.sum - a.sum);
     if (entries.length) {
       const total = entries.reduce((s2, e) => s2 + e.sum, 0);
-      out.push({ type: "byGroup", title: t("rpAggByGroup", { measure: fam.name, group: d.category.col.name }), kind: "number", entries, total, measureName: fam.name });
+      out.push({ type: "byGroup", title: t("rpAggByGroup", { measure: fam.name, group: d.category.col.name }), kind: fam.time ? "time" : "number", entries, total, measureName: fam.name });
     }
   } else if (d.numeric) {
     const m = probe.measures.find((x) => x.measureType === "column" && x.colIdx === d.numeric.col.c);
@@ -984,7 +993,7 @@ function rpFindings(d) {
   }
   if (d.numeric) {
     const s = d.numeric;
-    out.push({ text: t("rpFindSum", { col: s.col.name, sum: rpNum(s.sum), avg: rpNum(s.avg), min: rpNum(s.min), max: rpNum(s.max) }) });
+    out.push({ text: t("rpFindSum", { col: s.col.name, sum: rpVal(s.col, s.sum), avg: rpVal(s.col, s.avg), min: rpVal(s.col, s.min), max: rpVal(s.col, s.max) }) });
   }
   out.push(...rpAggFindings(d));
   if (d.date) {
@@ -999,7 +1008,7 @@ function rpFindings(d) {
   }
   if (d.numeric && d.numeric.n >= 5 && d.numeric.median > 0 && d.numeric.max >= 3 * d.numeric.median) {
     const s = d.numeric;
-    out.push({ text: t("rpFindOutlier", { col: s.col.name, max: rpNum(s.max), x: rpNum(s.max / s.median, 1), median: rpNum(s.median) }), tone: "warn" });
+    out.push({ text: t("rpFindOutlier", { col: s.col.name, max: rpVal(s.col, s.max), x: rpNum(s.max / s.median, 1), median: rpVal(s.col, s.median) }), tone: "warn" });
   }
   if (d.dups) {
     const { col, dups } = d.dups;
@@ -1081,7 +1090,7 @@ function rpCellDate(row, c) {
 function rpCellNum(row, col) {
   const one = (c) => {
     const v = row.values ? row.values[c] : undefined;
-    return typeof v === "number" && Number.isFinite(v) ? v : null;
+    return swbTimeValue(row, c, v, getDisplayValue(row, c)) ?? (typeof v === "number" && Number.isFinite(v) ? v : null);
   };
   if (col.isFamily) {
     let sum = 0;
@@ -1411,7 +1420,7 @@ function rpCompareFindings(c) {
       out.push({ text: t("rpFindCmpSpread", { name, hi: hi.g.label, hiV: fmt(hi.v), lo: lo.g.label, loV: fmt(lo.v), x }) });
     }
   };
-  c.ctx.measures.forEach((m, i) => ratio(t("rpCmpAvgOf", { col: m.name }), (g) => g.measures[i] && g.measures[i].avg, (v) => rpNum(v)));
+  c.ctx.measures.forEach((m, i) => ratio(t("rpCmpAvgOf", { col: m.name }), (g) => g.measures[i] && g.measures[i].avg, (v) => rpVal(m.col, v)));
   if (c.ctx.duration) ratio(t("rpCmpDurationOf", { col: c.ctx.duration.name }), (g) => g.duration && g.duration.avg, (v) => rpDaysLabel(v, 1));
   if (c.ctx.state) {
     const hi = solid.reduce((a, b) => (b.openPct > a.openPct ? b : a));
@@ -1776,7 +1785,7 @@ function rpPeriodModel(d) {
     avg,
     yoy,
     trend,
-    measures: measures.map((col) => col.name),
+    measures: measures.map((col) => ({ name: col.name, time: col.time })),
     mix: src.what === "rows" ? rpPeriodMix(d, cur.rows, prev.rows) : null,
     fresh: src.what === "rows" ? rpPeriodNewValues(d, cur.rows, periods.slice(0, anchorIdx).flatMap((p) => inPeriodAll(byKey, p))) : null,
     scopeCut,
@@ -1835,13 +1844,13 @@ function rpPeriodNewValues(d, curRows, earlierRows) {
   return fresh.size ? { col: col.name, n: fresh.size, ex: Array.from(fresh.values()).slice(0, 4) } : null;
 }
 
-function rpChangeText(a, b, digits = 0) {
+function rpChangeText(a, b, digits = 0, col = {}) {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return "—";
   if (b === 0) return a === 0 ? "0" : t("rpPerNew");
   const diff = a - b;
   const pct = Math.round((diff / Math.abs(b)) * 100);
   const sign = (x) => (x > 0 ? "+" : x < 0 ? "−" : "");
-  return `${sign(diff)}${rpNum(Math.abs(diff), digits)} (${sign(pct)}${Math.abs(pct)}%)`;
+  return `${sign(diff)}${rpVal(col, Math.abs(diff), digits)} (${sign(pct)}${Math.abs(pct)}%)`;
 }
 
 function rpPeriodFindings(m) {
@@ -1869,10 +1878,10 @@ function rpPeriodFindings(m) {
   }
   out.push({ text });
   if (m.yoy && m.yoy.n >= 3) out.push({ text: t("rpPerYoy", { period: m.yoy.label, b: rpNum(m.yoy.n, 0), change: rpChangeText(m.cur.n, m.yoy.n) }) });
-  m.measures.forEach((name, i) => {
+  m.measures.forEach((col, i) => {
     const a = m.cur.sums[i];
     const b = m.prev.sums[i];
-    if (b && Math.abs((a - b) / b) >= 0.15) out.push({ text: t("rpPerSum", { col: name, a: rpNum(a), b: rpNum(b), prev: m.prev.label, change: rpChangeText(a, b) }) });
+    if (b && Math.abs((a - b) / b) >= 0.15) out.push({ text: t("rpPerSum", { col: col.name, a: rpVal(col, a), b: rpVal(col, b), prev: m.prev.label, change: rpChangeText(a, b, 0, col) }) });
   });
   if (m.cur.ends != null && (m.cur.n || m.cur.ends)) {
     const net = m.cur.n - m.cur.ends;
@@ -1911,7 +1920,7 @@ function rpTiles(d) {
   });
   tiles.push({ label: t("rpTileComplete"), value: `${d.completeness}%`, sub: t("rpTileCompleteSub") });
   if (d.numeric) {
-    tiles.push({ label: t("rpTileSum", { col: d.numeric.col.name }), value: rpNum(d.numeric.sum), sub: t("rpTileAvg", { avg: rpNum(d.numeric.avg) }) });
+    tiles.push({ label: t("rpTileSum", { col: d.numeric.col.name }), value: rpVal(d.numeric.col, d.numeric.sum), sub: t("rpTileAvg", { avg: rpVal(d.numeric.col, d.numeric.avg) }) });
   }
   if (d.category) {
     const [v, n] = d.category.entries[0];
@@ -2275,7 +2284,7 @@ const RP_BUILDERS = {
       { h: c.mode === "scope" ? t("rpColGroup") : c.groupCol.name, v: (g) => g.label },
       { h: t("rpColRows"), v: (g) => rpNum(g.n, 0), num: true },
       { h: t("rpColShare"), v: (g) => `${rpPct(g.n, c.total)}%`, num: true },
-      ...ctx.measures.map((m, i) => ({ h: t("rpCmpAvgOf", { col: m.name }), v: (g) => (g.measures[i] ? rpNum(g.measures[i].avg) : "—"), num: true })),
+      ...ctx.measures.map((m, i) => ({ h: t("rpCmpAvgOf", { col: m.name }), v: (g) => (g.measures[i] ? rpVal(m.col, g.measures[i].avg) : "—"), num: true })),
       ...(ctx.duration ? [{ h: t("rpCmpDurationShort"), v: (g) => (g.duration ? rpDaysLabel(g.duration.avg, 1) : "—"), num: true }] : []),
       ...(ctx.state ? [{ h: t("rpCmpOpenShort"), v: (g) => `${g.openPct}%`, num: true }] : []),
       { h: t("rpColComplete"), v: (g) => (Number.isFinite(g.complete) ? `${g.complete}%` : "—"), num: true, optional: true },
@@ -2307,15 +2316,15 @@ const RP_BUILDERS = {
     const headers = [t("rpPerColMeasure"), m.cur.label, m.prev.label, t("rpPerColChange")];
     if (m.avg) headers.push(m.avg.label, t("rpPerColChange"));
     if (m.yoy) headers.push(m.yoy.label);
-    const rowOf = (name, get, digits = 0) => {
-      const r = [name, rpNum(get(m.cur), digits), rpNum(get(m.prev), digits), rpChangeText(get(m.cur), get(m.prev), digits)];
-      if (m.avg) r.push(rpNum(get(m.avg), 1), rpChangeText(get(m.cur), get(m.avg), 1));
-      if (m.yoy) r.push(rpNum(get(m.yoy), digits));
+    const rowOf = (name, get, digits = 0, col = {}) => {
+      const r = [name, rpVal(col, get(m.cur), digits), rpVal(col, get(m.prev), digits), rpChangeText(get(m.cur), get(m.prev), digits, col)];
+      if (m.avg) r.push(rpVal(col, get(m.avg), 1), rpChangeText(get(m.cur), get(m.avg), 1, col));
+      if (m.yoy) r.push(rpVal(col, get(m.yoy), digits));
       return r;
     };
     const body = [rowOf(t(m.src.what === "cycles" ? "rpPerRowCycles" : "rpPerRowRows"), (x) => x.n)];
     if (m.cur.ends != null) body.push(rowOf(t("rpPerRowEnded", { col: m.src.endName || t("rpPerEndCycles") }), (x) => x.ends));
-    m.measures.forEach((name, i) => body.push(rowOf(t("rpPerRowSum", { col: name }), (x) => x.sums[i], 2)));
+    m.measures.forEach((col, i) => body.push(rowOf(t("rpPerRowSum", { col: col.name }), (x) => x.sums[i], 2, col)));
     const box = rpEl("div", "rp-agg");
     box.appendChild(rpTable(headers, body, { numCols: headers.map((_, i) => i).filter((i) => i > 0) }));
     sec.appendChild(box);
@@ -2404,7 +2413,7 @@ const RP_BUILDERS = {
     const sec = rpSection(t("rpNumbersTitle"));
     sec.appendChild(rpTable(
       [t("rpColColumn"), t("rpColCount"), t("rpColSum"), t("rpColAvg"), t("rpColMedian"), t("rpColMin"), t("rpColMax")],
-      d.numericCols.map((s) => [s.col.name, rpNum(s.n, 0), rpNum(s.sum), rpNum(s.avg), rpNum(s.median), rpNum(s.min), rpNum(s.max)]),
+      d.numericCols.map((s) => [s.col.name, rpNum(s.n, 0), ...[s.sum, s.avg, s.median, s.min, s.max].map((n) => rpVal(s.col, n))]),
       { numCols: [1, 2, 3, 4, 5, 6] },
     ));
     return sec;

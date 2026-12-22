@@ -588,6 +588,7 @@ function resetFilterInputs() {
   syncQuickSearchOperatorsControls();
   updateColumnSummary();
   lastAppliedFilters = null;
+  swbFormulaSyncHiddenRows(currentSheetName);
   if (typeof renderActiveFilters === "function") renderActiveFilters();
   if (typeof syncEditFilterScope === "function") syncEditFilterScope();
   updateDateChipsActive();
@@ -2458,7 +2459,7 @@ async function buildOutputBytes(ext) {
       log("ZIP-patch nie powiódł się — zapis przez xlsx-js-style (możliwa utrata tabel/wykresów).", "warning");
     }
   }
-  if (!bytes) bytes = XLSX.write(swbDatesAsSerials(workbook), { bookType: ext, type: "array", cellStyles: true });
+  if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbDatesAsSerials(workbook), { bookType: ext, type: "array", cellStyles: true }));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
   return bytes;
@@ -2765,6 +2766,7 @@ if (removeFilter2Btn) {
 }
 
 let sheetLoadSeq = 0;
+let sheetViewSeq = 0; // ostatnie wczytanie, po którym arkusz ma już swój widok (drafts.js)
 let sheetLoadedName = null; // arkusz, którego wczytanie DOBIEGŁO końca (qsApplyOnSheet)
 loadBtn.addEventListener("click", () => {
   if (!isXlsxAvailable(true)) return;
@@ -2850,6 +2852,7 @@ loadBtn.addEventListener("click", () => {
       populateEditColumnSelect();
       resetValidationUi(); // nowy arkusz → zacznij walidację od zera (nie filtruj po starej regule)
       populateValidationColumns();
+      sheetViewSeq = loadSeq;
       swbViews.load(sheetName); // szukanie, filtry i sortowanie TEGO arkusza (filter-bar.js), zanim cokolwiek się narysuje
       withSceneTransition(() => {
         // Zwiń wysoki panel „Plik i arkusz" W TYM SAMYM przebiegu co render tabeli.

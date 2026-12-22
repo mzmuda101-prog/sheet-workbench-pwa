@@ -554,7 +554,8 @@ function swbLocalizeCellText(shown, cell, lang) {
     }
     if (swbIsDateFormat(z)) return swbLocalizeDateWords(shown, z);
   }
-  if (t !== "n" || !/\d[.,]\d/.test(shown)) return shown;
+  // data w kolumnie 0,00 to też liczba na ekranie (46361,00); data bez formatu zostaje datą
+  if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/\d[.,]\d/.test(shown)) return shown;
   return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
 }
 
@@ -1733,6 +1734,7 @@ function rowMatchesTextFilter(row, criteria, onlyNonEmpty) {
 // shortcut: czas trwania dłuższy niż rok ([h]:mm ponad 8784 h) wygląda tu jak data z 1901; poprawić, gdy ktoś takie ma.
 function swbCellDate(row, idx) {
   let raw = (row.rawValues || row.values)[idx];
+  if (raw instanceof Date && swbTimeValue(row, idx, raw, getDisplayValue(row, idx)) != null) return null; // w pliku 1904 godzina wygląda na 1.01.1904
   if (typeof raw === "number") { // liczba, której dopiero w tej sesji nadano format daty
     const ws = workbook && workbook.Sheets[currentSheetName];
     const cell = ws && ws[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + idx })];
@@ -1800,7 +1802,10 @@ function swbSerialFromDate(d) {
 function swbSortKey(v, shown) {
   if (v == null || v === "") return [SWB_SORT_BLANK, 0];
   if (typeof v === "boolean") return [2, v ? 1 : 0];
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? [1, ""] : [0, swbSerialFromDate(v)];
+  // numer w systemie dat pliku, jak w Excelu: w 1904 Date stoi 1462 dni dalej niż godziny wpisane jako liczby.
+  // Zaokrąglone do milisekundy, żeby 8:30 z pliku i 8:30 wpisane były równe.
+  const serial = (/** @type {Date} */ d) => Math.round((swbSerialFromDate(d) - (fcIs1904() ? 1462 : 0)) * 86400000) / 86400000;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? [1, ""] : [0, serial(v)];
   if (typeof v === "number") {
     if (typeof shown === "string" && shown[0] === "#" && SWB_ERROR_TEXT_RE.test(shown)) return [3, 0];
     return Number.isFinite(v) ? [0, v] : [3, 0];
@@ -1812,7 +1817,7 @@ function swbSortKey(v, shown) {
   // wziąłby ją za numer seryjny daty
   if (!/^[+-]?[\d\s]*\d(?:[.,]\d+)?$/.test(s)) {
     const d = parseDateFlexible(s);
-    if (d) return [0, swbSerialFromDate(d)];
+    if (d) return [0, serial(d)];
   }
   return [1, s];
 }
