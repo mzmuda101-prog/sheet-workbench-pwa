@@ -436,6 +436,7 @@ const swbEntry = (() => {
     live: new Map(), // arkusze zostawione w tej sesji: { queue, wb, ops, at } — Cofnij i zmiany wierszy docierają do nich dalej
     from: "", // z której kartki są pola przeniesione do ręcznie wybranego wiersza
     smartCfg: null, smart: null, smartLast: null,
+    fresh: /** @type {string | null} */ (null), // odcisk ustawień domyślnych pliku, w którym człowiek jeszcze nic nie ustawił ani nie odpowiedział na „Przenieść?”
     keepDate: /** @type {string | null} */ (null), // data Zdaj/Wydaj zostawiona na następne karty
   };
 
@@ -472,6 +473,7 @@ const swbEntry = (() => {
     rec.drafts = ui.drafts; // czekające kartki zostają, dopóki człowiek ich nie wznowi albo nie odrzuci
     rec.queue = ui.queue || ui.queueDraft;
     rec.smart = { ...ui.smartCfg };
+    rec.fresh = ui.fresh;
     rec.keepDate = filledVal(ui.keepDate) ? ui.keepDate : null;
     store.scopes[ui.scope] = rec; // nie scopeKey(): w tle mógł się otworzyć inny plik
     saveStore(store);
@@ -533,6 +535,7 @@ const swbEntry = (() => {
     cols.forEach((c) => { if (rec && Array.isArray(rec.fieldOrder) && !rec.fieldOrder.includes(c)) ui.selected.add(c); }); // nowa kolumna = na karcie
     ui.keyColSaved = rec && valid(rec.keyCol) ? rec.keyCol : null;
     ui.smartCfg = { ...DEFAULT_SMART, ...((rec && rec.smart) || {}) };
+    ui.fresh = rec ? rec.fresh || null : ""; // "" = plik otwarty tu pierwszy raz: odcisk domyślnych ustawień liczy open()
     ui.keepDate = rec && filledVal(rec.keepDate) ? String(rec.keepDate) : null;
     if (!ui.smart) ui.smart = newSmart();
     ui.pinned = new Set();
@@ -547,6 +550,72 @@ const swbEntry = (() => {
     ui.heads = rec && Array.isArray(rec.heads) ? rec.heads : null;
     ui.cyc = rec && rec.cyc && Array.isArray(rec.cyc.labels) && Array.isArray(rec.cyc.roles) ? rec.cyc : null;
     ui.oldCols = !!rec && !ui.heads && Array.isArray(rec.fieldOrder) && rec.fieldOrder.length !== cols.length;
+  }
+
+  // ── Ustawienia z poprzedniej wersji pliku („…_edited.xlsx” to dla pamięci inny plik) ──
+  // Tylko propozycja nad wyborem wiersza, jak w Spisywaniu: przenosi je człowiek, a odmowa niczego nie zmienia.
+  const settingsNow = () => ({ keyCol: ui.keyCol, fieldOrder: ui.fieldOrder, selected: ui.selected, pinned: Object.fromEntries([...ui.pinned].map((c) => [c, String(ui.fields[c] ?? "")])), smart: cfg(), keepDate: ui.keepDate });
+  const settingsSig = (x) => JSON.stringify([x.keyCol, x.fieldOrder, [...x.selected].sort((a, b) => a - b), Object.entries(x.pinned).sort(), { ...DEFAULT_SMART, ...x.smart }, x.keepDate || null]);
+  const fileFamily = (name) => C.fold(name.replace(/\.[^.]+$/, "").replace(/ \(\d+\)$/, "").replace(/_edited.*$/i, ""));
+  // Ustawienia z rec przełożone na kolumny tego arkusza po nazwach; null = to nie jest ten sam układ
+  function settingsFrom(rec, minShare) {
+    const old = rec.heads, now = headers(), cols = realCols();
+    const once = (list, h) => list.indexOf(h) === list.lastIndexOf(h);
+    const to = (c) => { const h = old[c], i = h === undefined ? -1 : now.indexOf(h); return i >= 0 && once(now, h) && once(old, h) && cols.includes(i) ? i : -1; };
+    const map = old.map((_, c) => to(c)), same = map.filter((c) => c >= 0);
+    if (!same.length || same.length < Math.max(old.length, now.length) * minShare) return null;
+    const list = (a) => (Array.isArray(a) ? a : []).map((c) => map[c]).filter((c) => c >= 0);
+    const order = list(rec.fieldOrder);
+    const src = swbEntry.cycleSource(null), labels = rec.cyc && rec.cyc.labels;
+    return {
+      keyCol: map[rec.keyCol] >= 0 ? map[rec.keyCol] : ui.keyCol,
+      fieldOrder: order.concat(cols.filter((c) => !order.includes(c))),
+      selected: new Set(list(rec.selected).concat(cols.filter((c) => !same.includes(c)))),
+      pinned: Object.fromEntries(Object.entries(rec.pinned || {}).filter(([c]) => map[c] >= 0).map(([c, v]) => [map[c], String(v ?? "")])),
+      smart: { ...DEFAULT_SMART, ...(rec.smart || {}), ...(src && labels && labels.join("\t") === src.labels.join("\t") ? {} : { roles: null }) },
+      keepDate: filledVal(rec.keepDate) ? String(rec.keepDate) : null,
+    };
+  }
+  function findSettings() {
+    const now = settingsNow();
+    if (!ui.fresh || ui.fresh !== settingsSig(now)) return null;
+    const scopes = loadStore().scopes || {}, family = fileFamily(currentFileName || "");
+    return Object.keys(scopes).filter((k) => k !== ui.scope && k.split("\t")[1] === currentSheetName && scopes[k] && Array.isArray(scopes[k].heads))
+      .map((k) => ({ rec: scopes[k], name: k.split("\t")[0], kin: fileFamily(k.split("\t")[0]) === family }))
+      .sort((a, b) => Number(b.kin) - Number(a.kin) || (b.rec.at || 0) - (a.rec.at || 0))
+      .map((x) => ({ ...x, set: settingsFrom(x.rec, x.kin ? 0.6 : 0.9) }))
+      .find((x) => x.set && settingsSig(x.set) !== ui.fresh) || null;
+  }
+  function settingsNotice(found) {
+    const { set, name, rec } = found, now = settingsNow(), json = JSON.stringify;
+    const what = [
+      set.keyCol !== now.keyCol && t("entryMoveKey", { col: headers()[set.keyCol] }),
+      (json(set.fieldOrder) !== json(now.fieldOrder) || json([...set.selected].sort()) !== json([...now.selected].sort())) && t("entryMoveFields"),
+      Object.keys(set.pinned).length > 0 && t("entryMovePins"),
+      set.keepDate && t("entryMoveDate", { date: set.keepDate }),
+      json(set.smart) !== json({ ...DEFAULT_SMART, ...now.smart }) && t("entryMoveSmart"),
+    ].filter(Boolean).join(", ");
+    const left = rec.draft || (rec.drafts || []).length || rec.queue ? ` ${t("entryMoveLeft")}` : "";
+    const note = document.createElement("div");
+    note.className = "tr-notice en-draft";
+    note.id = "enMove";
+    note.setAttribute("role", "status");
+    note.innerHTML = `<div class="tr-notice-text">${esc(t("entryMoveAsk", { name, what }) + left)}</div>
+      <div class="tr-notice-actions"><button class="btn btn-xs" id="enMoveYes" type="button">${esc(t("trSuggestYes"))}</button>
+      <button class="btn btn-xs ghost" id="enMoveNo" type="button">${esc(t("trSuggestNo"))}</button></div>`;
+    note.querySelector("#enMoveYes").addEventListener("click", () => {
+      if (stale()) return;
+      ui.fresh = null;
+      ui.keyCol = ui.keyColSaved = set.keyCol;
+      ui.fieldOrder = set.fieldOrder; ui.selected = set.selected;
+      ui.pinned = new Set(Object.keys(set.pinned).map(Number));
+      ui.fields = Object.fromEntries(Object.entries(set.pinned).filter(([, v]) => v));
+      ui.smartCfg = set.smart; ui.keepDate = set.keepDate; ui.smart = newSmart();
+      drawPanel(); render(); persistNow();
+      toast(t("entryMoved", { name }), "success");
+    });
+    note.querySelector("#enMoveNo").addEventListener("click", () => { ui.fresh = null; persistNow(); render(); });
+    return note;
   }
 
   // ── Zgodność z arkuszem ──
@@ -1155,7 +1224,11 @@ const swbEntry = (() => {
         <div class="tr-notice-actions"><button class="btn btn-xs ghost" id="enQPickCancel" type="button">${esc(t("entryCancel"))}</button></div>`;
       note.querySelector("#enQPickCancel").addEventListener("click", () => { ui.rebind = null; ui.query = ""; ui.step = "queue"; render(); });
       stage.prepend(note);
-    } else [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
+    } else {
+      const found = findSettings();
+      if (found) stage.prepend(settingsNotice(found));
+      [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
+    }
     const input = stage.querySelector("#enTargetInput");
     // ściągawka = pusty stan pola: znika, gdy pojawiają się wyniki
     input.addEventListener("input", () => { ui.query = input.value; ui.rebindAsk = false; stage.querySelector("#enHelp").hidden = !!input.value.trim() || !!forItem; search(); });
@@ -2749,6 +2822,7 @@ const swbEntry = (() => {
       ui.scope = scopeKey(); ui.sheet = currentSheetName;
       restore();
       ui.keyCol = Number.isInteger(ui.keyColSaved) ? ui.keyColSaved : defaultKeyCol();
+      if (ui.fresh === "") ui.fresh = settingsSig(settingsNow());
     }
     if (ui.rebind) { ui.rebind = null; ui.query = ""; } // „Wybierz wiersz” sprzed wyjścia: następny numer to może być już inna kartka
     dropConsent();

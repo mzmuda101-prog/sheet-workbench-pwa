@@ -85,13 +85,13 @@ async function run() {
   await autoAnswerAppDialogs(page);
 
   // fresh = nowa strona (jak odświeżenie); inaczej plik wczytany w tej samej sesji
-  const load = async (sheet, { v = 1, fresh = true, keep = false } = {}) => {
+  const load = async (sheet, { v = 1, fresh = true, keep = false, name = "obieg.xlsx" } = {}) => {
     if (fresh) {
       await page.goto(APP_URL, { waitUntil: "load" });
       await page.evaluate((k) => { if (!k) localStorage.removeItem("excel-workbench-entry"); document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); }, keep);
     }
     await page.evaluate(() => { window.__wbBefore = workbook; });
-    await page.setInputFiles("#fileInput", path.join(dir, `v${v}`, "obieg.xlsx"));
+    await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: fs.readFileSync(path.join(dir, `v${v}`, "obieg.xlsx")) });
     await page.waitForFunction(() => workbook && workbook !== window.__wbBefore && currentDisplayModel && document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
     await showSheet(sheet);
     await page.evaluate(() => { sheetEditUi.setMode("edit"); });
@@ -746,6 +746,42 @@ async function run() {
       ok("V. kolejka: podpowiedź przy wierszu", await typo("#enQList"), await page.textContent("#enQList"));
       await page.evaluate(() => { window.__entry.ui.options.typoHints = false; });
       await page.fill('[data-en-q-val="0"]', "Anna Nowek"); ok("V. wyłączona opcja: bez podpowiedzi", !(await typo("#enQList")), await page.textContent("#enQList"));
+    },
+
+    // W. Zapisany plik „…_edited” to dla pamięci nowy plik: propozycja przeniesienia ustawień, dopiero po zgodzie, po nazwach kolumn.
+    async W() {
+      const cfgNow = () => page.evaluate(() => { const u = window.__entry.ui, h = currentDisplayModel.headers; return { key: h[u.keyCol], off: h.filter((_, i) => !u.selected.has(i)).join(), pinned: Object.fromEntries([...u.pinned].map((c) => [h[c], u.fields[c] || ""])), issue: u.smartCfg.issueName, date: u.keepDate, order: u.fieldOrder.map((c) => h[c]).join() }; });
+      const settings = () => page.evaluate(() => document.getElementById("enSettingsBtn").click());
+      await load("Wydania", { fresh: true }); await openEntry();
+      ok("W. pierwszy plik: nie ma czego proponować", !(await page.$("#enMove")), null);
+      await settings(); await page.uncheck('[data-en-fieldrow="1"] [data-en-field-on]'); await page.click('[data-en-fieldrow="3"] [data-en-move="up"]'); await page.fill("#enSmartIssueName", "Pożycz"); await settings();
+      await pickRow("2"); await step(2); await page.fill("#enSmartDate", "7.04.2026"); await page.click("#enKeepDate"); await page.click("#enSmartOff");
+      await page.fill("#enF2", "Hala"); await page.click('[data-en-col="2"] .en-pin'); await closeEntry();
+      const first = await cfgNow();
+
+      // ten sam plik zapisany pod nową nazwą, z zamienionymi kolumnami Osoba/Miejsce
+      const edited = { v: 4, keep: true, name: "obieg_edited.xlsx" };
+      await load("Wydania", edited); await openEntry();
+      const before = await cfgNow();
+      ok("W. propozycja z nazwą pliku i tym, co przeniesie", /obieg\.xlsx.*pola na karcie.*zostawione wartości.*07\.04\.2026|obieg\.xlsx.*pola na karcie.*zostawione wartości.*7\.04\.2026/.test(await page.textContent("#enMove")), await page.textContent("#enStage"));
+      ok("W. bez zgody nic się nie przenosi", before.off === "" && !before.date && !before.issue && !Object.keys(before.pinned).length, before);
+      ok("W. fokus zostaje w polu wyboru wiersza", await page.evaluate(() => document.activeElement?.id === "enTargetInput"), null);
+      await page.click("#enMoveNo");
+      ok("W. odmowa niczego nie zmienia", JSON.stringify(await cfgNow()) === JSON.stringify(before) && !(await page.$("#enMove")), await cfgNow());
+      await closeEntry(); await load("Wydania", edited); await openEntry();
+      ok("W. po odmowie nie pyta drugi raz", !(await page.$("#enMove")), null);
+
+      await closeEntry(); // otwarte Wpisywanie zapisałoby odmowę jeszcze raz przy odświeżeniu
+      await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("excel-workbench-entry")); delete s.scopes["obieg_edited.xlsx\tWydania"]; localStorage.setItem("excel-workbench-entry", JSON.stringify(s)); });
+      await load("Wydania", edited); await openEntry(); await closeEntry(); await load("Wydania", edited); await openEntry(); // samo otwarcie to nie odpowiedź
+      await page.click("#enMoveYes");
+      const after = await cfgNow();
+      ok("W. zgoda: ustawienia idą za nazwami kolumn", after.off === first.off && after.issue === "Pożycz" && after.date === first.date && after.pinned["Miejsce"] === "Hala" && after.order === first.order && after.key === first.key, { first, after });
+      await closeEntry(); await load("Wydania", edited); await openEntry();
+      ok("W. przeniesione zostają po ponownym otwarciu", JSON.stringify(await cfgNow()) === JSON.stringify(after) && !(await page.$("#enMove")), await cfgNow());
+
+      await load("Wydania", { keep: true, name: "calkiem_inny.xlsx", v: 1 }); await showSheet("Lista"); await openEntry(0);
+      ok("W. arkusz bez wcześniejszych ustawień: bez propozycji", !(await page.$("#enMove")), await page.textContent("#enStage"));
     },
   };
   for (const [name, fn] of Object.entries(parts)) {
