@@ -86,7 +86,7 @@ function fcContext(sheetName, r, c) {
         const ws = workbook.Sheets[sh];
         const row = ws && ws["!rows"] && ws["!rows"][rr];
         const hidden = !!(row && row.hidden);
-        const own = fcFilterOff || fcFilter.wb !== workbook ? null : fcFilter.rows.get(sh);
+        const own = fcFilterOff || fcFilter.tooBig || fcFilter.wb !== workbook ? null : fcFilter.rows.get(sh);
         if (own && (hidden || own.has(rr))) return 2;
         if (!hidden) return 0;
         // shortcut: autofiltr arkusza bez warunku też daje 2 (czytnik podaje sam zakres), do zmiany z xlsx_read.rs
@@ -487,7 +487,7 @@ function swbFormulaCellChanged(sheet, ref) {
   if (cell && cell.f) {
     fcIndexAdd(sheet, ref, cell);
     // Wpisana albo cofnięta przy filtrze: jej wynik może być „z filtrem”, a do pliku ma iść bez niego.
-    if (fcIndex.subs.size && fcFilter.wb === workbook) fcForce = (fcForce || []).concat(key);
+    if (fcFilter.wb === workbook) fcForce = (fcForce || []).concat(key);
   }
   if (hadSpill && ws && !(cell && cell.f && cell.F)) {
     // Formuła rozlewana została usunięta albo zastąpiona inną — wyczyść jej osierocone komórki _spill
@@ -568,15 +568,15 @@ function swbFormulaRowHiddenChanged(sheet, row0, hidden) {
 // ── filtr aplikacji a SUMY.CZĘŚCIOWE / AGREGUJ ──────────────────────────────
 // Filtr nie trafia do pliku, więc wyniki „z filtrem” są tylko na ekranie. rows: arkusz → wiersze schowane filtrem;
 // base: wyniki bez filtra komórek, które filtr zmienił — wracają po jego zdjęciu i to one idą do zapisu.
-/** @type {{ wb: any, rows: Map<string, Set<number>>, base: Map<string, any>, warned: boolean }} */
-let fcFilter = { wb: null, rows: new Map(), base: new Map(), warned: false };
+/** @type {{ wb: any, rows: Map<string, Set<number>>, base: Map<string, any>, reach: Set<string>, warned: boolean, tooBig: boolean }} */
+let fcFilter = { wb: null, rows: new Map(), base: new Map(), reach: new Set(), warned: false, tooBig: false };
 let fcFilterOff = false; // true = liczymy wyniki do pliku, jakby filtra nie było
 const FC_FILTER_MAX_CELLS = 4e6;
 
-// Wołane na końcu applyFilters, przed rysowaniem.
+// Wołane po każdej zmianie filtra (applyFilters, resetFilterInputs), przed rysowaniem.
 function swbFormulaSyncHiddenRows(sheet) {
   if (!FC || !workbook || !sheet || sheet !== currentSheetName) return;
-  if (fcFilter.wb !== workbook) fcFilter = { wb: workbook, rows: new Map(), base: new Map(), warned: false };
+  if (fcFilter.wb !== workbook) fcFilter = { wb: workbook, rows: new Map(), base: new Map(), reach: new Set(), warned: false, tooBig: false };
   const prev = fcFilter.rows.get(sheet);
   /** @type {Set<number>|null} */
   let next = null;
@@ -584,42 +584,62 @@ function swbFormulaSyncHiddenRows(sheet) {
     next = new Set();
     let i = 0; // viewRows to tu baseRows bez schowanych, w tej samej kolejności
     for (const row of baseRows) { if (row === viewRows[i]) i++; else next.add(row.rowIndex0); }
+    if (!next.size) next = null; // puste szukanie niczego nie filtruje: wiersze ukryte ręcznie zostają ręczne
   }
   if (!next && !prev) return;
   if (next && prev && next.size === prev.size && [...next].every((r) => prev.has(r))) return;
+  if (!prev) fcFilter.warned = false;
   if (next) fcFilter.rows.set(sheet, next); else fcFilter.rows.delete(sheet);
   if (fcPending || !fcIndex || fcIndex.wb !== workbook) return; // policzy to zaległe przeliczenie albo koniec budowy indeksu
   if (fcFilterRefresh()) bumpSheetDataStamp();
 }
 
 // Formuły, które przy tych filtrach mają inny wynik: czytające ukryte wiersze i wszystko, co od nich zależy.
-// shortcut: listy (rozlane) i funkcje liczone tylko przez Workera zostają z wynikiem bez filtra
+// Czego nie policzymy z filtrem (listy, funkcje z Workera), zostaje z wynikiem ze wszystkich wierszy razem z tym,
+// co od niego zależy, i mówi o tym dymek: jedna liczba nigdy nie miesza wierszy widocznych ze wszystkimi.
 function fcFilterKeys(idx) {
-  const out = new Set();
-  if (!idx.subs.size || fcFilter.wb !== workbook || !fcFilter.rows.size) return out;
-  let front = [];
+  /** @type {Set<string>} */
+  const none = new Set();
+  fcFilter.tooBig = false;
+  fcFilter.reach = none;
+  if (!idx.subs.size || fcFilter.wb !== workbook || !fcFilter.rows.size) return none;
+  const warn = (/** @type {string} */ msg) => { if (!fcFilter.warned) { fcFilter.warned = true; toast(t(msg), "warning"); } };
   let cells = 0;
-  const add = (key) => {
-    const e = idx.entries.get(key);
-    if (out.has(key) || !e || !e.ok || e.spill) return;
-    out.add(key);
-    front.push(e);
-  };
-  idx.subs.forEach((key) => {
+  const seeds = [...idx.subs].filter((key) => {
     const e = idx.entries.get(key);
     const deps = e.deps.filter((d) => fcFilter.rows.has(d.sheet));
-    if (!deps.length && !e.dynamicRef) return;
     deps.forEach((d) => { cells += (Math.min(d.r2, fcContext(d.sheet, 0, 0).bounds(d.sheet).r2) - d.r1 + 1) * (Math.min(d.c2, 16383) - d.c1 + 1); });
-    add(key);
+    return deps.length || e.dynamicRef;
   });
+  if (!seeds.length) return none;
   // numeracja „=SUMY.CZĘŚCIOWE(3;$B$2:B2)” w dziesiątkach tysięcy wierszy zatrzymałaby filtrowanie na długo
   if (cells > FC_FILTER_MAX_CELLS) {
-    if (!fcFilter.warned) { fcFilter.warned = true; toast(t("formulaFilterTooBig"), "warning"); }
-    return new Set();
+    fcFilter.tooBig = true;
+    warn("formulaFilterTooBig");
+    return none;
   }
+  const hit = fcReaders(idx, seeds);
+  fcFilter.reach = new Set(hit); // także te, które zostaną bez filtra: mogą czytać komórkę z wynikiem z filtra
+  const fixed = (/** @type {any} */ e) => !e.ok || !e.ast || e.spill || (e.unresolved && fcHasSavedResult(workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref], e));
+  // zależności niepełne (ADR.POŚR, nazwa z formułą): mogą czytać sumę częściową, więc też liczą się bez filtra
+  const stay = [];
+  idx.entries.forEach((e, key) => { if (hit.has(key) ? fixed(e) : e.inexact) stay.push(key); });
+  if (stay.length) {
+    let some = false;
+    fcReaders(idx, stay).forEach((key) => { if (hit.delete(key)) some = true; });
+    if (some) warn("formulaFilterPartial");
+  }
+  return hit;
+}
+
+// Podane formuły i wszystkie, które z nich korzystają.
+function fcReaders(idx, keys) {
+  const out = new Set(keys);
+  let front = [...out];
   while (front.length) {
     const at = new Map(); // arkusz → kolumna → wiersze (rosnąco)
-    front.forEach((e) => {
+    front.forEach((key) => {
+      const e = idx.entries.get(key);
       if (!at.has(e.sheet)) at.set(e.sheet, new Map());
       const cols = at.get(e.sheet);
       if (!cols.has(e.c)) cols.set(e.c, []);
@@ -629,11 +649,12 @@ function fcFilterKeys(idx) {
     at.forEach((cols, sheet) => {
       cols.forEach((rows) => rows.sort((a, b) => a - b));
       for (const d of idx.bySheet.get(sheet) || []) {
+        if (out.has(d.key)) continue;
         for (const [c, rows] of cols) {
           if (c < d.c1 || c > d.c2) continue;
           let lo = 0, hi = rows.length;
           while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m] < d.r1) lo = m + 1; else hi = m; }
-          if (rows[lo] <= d.r2) { add(d.key); break; }
+          if (rows[lo] <= d.r2) { out.add(d.key); front.push(d.key); break; }
         }
       }
     });
@@ -641,15 +662,28 @@ function fcFilterKeys(idx) {
   return out;
 }
 
+// Wynik bez filtra dla komórki, która na ekranie pokazuje wynik z filtrem; null = to już inna formuła.
+function fcFilterBase(b) {
+  const ws = fcFilter.wb === workbook && workbook.Sheets[b.sheet];
+  const cell = ws && ws[b.ref];
+  if (!cell || cell.f !== b.f) return null;
+  const own = { t: b.t, v: b.v, w: b.w };
+  if (cell.z !== b.z) { // format zmieniono przy filtrze
+    const c = { z: cell.z };
+    fcStore(c, fcCellValue({ t: b.t, v: b.v, w: b.w, z: b.z }));
+    Object.assign(own, { t: c.t, v: c.v, w: c.w });
+  }
+  return { cell, own: { ...own, _calc: b.calc } };
+}
+
 // Wraca do wyników bez filtra. true = coś na ekranie się zmieniło.
 function fcFilterRestore() {
   let changed = false;
   fcFilter.base.forEach((b) => {
-    const ws = fcFilter.wb === workbook && workbook.Sheets[b.sheet];
-    const cell = ws && ws[b.ref];
-    if (cell !== b.cell || cell.f !== b.f) return; // komórkę w międzyczasie nadpisano
-    const same = String(cell.v) === String(b.v) && cell.w === b.w;
-    Object.assign(cell, { t: b.t, v: b.v, w: b.w, _calc: b.calc });
+    const x = fcFilterBase(b);
+    if (!x) return;
+    const same = String(x.cell.v) === String(x.own.v) && x.cell.w === x.own.w;
+    Object.assign(x.cell, x.own);
     if (same) return;
     changed = true;
     fcRefreshRow(b.sheet, b.r, b.c);
@@ -664,9 +698,9 @@ function fcFilterApply(idx) {
   keys.forEach((key) => {
     const e = idx.entries.get(key);
     const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
-    if (cell && cell.f) fcFilter.base.set(key, { sheet: e.sheet, ref: e.ref, r: e.r, c: e.c, cell, f: cell.f, t: cell.t, v: cell.v, w: cell.w, calc: cell._calc });
+    if (cell && cell.f) fcFilter.base.set(key, { sheet: e.sheet, ref: e.ref, r: e.r, c: e.c, f: cell.f, t: cell.t, v: cell.v, w: cell.w, z: cell.z, calc: cell._calc });
   });
-  return fcEvalOrder(fcTopoOrder([...keys], idx), idx).changedCount > 0;
+  return fcEvalOrder(fcTopoOrder([...keys], idx), idx, { screen: true }).changedCount > 0;
 }
 function fcFilterRefresh() {
   const back = fcFilterRestore();
@@ -677,17 +711,29 @@ function fcFilterPaint() {
   renderActiveTable();
   if (typeof scheduleViewRefresh === "function") scheduleViewRefresh({ analyses: true });
 }
-// Praca na wynikach bez filtra (zlecenie dla Workera), potem ekran wraca do wyników z filtrem.
+// Przeliczenie na wynikach bez filtra, potem ekran wraca do wyników z filtrem. true = trzeba narysować tabelę.
 function fcWithoutFilter(idx, fn) {
   const back = fcFilterRestore();
   fcFilterOff = true;
   try { fn(); } finally { fcFilterOff = false; }
   return fcFilterApply(idx) || back;
 }
-// Komórka w postaci do pliku
-function fcSavedCell(key, cell) {
-  const b = fcFilter.wb === workbook && fcFilter.base.get(key);
-  return b && b.cell === cell && b.f === cell.f ? { ...cell, t: b.t, v: b.v, w: b.w, _calc: b.calc } : cell;
+// Odczyt skoroszytu tak, jak ma trafić do pliku: na czas fn komórki mają wyniki bez filtra.
+function swbFormulaForFile(fn) {
+  const was = fcFilterOff;
+  /** @type {Array<[any, any]>} */
+  const shown = [];
+  fcFilter.base.forEach((b) => {
+    const x = fcFilterBase(b);
+    if (!x) return;
+    shown.push([x.cell, { t: x.cell.t, v: x.cell.v, w: x.cell.w, _calc: x.cell._calc }]);
+    Object.assign(x.cell, x.own);
+  });
+  fcFilterOff = true;
+  try { return fn(); } finally {
+    fcFilterOff = was;
+    shown.forEach(([cell, own]) => Object.assign(cell, own));
+  }
 }
 function fcIndexBaseReset() { fcBaseCtx = null; } // resolwer tabel w kontekście czyta currentTables od nowa
 
@@ -1087,10 +1133,22 @@ function fcFormulaForBackend(sheet, r, c, cell, entry) {
   return f.startsWith("=") ? f : "=" + f;
 }
 
+// Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE) idzie do Workera jako stała wartość, żeby zależne
+// komórki nie dostały #NAZWA?. AGGREGATE liczymy od nowa: po Cofnij komórka ma wynik sprzed cofnięcia, także z filtra.
+function fcFreshAggregate(sheet, r, c, cell, entry) {
+  if (!entry || !entry.ok || !entry.hasAggregate || (entry.unresolved && fcHasSavedResult(cell, entry))) return;
+  try {
+    const v = FC.evaluate(entry.ast, fcContext(sheet, r, c));
+    if (v !== FC.UNSUPPORTED) fcStore(cell, v);
+  } catch { /* zostaw zapisany wynik */ }
+}
 function fcCellToBackendSpec(sheet, r, c, cell, entry) {
   if (!cell || cell.t === "z") return { kind: "z" };
   if (cell.f) {
-    if (fcIsFrozenFormula(cell, entry)) return fcStaticValueSpec(cell);
+    if (fcIsFrozenFormula(cell, entry)) {
+      if (cell.w !== "") fcFreshAggregate(sheet, r, c, cell, entry); // "" = świeży wpis, wynik dopiero po Workerze
+      return fcStaticValueSpec(cell);
+    }
     return { kind: "f", value: fcFormulaForBackend(sheet, r, c, cell, entry) };
   }
   if (cell._spill) return { kind: "z" };
@@ -1197,14 +1255,7 @@ function fcBuildWasmSnapshot(wb, idx) {
         const { r, c } = XLSX.utils.decode_cell(ref);
         const entry = idx.entries.get(`${sn}\u0000${ref}`);
         if (fcIsFrozenFormula(cell, entry)) {
-          // Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE):
-          // wyślij jej bieżący cached value jako wartość statyczną, żeby zależne komórki nie dostały #NAZWA?
-          if (entry && entry.ok && entry.hasAggregate && !(entry.unresolved && fcHasSavedResult(cell, entry))) {
-            try {
-              const av = FC.evaluate(entry.ast, fcContext(sn, r, c));
-              if (av !== FC.UNSUPPORTED) fcStore(cell, av);
-            } catch { /* zostaw cached value */ }
-          }
+          fcFreshAggregate(sn, r, c, cell, entry);
           const spec = fcStaticValueSpec(cell);
           if (spec.kind !== "z") cells.push({ sheet: si, row: r, col: c, kind: spec.kind, value: spec.value });
           continue;
@@ -1693,7 +1744,8 @@ function fcResultPayload(cell) {
 // Edycje użytkownika + wyniki formuł policzonych w tej sesji — plik ma mieć to, co widać na ekranie.
 // Wpis wyniku: { res: { t, v, err, ref? } } podmienia w pliku samo <v> (i zakres tablicy); kid: true = komórka
 // rozlanego wyniku (bez <f>). `edits` zostaje bez zmian. Wołać po swbFormulaWhenIdle.
-function swbFormulaSaveEdits(edits) {
+function swbFormulaSaveEdits(edits) { return swbFormulaForFile(() => fcSaveEdits(edits)); }
+function fcSaveEdits(edits) {
   if (!FC || !workbook || !fcIndex || fcIndex.wb !== workbook) return edits;
   const out = { ...edits };
   const own = new Set(); // arkusze już skopiowane
@@ -1712,7 +1764,7 @@ function swbFormulaSaveEdits(edits) {
   };
   fcIndex.entries.forEach((e, key) => {
     const ws = workbook.Sheets[e.sheet];
-    const cell = fcSavedCell(key, ws && ws[e.ref]);
+    const cell = ws && ws[e.ref];
     if (!cell || !cell.f || !cell._calc) return;
     const pe = edits[e.sheet] && edits[e.sheet][e.ref];
     const res = fcResultPayload(cell);
@@ -1830,7 +1882,10 @@ function fcTopoOrder(keys, idx) {
 }
 
 // Liczy podane formuły po kolei (order z fcTopoOrder) i wpisuje wyniki do komórek.
-function fcEvalOrder(order, idx) {
+// Wyniki idą do pliku, więc liczą się bez filtra; z filtrem tylko na wyraźną prośbę (screen, fcFilterApply).
+function fcEvalOrder(order, idx, { screen = false } = {}) {
+  const was = fcFilterOff;
+  fcFilterOff = !screen;
   const d1904 = fcIs1904();
   let renderNeeded = false;
   let rebuildNeeded = false; // rozlanie weszło w wiersze, których tabela nie rysuje
@@ -1895,6 +1950,7 @@ function fcEvalOrder(order, idx) {
     }
   } finally {
     fcRecalcing = false;
+    fcFilterOff = was;
     if (fcBaseCtx) fcBaseCtx.matrixCache = null; // poza przeliczeniem komórki zmienia edycja — bez pamięci
   }
   return { changedCount, renderNeeded, rebuildNeeded, spillTouched };
@@ -2003,7 +2059,7 @@ function fcFlush() {
   // Najpierw wyniki do pliku (bez filtra), potem to samo na ekran, z filtrem.
   // Zmiana, od której nie zależy nic liczonego z filtrem, zostawia jego wyniki w spokoju.
   const live = fcFilterKeys(idx);
-  const touches = order.some((key) => live.has(key) || fcFilter.base.has(key) || (live.size && /** @type {any} */ (idx.entries.get(key) || {}).spill));
+  const touches = live.size ? order.some((key) => fcFilter.reach.has(key) || fcFilter.base.has(key) || /** @type {any} */ (idx.entries.get(key) || {}).inexact) : fcFilter.base.size > 0;
   let done = { changedCount: 0, renderNeeded: false, rebuildNeeded: false, spillTouched: [] };
   const run = () => { done = fcEvalOrder(fcTopoOrder(order, idx), idx); };
   let filtered = false;
@@ -2106,7 +2162,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   const unknown = trulyUnknown.length ? trulyUnknown : unknownJs;
   let value = null;
   if (!unknown.length) {
-    try { value = FC.evaluate(ast, fcContext(currentSheetName, r, c)); } catch { value = null; }
+    try { value = swbFormulaForFile(() => FC.evaluate(ast, fcContext(currentSheetName, r, c))); } catch { value = null; }
     if (value === FC.UNSUPPORTED) value = null;
   } else if (missing.length && !FC_CATCHES_ERRORS.test(fileF)) value = FC.ERR["#NAME?"]; // wklejona / wypełniona z literówką: jak w Excelu #NAZWA?
   updateSheetFormulaCell(r, col, fileF, value);
@@ -2122,7 +2178,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
     if (!prevF || prevF.split(":")[0] !== ref) anchor.F = `${ref}:${ref}`;
     swbFormulaCellChanged(currentSheetName, ref); // indeks: kotwica rozlania (e.spill)
     let m = null;
-    try { m = FC.evaluateArray(ast, fcContext(currentSheetName, r, c)); } catch { m = null; }
+    try { m = swbFormulaForFile(() => FC.evaluateArray(ast, fcContext(currentSheetName, r, c))); } catch { m = null; }
     if (m && m !== FC.UNSUPPORTED) {
       // komórki starego i nowego wyniku do tego samego kroku Cofnij co formuła
       if (typeof undoCaptureCell === "function") {

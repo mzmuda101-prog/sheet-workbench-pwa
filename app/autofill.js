@@ -68,7 +68,7 @@ function swbFillListMatch(s, lang) {
 // Format liczbowy z samą godziną (h:mm, [h]:mm:ss, hh:mm AM/PM) — bez dni i lat.
 function swbFillIsTimeFmt(code) {
   if (typeof code !== "string" || !code || code === "General") return false;
-  const bare = code.replace(/"[^"]*"/g, "").replace(/\[(?![hms]+\])[^\]]*\]/gi, "");
+  const bare = code.replace(/"[^"]*"|\\./g, "").replace(/\[(?![hms]+\])[^\]]*\]/gi, "");
   return /[hs]/i.test(bare) && !/[dy]/i.test(bare);
 }
 

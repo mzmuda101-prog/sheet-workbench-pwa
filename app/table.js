@@ -591,6 +591,13 @@ function parseCellNumber(raw, display) {
   return percent ? n / 100 : n;
 }
 
+// Czy tekst „9:30” to godzina z tej liczby. 930 w formacie 00\:00 wygląda tak samo, ale 930 to nie 9:30.
+function swbTimeTextFits(/** @type {string} */ text, /** @type {number} */ v) {
+  const [h, m, s = 0] = text.replace(",", ".").split(":").map(parseFloat);
+  const days = (Math.abs(h) * 3600 + m * 60 + s) / 86400;
+  return [Math.abs(v), Math.abs(v) % 1].some((x) => Math.abs(x - days) < 1 / 1440);
+}
+
 // Godzina albo czas trwania w komórce → ułamek doby (12:00 = 0,5), jak liczy je Excel; null = coś innego.
 // Z pliku i z formuły to Date (w systemie 1904 o 1462 dni dalej), wpisane w aplikacji to liczba. Zwykle rozstrzyga
 // tekst z tabeli; w arkuszu szukamy formatu tylko przy zapisie bez dwukropka ([h], h "godz.").
@@ -599,7 +606,7 @@ function swbTimeValue(/** @type {any} */ row, /** @type {number} */ col, /** @ty
   const isDate = v instanceof Date;
   if (!isDate && (typeof v !== "number" || !Number.isFinite(v))) return null;
   const text = String(shown ?? "");
-  if (!SWB_TIME_TEXT_RE.test(text)) {
+  if (!SWB_TIME_TEXT_RE.test(text) || (!isDate && !swbTimeTextFits(text, v))) {
     if (isDate ? !(v.getFullYear() < 1906) : !text.includes(":") && (/[.,]/.test(text) || String(v) === text)) return null;
     if (row.isLongViewRow || !Number.isFinite(row.rowIndex0) || col >= swbRealHeaderCount()) return null;
     const cell = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col })];
@@ -1118,7 +1125,7 @@ function swbMoveFarDeps(list) {
     if (typeof undoSnapshot === "function") step.changes.push({ cellRef: d.ref, rowIndex0: d.r, col, absCol: d.c, snap: undoSnapshot(d.sheet, d.ref, d.r, col, null) });
     const fileF = FE.serialize(d.ast, { file: true });
     let value = null;
-    try { value = FE.evaluate(d.ast, fcContext(d.sheet, d.r, d.c)); if (value === FE.UNSUPPORTED) value = null; } catch { value = null; }
+    try { value = swbFormulaForFile(() => FE.evaluate(d.ast, fcContext(d.sheet, d.r, d.c))); if (value === FE.UNSUPPORTED) value = null; } catch { value = null; }
     const prev = ws[d.ref];
     const cell = { f: fileF };
     if (prev && prev.s) cell.s = prev.s;

@@ -76,6 +76,22 @@ wb = Workbook(); ws = wb.active; ws.title = "Dane"
 ws.append(["Nr"] + ["K%d" % c for c in range(2, 13)])
 for i in range(2, 402): ws.append([i] + [i * c for c in range(2, 13)])
 wb.save(out + "dlugi.xlsx")
+wb = Workbook(); ws = wb.active; ws.title = "Dane"
+ws.append(["Kat", "Kwota", "Wynik", "Udaje", "Udaje2"])
+for i, k in enumerate("ABABAB", 2):
+    ws.append([k, 10 ** (i - 2), None, 930 + i, 5])
+    ws.cell(i, 4).number_format = "00\\\\:00"; ws.cell(i, 5).number_format = '0":00"'
+ws["C2"] = "=SUBTOTAL(9,B2:B7)"
+s = wb.create_sheet("Reczne"); s.append(["Kat", "Kwota", "Wynik"])
+for i, k in enumerate("ABABAB", 2): s.append([k, 10 ** (i - 2)])
+s["C2"] = "=SUBTOTAL(9,B2:B7)"; s["C4"] = "=SUBTOTAL(109,B2:B7)"
+s.row_dimensions[3].hidden = True; s.row_dimensions[5].hidden = True
+wb.save(out + "male.xlsx")
+wb = Workbook(); ws = wb.active; ws.title = "Dane"
+ws.append(["Lp", "Kat"])
+for i in range(2, 2902): ws.append(["=SUBTOTAL(3,B$2:B%d)" % i, "AB"[i % 2]])
+wb.save(out + "lp.xlsx")
+open(out + "dane.csv", "w").write("Kat;Kwota;Wynik\\nA;1;\\nB;10;\\nA;100;\\nB;1000;\\n")
 `, tmp);
 
 (async () => {
@@ -186,11 +202,82 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
   await run(page, () => T.type("B3", "10"));
   await page.evaluate(() => swbFormulaWhenIdle(15000));
   same("liczenie w tle przy filtrze: ekran i plik", [await calc(), await page.evaluate(() => fcBackend.isActive()), await saved(page, "Dane", REFS)], [[[101010, 101010, 112111, 202020, 101010], [3, 202020]], true, [112111, 112111, 112111, 224222, 112111]]);
-  await run(page, () => { undoLast(); undoLast(); T.find(""); });
+  // AGREGUJ idzie do Workera jako gotowa liczba: po Ponów ma to być wynik bez filtra, nie ten zapamiętany z ekranu
+  for (const fn of [() => T.type("D6", "=D5*2"), () => T.type("D5", "=AGREGUJ(9;5;B2:B7)"), () => undoLast(), () => redoLast()]) {
+    await run(page, fn);
+    await page.evaluate(() => swbFormulaWhenIdle(15000));
+  }
+  same("AGREGUJ po Ponów przy filtrze i liczeniu w tle: ekran i plik", [await page.evaluate(() => T.v("Dane", "D5", "D6")), await saved(page, "Dane", ["D5", "D6"])], [[101010, 202020], [112111, 224222]]);
+  await run(page, () => { for (let i = 0; i < 4; i++) undoLast(); T.find(""); });
   // wiersze ukryte w pliku: filtr tabeli z warunkiem pomija je też w kodzie 9, ukryte ręcznie nie
   await run(page, () => { workbook.Sheets.Tabela.B2.v = 2; workbook.Sheets.Zwykly.B2.v = 2; swbFormulaRecalcAll(); });
   same("kod 9 i wiersze ukryte w pliku: filtr tabeli, ręcznie", await page.evaluate(() => [...T.v("Tabela", "D2"), ...T.v("Zwykly", "D2")]), [10102, 111112]);
   await page.close();
+
+  // ── 3b: filtr nigdy nie trafia do pliku, a ekran nie miesza wyników ─────────
+  const idle = async () => { await page.evaluate(() => swbFormulaWhenIdle(15000)); await settled(page); };
+  const step = async (fn, arg) => { await run(page, fn, arg); await idle(); };
+  const val = (...refs) => page.evaluate((r) => T.v(currentSheetName, ...r), refs);
+  page = await open("male.xlsx");
+  await idle();
+  same("liczby udające godziny: pasek", [await page.evaluate(() => T.see("D2", "E2")), stats(await page.evaluate(() => T.pick("D2", "D7")))[0], stats(await page.evaluate(() => T.pick("E2", "E7")))[0]], [["09:32", "5:00"], "5607", "30"]);
+  for (const [how, clear] of [
+    ["Wyczyść", () => page.click(".af-clear-all")],
+    ["skrót", () => page.keyboard.press("ControlOrMeta+Shift+X")],
+    ["panel", () => page.evaluate(() => resetFiltersBtn.click())],
+  ]) {
+    await step(() => T.find("A"));
+    const on = await val("C2");
+    await clear();
+    await page.waitForFunction(() => viewRows.length === 6);
+    await idle();
+    same(`zdjęcie filtra (${how}): suma ze wszystkich wierszy`, [on, await val("C2"), await page.evaluate(() => T.see("C2"))], [[10101], [111111], ["111111"]]);
+  }
+  // lista zależna od sumy częściowej: z filtrem jej nie policzymy, więc zostaje wynik ze wszystkich wierszy
+  await step(() => T.type("C2", ""));
+  await step(() => T.type("C3", "=FILTRUJ(B2:B7;B2:B7>SUMY.CZĘŚCIOWE(1;B2:B7))"));
+  await step(() => T.find("A"));
+  await step(() => T.type("B2", "2"));
+  same("lista zależna od sumy: ekran, plik, dymek", [await val("C3"), await saved(page, "Dane", ["C3"]), await page.evaluate(() => fcFilter.warned)], [[100000], [100000], true]);
+  await step(() => T.type("C2", "=SUMY.CZĘŚCIOWE(9;B2:B7)"));
+  await step(() => T.type("C7", "=SUMA(C3:C5)+C2")); // czyta naraz listę i sumę z filtrem
+  await step(() => T.type("B6", "10001"));
+  const LIST = [[10103, 100000, 211113], [111113, 100000, 211113]];
+  same("lista obok sumy: ekran, plik", [await val("C2", "C3", "C7"), await saved(page, "Dane", ["C2", "C3", "C7"])], LIST);
+  await step(() => T.type("C4", "=C2-C2")); // przelicza tylko to, co czyta C2 i C3:C5
+  same("lista obok sumy: przeliczona sama suma obu", [await val("C2", "C3", "C7"), await saved(page, "Dane", ["C2", "C3", "C7"])], LIST);
+  await step(() => T.find(""));
+  same("lista zależna od sumy: zdjęty filtr", await val("C2", "C3", "C7"), LIST[1]);
+  // puste szukanie to nie filtr: kod 9 liczy wiersze ukryte ręcznie, 109 nie
+  await run(page, () => { sheetSelect.value = "Reczne"; loadBtn.click(); });
+  await ready(page); await idle();
+  await step(() => T.find("A"));
+  await step(() => T.find(""));
+  same("wiersze ukryte ręcznie po pustym szukaniu", await val("C2", "C4"), [111111, 110101]);
+  await page.close();
+
+  page = await open("lp.xlsx"); // ponad limit liczenia z filtrem
+  await idle();
+  await step(() => T.find("A"));
+  await step(() => T.type("B100", "AA"));
+  const LP = ["A2", "A100", "A2901"];
+  same("ponad limitem: ekran, plik, dymek", [await val(...LP), await saved(page, "Dane", LP), await page.evaluate(() => fcFilter.warned)], [[1, 99, 2900], [1, 99, 2900], true]);
+  await step(() => T.find(""));
+  same("ponad limitem: zdjęty filtr", await val(...LP), [1, 99, 2900]);
+  await page.close();
+
+  for (const ext of ["csv", "xls"]) {
+    page = await open("dane.csv");
+    if (ext === "xls") {
+      fs.writeFileSync(path.join(tmp, "dane.xls"), Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(XLSX.write(workbook, { bookType: "xls", type: "array" }))))));
+      await page.close();
+      page = await open("dane.xls");
+    }
+    await step(() => T.type("C2", "=SUMY.CZĘŚCIOWE(9;B2:B5)"));
+    await step(() => T.find("B"));
+    same(`.${ext}: ekran z filtrem, plik bez`, [await val("C2"), await saved(page, await page.evaluate(() => currentSheetName), ["C2"]), await val("C2")], [[1010], [1111], [1010]]);
+    await page.close();
+  }
 
   // ── 4: widok po Cofnij i Ponów wstawienia / usunięcia wiersza ──────────────
   page = await open("dlugi.xlsx");
