@@ -569,9 +569,10 @@ function getSelectionRectangle() {
 // dziesiętny), z opcjonalnym znakiem procenta.
 function parseCellNumber(raw, display) {
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (raw instanceof Date) return null; // z „5 gru 2026” wychodziło 52026
   let s = display != null && String(display).trim() ? String(display) : String(raw ?? "");
   s = s.trim();
-  if (!s) return null;
+  if (!s || /\d:\d/.test(s)) return null; // tekst „23:30” to nie 2330
   const percent = /%\s*$/.test(s);
   s = s.replace(/[^\d.,\-]/g, "");
   if (!s || s === "-" || s === "." || s === ",") return null;
@@ -590,6 +591,37 @@ function parseCellNumber(raw, display) {
   return percent ? n / 100 : n;
 }
 
+// Czy tekst „9:30” to godzina z tej liczby. 930 w formacie 00\:00 wygląda tak samo, ale 930 to nie 9:30.
+function swbTimeTextFits(/** @type {string} */ text, /** @type {number} */ v) {
+  const [h, m, s = 0] = text.replace(",", ".").split(":").map(parseFloat);
+  const days = (Math.abs(h) * 3600 + m * 60 + s) / 86400;
+  return [Math.abs(v), Math.abs(v) % 1].some((x) => Math.abs(x - days) < 1 / 1440);
+}
+
+// Godzina albo czas trwania w komórce → ułamek doby (12:00 = 0,5), jak liczy je Excel; null = coś innego.
+// Z pliku i z formuły to Date (w systemie 1904 o 1462 dni dalej), wpisane w aplikacji to liczba. Zwykle rozstrzyga
+// tekst z tabeli; w arkuszu szukamy formatu tylko przy zapisie bez dwukropka ([h], h "godz.").
+const SWB_TIME_TEXT_RE = /^\s*-?\d+:\d{2}(?::\d{2})?(?:[.,]\d+)?(?:\s*[AP]M)?\s*$/i;
+function swbTimeValue(/** @type {any} */ row, /** @type {number} */ col, /** @type {any} */ v, /** @type {any} */ shown) {
+  const isDate = v instanceof Date;
+  if (!isDate && (typeof v !== "number" || !Number.isFinite(v))) return null;
+  const text = String(shown ?? "");
+  if (!SWB_TIME_TEXT_RE.test(text) || (!isDate && !swbTimeTextFits(text, v))) {
+    if (isDate ? !(v.getFullYear() < 1906) : !text.includes(":") && (/[.,]/.test(text) || String(v) === text)) return null;
+    if (row.isLongViewRow || !Number.isFinite(row.rowIndex0) || col >= swbRealHeaderCount()) return null;
+    const cell = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col })];
+    if (!cell || !swbFillIsTimeFmt(cell.z)) return null;
+  }
+  return isDate ? Math.round(fcFileSerial(v) * 86400000) / 86400000 : v;
+}
+
+// Suma godzin po ludzku: 31:00, nie 7:00 (format h:mm gubi pełne doby); sekundy tylko, gdy są.
+function swbTimeText(/** @type {number} */ days) {
+  const s = Math.round(Math.abs(days) * 86400);
+  const p2 = (/** @type {number} */ n) => String(n).padStart(2, "0");
+  return `${days < 0 && s ? "-" : ""}${Math.floor(s / 3600)}:${p2(Math.floor(s / 60) % 60)}${s % 60 ? `:${p2(s % 60)}` : ""}`;
+}
+
 function computeSelectionStats(rect) {
   if (!rect) return null;
   const { model, rowStart, rowEnd, colMin, colMax } = rect;
@@ -598,24 +630,32 @@ function computeSelectionStats(rect) {
   let sum = 0;
   let min = Infinity;
   let max = -Infinity;
+  let timeCount = 0;
+  let minTime = false; // najmniejsza / największa wartość jest godziną (w zaznaczeniu mieszanym)
+  let maxTime = false;
   for (let r = rowStart; r <= rowEnd; r++) {
     const row = model.rows[r];
     if (!row) continue;
     for (let c = colMin; c <= colMax; c++) {
       const display = getDisplayValue(row, c);
       if (display != null && String(display).trim()) cellCount += 1;
-      const num = parseCellNumber(row.values?.[c], display);
+      const time = swbTimeValue(row, c, row.values?.[c], display);
+      const num = time ?? parseCellNumber(row.values?.[c], display);
       if (num != null && Number.isFinite(num)) {
         numericCount += 1;
         sum += num;
-        if (num < min) min = num;
-        if (num > max) max = num;
+        if (time != null) timeCount += 1;
+        if (num < min) { min = num; minTime = time != null; }
+        if (num > max) { max = num; maxTime = time != null; }
       }
     }
   }
   return {
     cellCount,
     numericCount,
+    time: timeCount > 0 && timeCount === numericCount,
+    minTime,
+    maxTime,
     sum,
     avg: numericCount ? sum / numericCount : 0,
     min: numericCount ? min : 0,
@@ -1085,7 +1125,7 @@ function swbMoveFarDeps(list) {
     if (typeof undoSnapshot === "function") step.changes.push({ cellRef: d.ref, rowIndex0: d.r, col, absCol: d.c, snap: undoSnapshot(d.sheet, d.ref, d.r, col, null) });
     const fileF = FE.serialize(d.ast, { file: true });
     let value = null;
-    try { value = FE.evaluate(d.ast, fcContext(d.sheet, d.r, d.c)); if (value === FE.UNSUPPORTED) value = null; } catch { value = null; }
+    try { value = swbFormulaForFile(() => FE.evaluate(d.ast, fcContext(d.sheet, d.r, d.c))); if (value === FE.UNSUPPORTED) value = null; } catch { value = null; }
     const prev = ws[d.ref];
     const cell = { f: fileF };
     if (prev && prev.s) cell.s = prev.s;
@@ -1480,6 +1520,9 @@ function isNonSummableHeader(header) {
   return /^(id|nr|nr\.|lp|lp\.|l\.?p\.?|kod|numer|no|nº|#|poz|poz\.)\b/.test(h) || /\bid$/.test(h);
 }
 
+// Godzina na zegarze (Od, Do, Wejście): suma nic nie mówi. „Godziny”, „Czas pracy” i reszta się sumują.
+const SWB_CLOCK_HEADER_RE = /^(?:od|do|start|stop|koniec|początek|rozpoczęcie|zakończenie|wejście|wyjście|przyjście|godzina|from|to|in|out|end)(?!\p{L})/iu;
+
 // Totale CAŁEGO przefiltrowanego widoku (status bar w stylu ERP): liczba wierszy
 // + suma każdej kolumny liczbowej, bez wierszy podsumowań (swbIsTotalCell — „Razem” liczyłoby się drugi raz). Reużywa zmemoizowanych profili kolumn
 // (ensureColumnProfilesFresh liczy po viewRows raz na turę), więc jest niemal darmowe.
@@ -1497,11 +1540,12 @@ function computeViewTotals() {
         p.numericCount > 0 &&
         p.nonEmpty > 0 &&
         p.numericCount / p.nonEmpty >= 0.8 &&
-        !isNonSummableHeader(p.header)
+        !isNonSummableHeader(p.header) &&
+        !(p.timeCount && SWB_CLOCK_HEADER_RE.test(String(p.header).trim()))
     )
     .sort((a, b) => a.colIdx - b.colIdx)
     .slice(0, 8) // chronimy pasek przed zalaniem przy arkuszach z wieloma kolumnami liczb
-    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum }));
+    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum, time: p.timeCount === p.numericCount }));
   return { rowCount: viewRows.length, columns };
 }
 
@@ -1737,10 +1781,12 @@ function updateCellStats() {
         ["count", t("cellStatsCount"), formatStatNumber(stats.cellCount), true, false],
       ];
       if (stats.numericCount > 0) {
-        parts.push(["sum", t("cellStatsSum"), formatStatNumber(stats.sum), true, true]);
-        parts.push(["avg", t("cellStatsAvg"), formatStatNumber(stats.avg), true, true]);
-        parts.push(["min", t("cellStatsMin"), formatStatNumber(stats.min), true, false]);
-        parts.push(["max", t("cellStatsMax"), formatStatNumber(stats.max), true, false]);
+        // godziny zmieszane z liczbami: suma i średnia jak w Excelu, w dobach (12:00 = 0,5)
+        const show = (/** @type {number} */ n, /** @type {boolean} */ time) => (time ? swbTimeText(n) : formatStatNumber(n));
+        parts.push(["sum", t("cellStatsSum"), show(stats.sum, stats.time), !stats.time, true]);
+        parts.push(["avg", t("cellStatsAvg"), show(stats.avg, stats.time), !stats.time, true]);
+        parts.push(["min", t("cellStatsMin"), show(stats.min, stats.minTime), !stats.minTime, false]);
+        parts.push(["max", t("cellStatsMax"), show(stats.max, stats.maxTime), !stats.maxTime, false]);
       }
       const modeChanged = cellStatsBarEl.classList.contains("view-totals");
       cellStatsBarEl.classList.remove("view-totals");
@@ -1759,7 +1805,7 @@ function updateCellStats() {
     return;
   }
   /** @type {Array<[string, string, string, boolean, boolean]>} */
-  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, formatStatNumber(col.sum), idx < 4, idx < 2]);
+  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, col.time ? swbTimeText(col.sum) : formatStatNumber(col.sum), idx < 4 && !col.time, idx < 2]);
   const modeChanged = !cellStatsBarEl.classList.contains("view-totals");
   cellStatsBarEl.classList.add("view-totals");
   renderCellStatsChips(parts, { animate: !modeChanged });

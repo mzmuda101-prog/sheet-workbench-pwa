@@ -17,6 +17,17 @@ const SWB_WHATS_NEW = [
     "A date in a narrow column is shown in full whenever it fits in Excel. Before, some of these dates turned into #######.",
     "List suggestions under the cell you are editing are readable in the dark theme too.",
   ] },
+  { v: "v1.16.21", pl: [
+    "Pasek zaznaczenia dobrze liczy godziny i czas trwania: 23:30 i 8:15 dają razem 31:45. To samo dotyczy sum nad tabelą, analiz i raportu. Wcześniej 23:30 liczyło się jako 2330.",
+    "SUMY.CZĘŚCIOWE i AGREGUJ po filtrowaniu liczą tylko widoczne wiersze, jak w Excelu, a po zdjęciu filtra znowu wszystkie. Filtr niczego nie zmienia w zapisywanym pliku.",
+    "Cofnij i Ponów po wstawieniu lub usunięciu wiersza albo kolumny zostawia Cię w miejscu zmiany. Wcześniej tabela skakała na górę.",
+    "Godziny w plikach ze starszego Excela na Maca sortują się po kolei, także razem z wpisanymi ręcznie. „Przywróć” pamięta arkusz i filtr nawet wtedy, gdy aplikacja zamknie się zaraz po nim.",
+  ], en: [
+    "The selection bar adds up times and durations correctly: 23:30 and 8:15 make 31:45. The same goes for the totals above the table, analyses and the report. Before, 23:30 counted as 2330.",
+    "SUBTOTAL and AGGREGATE count only the visible rows while filtering, as in Excel, and all rows again once the filter is off. A filter changes nothing in the saved file.",
+    "Undo and Redo after inserting or deleting a row or column keep you at the place of the change. Before, the table jumped to the top.",
+    "Times in files from older Excel for Mac sort in order, also together with times typed by hand. “Restore” remembers the sheet and filter even if the app closes right after it.",
+  ] },
   { v: "v1.16.19", pl: [
     "„Przywróć” niezapisaną pracę oddaje też szukanie, filtry i sortowanie arkusza, który był otwarty. Gdy szkiców jest dużo, ekran startowy się przewija i każdy przycisk da się kliknąć.",
     "Szukanie, filtr i sortowanie w środku długiego arkusza pokazują wyniki od góry. Wcześniej widok potrafił zostać na końcu listy.",

@@ -1365,7 +1365,7 @@
       : null;
     const parts = args.slice(1).map((a) => {
       if ((!isSub && !hiddenSkip) || !isRange(a)) return a;
-      const fr = new Range(a.ctx, a.sheet, a.r1, a.c1, a.r2, a.c2);
+      const fr = new Range({ ...a.ctx, matrixCache: null }, a.sheet, a.r1, a.c1, a.r2, a.c2); // bez wspólnej pamięci: ten sam adres bez pominiętych komórek czyta np. SUMA
       fr.at = (i, j) => ((hiddenSkip && hiddenSkip(a.sheet, a.r1 + i)) || (isSub && isSub(a.sheet, a.r1 + i, a.c1 + j)) ? null : Range.prototype.at.call(fr, i, j));
       return fr;
     });
@@ -1416,7 +1416,7 @@
     const filterArg = (a) => {
       if (isRange(a)) {
         if (!isSub && !hiddenSkip && !ignoreErrors) return a;
-        const fr = new Range(a.ctx, a.sheet, a.r1, a.c1, a.r2, a.c2);
+        const fr = new Range({ ...a.ctx, matrixCache: null }, a.sheet, a.r1, a.c1, a.r2, a.c2); // bez wspólnej pamięci: ten sam adres bez pominiętych komórek czyta np. SUMA
         fr.at = (i, j) => {
           if (hiddenSkip && hiddenSkip(a.sheet, a.r1 + i)) return null;
           if (isSub && isSub(a.sheet, a.r1 + i, a.c1 + j)) return null;

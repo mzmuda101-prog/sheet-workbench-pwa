@@ -85,6 +85,7 @@ const swbSheetOpsUi = (() => {
       if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
     }
     if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
+    const scroll = shift.length && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
     const name = currentFileName;
     const handle = currentFileHandle;
     const mode = typeof swbEditMode !== "undefined" ? swbEditMode : null;
@@ -102,6 +103,7 @@ const swbSheetOpsUi = (() => {
     }
     if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
     // wiersz nagłówka zostaje ten sam (z nim nazwy kolumn, do których odwołują się filtry); usunięty → wykrywanie
+    if (scroll) excelStartViewDone.add(sheet); // zostajemy w miejscu zmiany, bez skoku do widoku startowego z pliku
     openSheet(sheet, keep ? swbShiftIndex(keep.view.headerRow - 1, "row", keep.ops) + 1 : 0);
     // dymek po wczytaniu arkusza — inaczej „Wczytano …” przychodzi później i go zastępuje. Czekamy też
     // na model tabeli: bez niego kolejna operacja (np. „Tylko zaznaczenie” zaraz po Cofnij) widziała
@@ -111,11 +113,13 @@ const swbSheetOpsUi = (() => {
       // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
       // i usunięciu wierszy też, bo zaraz ustawiamy w nim zaznaczenie (chyba że nie ma czego pokazać)
       const need = () => model || (shift.length > 0 && viewRows.length > 0);
-      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel);
+      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel)
+        && (!scroll || !document.documentElement.classList.contains("vt-scene")); // tabela rysuje się dopiero w przejściu
       const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
       setTimeout(tick, 80);
     }));
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
+    if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
   }
   // Jeden dymek: osobne ostrzeżenie zasłaniałoby przycisk „Cofnij”.
   function toastDone(text, type, opts) {
@@ -143,7 +147,7 @@ const swbSheetOpsUi = (() => {
       undoStack = [];
       redoStack = [];
       if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes, undoKey: opts.undoKey, redoKey: opts.redoKey,
-        shift: swbShiftInverse(ops), view, seen: view && swbViews.get(target) });
+        shift: swbShiftInverse(ops), sel: opts.sel, view, seen: view && swbViews.get(target) });
       if (typeof updateUndoButtons === "function") updateUndoButtons();
       toastDone(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
       return true;
@@ -192,6 +196,7 @@ const swbSheetOpsUi = (() => {
         if (typeof updateUndoButtons === "function") updateUndoButtons();
       }
       if (!ok) return false;
+      if (step.sel && step.shift.length) swbRowOpsUi.reselect({ ...step.sel, kind: step.shift[0].kind, ops: step.shift });
       const undone = r.includes(inverse);
       toastDone(t(undone ? (step.undoKey || "fileStepUndone") : (step.redoKey || "fileStepRedone"), { name: step.label }), "info", {
         action: t(undone ? "redoAction" : "undoAction"),
