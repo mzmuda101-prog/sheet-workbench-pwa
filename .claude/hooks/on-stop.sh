@@ -40,10 +40,11 @@ if [ -n "$FP" ] && [ "$FP" = "$(cat "$PASSED" 2>/dev/null)" ]; then rm -f "$COUN
 # Dwa przypadki bez ponownych testów, oba tylko dla wypchniętego kodu bez niezapisanych zmian
 # (nowe pliki .md to notatki i raporty, nie idą do wydania). Każda wątpliwość = testy.
 SHA="$(git rev-parse HEAD 2>/dev/null)"
-if [ -z "$(git status --porcelain 2>/dev/null | grep -vE '^\?\? .*\.md"?$')" ] && [ -n "$(git branch -r --contains HEAD 2>/dev/null)" ]; then
-  # 1. Nic tu nie powstało (np. recenzja): historia HEAD tej kopii to samo pobieranie i przełączanie gałęzi.
+if ST="$(git status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$(printf '%s' "$ST" | grep -vE '^\?\? .*\.md"?$')" ] && [ -n "$(git branch -r --contains HEAD 2>/dev/null)" ]; then
+  # 1. Nic tu nie powstało (np. recenzja): historia HEAD tej kopii to samo przełączanie gałęzi.
+  # Bez „Fast-forward”: tak wchodzi też praca z drugiej kopii repo.
   MOVES="$(git log -g --format='[%gs]' HEAD 2>/dev/null)"
-  if [ -n "$MOVES" ] && ! printf '%s\n' "$MOVES" | grep -qvE '^\[((reset|checkout|clone|branch): .*|.*: Fast-forward)?\]$'; then rm -f "$COUNTER"; exit 0; fi
+  if [ -n "$MOVES" ] && ! printf '%s\n' "$MOVES" | grep -qvE '^\[((reset|checkout|clone|branch): .*)?\]$'; then rm -f "$COUNTER"; exit 0; fi
   # 2. CI (ten sam check.sh) jest już zielone dla tego commita.
   if [ "$(timeout 20 gh run list --workflow check.yml --commit "$SHA" --status success --limit 1 --json headSha --jq '.[].headSha' 2>/dev/null)" = "$SHA" ]; then rm -f "$COUNTER"; exit 0; fi
 fi

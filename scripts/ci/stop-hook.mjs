@@ -28,10 +28,11 @@ try {
   mkdirSync(join(repo, '.claude/hooks'), { recursive: true });
   mkdirSync(join(repo, 'scripts'));
   mkdirSync(bin);
-  writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\ncase " $* " in *" --commit ${GREEN:-brak} --status success "*) echo "$GREEN" ;; esac\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\ncase " $* " in *" run list --workflow check.yml --commit ${GREEN:-brak} --status success "*) echo "$GREEN" ;; esac\n', { mode: 0o755 });
   cpSync(new URL('../../.claude/hooks/on-stop.sh', import.meta.url), join(repo, '.claude/hooks/on-stop.sh'));
   writeFileSync(join(repo, 'scripts/check.sh'), `#!/usr/bin/env bash\nprintf x >>"${calls}"\n[ -n "\${EDIT:-}" ] && echo zmiana >>a.txt\nexit "\${RC:-0}"\n`, { mode: 0o755 });
   writeFileSync(join(repo, 'a.txt'), 'a\n');
+  writeFileSync(join(repo, 'opis.md'), 'o\n');
   git('init', '-q');
   git('add', '-A');
   git('commit', '-qm', 'start');
@@ -87,6 +88,33 @@ try {
   inDir('commit', '-qam', 'zmiana recenzenta');
   inDir('update-ref', 'refs/remotes/origin/recenzja', 'HEAD');
   hook('wypchnięty commit recenzenta: sprawdza', { ran: true, code: 0, dir });
+
+  // Każdy przypadek w świeżej kopii; wszystko wypchnięte, CI nie jest zielone.
+  const own = (name, work) => {
+    const id = `k${runs()}`;
+    const d = join(tmp, id);
+    git('worktree', 'add', '-q', '-b', id, d, 'origin/praca');
+    const g = (...a) => git('-C', d, ...a).trim();
+    work(g, d);
+    g('update-ref', `refs/remotes/origin/${id}`, 'HEAD');
+    hook(`${name}: sprawdza`, { ran: true, code: 0, dir: d });
+  };
+  const commit = (g, d, msg) => (appendFileSync(join(d, 'a.txt'), `${msg}\n`), g('commit', '-qam', msg));
+  own('praca z drugiej kopii przez merge --ff-only', (g) => g('merge', '-q', '--ff-only', 'origin/recenzja'));
+  own('commit o opisie „napraw: Fast-forward”', (g, d) => commit(g, d, 'napraw: Fast-forward'));
+  own('commit, potem reset', (g, d) => (commit(g, d, 'x'), g('reset', '-q', '--hard', 'origin/praca')));
+  own('cherry-pick', (g) => g('cherry-pick', 'origin/recenzja'));
+  own('revert', (g) => g('revert', '--no-edit', 'HEAD'));
+  own('amend', (g) => g('commit', '-q', '--amend', '-m', 'inny opis'));
+  own('merge', (g) => g('merge', '-q', '--no-ff', '--no-edit', 'origin/recenzja'));
+  own('rebase', (g) => g('rebase', '-q', '--force-rebase', 'HEAD~1'));
+  own('zmieniony śledzony .md', (g, d) => appendFileSync(join(d, 'opis.md'), 'y\n'));
+  own('nowy plik ukryty w ustawieniach gita', (g, d) => (g('config', 'status.showUntrackedFiles', 'no'), writeFileSync(join(d, 'nowy.js'), 'n\n')));
+  git('config', '--unset', 'status.showUntrackedFiles');
+  own('brak historii', (g) => {
+    for (const ref of ['HEAD', g('symbolic-ref', 'HEAD')]) rmSync(g('rev-parse', '--path-format=absolute', '--git-path', `logs/${ref}`));
+  });
+  own('uszkodzony indeks', (g) => writeFileSync(g('rev-parse', '--path-format=absolute', '--git-path', 'index'), 'x'));
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
