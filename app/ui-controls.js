@@ -454,6 +454,7 @@ function updateFilterBadge() {
   if (columnSelections.filter1.size) count += 1;
   if (columnSelections.filter2.size) count += 1;
   if (columnSelections.date.size) count += 1;
+  count += columnValueFilters.size;
   if (validationState.showOnly) count += 1;
   if (typeof swbNotesOnly !== "undefined" && swbNotesOnly) count += 1;
   if (typeof swbChangedOnly !== "undefined" && swbChangedOnly) count += 1;
@@ -570,6 +571,7 @@ function resetFilterInputs() {
   columnSelections.filter1.clear();
   columnSelections.filter2.clear();
   columnSelections.date.clear();
+  columnValueFilters.clear();
   quickSearchHighlightMode = false;
   quickSearchCellsMode = false;
   quickSearchFilterCellsMode = false;

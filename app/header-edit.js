@@ -106,6 +106,9 @@ function swbMigrateColumnRefs(renames) {
     set.clear();
     next.forEach((h) => set.add(h));
   });
+  const values = [...columnValueFilters];
+  columnValueFilters.clear();
+  values.forEach(([name, cond]) => columnValueFilters.set(ren(name), cond));
   /** @type {(HTMLInputElement | null)[]} */ ([searchQueryEl, searchQuery2El, typeof quickSearchEl !== "undefined" ? quickSearchEl : null,
     typeof quickSearchPopupInput !== "undefined" ? quickSearchPopupInput : null]).forEach((el) => {
     if (el && typeof el.value === "string" && el.value) el.value = swbRenameInQuery(el.value, renames);
@@ -343,6 +346,11 @@ function swbOpenHeaderMenu(th, point) {
     { id: "hdr-sort-asc", label: t("hdrSortAsc"), run: () => swbHeaderSort(name, "asc") },
     { id: "hdr-sort-desc", label: t("hdrSortDesc"), run: () => swbHeaderSort(name, "desc") },
   ];
+  // w widoku „long” numer kolumny znaczy co innego, a lista dotyczy kolumn arkusza
+  if (currentDisplayModel?.mode === "wide") {
+    items.push({ id: "hdr-filter", label: t("vfItem"), run: () => swbOpenValueFilter(name) });
+    if (swbFilteredColumns().has(name)) items.push({ id: "hdr-filter-clear", label: t("vfClearItem"), run: () => swbClearColumnFilter(name) });
+  }
   // Excel: Widok → Zablokuj okienka. N = liczba kolumn do tej włącznie — z numeru kolumny, nie z pozycji
   // komórki (nagłówek scalony „A:B” to jedna komórka: pozycja wychodziła o kolumnę za mało).
   if (typeof setSheetFrozenCols === "function") {

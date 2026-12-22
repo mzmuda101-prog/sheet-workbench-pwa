@@ -7406,6 +7406,132 @@ body.en-active .toast-container {
   .cell-menu-item { min-height: 44px; font-size: 15px; }
 }
 
+/* ===================== Lista wartości kolumny (value-filter.js) ===================== */
+.vf { position: fixed; inset: 0; z-index: 520; }
+.vf-sheet { background: rgba(20, 30, 20, 0.28); }
+.vf-panel {
+  position: absolute;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 10px 30px rgba(20, 30, 20, 0.16), 0 2px 6px rgba(20, 30, 20, 0.08);
+  transform-origin: top left;
+}
+.vf-sheet .vf-panel { width: calc(100% - 16px); padding-bottom: max(10px, env(safe-area-inset-bottom)); transform-origin: bottom; }
+.vf-anim { animation: vfIn 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes vfIn { from { opacity: 0; transform: scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { .vf-anim { animation: none; } }
+.vf-title { padding: 0 4px 8px; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-search {
+  width: 100%;
+  min-height: 36px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.vf-list { position: relative; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--r-sm); outline: none; }
+.vf-search:focus-visible,
+.vf-list:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+.vf-sizer { position: relative; }
+.vf-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.vf-list:focus-visible .vf-row.is-active { background: var(--accent-light); }
+.vf-all { color: var(--ink-2); }
+.vf-box {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--muted);
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+}
+.vf-row[aria-checked="true"] .vf-box,
+.vf-row[aria-checked="mixed"] .vf-box { border-color: var(--accent); background: var(--accent); }
+.vf-row[aria-checked="true"] .vf-box::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin-top: -2px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.vf-row[aria-checked="mixed"] .vf-box::after { content: ""; width: 8px; height: 2px; background: var(--on-accent); }
+.vf-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-text.is-empty { color: var(--muted); font-style: italic; }
+.vf-n { flex-shrink: 0; min-width: 24px; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.vf-only {
+  flex-shrink: 0;
+  align-self: stretch;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vf-only:active { background: var(--accent-light); }
+@media (hover: hover) {
+  .vf-row:hover { background: var(--accent-light); }
+  .vf-only { opacity: 0; }
+  .vf-row:hover .vf-only { opacity: 1; }
+  .vf-only:hover { text-decoration: underline; }
+}
+.vf-none { padding: 9px 8px; font-size: 13px; color: var(--muted); }
+.vf-note { padding: 6px 4px 0; font-size: 11.5px; color: var(--muted); }
+.vf-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.vf-status { flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; font-size: 12px; color: var(--muted-strong); font-variant-numeric: tabular-nums; }
+.vf-btn { flex: 1; min-height: 36px; }
+@media (pointer: coarse) {
+  .vf-search { min-height: 44px; font-size: 16px; } /* mniejsza litera = iOS przybliża stronę */
+  .vf-row { font-size: 15px; }
+  .vf-only { font-size: 13px; }
+  .vf-btn { min-height: 44px; }
+}
+/* Filtrowana kolumna: lejek w nagłówku, zawsze na wierzchu (długa nazwa go nie wypchnie). */
+thead tr.header-row th.col-filtered { padding-right: 24px; }
+.col-filter-mark {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* ===================== Historia zapytań (qs-history.js) ===================== */
 .qs-hist-row { display: flex; align-items: center; gap: 2px; }
 .qs-hist-item { flex: 1; min-width: 0; align-items: center; }

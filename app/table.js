@@ -1012,7 +1012,7 @@ function swbMoveBlock(s, dr, dc) {
   for (const sn of snaps) {
     if (inDest(sn.r, sn.c)) continue;
     const row = swbRowForIndex0(sn.r);
-    updateSheetCell(sn.r, sn.c, null);
+    writeClipCell(model, row, sn.c, { val: null, fmt: null }, "", false); // także wartość w wierszu widoku — inaczej tabela dalej ją pokazuje
     if (typeof cfmtApplyAt === "function") cfmtApplyAt(row, sn.c, { reset: true });
   }
   // 4. cel: format i wartości, na końcu przesunięte formuły (lista ma gdzie się rozlać)
@@ -3441,6 +3441,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   rowHead.dataset.fullText = headerRowLabel; // [EN] Full label for truncated header tooltip
   headRow.appendChild(rowHead);
   const headerMergeLayout = model.mode === "wide" ? computeHeaderMergeLayout(headers.length) : null;
+  const filteredCols = swbFilteredColumns(); // znaczek lejka (value-filter.js)
   for (let i = 0; i < headers.length; i++) {
     if (headerMergeLayout && headerMergeLayout.covered.has(i)) continue;
     const h = headers[i];
@@ -3475,6 +3476,15 @@ function renderTable(modelOrHeaders, maybeRows) {
       arrow.className = "sort-arrow";
       arrow.textContent = primarySort.dir === "asc" ? "▲" : "▼";
       th.appendChild(arrow);
+    }
+    if (filteredCols.has(h)) {
+      th.classList.add("col-filtered");
+      const mark = document.createElement("span");
+      mark.className = "col-filter-mark";
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", t("vfColumnFiltered"));
+      mark.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3h20l-8 10v8l-4-2v-6z"/></svg>';
+      th.appendChild(mark);
     }
 
     headRow.appendChild(th);
