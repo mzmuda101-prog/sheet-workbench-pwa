@@ -56,6 +56,9 @@ def book(v):
     wy = wb.create_sheet("Wydania"); kol = ["Miejsce", "Osoba"] if v == 4 else ["Osoba", "Miejsce"] # dwa pola danych w cyklu
     wy.append(["Nr."] + [k + x for x in ("", "2", "3") for k in kol + ["od", "do"]])
     for n in range(1, 6): wy.append([n, "x", "y", d.datetime(2026, 3, n), d.datetime(2026, 4, n)])
+    ob = wb.create_sheet("Wydawanie"); ob.append(["Nr."] + [k + x for x in ("", "2") for k in ("Osoba", "od", "do")]) # nazwiska powtarzają się dopiero w obu cyklach razem
+    for n in range(1, 13):
+        ob.append([n] + ([] if n in (5, 6) else [["Anna Nowak", "Jan Kowalski"][n % 2], d.datetime(2026, 3, n), d.datetime(2026, 4, n), ["Jan Kowalski", "Ewa Lisek"][n % 2], d.datetime(2026, 5, n), None])); ob.cell(ob.max_row, 1).number_format = "000"
     if v == 3: wb.epoch = CALENDAR_MAC_1904
     os.makedirs(os.path.join(sys.argv[1], "v%d" % v), exist_ok=True)
     wb.save(os.path.join(sys.argv[1], "v%d" % v, "obieg.xlsx"))
@@ -717,6 +720,32 @@ async function run() {
       await page.click("#enDateToday"); await page.click("#enQAll"); await step("queueReview"); await page.click("#enCommitBtn"); await step("queueAfter");
       ok("U. kolejka z wczoraj: zapis z dzisiejszą", (await colOf("D"))[2] === "2026-12-14" && (await colOf("D"))[4] === "2026-12-14", await colOf("D"));
       await page.clock.setSystemTime(new Date());
+    },
+
+    // V. Wydaj: ta sama podpowiedź literówki co na zwykłej karcie (karta, kolejka, przy wierszu); niczego nie zmienia sama i nie blokuje.
+    async V() {
+      const HINT = /Może chodziło o «Anna Nowak»/;
+      const typo = async (sel) => HINT.test(await page.textContent(sel));
+      await load("Wydawanie"); await openEntry();
+      await pickRow("005"); await step(2);
+      ok("V. pusty wiersz: karta Wydaj", (await page.getAttribute('[data-en-action="issue"]', "aria-pressed")) === "true", null);
+      await page.fill("#enSD0", "Anna Novak");
+      ok("V. karta: podpowiedź pod polem", await typo("#enSD0 + .en-preview"), await page.textContent("#enSmart"));
+      ok("V. karta: nazwisko zostaje, jak wpisano", (await page.inputValue("#enSD0")) === "Anna Novak", null);
+      await page.click("#enSD0 + .en-preview .en-date-fix");
+      ok("V. karta: poprawka jednym ruchem", (await page.inputValue("#enSD0")) === "Anna Nowak" && !(await typo("#enSmart")), await page.textContent("#enSmart"));
+      await page.fill("#enSD0", "Anna Novak");
+      await page.click("#enReviewBtn"); await step(3); await page.click("#enCommitBtn"); await step(1);
+      ok("V. karta: zapis bez poprawki przechodzi", (await colOf("B"))[6] === "Anna Novak", await colOf("B"));
+      await page.evaluate(() => undoLast());
+
+      await pickRow("005, 006"); await step("queue"); await page.click('[data-en-q-action="issue"]');
+      await page.fill("#enQSD0", "Anna Novak"); ok("V. kolejka: podpowiedź pod polem wspólnym", await typo("#enQSD0 + .en-preview"), await page.textContent("#enStage"));
+      await page.click("#enQSD0 + .en-preview .en-date-fix"); ok("V. kolejka: poprawka jednym ruchem", (await page.inputValue("#enQSD0")) === "Anna Nowak", null);
+      await page.click('[data-en-q-perrow="d0"]'); await page.fill('[data-en-q-val="0"]', "Anna Novak");
+      ok("V. kolejka: podpowiedź przy wierszu", await typo("#enQList"), await page.textContent("#enQList"));
+      await page.evaluate(() => { window.__entry.ui.options.typoHints = false; });
+      await page.fill('[data-en-q-val="0"]', "Anna Nowek"); ok("V. wyłączona opcja: bez podpowiedzi", !(await typo("#enQList")), await page.textContent("#enQList"));
     },
   };
   for (const [name, fn] of Object.entries(parts)) {

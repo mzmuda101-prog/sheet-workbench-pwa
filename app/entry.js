@@ -1491,11 +1491,12 @@ const swbEntry = (() => {
       ? `<span class="en-field-tools"><button class="btn btn-xs ghost" id="enQBack" type="button">${esc(t("entryQBackBulk"))}</button>
          <button class="btn btn-xs ghost" id="enQSkip" type="button">${esc(t("entryQSkip"))}</button></span>`
       : `<button class="btn btn-xs ghost" id="enChangeTarget" type="button">${esc(t("entryChangeTarget"))}</button>`;
-    const dataPos = src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+    const dataPos = dataPositions(src);
     const dateLabel = src.labels[src.roles.indexOf(s.action === "close" ? "end" : "start")];
     const dataHtml = s.action !== "issue" ? "" : dataPos.map((p, i) => `<div class="tr-field en-field">
         <label class="tr-field-label" for="enSD${i}">${esc(src.labels[p])}</label>
-        <input class="en-input" id="enSD${i}" data-en-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(s.data[i] ?? "")}"></div>`).join("");
+        <input class="en-input" id="enSD${i}" data-en-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(s.data[i] ?? "")}">
+        <div class="en-preview"></div></div>`).join("");
     stage.innerHTML = `<div class="tr-card en-card" id="enSmart">
       ${walking ? queueProgressHtml() : ""}
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span>${targetTools}</div>
@@ -1521,8 +1522,10 @@ const swbEntry = (() => {
     inputs.forEach((input, i) => {
       const isDate = input.id === "enSmartDate";
       const k = isDate ? -1 : Number(input.dataset.enSmartData);
-      const set = (v) => { if (isDate) { setSmartDate(s, v); drawDateNote(s); } else s.data[k] = v; persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const set = (v) => { if (isDate) { setSmartDate(s, v); drawDateNote(s); } else { s.data[k] = v; dataNotes(); } persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const dataNotes = () => drawNotes(input.nextElementSibling, input, dataFieldNotes(k, Number(input.dataset.col), input.value, ui.target.rowIndex0));
       if (!isDate) {
+        dataNotes();
         let sug = null;
         input.addEventListener("focus", () => {
           if (sug || !(ui.options.suggestions || fieldDv(Number(input.dataset.col)))) return;
@@ -1792,6 +1795,22 @@ const swbEntry = (() => {
   const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
   // w podglądzie pełna data stoi już przy zmianie; osobno tylko, gdy format komórki nie pokazuje roku
   const reviewNotes = (notes, after) => (notes || []).filter((n) => n.kind !== "full" || !after.includes(n.year));
+  // Osoba, miejsce itd. przy Wydaj: ta sama podpowiedź literówki co na zwykłej karcie, ze słownikiem ze wszystkich
+  // cykli naraz (kto brał dotąd tylko w cyklu 1, jest znany także w cyklu 3).
+  const dataPositions = (src) => src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+  function dataFieldNotes(k, col, raw, rowIndex0) {
+    const notes = dateNotes({ [col]: raw }, rowIndex0).get(col) || [];
+    const src = ui.options.typoHints && filledVal(raw) ? smartSrc() : null;
+    if (!src) return notes;
+    const id = `data${k}`;
+    if (!ui.profiles.has(id)) {
+      const p = dataPositions(src)[k];
+      ui.profiles.set(id, C.profileColumn(Array.from({ length: src.count }, (_, n) => columnValues(src.first + n * src.span + p)).flat()));
+    }
+    const { dictionary, known } = ui.profiles.get(id);
+    const v = dictionary ? C.typoSuggest(String(raw).trim(), known) : null;
+    return v ? [...notes, { kind: "typo", text: t("entryTypo", { v }), fix: v }] : notes;
+  }
   // Uwagi pod polem (kolejka, Zdaj/Wydaj); „Popraw” wpisuje pełną datę i wraca do pola
   function drawNotes(box, input, notes) {
     if (!box) return;
@@ -2181,7 +2200,7 @@ const swbEntry = (() => {
 
   const perRowLabel = (k) => {
     const src = smartSrc();
-    return k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k;
+    return k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[dataPositions(src)[Number(k.slice(1))]] : k;
   };
   const itemVals = (it) => cardVals(it.card || {}).concat(Object.keys(it.vals || {}).filter((k) => filledVal(it.vals[k])).map((k) => `${perRowLabel(k)}: ${it.vals[k]}`));
   // lista pozycji (rysowana też po zmianie daty/akcji — bez przebudowy pól, fokus zostaje)
@@ -2215,7 +2234,7 @@ const swbEntry = (() => {
       return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
     }).join("");
     const valInputs = [...ul.querySelectorAll("[data-en-q-val]")];
-    const dataCol = (k) => (k[0] === "f" ? Number(k.slice(1)) : src ? src.first + src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))] : -1);
+    const dataCol = (k) => (k[0] === "f" ? Number(k.slice(1)) : src ? src.first + dataPositions(src)[Number(k.slice(1))] : -1);
     valInputs.forEach((input) => {
       const el = /** @type {HTMLInputElement} */ (input);
       const set = (v) => {
@@ -2223,7 +2242,8 @@ const swbEntry = (() => {
         it.vals = { ...(it.vals || {}), [el.dataset.key]: v };
         notes(); updateQueueButtons(); persistSoon();
       };
-      const notes = () => drawNotes(el.closest("label")?.nextElementSibling, el, dateNotes({ [dataCol(el.dataset.key)]: el.value }, null).get(dataCol(el.dataset.key)));
+      const key = el.dataset.key, col = dataCol(key);
+      const notes = () => drawNotes(el.closest("label")?.nextElementSibling, el, key[0] === "d" ? dataFieldNotes(Number(key.slice(1)), col, el.value, null) : dateNotes({ [col]: el.value }, null).get(col));
       notes();
       // Enter = to samo pole w następnym wierszu (szybkie wpisywanie w dół listy)
       const go = (back) => {
@@ -2340,7 +2360,7 @@ const swbEntry = (() => {
     let commonHtml;
     if (smart) {
       const sm = qSmart();
-      const dataPos = src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+      const dataPos = dataPositions(src);
       const dateLabel = src.labels[src.roles.indexOf(q.action === "close" ? "end" : "start")];
       commonHtml = (q.action === "issue" ? dataPos.map((p, i) => perRowField(`d${i}`, src.labels[p], `enQSD${i}`,
           `<input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}">`)).join("") : "")
@@ -2393,7 +2413,7 @@ const swbEntry = (() => {
     }));
     stage.querySelectorAll("[data-en-q-smart-data]").forEach((input) => wireSuggest(input, Number(/** @type {HTMLElement} */ (input).dataset.col),
       () => /** @type {HTMLElement | null} */ (overlay.querySelector("#enQSmartDate"))?.focus(),
-      (v) => { qSmart().data[Number(/** @type {HTMLElement} */ (input).dataset.enQSmartData)] = v; updateQueueButtons(); persistSoon(); }));
+      () => input.dispatchEvent(new Event("input", { bubbles: true }))));
     stage.querySelectorAll("[data-en-q-smart-data], #enQSmartDate, #enQNote").forEach((input) => {
       input.addEventListener("input", () => {
         const sm = qSmart();
@@ -2408,7 +2428,8 @@ const swbEntry = (() => {
     // uwagi do dat pod polami wspólnymi (kolejność „od”/„do” zależy od wiersza — jest przy wierszu i w podglądzie)
     stage.querySelectorAll("[data-en-qf], [data-en-q-smart-data], #enQSmartDate").forEach((input) => {
       const col = input.id === "enQSmartDate" ? src.first + src.roles.indexOf(q.action === "close" ? "end" : "start") : Number(input.dataset.enQf ?? input.dataset.col);
-      const draw = () => drawNotes(input.nextElementSibling, input, dateNotes({ [col]: input.value }, null).get(col));
+      const pos = input.dataset.enQSmartData;
+      const draw = () => drawNotes(input.nextElementSibling, input, pos !== undefined ? dataFieldNotes(Number(pos), col, input.value, null) : dateNotes({ [col]: input.value }, null).get(col));
       input.addEventListener("input", draw);
       draw();
     });

@@ -67,7 +67,7 @@ const SwbEntryCore = (() => {
     const ne = (values || []).filter((v) => !isEmpty(v));
     const type = columnType(values);
     const seen = new Map();
-    ne.forEach((v) => { const f = fold(asText(v)); if (!seen.has(f)) seen.set(f, asText(v)); });
+    new Set(ne.map(asText)).forEach((v) => { const f = fold(v); if (!seen.has(f)) seen.set(f, v); });
     const dictionary = type === "text" && ne.length >= DICT_MIN && seen.size / ne.length < DICT_SHARE;
     return { type, dictionary, known: dictionary ? [...seen.values()] : [] };
   }
