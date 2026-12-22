@@ -1,6 +1,5 @@
 # Bramka przed scaleniem: ta sama kontrola co lokalnie (scripts/check.sh).
-# Job nazywa się stabilnie "check" (to jego nazwę wskazuje wymagany status w ochronie gałęzi main),
-# bez warunków if: pominięty job GitHub liczy jako zaliczony.
+# Wymagany status w ochronie gałęzi main wskazuje job "check" na końcu pliku.
 name: check
 
 on:
@@ -16,7 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # Bramka (scripts/check.sh) w częściach na osobnych maszynach. Zmieniając liczbę części, zmień też SHARD niżej.
+  testy:
+    name: testy ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # ubuntu-latest to już 26.04, a Playwright 1.60 go nie wspiera (nie zainstaluje przeglądarek)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -44,7 +49,7 @@ jobs:
           printf 'Dir::Cache::archives "%s/";\nAPT::Keep-Downloaded-Packages "true";\n' ~/apt-pakiety | sudo tee /etc/apt/apt.conf.d/99pakiety
           npx playwright install --with-deps chromium webkit
       # Zapis od razu, żeby padnięte testy nie kasowały pobranych plików.
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-hit != 'true' && matrix.shard == 1
         uses: actions/cache/save@v6
         with:
           path: |
@@ -52,3 +57,13 @@ jobs:
             ~/apt-pakiety/*.deb
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: scripts/check.sh
+        env:
+          SHARD: ${{ matrix.shard }}/4
+
+  # Jeden wymagany check dla wszystkich części. always(), bo pominięty job GitHub liczy jako zaliczony.
+  check:
+    if: always()
+    needs: testy
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.testy.result }}" = success
