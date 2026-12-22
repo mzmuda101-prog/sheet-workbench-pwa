@@ -1788,7 +1788,7 @@ function escapeCsvField(value, sep) {
   let raw = String(value ?? "");
   // tekst z pliku zaczynający się od = + - @ Excel/Numbers wczytałby z CSV jako formułę
   // (np. =HYPERLINK z danymi sąsiednich komórek) — apostrof jak w Excelu; liczby („-12,5”) bez zmian
-  if (/^[=+\-@\t\r]/.test(raw) && !/^[+-]?([\d\s.,]+(%|\s?(zł|€|PLN|EUR))?)?$/.test(raw)) raw = `'${raw}`;
+  if (/^[=+\-@\t\r]/.test(raw) && !/^[+-]?(€\s?)?([\d\s.,]+(%|\s?(zł|€|PLN|EUR))?)?$/.test(raw)) raw = `'${raw}`;
   if (raw.includes(sep) || /["\r\n]/.test(raw) || raw !== raw.trim()) {
     return `"${raw.replace(/"/g, '""')}"`;
   }
@@ -1839,8 +1839,12 @@ const EXPORT_DATE_TEXT_RE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}/;
 function exportXlsxCell(row, ci) {
   const raw = row.values ? row.values[ci] : undefined;
   const shown = String(getDisplayValue(row, ci) ?? "");
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: swbSerialFromDate(raw), z: "yyyy-mm-dd" };
+  // format komórki źródłowej (kwoty, procenty, kody „0000”, daty); widok „long” i kolumny wyliczane go nie mają
+  const own = row && !row.isLongViewRow && Number.isFinite(row.rowIndex0) && cfmtIsRealCol(ci) ? cfmtNumFmtAt(row.rowIndex0, ci) : "General";
+  const z = own === "General" || (own === "@" && raw instanceof Date) ? null : own; // data w formacie Tekst byłaby gołą liczbą
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return { t: "n", v: swbSerialFromDate(raw) - fcDurationShift(z), z: z || "m/d/yy", w: shown };
   if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (z) return { t: "n", v: raw, z, w: shown };
     if (EXPORT_DATE_TEXT_RE.test(shown.trim())) {
       const d = parseDateFlexible(raw);
       if (d instanceof Date) return { t: "n", v: swbSerialFromDate(d), z: "yyyy-mm-dd" };
@@ -1848,7 +1852,7 @@ function exportXlsxCell(row, ci) {
     return { t: "n", v: raw };
   }
   if (!shown) return null;
-  return { t: "s", v: shown };
+  return z === "@" ? { t: "s", v: shown, z } : { t: "s", v: shown };
 }
 
 async function runXlsxExport(cols) {
@@ -1865,7 +1869,7 @@ async function runXlsxExport(cols) {
   const put = (r, c, cell) => {
     if (!cell) return;
     ws[XLSX.utils.encode_cell({ r, c })] = cell;
-    const len = cell.t === "s" ? String(cell.v).length : (cell.z ? 10 : String(cell.v).length);
+    const len = cell.t === "s" ? String(cell.v).length : (cell.w || String(cell.v)).length;
     widths[c] = Math.min(60, Math.max(widths[c], len + 2));
   };
   useCols.forEach((ci, c) => put(0, c, { t: "s", v: exportColLabel(model.headers[ci], ci) }));
@@ -5497,8 +5501,7 @@ function openCellEditor(td, options = {}) {
     if (baseValue != null && input.value === baseValue) {
       close();
       if (move) {
-        setFocusedCell(rowKey, colIndex0, { scroll: false });
-        withDeferredCellScroll(() => moveFocusedCell(move.row || 0, move.col || 0, { grow: (move.row || 0) === 1 }));
+        withDeferredCellScroll(() => swbMoveAfterEntry(rowKey, colIndex0, move));
       }
       updateCellStats();
       return;
@@ -5525,8 +5528,7 @@ function openCellEditor(td, options = {}) {
       setDirtyState(true);
       flashCellSaved(td);
       if (move) {
-        setFocusedCell(rowKey, colIndex0, { scroll: false });
-        withDeferredCellScroll(() => moveFocusedCell(move.row || 0, move.col || 0, { grow: (move.row || 0) === 1 }));
+        withDeferredCellScroll(() => swbMoveAfterEntry(rowKey, colIndex0, move));
       }
       updateCellStats();
       return;
@@ -5561,8 +5563,7 @@ function openCellEditor(td, options = {}) {
     setDirtyState(true);
     flashCellSaved(td);
     if (move) {
-      setFocusedCell(rowKey, colIndex0, { scroll: false });
-      withDeferredCellScroll(() => moveFocusedCell(move.row || 0, move.col || 0, { grow: (move.row || 0) === 1 }));
+      withDeferredCellScroll(() => swbMoveAfterEntry(rowKey, colIndex0, move));
     }
     updateCellStats();
   };
@@ -5596,7 +5597,7 @@ function openCellEditor(td, options = {}) {
       commit({ row: e.shiftKey ? -1 : 1 });
     } else if (e.key === "Tab") {
       e.preventDefault();
-      commit({ col: e.shiftKey ? -1 : 1 });
+      commit({ col: e.shiftKey ? -1 : 1, tab: true });
     } else if (
       e.shiftKey &&
       (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")

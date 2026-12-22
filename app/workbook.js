@@ -415,7 +415,7 @@ function swbSsfFormat(code, value) {
   // — do SSF idzie liczba seryjna z lokalnych składowych, jak przy zapisie (xlsx-patch).
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return null;
-    value = swbSerialFromDate(value);
+    value = swbSerialFromDate(value) - fcDurationShift(code);
   }
   try { return ssf.format(code, value); } catch { /* druga próba niżej */ }
   const fixed = swbEscapeFormatDots(String(code));
@@ -457,11 +457,19 @@ function swbDatesAsSerials(wb) {
       const c = ws[ref];
       const d = ref[0] !== "!" && c ? c.v : null;
       if (!(d instanceof Date)) continue;
-      ws[ref] = { ...c, t: "n", v: swbSerialFromDate(d), z: c.z || "dd.mm.yyyy" };
+      ws[ref] = { ...c, t: "n", v: swbSerialFromDate(d) - (fcIs1904() ? 1462 : 0), z: c.z || "dd.mm.yyyy" };
     }
     Sheets[name] = ws;
   }
   return { ...wb, Sheets };
+}
+
+// Tekst komórki bez „w” (wpisana, przywrócona z wersji roboczej, po Cofnij): z jej formatu, a data bez formatu jak
+// w Excelu „1.12.2026”. Bez tego przebudowa tabeli pokazywała „01-12-26” i szukanie jej nie znajdowało.
+function swbMissingCellText(/** @type {any} */ cell) {
+  if (!cell || cell.v == null || (cell.t !== "n" && cell.t !== "d")) return null;
+  if (typeof cell.z === "string" && cell.z !== "General") return swbSsfFormat(cell.z, cell.v);
+  return cell.v instanceof Date ? swbGeneralText(cell.v) : null;
 }
 
 // Po XLSX.read: uzupełnij tekst komórek, których SheetJS nie umiał sformatować.
@@ -474,9 +482,7 @@ function swbFillMissingCellText(wb) {
     for (const ref in sheet) {
       if (ref.charCodeAt(0) === 33) continue; // „!ref”, „!merges”…
       const cell = sheet[ref];
-      if (!cell || cell.w !== undefined || cell.v == null || typeof cell.z !== "string") continue;
-      if (cell.t !== "n" && cell.t !== "d") continue;
-      const w = swbSsfFormat(cell.z, cell.v);
+      const w = cell && cell.w === undefined ? swbMissingCellText(cell) : null;
       if (w != null) { cell.w = w; filled += 1; }
     }
   }
@@ -895,22 +901,32 @@ function parseInputValue(raw, opts = {}) {
   const paren = /^\((.+)\)$/.exec(text);
   let body = paren ? paren[1].trim() : text;
   let kind = null;
+  let unit = "";
+  let lead = "";
   let m = /^(.+?)\s?%$/.exec(body);
   if (m) { kind = "percent"; body = m[1]; }
-  else if ((m = /^(.+?)\s?zł$/i.exec(body))) { kind = "pln"; body = m[1]; }
+  else if ((m = /^(.+?)\s?(zł|PLN|€)$/i.exec(body))) { kind = "money"; unit = m[2]; body = m[1]; }
+  // „€ 12,50”, „-€12,50”, „€ -12,50” (wyrocznia Excela 2026-12-22); przed kwotą tylko €, „PLN 2026” to nie kwota
+  else if ((m = /^([+-]?)€(\s?)(.+)$/.exec(body)) && !(m[1] && /^[+-]/.test(m[3]))) { kind = "money"; lead = `"€"${m[2] && " "}`; body = m[1] + m[3]; }
+  const money = (/** @type {string} */ f) => lead + f + (unit && ` "${/^zł$/i.test(unit) ? "zł" : unit}"`);
+  // „1.234 €”: ułamek czy tysiąc? Zostaje tekstem, jak w CSV (tam o kropce decyduje cała kolumna — opts.dot)
+  if (kind === "money" && !opts.dot && /^[+-]?\d{1,3}\.\d{3}$/.test(body)) return { value: text, type: "string" };
   if ((kind || paren) && !(paren && /^[-+]/.test(body))) {
-    // „1 1/2%” → 0,015 (0,00%), „1 1/2 zł” → 1,5 w formacie ułamka — tak robi Excel
+    // „1 1/2%” → 0,015 (0,00%); „1 1/2 zł” → 1,5 w formacie ułamka — tak robi Excel (bez „zł”; moneyFmt = gdy
+    // komórka ma już inną walutę, updateSheetCell). Przy PLN i € waluta zostaje w formacie.
     const fr = kind && !paren ? parseTypedFraction(body) : null;
     if (fr) {
       return kind === "percent"
         ? withInputFmt(Number((fr.n / 100).toPrecision(15)), "number", "0.00%")
-        : withInputFmt(fr.n, "number", fr.fmt);
+        : { ...withInputFmt(fr.n, "number", /^zł$/i.test(unit) ? fr.fmt : money(fr.fmt)), moneyFmt: money(fr.fmt) };
     }
-    const info = parseTypedNumberInfo(body);
+    // przy walucie „1 000 000” to na pewno kwota (bez niej trójki cyfr bywają numerem telefonu)
+    const info = parseTypedNumberInfo(body) || (kind === "money" && /^-?\d{1,3}(?:\s\d{3})+$/.test(body)
+      ? { n: Number(body.replace(/\s/g, "")), grouped: true, frac: false } : null);
     if (info) {
       const n = paren ? -info.n : info.n;
       if (kind === "percent") return withInputFmt(Number((n / 100).toPrecision(15)), "number", info.frac ? "0.00%" : "0%");
-      if (kind === "pln") return withInputFmt(n, "number", info.frac ? '#,##0.00 "zł"' : '#,##0 "zł"');
+      if (kind === "money") return withInputFmt(n, "number", money(info.frac ? "#,##0.00" : "#,##0"));
       return withInputFmt(n, "number", info.grouped ? (info.frac ? "#,##0.00" : "#,##0") : null);
     }
   }
@@ -1041,6 +1057,13 @@ function parseTypedNumberInfo(text) {
   return Number.isFinite(n) ? { n, grouped, frac: /[.,]\d/.test(s) } : null;
 }
 
+// Waluta w kodzie formatu: zł i PLN to jedno, € i EUR też. null = format bez waluty.
+function swbMoneyOf(/** @type {string | null | undefined} */ code) {
+  const bare = String(code || "").replace(/["\\]/g, "");
+  if (/zł|PLN/i.test(bare)) return "PLN";
+  return /€|EUR/.test(bare) ? "EUR" : null;
+}
+
 function updateSheetCell(rowIndex0, colIndex0, parsed) {
   if (!workbook || !currentSheetName) return;
   const sheet = workbook.Sheets[currentSheetName];
@@ -1094,8 +1117,11 @@ function updateSheetCell(rowIndex0, colIndex0, parsed) {
   if (prev && prev.c) cell.c = prev.c; // notatka komórki (cell-notes.js)
   // Format jak w Excelu: „12%” w komórce Ogólny dostaje 0%, „8:30” — h:mm, „1 234” — #,##0.
   // Komórka z własnym formatem go zachowuje (Excel też: „12%” w formacie 0.00 daje 0,12).
-  const autoFmt = parsed.numFmt && typeof cfmtNumFmtAt === "function"
-    && cfmtNumFmtAt(rowIndex0, colIndex0) === "General" ? parsed.numFmt : null;
+  // Wyjątek: inna waluta niż w formacie („12,50 €” w kolumnie zł, w dacie) — inaczej euro po cichu stałoby się złotymi.
+  const curFmt = parsed.numFmt && typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(rowIndex0, colIndex0) : null;
+  const moneyFmt = curFmt && (parsed.moneyFmt || parsed.numFmt);
+  const typedMoney = swbMoneyOf(moneyFmt);
+  const autoFmt = curFmt === "General" ? parsed.numFmt : typedMoney && typedMoney !== swbMoneyOf(curFmt) ? moneyFmt : null;
   if (autoFmt) cell.z = autoFmt;
   if (parsed.type === "date") {
     cell.v = parsed.value;
@@ -1155,7 +1181,7 @@ function updateSheetFormulaCell(rowIndex0, colIndex0, fileF, value, opts = {}) {
   } else {
     fcStore(cell, value);
     if (cell.t === "e") payload = { f: fileF, t: "e", err: cell.v };
-    else payload = { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? FormulaEngine.jsDateToSerial(cell.v) : cell.v };
+    else payload = { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? fcFileSerial(cell.v) : cell.v };
   }
   sheet[cellRef] = cell;
   swbEnsureSheetRef(sheet, rowIndex0, absoluteCol);

@@ -138,10 +138,24 @@
     XOR: "XOR", YEAR: "ROK", YEARFRAC: "CZĘŚĆ.ROKU", YIELD: "RENTOWNOŚĆ", YIELDDISC: "RENT.DYSK",
     YIELDMAT: "RENT.WYKUP", "Z.TEST": "Z.TEST", ZTEST: "TEST.Z",
   };
+  // Funkcje, które Excel ma, a aplikacja ich nie liczy (moduły OLAP, usługi sieciowe…). Potrzebne, żeby odróżnić
+  // je od literówki i zapisać pod angielską nazwą. Wyrocznia: polski Excel na Macu (formula → formula local, 2026-12-22).
+  const EXCEL_ONLY_NAMES = {
+    BAHTTEXT: "BAT.TEKST", CALL: "WYWOŁAJ", COPILOT: "COPILOT", CUBEKPIMEMBER: "ELEMENT.KPI.MODUŁU", CUBEMEMBER: "ELEMENT.MODUŁU",
+    CUBEMEMBERPROPERTY: "WŁAŚCIWOŚĆ.ELEMENTU.MODUŁU", CUBERANKEDMEMBER: "USZEREGOWANY.ELEMENT.MODUŁU", CUBESET: "ZESTAW.MODUŁÓW",
+    CUBESETCOUNT: "LICZNIK.MODUŁÓW.ZESTAWU", CUBEVALUE: "WARTOŚĆ.MODUŁU", DBCS: "DBCS", DETECTLANGUAGE: "WYKRYJJĘZYK",
+    EUROCONVERT: "EUROCONVERT", FILTERXML: "FILTERXML", GETPIVOTDATA: "WEŹDANETABELI", GROUPBY: "GRUPUJ.WEDŁUG", IMAGE: "OBRAZ",
+    IMPORTCSV: "IMPORTCSV", IMPORTTEXT: "IMPORTTEXT", JIS: "JIS", PHONETIC: "PHONETIC", PIVOTBY: "PRZESTAWIAJ.WEDŁUG",
+    "REGISTER.ID": "REJESTR.KOD", RTD: "DANE.CZASU.RZECZ", STOCKHISTORY: "HISTORIA.AKCJI", TRANSLATE: "TŁUMACZ",
+    FIELDVALUE: "FIELDVALUE", ISTHAIDIGIT: "ISTHAIDIGIT", ROUNDBAHTDOWN: "ROUNDBAHTDOWN", ROUNDBAHTUP: "ROUNDBAHTUP",
+    "SQL.REQUEST": "SQL.REQUEST", THAIDAYOFWEEK: "THAIDAYOFWEEK", THAIDIGIT: "THAIDIGIT", THAIMONTHOFYEAR: "THAIMONTHOFYEAR",
+    THAINUMSOUND: "THAINUMSOUND", THAINUMSTRING: "THAINUMSTRING", THAISTRINGLENGTH: "THAISTRINGLENGTH", THAIYEAR: "THAIYEAR",
+    USDOLLAR: "DOLAR.AMER", WEBSERVICE: "WEBSERVICE", YEN: "YEN",
+  };
   const EN_FROM_PL = {};
-  Object.entries(PL_NAMES).forEach(([en, pl]) => { EN_FROM_PL[pl] = en; });
+  Object.entries({ ...EXCEL_ONLY_NAMES, ...PL_NAMES }).forEach(([en, pl]) => { EN_FROM_PL[pl] = en; });
   // aliasy bez polskich znaków (klawiatura tabletu) i zgodność wsteczna (MAKS → MAX)
-  Object.entries(PL_NAMES).forEach(([en, pl]) => {
+  Object.entries({ ...EXCEL_ONLY_NAMES, ...PL_NAMES }).forEach(([en, pl]) => {
     const ascii = pl.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Ł/g, "L");
     if (!EN_FROM_PL[ascii]) EN_FROM_PL[ascii] = en;
   });
@@ -168,6 +182,7 @@
     "TAKE", "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TEXTSPLIT", "TOCOL", "TOROW", "TRIMRANGE",
     "UNICHAR", "UNICODE", "UNIQUE", "VALUETOTEXT", "VAR.P", "VAR.S", "VSTACK", "WEIBULL.DIST",
     "WORKDAY.INTL", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH", "XOR", "Z.TEST",
+    "COPILOT", "DBCS", "DETECTLANGUAGE", "FILTERXML", "GROUPBY", "IMAGE", "IMPORTCSV", "IMPORTTEXT", "PIVOTBY", "STOCKHISTORY", "TRANSLATE", "WEBSERVICE",
   ]);
   // funkcje, których wynik jest tablicą do rozlania (formula-calc.js: komórka-kotwica + sąsiednie)
   const SPILL_FNS = new Set([
@@ -343,6 +358,31 @@
 
   // ── parser ─────────────────────────────────────────────────────────────────
   const CMP = new Set(["=", "<>", "<", ">", "<=", ">="]);
+
+  // Czy Excel zna taką funkcję (także taką, której aplikacja nie liczy). false = literówka albo funkcja z makra/dodatku.
+  function isExcelFunction(name) {
+    const c = canonicalFn(name);
+    return Object.prototype.hasOwnProperty.call(PL_NAMES, c) || Object.prototype.hasOwnProperty.call(EXCEL_ONLY_NAMES, c);
+  }
+
+  // Literówka = nieznana nazwa tuż obok znanej (SUMMA → SUMA). Inna nieznana to może być nowa funkcja Excela albo
+  // dodatku: lista zawsze będzie niepełna, więc takiej nie odrzucamy.
+  function isLikelyTypo(name) {
+    const a = String(name).toUpperCase();
+    if (isExcelFunction(a)) return false;
+    const max = a.length > 4 ? 2 : 1;
+    return [...Object.keys(EN_FROM_PL), ...Object.keys(PL_NAMES), ...Object.keys(EXCEL_ONLY_NAMES)]
+      .some((b) => b[0] === a[0] && Math.abs(b.length - a.length) <= max && editDistance(a, b) <= max);
+  }
+  function editDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
 
   function canonicalFn(name) {
     let up = String(name).toUpperCase();
@@ -534,8 +574,8 @@
         case "array": return "{" + n.rows.map((r) => r.map(out).join(pl ? "\\" : ",")).join(";") + "}";
         case "call": {
           let name = n.name;
-          if (!Object.prototype.hasOwnProperty.call(PL_NAMES, n.name) && n.raw) name = n.raw;
-          else if (pl) name = PL_NAMES[n.name] || n.name;
+          if (!isExcelFunction(n.name) && n.raw) name = n.raw;
+          else if (pl) name = PL_NAMES[n.name] || EXCEL_ONLY_NAMES[n.name] || n.name;
           else if (opts.file && XLFN.has(n.name)) name = "_xlfn." + n.name;
           return `${name}(${n.args.map(out).join(sep)})`;
         }
@@ -2848,7 +2888,7 @@
     makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow, plTextFormatToEn,
     parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, isEngineSupported, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, isLikelyTypo, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;

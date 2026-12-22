@@ -820,7 +820,8 @@
                 const fastFn = !date1904 && serial >= 61 && serial < 2958466 && _civilOut.ms < 500 ? xfDateFast[xf] : null;
                 const w = fastFn
                   ? fastFn(_civilOut.y, _civilOut.m, _civilOut.d, _civilOut.H, _civilOut.M, _civilOut.S)
-                  : formatWithSafeSsf(xf, fmt, serial);
+                  // SSF liczy od 1900: data z pliku 1904 dostawała tekst o 4 lata wcześniejszy; czas trwania [h]:mm bez zmian
+                  : formatWithSafeSsf(xf, fmt, date1904 && !/\[[hms]+\]/i.test(fmt) ? serial + 1462 : serial);
                 if (w != null && w !== "") cell.w = w;
               }
             }

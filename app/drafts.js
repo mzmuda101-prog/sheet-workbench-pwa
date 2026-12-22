@@ -184,12 +184,14 @@ const swbDrafts = (() => {
         const prev = sheet[ref];
         const cell = p.t === "e" ? { v: p.err, t: "e", w: p.err } : { v: p.v, t: p.t };
         if (p.f) cell.f = p.f; // formuła wpisana w aplikacji (formula-calc.js)
-        if (p.f && (p.v === null || p.v === undefined) && p.t !== "e") { cell.t = "s"; cell.v = ""; }
+        if (p.f && (p.v === null || p.v === undefined) && p.t !== "e") { cell.t = "s"; cell.v = ""; cell.w = t("formulaExcelWillCalc"); }
         if (p.f && typeof swbFormulaIsSpill === "function" && swbFormulaIsSpill(p.f)) cell.F = `${ref}:${ref}`; // lista rozleje się przy przeliczeniu
         if (prev && prev.s) cell.s = prev.s;
         if (prev && prev.z) cell.z = prev.z;
         if (prev && prev.c) cell.c = prev.c;
         if (p.fmt && "numFmt" in p.fmt) cell.z = p.fmt.numFmt;
+        // wynik formuły leży w szkicu jako liczba w systemie dat pliku; w komórce daty ma znów być datą
+        if (p.f && typeof p.v === "number" && fcIsDateFormat(cell.z)) fcStore(cell, p.v + (fcIs1904() && !fcDurationShift(cell.z) ? 1462 : 0));
         sheet[ref] = cell;
       };
       Object.entries(cells || {}).forEach(([ref, p]) => {

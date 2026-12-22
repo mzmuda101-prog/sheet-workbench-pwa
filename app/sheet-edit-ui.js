@@ -537,7 +537,7 @@ var sheetEditUi = (() => {
 
   function afterCommitMove(move) {
     if (!move) return;
-    if (move.row || move.col) moveFocusedCell(move.row || 0, move.col || 0, { grow: (move.row || 0) === 1 });
+    if ((move.row || move.col) && focusedCellState) swbMoveAfterEntry(focusedCellState.rowKey, focusedCellState.colIndex0, move);
     returnFocusToGrid();
   }
 
@@ -555,7 +555,7 @@ var sheetEditUi = (() => {
     fxInput.addEventListener("keydown", (e) => {
       e.stopPropagation(); // to pole tekstowe — skróty tabeli nie dotyczą
       if (e.key === "Enter") { e.preventDefault(); commitFx({ row: e.shiftKey ? -1 : 1 }); }
-      else if (e.key === "Tab") { e.preventDefault(); commitFx({ col: e.shiftKey ? -1 : 1 }); }
+      else if (e.key === "Tab") { e.preventDefault(); commitFx({ col: e.shiftKey ? -1 : 1, tab: true }); }
       else if (e.key === "Escape") { e.preventDefault(); revertFx(); returnFocusToGrid(); }
     });
     fxInput.addEventListener("blur", () => {

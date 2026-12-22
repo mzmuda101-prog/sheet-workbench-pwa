@@ -896,7 +896,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.16";
+const APP_BUILD_VERSION = "v1.16.17";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1578,12 +1578,12 @@ function syncFrozenColOffsets() {
 }
 
 // Po scrollIntoView komórki (strzałki, Tab, skoki): zwykła komórka nie może zostać pod
-// zamrożonymi kolumnami, a sama zamrożona nie przewija tabeli w bok. NIE scroll-padding-left:
+// zamrożonymi kolumnami ani pod numerami wierszy, a sama zamrożona nie przewija tabeli w bok. NIE scroll-padding-left:
 // przy nim przeglądarka „wyciągała” spod niego też przyklejone komórki — klik w zamrożoną
 // kolumnę przewijał tabelę do lewej (i co próbę odpalał szybę freeze-pane).
 function keepCellClearOfFrozen(el, scrollLeftBefore) {
   const n = getFrozenColCount();
-  if (!n || !el || el.tagName !== "TD" || !el.parentElement) return;
+  if (!el || el.tagName !== "TD" || !el.parentElement || el.classList.contains("row-head")) return;
   if (isFrozenCell(el)) { tableWrapEl.scrollLeft = scrollLeftBefore; return; }
   // ostatnia zamrożona kolumna z rzędu liter (zawsze 1:1) — w wierszu ze scaleniem cells[n] to inna kolumna
   const guide = /** @type {HTMLTableRowElement | null} */ (theadEl && theadEl.querySelector("tr.guide-row"));

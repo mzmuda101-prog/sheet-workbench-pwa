@@ -311,6 +311,24 @@ function scrollTableHorizontally(dir) {
 let _cellScrollTarget = null;
 let _cellScrollFrame = 0;
 let _deferCellScrollDepth = 0;
+// WebKit po wpisanym znaku dosuwa widok do kursora z opóźnieniem, więc przy szybkim Enter robił to już PO naszym
+// przewinięciu i nowa komórka (np. kolumna A po serii Tab) zostawała poza ekranem. Przez chwilę trzymamy pozycję
+// w poziomie; pierwszy gest albo klawisz oddaje przewijanie użytkownikowi.
+let _holdScrollSeq = 0;
+function holdScrollLeft() {
+  const seq = ++_holdScrollSeq;
+  const left = tableWrapEl.scrollLeft;
+  const end = performance.now() + 400;
+  const check = () => {
+    if (seq !== _holdScrollSeq || !tableWrapEl) return;
+    if (Math.abs(tableWrapEl.scrollLeft - left) > 1) tableWrapEl.scrollLeft = left;
+    if (performance.now() < end) requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}
+for (const type of ["pointerdown", "touchstart", "wheel", "keydown"]) {
+  window.addEventListener(type, () => { _holdScrollSeq += 1; }, { capture: true, passive: true });
+}
 function withDeferredCellScroll(fn) {
   _deferCellScrollDepth += 1;
   try { return fn(); } finally { _deferCellScrollDepth -= 1; }
@@ -327,6 +345,7 @@ function scrollCellIntoView(el) {
           const sl = tableWrapEl.scrollLeft;
           target.scrollIntoView({ block: "nearest", inline: "nearest" });
           keepCellClearOfFrozen(target, sl);
+          holdScrollLeft();
         }
       });
     }
@@ -410,6 +429,7 @@ function setFocusedCell(rowKey, colIndex0, options = {}) {
     updateTableStatus(currentDisplayModel);
     return;
   }
+  if (swbTabRun && (swbTabRun.rowKey !== rowKey || swbTabRun.at !== colIndex0)) swbTabRun = null;
   focusedCellState = { rowKey, colIndex0 };
   if (options.keepSelection) swbRememberRangeRows();
   // Nowa aktywna komórka (kotwica) = świeży start: wyczyść poprzedni zakres,
@@ -463,6 +483,24 @@ function swbDropWidenedRange() {
   if (known && swbRangeRowKeys(focusedCellState, selectedCellState).some((key) => !known.has(key))) selectedCellState = null;
 }
 let swbMenuGuard = null; // { same, close } otwartego menu (swbKeepSelection w filter-bar.js)
+
+// Seria Tab jak w Excelu: Enter po niej wraca do kolumny, w której seria się zaczęła, wiersz niżej.
+// Pamiętamy komórkę, na której seria stoi; wybór innej komórki (klik, strzałka) kończy serię (setFocusedCell).
+let swbTabRun = null; // { rowKey, start, at }
+function swbMoveAfterEntry(rowKey, col, move) {
+  const run = swbTabRun && swbTabRun.rowKey === rowKey && swbTabRun.at === col ? swbTabRun : null;
+  const grow = (move.row || 0) === 1;
+  // Tab po wpisie w ostatniej kolumnie: następna kolumna, jak w Excelu (inaczej dalsze pisanie nadpisałoby świeży wpis)
+  if (move.tab && move.col === 1 && !move.skip && col === currentDisplayModel.headers.length - 1 && swbRowGrow.canAdd() && !swbDerivedAt(col)
+    && swbInSheet(0, col + 1)) {
+    swbRowGrow.growGrid(-1, col + 1);
+    renderActiveTable();
+  }
+  setFocusedCell(rowKey, run && grow ? run.start : col, { scroll: false });
+  const moved = moveFocusedCell(move.row || 0, move.col || 0, { grow });
+  swbTabRun = move.tab && focusedCellState ? { rowKey, start: run ? run.start : col, at: focusedCellState.colIndex0 } : null;
+  return moved;
+}
 
 function moveFocusedCell(rowDelta, colDelta, opts = {}) {
   if (!focusedCellState || !currentDisplayModel?.rows?.length || !currentDisplayModel?.headers?.length) return false;
@@ -700,6 +738,8 @@ function clipCellOf(row, col) {
   let val = null;
   if (cell && cell.t !== "z" && cell.v != null && cell.v !== "") {
     if (cell.t === "e") val = { type: "error", value: String(cell.w || cell.v) };
+    // godzina i czas trwania jako liczba: Date zależy od systemu dat pliku (1900 / 1904), a kopia może iść do innego
+    else if (cell.v instanceof Date && swbFillIsTimeFmt(cell.z)) val = { type: "number", value: Math.round(fcDateSerial(cell) * 86400000) / 86400000 };
     else if (cell.v instanceof Date) val = { type: "date", value: new Date(cell.v.getTime()) };
     else if (cell.t === "n") val = { type: "number", value: Number(cell.v) };
     else if (cell.t === "b") val = { type: "boolean", value: !!cell.v };
@@ -1041,7 +1081,7 @@ function swbMoveFarDeps(list) {
       payload = { f: fileF, t: "n", v: null };
     } else {
       fcStore(cell, value);
-      payload = cell.t === "e" ? { f: fileF, t: "e", err: cell.v } : { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? FE.jsDateToSerial(cell.v) : cell.v };
+      payload = cell.t === "e" ? { f: fileF, t: "e", err: cell.v } : { f: fileF, t: cell.t === "d" ? "n" : cell.t, v: cell.v instanceof Date ? fcFileSerial(cell.v) : cell.v };
     }
     ws[d.ref] = cell;
     recordPendingEdit(d.sheet, d.ref, payload);
@@ -1196,6 +1236,8 @@ async function pasteClipboardToSelection(opts = {}) {
     else if (res === "formula") skippedFormula += 1;
   };
   const withFormat = opts.mode !== "values";
+  // Obcy tekst: kolumna z „2.500,00” ma kropkę tysięcy, więc „1.234” obok nie może stać się ułamkiem — zostaje tekstem
+  const dotIsThousands = clip ? [] : Array.from({ length: w }, (_, c) => grid.some((g) => /^\d{1,3}(\.\d{3})+(,\d+|\.\d{3})$/.test(swbCsvBody(g[c] || ""))));
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.whilePasting(() => {
     if (missing || at.col + w > swbRealHeaderCount()) swbRowGrow.growGrid(last + missing, at.col + w - 1);
@@ -1207,8 +1249,9 @@ async function pasteClipboardToSelection(opts = {}) {
       for (let cOff = 0; cOff < w; cOff++) {
         const gr = rOff % grid.length;
         const gc = repeats ? cOff % grid[gr].length : cOff;
-        const raw = grid[gr][gc];
+        let raw = grid[gr][gc];
         if (raw === undefined) continue; // krótszy wiersz w schowku nie czyści komórek
+        if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
@@ -3159,7 +3202,7 @@ function collectPreHeaderRows(colCount) {
       const ref = XLSX.utils.encode_cell({ r, c: currentStartCol + i });
       const cell = sheet[ref];
       let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
-      let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
+      let shown = cell && cell.w ? String(cell.w) : (swbMissingCellText(cell) ?? toDisplay(v));
       shown = localizeDisplayedDate(v, shown, cell);
       shown = swbLocalizeCellText(shown, cell, currentLang);
       // jak w buildRows: „Stan na dziś: =TODAY()” pokazuje dzisiejszą wartość (tylko podgląd)
@@ -3609,7 +3652,7 @@ function buildRows(sheet, headerRow, wb) {
       const ref = colLetters[ci] + rowStr;
       const cell = sheet[ref];
       let v = cell && cell.v !== undefined ? cell.v : null; // pusta komórka z samym formatem (t:"z") = null
-      let shown = cell && cell.w ? String(cell.w) : toDisplay(v);
+      let shown = cell && cell.w ? String(cell.w) : (swbMissingCellText(cell) ?? toDisplay(v));
       shown = localizeDisplayedDate(v, shown, cell);
       shown = swbLocalizeCellText(shown, cell, currentLang);
       if (cell && cell.f) {
@@ -3760,6 +3803,7 @@ function getBuildRowsWorker() {
 function buildRowsViaWorker(sheet, headerRow, wb) {
   const worker = getBuildRowsWorker();
   if (!worker) return Promise.reject(new Error("worker unavailable"));
+  swbFillMissingCellText({ Sheets: { [currentSheetName]: sheet } }); // wątek roboczy nie umie sformatować komórek wpisanych w aplikacji
   const id = ++buildRowsWorkerJobId;
   return new Promise((resolve, reject) => {
     const onMessage = (event) => {
