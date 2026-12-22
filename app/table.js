@@ -2015,6 +2015,8 @@ function renderActiveTable() {
   const rows = currentDisplayModel.rows;
   currentDisplayModel.toTop = !currentDisplayModel.keepScroll && !!before
     && (before.length !== rows.length || before.some((r, i) => r.rowIndex0 !== rows[i].rowIndex0));
+  // sam widok też ma być w szkicu: nagłe zamknięcie po filtrowaniu nie wysyła „ukryto stronę” (bez zmian w pliku nic nie robi)
+  if (!currentDisplayModel.keepScroll && typeof swbDrafts !== "undefined") swbDrafts.save();
   swbDropWidenedRange();
   const doRender = () => renderTable(currentDisplayModel);
   if (flipNextRender) {

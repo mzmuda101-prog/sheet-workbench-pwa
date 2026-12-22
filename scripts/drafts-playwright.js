@@ -210,17 +210,24 @@ async function run() {
   page = await openPage(context);
   await loadFile(page);
   await editCell(page, 1, "FILTR");
+  await sleep(2200); // szkic po samym wpisie już zapisany, filtr przychodzi później
   const viewNow = () => page.evaluate(() => ({ values: [...columnValueFilters].map(([n, c]) => [n, c.neg, [...c.vals.keys()].sort()]), sort: multiSortState.map((r) => [r.col, r.dir]), rows: currentDisplayModel.rows.map((r) => r.rowIndex0) }));
   const filtered = await page.evaluate(() => {
     const name = currentHeaders[2];
     const { list } = swbColumnValues(name);
     multiSortState = [{ col: currentHeaders[0], dir: "desc" }];
     swbSetValueFilter(name, { neg: false, vals: new Map(list.filter((e) => e.key).slice(0, 2).map((e) => [e.key, e.label])) }, searchQueryEl.value);
-    return { all: baseRows.length };
+    return { all: baseRows.length, at: Date.now() };
   });
-  await sleep(500);
+  await sleep(2500);
   const viewBefore = await viewNow();
-  await backgroundAndKill(page);
+  // przy nagłym padzie przeglądarki nie ma „ukryto stronę”, więc szkic z filtrem musi już leżeć w bazie
+  const savedAt = await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open("swb-drafts", 1);
+    r.onsuccess = () => { const q = r.result.transaction("drafts").objectStore("drafts").getAll(); q.onsuccess = () => { r.result.close(); resolve(Math.max(0, ...q.result.map((d) => d.savedAt))); }; };
+  }));
+  check("filtr bez nowych wpisów: szkic zapisuje się ponownie", savedAt > filtered.at, JSON.stringify({ savedAt, filterAt: filtered.at }));
+  await page.close({ runBeforeUnload: false });
   page = await openPage(context);
   await cards(page);
   await page.click("#draftRecovery .btn.primary");
