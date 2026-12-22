@@ -274,6 +274,18 @@ wb = openpyxl.load_workbook(sys.argv[1]); wb.active["E2"] = "=SUMMA(A2:A4)"; wb.
     await page.close();
   }
 
+  // godzina z pliku i godzina wpisana to jeden ciąg
+  for (const name of ["1904", "1900"]) {
+    page = await open(path.join(tmp, `${name}.xlsx`));
+    await page.evaluate(() => {
+      window.__type("E3", "9:30");
+      const row = (ref) => currentDisplayModel.rows.indexOf(window.__ref(ref)[0]);
+      swbFillRange(currentDisplayModel, { rowStart: row("E2"), rowEnd: row("E3"), colMin: 4, colMax: 4 }, "down", row("E5"));
+    });
+    same(`${name}. seria z godziny z pliku i wpisanej`, await see(page, "E2", "E3", "E4", "E5"), ["8:30", "9:30", "10:30", "11:30"]);
+    await page.close();
+  }
+
   // ── stary .xls: wpisy w komórkach Ogólnych zostają sobą po zapisie ──────────
   page = await blank();
   await page.evaluate(() => ensureXlsxLibs(true));
