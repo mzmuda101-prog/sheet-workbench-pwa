@@ -14,6 +14,7 @@
 // Wynik: kod 1, gdy zgodność < PRÓG albo któryś przypadek z listy się nie zgadza.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -220,8 +221,11 @@ function same(a, b) {
 }
 
 const PY = fs.existsSync(path.join(ROOT, ".venv/bin/python")) ? path.join(ROOT, ".venv/bin/python") : "python3";
+// Własny katalog: scripts/fixtures czytają naraz inne kroki bramki, więc nie wolno go nadpisywać.
+const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "formula-oracle-fx-"));
+process.on("exit", () => fs.rmSync(fixtureDir, { recursive: true, force: true }));
 let fixture = null;
-try { fixture = execFileSync(PY, [path.join(ROOT, "scripts/py/gen_fixtures.py")], { encoding: "utf8" }).trim(); } catch { /* bez Pythona */ }
+try { fixture = execFileSync(PY, [path.join(ROOT, "scripts/py/gen_fixtures.py"), fixtureDir], { encoding: "utf8" }).trim(); } catch { /* bez Pythona */ }
 const files = process.env.FILES
   ? process.env.FILES.split(",").map((f) => path.resolve(ROOT, f.trim()))
   : [fixture, ...fs.readdirSync(path.join(ROOT, "scripts")).filter((f) => /\.xlsx$/i.test(f)).map((f) => path.join(ROOT, "scripts", f))].filter((f) => f && fs.existsSync(f));
