@@ -30,9 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function run() {
   const fails = [];
-  let last = "start";
   const check = (name, ok, detail) => {
-    last = name;
     console.log(`${ok ? "✅" : "❌"} ${name}${ok ? "" : ` — ${JSON.stringify(detail)}`}`);
     if (!ok) fails.push(name);
   };
@@ -44,18 +42,7 @@ async function run() {
     .filter(({ l }) => /\b(window\.)?(confirm|prompt|alert)\(/.test(l) && !/^\s*\/\//.test(l) && !/appConfirm|appPrompt|zamiast|function /.test(l));
   check("11. brak natywnych confirm()/prompt()/alert() w app/", native.length === 0, native.map((n) => `${n.f}:${n.i}`));
 
-  let browser = null;
-  // raz na CI test stanął na zawsze i milczał do limitu 30 minut (PR #69): page.evaluate nie ma limitu czasu.
-  // Zwykle trwa do 20 s, więc po 3 minutach pada sam i mówi, za którym krokiem i czy strona jeszcze odpowiada.
-  setTimeout(async () => {
-    console.log(`❌ ZAWIS po kroku: ${last}${browser ? "" : " (przeglądarka nie wstała)"}`);
-    for (const p of browser?.contexts().flatMap((c) => c.pages()) || []) {
-      const state = p.evaluate(() => JSON.stringify({ widoczna: document.visibilityState, dymki: document.querySelectorAll(".toast").length, ruch: typeof toastRaf === "undefined" ? null : toastRaf })).catch((e) => e.message);
-      console.log(`   strona: ${await Promise.race([state, sleep(5000).then(() => "NIE odpowiada (zajęty wątek JavaScriptu)")])}`);
-    }
-    process.exit(1);
-  }, 180000).unref();
-  browser = await ENGINE.launch({ headless: true });
+  const browser = await ENGINE.launch({ headless: true });
   const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   await ctx.addInitScript(() => sessionStorage.setItem("introPlayed", "true"));
   const page = await ctx.newPage();
@@ -252,10 +239,12 @@ async function run() {
     localStorage.removeItem("swb-saved-views-v1");
     const file = new File([JSON.stringify({ app: "sheet-workbench", kind: "settings", version: "v1.00.00", exportedAt: new Date().toISOString(), data: { "swb-saved-views-v1": "[]", "evil-key": "x", "swb-render-cost-v1": "y" } })], "kopia.json", { type: "application/json" });
     const p = swbImportSettings(file);
-    await new Promise((r) => setTimeout(r, 50));
+    // okno wychodzi dopiero po odczycie pliku; stałe 50 ms bywało za krótkie i test czekał na kliknięcie bez końca (CI, 30 minut)
+    for (let i = 0; i < 100 && !document.querySelector(".app-dialog"); i++) await new Promise((r) => setTimeout(r, 50));
     const d = document.querySelector(".app-dialog");
-    out.preview = d ? d.querySelector(".app-dialog-msg").textContent : "";
-    d?.querySelector(".app-dialog-actions .btn:not(.ghost)")?.click();
+    if (!d) return out;
+    out.preview = d.querySelector(".app-dialog-msg").textContent;
+    d.querySelector(".app-dialog-actions .btn:not(.ghost)").click();
     out.ok = await p;
     out.views = localStorage.getItem("swb-saved-views-v1");
     out.evil = localStorage.getItem("evil-key");
