@@ -3,6 +3,7 @@
 // Błąd (nagranie z 2026-12): wysokość z pliku wygrywała z gęstością, więc Wygodna, Standardowa i Kompaktowa dawały to samo.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const JSZip = require("../lib/jszip.min.js");
 const settled = require("./table-settled.js");
@@ -33,6 +34,8 @@ async function fixture() {
   add("Wys", 600, 20, [6, 20, 300]);
   add("Bez", 600, 0);
   add("Male", 60, 20, [6]);
+  add("Ukryty", 40, 0);
+  wb.Sheets.Ukryty["!rows"] = Object.assign([], { 20: { hidden: true } });
   // biblioteka nie zapisuje „Zawijaj tekst”: styl 1 z zawijaniem dopisany wprost
   const zip = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
   const styles = await zip.file("xl/styles.xml").async("string");
@@ -155,6 +158,16 @@ async function heightsInFile(bytes) {
     const a0 = await activeOff();
     const as = [];
     for (const d of ["", "compact", "standard"]) { await density(d); as.push(await activeOff()); }
+    if (name === "Wys") { // na samej górze tabeli też (przy rosnących wierszach jest z czego przewinąć)
+      await density("compact");
+      await page.evaluate(() => { tableWrapEl.scrollTop = 0; const k = getRowSelectionKey(currentDisplayModel.rows[7]); setFocusedCell(k, 1); setSelectedCell(k, 1); });
+      await settled(page);
+      const t0 = await activeOff();
+      const ts = [];
+      for (const d of ["standard", ""]) { await density(d); ts.push(await activeOff()); }
+      ok("góra tabeli: zaznaczony wiersz nie ucieka", ts.every((x) => x !== null && near(x, t0, 8)), { t0, ts });
+      await density("standard");
+    }
     ok(`${name}: aktywny wiersz stoi w miejscu`, a0 !== null && as.every((x) => x !== null && near(x, a0, 8)), { a0, as });
   }
 
@@ -170,15 +183,16 @@ async function heightsInFile(bytes) {
   await settled(page);
   let saved = await save();
   ok("zapis w Wygodnej po edycji komórki: wysokości wierszy jak w pliku", before.sheet1.length === 601 && JSON.stringify(saved) === JSON.stringify(before), { sheet1: saved.sheet1.slice(0, 7), sheet2: saved.sheet2.length });
-  const drag = async (row, dy) => {
-    await page.evaluate(({ row, dy }) => {
+  const dragMoves = async (row, moves) => {
+    await page.evaluate(({ row, moves }) => {
       const g = document.querySelector(`#dataTable tbody tr[data-row-index="${row - 1}"] .row-resizer`);
       const r = g.getBoundingClientRect();
       const ev = (type, y) => g.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX: r.left + 5, clientY: y }));
-      ev("pointerdown", r.top); ev("pointermove", r.top + dy); ev("pointerup", r.top + dy);
-    }, { row, dy });
+      ev("pointerdown", r.top); moves.forEach((dy) => ev("pointermove", r.top + dy)); ev("pointerup", r.top + (moves.at(-1) || 0));
+    }, { row, moves });
     await settled(page);
   };
+  const drag = (row, dy) => dragMoves(row, [dy]);
   const h0 = await h(4);
   await drag(4, 28);
   ok("przeciągnięcie w Wygodnej: wiersz ma na ekranie tyle, ile przeciągnięto", near(await h(4), h0 + 28, 1), { h0, now: await h(4) });
@@ -191,6 +205,45 @@ async function heightsInFile(bytes) {
   await settled(page);
   ok("Cofnij: wysokość z pliku", (await h(4)) === 20 && JSON.stringify((await save()).sheet1) === JSON.stringify(before.sheet1), await h(4));
 
+  // 4b. najmniejszy ruch, najniższy wiersz i kliknięcie bez ruchu: ekran i plik mówią to samo
+  const zoomTo = async (z) => { await page.evaluate((v) => { zoomLevelEl.value = v; zoomLevelEl.dispatchEvent(new Event("change", { bubbles: true })); }, z); await settled(page); };
+  const dirty = () => page.evaluate(() => hasUnsavedChanges);
+  const clean = () => page.evaluate(() => setDirtyState(false));
+  const again = async (name) => { await sheet("Male"); await sheet(name); };
+  await density("");
+  await zoomTo("1.5");
+  await clean();
+  const px0 = await h(8);
+  await drag(8, 1);
+  const px1 = await h(8);
+  await again("Wys");
+  ok("Wygodna 150%, ruch o 1 px: trafia do pliku i zostaje po powrocie", px1 === px0 + 1 && (await dirty()) && near(await h(8), px1, 0.5), { px0, px1, back: await h(8), dirty: await dirty() });
+  await zoomTo("1"); // zostaje Wygodna: w Standardowej niżej niż 19 px i tak nie pozwala tekst
+  await drag(9, -40);
+  const low = await h(9);
+  await again("Wys");
+  ok("wiersz ściągnięty do najniższego: po powrocie ta sama wysokość, w pliku też", near(low, await h(9), 0.5) && (await save()).sheet1.includes("9:18"), { low, back: await h(9) });
+  await density("standard");
+  const spurious = [];
+  await drag(10, 21);
+  for (const [d, z] of [["compact", "0.75"], ["compact", "0.9"], ["standard", "0.75"], ["", "0.9"]]) {
+    await density(d); await zoomTo(z);
+    for (const moves of [[], [0], [6, 0]]) {
+      await clean();
+      const was = await h(10);
+      await dragMoves(10, moves);
+      if ((await dirty()) || (await h(10)) !== was) spurious.push([d, z, moves, was, await h(10)]);
+    }
+  }
+  await density("standard"); await zoomTo("1");
+  for (const px of [30, 34, 47]) { // zaokrąglenia zależą od wysokości
+    await page.evaluate((v) => { manualRowHeights[10] = v; renderActiveTable(); }, px);
+    await density("compact"); await zoomTo("0.75"); await clean(); await dragMoves(11, []);
+    if (await dirty()) spurious.push(["compact 0.75", px]);
+    await density("standard"); await zoomTo("1");
+  }
+  ok("kliknięcie uchwytu bez ruchu: plik nietknięty", !spurious.length, spurious);
+
   // 5. Automatyczna: mysz = Standardowa, dotyk = Wygodna, arkusz z własnymi wysokościami = jak w pliku; menu mówi, co wybrała
   await density("auto");
   const auto = async () => page.evaluate(() => { document.getElementById("zoomNowBtn").click(); const x = document.querySelector("#zoomMenu .density-opt small").textContent; document.getElementById("zoomNowBtn").click(); return x; });
@@ -199,6 +252,16 @@ async function heightsInFile(bytes) {
   await sheet("Bez");
   const plain = [await auto(), await h(3)];
   ok(`Automatyczna, bez wysokości (${touchOnly ? "dotyk" : "mysz"})`, touchOnly ? plain[0] === "teraz Wygodna" && plain[1] > 29 : plain[0] === "teraz Standardowa" && near(plain[1], 24, 1), plain);
+  await page.evaluate(() => sheetEditUi.setMode("edit"));
+  await drag(3, 30);
+  await sheet("Ukryty");
+  ok("Automatyczna, w pliku tylko ukryty wiersz: jak bez wysokości", near(await h(3), plain[1], 1), await h(3));
+  await sheet("Bez");
+  ok("Automatyczna: przeciągnięty jeden wiersz nie zagęszcza arkusza po powrocie", near(await h(5), plain[1], 1), { now: await h(5), plain });
+  await page.evaluate(() => { setFocusedCell(getRowSelectionKey(currentDisplayModel.rows[8]), 1, { scroll: true }); return swbRowOpsUi.run("ins", "row", "before"); });
+  await page.waitForFunction(() => !swbSheetOpsUi.isBusy());
+  await settled(page);
+  ok("także po wstawieniu wiersza (plik wczytany od nowa)", near(await h(5), plain[1], 1), { now: await h(5), plain });
   if (MOBILE) ok("telefon testowy ma sam dotyk", touchOnly, touchOnly);
 
   // 6. filtr, puste wiersze pod danymi, inny plik

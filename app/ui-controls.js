@@ -198,6 +198,8 @@ let currentFrozenColsBySheet = new Map(); // nazwa arkusza → liczba zablokowan
 // (<sheetFormatPr defaultRowHeight> w pt) — wiersze bez własnej wysokości mają właśnie tyle.
 let currentSheetViewBySheet = new Map(); // nazwa arkusza → { topLeft: "H5", defaultRowPt: 14 }
 let currentSheetDefaultRowPt = 0;
+/** @type {Map<string, boolean>} arkusz → czy miał w pliku własne wysokości wierszy */
+const sheetOwnRowHeights = new Map();
 async function readFrozenRows(bytes, wb) {
   const map = new Map();
   currentFrozenColsBySheet = new Map();
@@ -861,10 +863,10 @@ function attachResizeHandlers() {
     if (!active) return;
     if (active.kind === "col") {
       const col = colGroupCol(active.index);
-      if (col) col.style.width = `${manualColumnWidths[active.index]}px`;
+      if (col) col.style.width = `${manualColumnWidths[active.index] || active.startSize}px`;
     } else {
       const tr = /** @type {HTMLTableRowElement | null} */ (tbodyEl.querySelector(`tr[data-row-index="${active.index}"]`));
-      if (tr) { setRowFixedHeight(tr, swbScaleRowPx(manualRowHeights[active.index], swbRowScale())); tr.classList.add("row-fixed-height"); }
+      if (tr) { setRowFixedHeight(tr, manualRowHeights[active.index] ? swbScaleRowPx(manualRowHeights[active.index], swbRowScale()) : active.startSize); tr.classList.add("row-fixed-height"); }
     }
   };
 
@@ -887,12 +889,19 @@ function attachResizeHandlers() {
     e.preventDefault();
   };
 
+  const giveBackSize = ({ kind, index, prevManual }) => {
+    const map = kind === "col" ? manualColumnWidths : manualRowHeights;
+    if (prevManual) map[index] = prevManual; else delete map[index];
+  };
+
   const onMove = (e) => {
     if (!active || e.pointerId !== active.pointerId) return;
-    if (active.kind === "col") {
-      manualColumnWidths[active.index] = Math.max(60, Math.min(900, Math.round(active.startSize + (e.clientX - active.start))));
+    const moved = active.kind === "col" ? e.clientX - active.start : e.clientY - active.start;
+    if (!moved) giveBackSize(active); // bez ruchu (albo z powrotem w tym samym miejscu) rozmiar zostaje, jaki był
+    else if (active.kind === "col") {
+      manualColumnWidths[active.index] = Math.max(60, Math.min(900, Math.round(active.startSize + moved)));
     } else {
-      manualRowHeights[active.index] = Math.max(16, Math.min(600, (active.startSize + (e.clientY - active.start)) / swbRowScale().factor));
+      manualRowHeights[active.index] = Math.max(ROW_MIN_PX, Math.min(600, (active.startSize + moved) / swbRowScale().factor));
     }
     if (rafId) return;
     rafId = requestAnimationFrame(() => { rafId = null; liveApply(); });
@@ -906,9 +915,11 @@ function attachResizeHandlers() {
     document.body.classList.remove("resizing");
     try { finished.handle.releasePointerCapture(finished.pointerId); } catch {}
     // rozmiar naprawdę się zmienił → do pliku (layout-edit.js; w Podglądzie tylko widok)
+    // Liczy się to, co widać na ekranie: 1 px ekranu przy powiększeniu to mniej niż pół piksela w pliku.
     const size = finished.kind === "col" ? manualColumnWidths[finished.index] : manualRowHeights[finished.index];
-    const startSize = finished.kind === "col" ? finished.startSize : finished.startSize / swbRowScale().factor;
-    if (size && Math.abs(size - startSize) >= 0.5 && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.commit(finished.kind === "col" ? "cols" : "rows", finished.index, size, finished.prevManual);
+    const shown = finished.kind === "col" ? size : swbScaleRowPx(size, swbRowScale());
+    if (!size || size === finished.prevManual || Math.abs(shown - finished.startSize) < 0.5) giveBackSize(finished);
+    else if (typeof swbLayoutEdit !== "undefined") swbLayoutEdit.commit(finished.kind === "col" ? "cols" : "rows", finished.index, size, finished.prevManual);
     renderActiveTable(); // finalizacja: colgroup, pasek przewijania, itd.
   };
 
@@ -1267,7 +1278,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     multiSortState = [];
     sortState = { col: "", dir: "asc" };
     currentFileName = file.name;
-    if (!opts.reopen) { swbFileId += 1; currentFileIsNew = !!opts.isNew; }
+    if (!opts.reopen) { swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew; }
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;
@@ -2764,10 +2775,6 @@ async function saveWorkbookAs() {
         suggestedName: `${base}.${defaultExt}`,
         types: fsaSaveTypes(defaultExt),
       });
-      // Format = ten, który podaliśmy pickerowi (zgodny z plikiem bazowym).
-      // Nie czytamy handle.name, bo mobilne pickery potrafią dolepić zły sufiks.
-      const ext = defaultExt;
-      data = data || await buildOutputBytes(ext);
       await writeBytesToHandle(handle, data);
       currentFileHandle = handle;
       saveInPlaceConfirmedHandle = handle; // user świadomie wybrał tę lokalizację — kolejny Ctrl/⌘+S nie pyta ponownie
@@ -2930,7 +2937,12 @@ loadBtn.addEventListener("click", () => {
       // Domyślna wysokość z pliku tylko w arkuszu, który MA własne wysokości wierszy (część wierszy
       // 15 pt, reszta bez „ht” — „bazy”): wtedy całość jak w Excelu. Arkusz bez nich zostaje
       // w gęstości apki (inaczej każdy plik robił się nagle gęsty, a „Gęstość” przestawała działać).
-      currentSheetHasRowHeights = Object.keys(currentSheetRowHeights).length > 0;
+      // Liczy się pierwsze wczytanie arkusza z pliku: wiersz przeciągnięty w aplikacji ani ukryty nie robi z niego arkusza z wysokościami.
+      if (!sheetOwnRowHeights.has(sheetName)) {
+        const dragged = pendingLayout[sheetName]?.rows || {};
+        sheetOwnRowHeights.set(sheetName, Object.entries(currentSheetRowHeights).some(([r, m]) => !m.hidden && !(r in dragged) && toPixelHeight(m)));
+      }
+      currentSheetHasRowHeights = sheetOwnRowHeights.get(sheetName);
       currentSheetDefaultRowPt = currentSheetHasRowHeights
         ? (currentSheetViewBySheet.get(sheetName) || {}).defaultRowPt || 0 : 0;
       currentSheetStats = data.stats || null;

@@ -196,6 +196,7 @@ const swbSheetOpsUi = (() => {
       if (typeof swbChangedCarry === "function") swbChangedCarry();
       if (renamed) {
         swbViews.rename(renamed, sheet);
+        if (sheetOwnRowHeights.has(renamed)) sheetOwnRowHeights.set(sheet, sheetOwnRowHeights.get(renamed));
         if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
       }
       if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);

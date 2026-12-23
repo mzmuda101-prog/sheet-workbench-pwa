@@ -162,7 +162,8 @@ var frameCompact = (() => {
       let r = tr.getBoundingClientRect();
       const off = r0.top - y0;
       // wiersz schowany częściowo pod nagłówkiem: chowa się ta sama jego część
-      if (!atTop) wrap.scrollTop += r.top - top() - (off < 0 ? (off * r.height) / r0.height : off);
+      // zaznaczony trzyma się ekranu, nie nagłówka: nagłówek sam rośnie z gęstością, a na telefonie odjeżdża z tabelą
+      wrap.scrollTop += r.top - (off < 0 ? top() + (off * r.height) / r0.height : active ? Math.max(r0.top, top()) : top() + off);
       r = tr.getBoundingClientRect();
       if (active && r.bottom > bottom()) wrap.scrollTop += r.bottom - bottom();
     };
