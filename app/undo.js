@@ -220,6 +220,29 @@ function undoApplyStep(step) {
   return inverse;
 }
 
+// Zapis na próbę: write() zmienia arkusz (false = nic nie zapisał), read() czyta wynik i wszystko wraca, bez śladu w Cofnij i Ponów.
+let undoTrialOn = false; // row-grow.js: nowy wiersz nie rozszerza wtedy tabel i zakresów
+function undoTrial(write, read) {
+  undoCloseStep(); // wcześniejsze zmiany z tego zadania to osobny krok
+  const undo = undoStack, redo = redoStack;
+  const sheet = workbook.Sheets[currentSheetName], ref = sheet["!ref"];
+  undoStack = [];
+  undoTrialOn = true;
+  try {
+    const done = write();
+    undoCloseStep();
+    return done ? read() : null;
+  } finally {
+    undoCloseStep();
+    while (undoStack.length) undoApplyStep(undoStack.pop());
+    undoTrialOn = false;
+    sheet["!ref"] = ref;
+    undoStack = undo;
+    redoStack = redo;
+    updateUndoButtons();
+  }
+}
+
 function undoDropStale() {
   undoStack = undoStack.filter((s) => s.workbook === workbook);
   redoStack = redoStack.filter((s) => s.workbook === workbook);

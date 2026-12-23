@@ -1205,6 +1205,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
+    if (activeCellEditor) activeCellEditor.close(); // wpis zaczęty w poprzednim pliku nie może trafić do nowego
+    swbHeldRedraw = null;
     workbook = wb;
     if (isCsv) fileHandle = null; // „Zapisz” nie może wpisać skoroszytu xlsx do pliku .csv
     pendingEdits = {}; // świeży plik → brak naniesionych edycji
@@ -2828,6 +2830,8 @@ loadBtn.addEventListener("click", () => {
       swbViews.save(); // zanim zmieni się bieżący arkusz
       applyAutoHeaderRowIfEnabled();
       const headerRow = Math.max(1, parseInt(headerRowEl.value || "1", 10));
+      flushCellEditor(); // otwarty wpis należy do poprzedniego arkusza
+      swbHeldRedraw = null;
       currentHeaderRow = headerRow;
       if (!Number.isFinite(aggregationWorkbenchState.customHeaderRow) || aggregationWorkbenchState.customHeaderRow < 1 || aggregationWorkbenchState.headerRowChoice === "auto") {
         aggregationWorkbenchState.customHeaderRow = headerRow;
@@ -5421,11 +5425,96 @@ function shakeCellEditor(input) {
 // Chrome przy usunięciu aktywnego pola wysyła blur (zatwierdza), ale WebKit (Safari, iPad,
 // iPhone) nie: wpis przepadał, a activeCellEditor wskazywał na odłączoną komórkę → żadnej
 // komórki nie dało się już edytować aż do przeładowania (znalezione 2026-10-01).
+// To zostaje dla poleceń użytkownika. Przerysowanie z tła w trakcie pisania czeka (swbHoldRedraw niżej).
 function flushCellEditor() {
   const ed = activeCellEditor;
   if (!ed) return;
   if (ed.input.isConnected) ed.commit();
   if (activeCellEditor === ed) ed.close(); // zatwierdzenie odrzucone (np. walidacja) — bez martwego stanu
+}
+
+// PISANIE MA PIERWSZEŃSTWO: rysowanie tabeli usuwa pole z komórki, więc wynik formuły z tła zapisywał „10” w połowie
+// wpisu 1037, a dopisane „37” otwierało komórkę od nowa i nadpisywało początek (do v1.16.33). Dopóki ktoś pisze, każde
+// rysowanie czeka na koniec wpisu; pytają o to renderActiveTable (table.js) i rebuildCurrentSheetData (workbook.js).
+// Czeka też, gdy przycisk albo palec jest wciśnięty nad tabelą: wciśnięcie zapisuje wpis, a rysunek przed puszczeniem
+// zabierał klikniętą komórkę, kliknięcie przepadało i następna liczba nadpisywała poprzednią.
+let swbHeldRedraw = null; // null | "table" | "rows" (dane arkusza od nowa)
+let swbGridPressed = ""; // rodzaj wskaźnika ("mouse", "touch", "pen"); "" = puszczony
+function swbHoldRedraw(kind) {
+  const ed = activeCellEditor;
+  const wait = !!swbGridPressed
+    || (!!ed && ed.typing && document.activeElement === ed.input && ed.book === workbook && ed.sheet === currentSheetName);
+  if (wait) { if (swbHeldRedraw !== "rows") swbHeldRedraw = kind; return true; }
+  // to rysowanie załatwia zaległe; panele mogły się w tym czasie policzyć ze starych wierszy
+  if (kind === "rows" && swbHeldRedraw === "rows") scheduleViewRefresh({ analyses: true });
+  if (kind === "rows" || swbHeldRedraw === "table") swbHeldRedraw = null;
+  return false;
+}
+function swbDrawHeld() {
+  if (!swbHeldRedraw || activeCellEditor || swbGridPressed) return;
+  if (swbHeldRedraw === "rows") rebuildCurrentSheetData(); else renderActiveTable();
+}
+// Chwila przerwy po puszczeniu: zdąży przyjść kliknięcie (po dotyku trochę później) i drugie z dwukliku.
+const swbDrawHeldSoon = () => { if (swbHeldRedraw) setTimeout(swbDrawHeld, 250); };
+// Po stuknięciu palcem przeglądarka wysyła pointerup, a dopiero potem mousedown (on zapisuje wpis), mouseup i click,
+// więc mousedown wstrzymuje rysowanie jeszcze raz.
+const swbGridPress = (/** @type {MouseEvent} */ e) => {
+  const main = e.button === 0 && !e.ctrlKey; // Control + klik na Macu = menu, puszczenia nie widać
+  swbGridPressed = main ? /** @type {PointerEvent} */ (e).pointerType || "mouse" : "";
+};
+["pointerdown", "mousedown"].forEach((type) => tableEl.addEventListener(type, swbGridPress, true));
+const swbGridRelease = (/** @type {Event} */ e) => {
+  if (!swbGridPressed || (e.type === "blur" && e.target !== window)) return; // blur pola w komórce też tędy przechodzi
+  if (e.type === "pointermove" && /** @type {PointerEvent} */ (e).buttons) return; // ruch bez przycisku = puszczony poza oknem
+  // klawisz: po dotyku, którego puszczenia system nie przysłał; mysz zgłosi się sama, a w trakcie jej przeciągania
+  // klawisz (np. Shift, Esc) niczego tu nie zmienia
+  if (e.type === "keydown" && swbGridPressed === "mouse") return;
+  swbGridPressed = "";
+  swbDrawHeldSoon();
+};
+["pointerup", "mouseup", "pointercancel", "pointermove", "keydown", "blur"].forEach((type) => window.addEventListener(type, swbGridRelease, { capture: true, passive: true }));
+// Polecenie z przycisku, który nie zabiera polu fokusu (wstążka przy klawiaturze telefonu), rysuje od razu, jak dotąd.
+document.addEventListener("pointerdown", (e) => {
+  const ed = activeCellEditor;
+  if (ed && !ed.td.contains(/** @type {Node} */ (e.target)) && /** @type {Element} */ (e.target).closest?.("button, select, input, label, a, summary, [role=button]")) ed.typing = false;
+}, true);
+document.addEventListener("input", (e) => { if (activeCellEditor && e.target === activeCellEditor.input) activeCellEditor.typing = true; }, true);
+// Aplikacja schodzi w tło, a system może ją tam zamknąć: do szkicu (drafts.js) idą edycje razem z niedokończonym wpisem.
+// Wpis jest w arkuszu tylko na czas odczytu, więc po powrocie pole jest nietknięte: Esc przywraca starą wartość, a cały
+// wpis to jeden krok Cofnij. null = nie ma czego dopisać (brak pola, bez zmian, niedokończona formuła).
+function swbOpenEntryEdits() {
+  const ed = activeCellEditor;
+  if (!ed || !ed.input.isConnected || ed.book !== workbook || ed.sheet !== currentSheetName) return null;
+  return undoTrial(ed.write, () => structuredClone(pendingEdits));
+}
+// Wpis zapisany, bo przewinięto tabelę daleko od niego (virt-rows.js): następny znak dopisuje się do niego, jak w Excelu,
+// ale tylko dopóki tej komórki nie widać. Gdy człowiek ją zobaczył, to już zwykła komórka i nowa liczba ją zastępuje.
+/** @type {{ at: any, book: any, sheet: string, text: string, content: any } | null} */
+let swbLeftEntry = null;
+const swbFocusedContent = () => { // formuła, nie jej wynik: ten może dojść z Workera już po przewinięciu
+  const cell = workbook.Sheets[currentSheetName]?.[cfmtActiveCell()?.ref];
+  return cell && (cell.f || cell.v);
+};
+function swbLeaveEntryByScroll() {
+  const ed = activeCellEditor;
+  const text = ed.input.value;
+  ed.input.blur();
+  swbLeftEntry = activeCellEditor || text === ed.base ? null
+    : { at: focusedCellState, book: workbook, sheet: currentSheetName, text, content: swbFocusedContent() };
+}
+function swbForgetSeenEntry() {
+  const td = swbLeftEntry && findCellElement(swbLeftEntry.at);
+  if (!td) return;
+  const cell = td.getBoundingClientRect();
+  if (cell.bottom > theadEl.getBoundingClientRect().bottom && cell.top < tableWrapEl.getBoundingClientRect().bottom) swbLeftEntry = null;
+}
+tableWrapEl.addEventListener("scroll", swbForgetSeenEntry, { passive: true });
+// Początek wpisu, do którego dopisuje się znak z klawiatury (bootstrap.js, przed przewinięciem z powrotem); "" = nowy wpis.
+function swbTakeLeftEntry() {
+  swbForgetSeenEntry();
+  const left = swbLeftEntry;
+  swbLeftEntry = null;
+  return left && left.at === focusedCellState && left.book === workbook && left.sheet === currentSheetName && left.content === swbFocusedContent() ? left.text : "";
 }
 
 function openCellEditor(td, options = {}) {
@@ -5454,6 +5543,7 @@ function openCellEditor(td, options = {}) {
   }
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
 
+  swbLeftEntry = null;
   setFocusedCell(rowKey, colIndex0, { scroll: false });
 
   const prevText = td.dataset.fullText != null ? td.dataset.fullText : td.textContent;
@@ -5498,7 +5588,7 @@ function openCellEditor(td, options = {}) {
   td.classList.add("cell-editing");
   td.appendChild(input);
   // commit/close uzupełniane niżej (flushCellEditor potrzebuje ich przy przebudowie tabeli)
-  activeCellEditor = { td, input, commit: () => {}, close: () => {} };
+  activeCellEditor = { td, input, base: baseValue, typing: true, book: workbook, sheet: currentSheetName, commit: () => {}, close: () => {}, write: () => false };
   // Pasek działań chowa się na czas edycji — i nic go nie zastępuje. W OTWARTYM POLU
   // TEKSTOWYM działa systemowe menu (iOS: tap w zaznaczony tekst → „Wytnij | Kopiuj |
   // Wklej"; Android tak samo), więc własne przyciski byłyby dokładnie tym samym, tylko
@@ -5525,15 +5615,33 @@ function openCellEditor(td, options = {}) {
   if (dvSuggest) input.classList.add("cell-editor-has-list");
 
   let finished = false;
+  let blurred = false;
   const close = () => {
     if (finished) return;
     finished = true;
+    if (blurred) swbDrawHeldSoon(); else if (swbHeldRedraw) queueMicrotask(swbDrawHeld);
     if (dvSuggest) dvSuggest.destroy();
     if (emptyPaste) emptyPaste.destroy();
     input.remove();
     td.classList.remove("cell-editing");
     activeCellEditor = null;
+    queueMicrotask(swbDrafts.entryClosed);
     updateCellActionBar();
+  };
+  // Czy wartość spełnia regułę z listą (bez wielkości liter, jak w Excelu).
+  const dvAllows = (parsed) => {
+    const str = !parsed || parsed.value == null ? "" : String(parsed.value).trim();
+    if (!dvRule) return true;
+    return str === "" ? dvRule.allowBlank : dvRule.values.some((v) => String(v).trim().toLowerCase() === str.toLowerCase());
+  };
+  // Sam zapis do arkusza, bez zamykania pola i bez komunikatów (dla szkicu, swbOpenEntryEdits). false = nie ma czego zapisać.
+  const write = () => {
+    if (baseValue != null && input.value === baseValue) return false;
+    const parsed = parseCellInput(input.value, row.rowIndex0, colIndex0);
+    if (parsed && parsed.type === "formula") return swbFormulaCommit(row, colIndex0, input.value, { silent: true }) === "ok";
+    if (dvRule && dvRule.mode === "stop" && !dvAllows(parsed)) return false;
+    updateSheetCell(row.rowIndex0, colIndex0, parsed);
+    return true;
   };
   const commit = (move) => {
     if (finished) return;
@@ -5576,17 +5684,10 @@ function openCellEditor(td, options = {}) {
       return;
     }
     // Egzekwuj regułę Data Validation (lista). stop=blokuj commit, warning=ostrzeż
-    // ale przepuść, info=cicho. Porównanie bez wielkości liter (jak w Excelu).
-    if (dvRule) {
-      const candidate = parsed ? parsed.value : null;
-      const str = candidate == null ? "" : String(candidate).trim();
-      let ok;
-      if (str === "") ok = dvRule.allowBlank;
-      else { const norm = str.toLowerCase(); ok = dvRule.values.some((v) => String(v).trim().toLowerCase() === norm); }
-      if (!ok) {
-        if (dvRule.mode === "stop") { toast(t("dvRejected"), "warning"); shakeCellEditor(input); input.focus(); return; }
-        if (dvRule.mode === "warning") toast(t("dvWarning"), "warning");
-      }
+    // ale przepuść, info=cicho.
+    if (dvRule && !dvAllows(parsed)) {
+      if (dvRule.mode === "stop") { toast(t("dvRejected"), "warning"); shakeCellEditor(input); input.focus(); return; }
+      if (dvRule.mode === "warning") toast(t("dvWarning"), "warning");
     }
     updateSheetCell(row.rowIndex0, colIndex0, parsed);
     const newVal = parsed ? parsed.value : null;
@@ -5613,6 +5714,7 @@ function openCellEditor(td, options = {}) {
   if (activeCellEditor && activeCellEditor.input === input) {
     activeCellEditor.commit = () => commit(null);
     activeCellEditor.close = close;
+    activeCellEditor.write = write;
   }
   // Klik w pustą komórkę od razu otwiera pole. Dopóki nic w nim nie wpisano, tabela ze schowka idzie do
   // siatki (jak w Excelu), nie jednym napisem do tej komórki.
@@ -5633,6 +5735,7 @@ function openCellEditor(td, options = {}) {
   });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    if (e.keyCode === 229) return; // klawisz dla składania znaków (IME): Enter wybiera znak, nie kończy wpisu
     if (e.key === "Enter") {
       // Enter = zatwierdź i w dół; Shift+Enter = zatwierdź i w górę (jak w Excelu).
       e.preventDefault();
@@ -5667,6 +5770,8 @@ function openCellEditor(td, options = {}) {
     }
   });
   input.addEventListener("blur", () => {
+    // Fokus straciło całe okno (inna aplikacja), nie pole: po powrocie pisze się dalej w tym samym miejscu.
+    if (document.activeElement === input) return;
     // Tapnięcie/przewijanie listy podpowiedzi nie może zamykać edytora (na dotyku
     // input chwilowo traci focus) — w trakcie interakcji z popupem pomijamy commit.
     if (dvSuggest && dvSuggest.isInteracting()) return;
@@ -5686,6 +5791,7 @@ function openCellEditor(td, options = {}) {
       setTimeout(() => { if (activeCellEditor && activeCellEditor.input === input) input.focus(); }, 0);
       return;
     }
+    blurred = true;
     commit(null);
   });
 

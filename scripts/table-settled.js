@@ -7,7 +7,8 @@ module.exports = (page) => page.evaluate(async () => {
     || (_viewRefreshRaf && "tabela czeka na odświeżenie")
     || (swbSheetOpsUi.isBusy() && "trwa operacja na pliku")
     || ((fcPending || fcForce || fcForceAll) && "formuły czekają na przeliczenie, którego nikt nie uruchomił")
-    || (fcWasmInFlight && "formuły liczą się w tle");
+    || (fcWasmInFlight && "formuły liczą się w tle")
+    || (typeof swbHeldRedraw !== "undefined" && swbHeldRedraw && !activeCellEditor && "rysowanie tabeli odłożone na czas pisania albo kliknięcia");
   const end = performance.now() + 25000;
   let calm = 0, since = performance.now();
   while (calm < 3 || performance.now() - since < 60) {

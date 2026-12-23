@@ -554,6 +554,7 @@ var sheetEditUi = (() => {
     });
     fxInput.addEventListener("keydown", (e) => {
       e.stopPropagation(); // to pole tekstowe — skróty tabeli nie dotyczą
+      if (e.keyCode === 229) return; // Enter składania znaków (IME) nie kończy wpisu
       if (e.key === "Enter") { e.preventDefault(); commitFx({ row: e.shiftKey ? -1 : 1 }); }
       else if (e.key === "Tab") { e.preventDefault(); commitFx({ col: e.shiftKey ? -1 : 1, tab: true }); }
       else if (e.key === "Escape") { e.preventDefault(); revertFx(); returnFocusToGrid(); }

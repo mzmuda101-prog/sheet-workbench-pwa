@@ -284,7 +284,7 @@ const swbRowGrow = (() => {
     if (!rowIsEmpty(ws, r, n0)) return;
     const k = keyOf(sheetName, r);
     const last = liveLast.get(sheetName);
-    if (r > last) liveLast.set(sheetName, r);
+    if (r > last && !undoTrialOn) liveLast.set(sheetName, r);
     preparing = true;
     try {
       if (typeof undoAutoPart === "function" && !pasting) undoAutoPart(() => prepareRow(sheetName, ws, r, absC, k, last));
@@ -319,7 +319,7 @@ const swbRowGrow = (() => {
     // 2. zakresy w aplikacji rosną jak w pliku (xlsx-grow.js) — PRZED formułami: [#This Row]
     //    w nowym wierszu liczy się z rozszerzonej tabeli (inaczej #REF!), lista wyboru i kolory
     //    formatowania warunkowego działają od razu, bez ponownego otwierania pliku
-    if (r === last + 1) growInApp(sheetName, last, r);
+    if (r === last + 1 && !undoTrialOn) growInApp(sheetName, last, r);
     // 3. formuły kolumn (tylko wiersz dodany przyciskiem / Enterem — nie np. wiersz Autosumy)
     if (!auto || !(drafts.has(k) || pasting) || typeof swbFormulaCommitAt !== "function" || typeof swbFormulaShifted !== "function") return;
     const filled = [];

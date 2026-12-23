@@ -150,6 +150,7 @@ function syncCellStyleFlags() {
 // Przebudowa danych bieżącego arkusza (np. po zmianie „Przeliczaj formuły z datą")
 // BEZ kasowania filtrów/szerokości — odtwarza baseRows i ponownie filtruje/sortuje.
 function rebuildCurrentSheetData() {
+  if (swbHoldRedraw("rows")) return; // jak renderActiveTable
   if (!workbook || !currentSheetName) return;
   const sheet = workbook.Sheets[currentSheetName];
   if (!sheet) return;
