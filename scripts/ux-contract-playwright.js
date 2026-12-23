@@ -90,24 +90,29 @@ async function run() {
   check("2a. czas dymka rośnie z długością tekstu, najwyżej 20 s", times === "2800,2800,5000,6300,8500,6000,9500,20000,9000,20000", times);
   await page.evaluate(() => {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
-    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 3500 });
+    toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 60000 }); // 3,5 s dostaje tuż przed najechaniem
   });
   // jednorazowa podpowiedź (rozsunięcie brzegów) startuje po 450 ms i trwa ~260 ms + przejście; stały sleep skracany
   // przez SLEEP_SCALE mierzył stos w jej trakcie (na wolnym CI), więc czekamy na jej koniec, nie na czas
   // (jeśli podpowiedź nie wystąpi, np. nie pierwszy stos w sesji, po 2 s idziemy dalej)
   await page.waitForFunction(() => { if (toastNudge) window.__nudgeSeen = true; return window.__nudgeSeen && !toastNudge; }, null, { timeout: 2000 }).catch(() => {});
-  await page.waitForTimeout(500); // dokończenie przejścia transform
+  // koniec ruchu, nie stały czas: w tłoku klatki stoją i dymki leżą jeszcze tam, skąd ruszyły
+  const calm = () => page.waitForFunction(() => !toastRaf && !toastNudge && !toastBox.getAnimations({ subtree: true }).length, null, { timeout: 15000 }).catch(() => {});
+  await calm();
   const geo = () => page.evaluate(() => [...document.querySelectorAll(".toast:not(.out)")].reverse().map((el) => { const r = el.getBoundingClientRect(); return { t: el.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), behind: el.classList.contains("is-behind") }; }));
   let g = await geo();
   check("2b. stos złożony: przedni bez is-behind, starsze schowane i wystają najwyżej ~25 px", g.length === 3 && !g[0].behind && g[1].behind && g[2].behind && g[0].top - g[2].top <= 25 && g[0].top - g[2].top > 0, g);
   await page.mouse.move(0, 0);
   const box = await page.locator(".toast:not(.out)").last().boundingBox();
+  // 3,5 s „stosu C” liczymy od teraz: liczone od pokazania mijały w tłoku przed najechaniem i dymek słusznie znikał
+  await page.evaluate(() => toastTouched(liveToasts()[0], 3500));
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await sleep(3700); // dłużej niż 3,5 s „stosu C” (zapas na wolne CI) — rozłożony stos nie znika
   g = await geo();
   check("2b. najechanie: stos rozłożony, dymki się nie nakładają, krótki dymek nie zniknął", g.length === 3 && g.every((x, i) => i === 0 || x.bottom <= g[i - 1].top) && g.every((x) => !x.behind), g);
   await page.mouse.move(5, 5);
-  await sleep(500);
+  await page.waitForFunction(() => !toastStackOpen, null, { timeout: 15000 }).catch(() => {});
+  await calm();
   g = await geo();
   check("2b. zjechanie: stos znów złożony", g.length >= 2 && g.slice(1).every((x) => x.behind), g);
   // kursor stoi tam, gdzie wyskakują nowe dymki (np. po kliknięciu przycisku) — bez ruchu stos się
@@ -281,9 +286,10 @@ async function run() {
     tableWrapEl.dispatchEvent(new Event("scroll"));
     await new Promise((r) => setTimeout(r, 80));
     const quiet = h.classList.contains("is-quiet");
-    await new Promise((r) => setTimeout(r, 1500));
-    return { quiet, back: !h.classList.contains("is-quiet") };
+    return { quiet };
   });
+  // wraca 1,2 s po OSTATNIM zdarzeniu scroll, a to przychodzi z klatką, w tłoku późno — czekamy na powrót, nie na czas
+  h1.back = await m.waitForFunction(() => !document.getElementById("panelHandle").classList.contains("is-quiet"), null, { timeout: 15000 }).then(() => true, () => false);
   check("10. telefon: uchwyt chowa się przy przewijaniu tabeli i wraca", h1.quiet && h1.back, h1);
   await phone.close();
 
