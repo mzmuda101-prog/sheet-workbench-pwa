@@ -1314,6 +1314,7 @@ function trTurboStart() {
   if (trHoldProgressTimer) { clearInterval(trHoldProgressTimer); trHoldProgressTimer = 0; }
   trSetHoldProgress(100);
   trTurboCount = 0;
+  if (trUndoTimer) { clearTimeout(trUndoTimer); trUndoTimer = 0; } // licznik poprzedniej serii podmieniłby bieżącą
   trBurstKeys = [];
   trBurstStartKey = trCurrentKey();
   // Zapis stanu to serializacja całego zbioru ✓ (do 20 tys. kluczy). Przy 20 wierszach
@@ -1842,6 +1843,7 @@ function trImportFromScope(key) {
     return;
   }
   remap.keys.forEach((k) => trDone.add(k));
+  trHideUndo(); // „Cofnij” zdjęłoby odhaczenie, które potwierdził właśnie import
   trUnmatched = remap.unmatched;
   // Układ pól jedzie razem z ✓ — ale tylko gdy w TYM pliku nikt go jeszcze nie ustawił
   // (świeży plik = domyślne pola) i tylko z zapisu z nazwami kolumn (numery z innego
@@ -2107,6 +2109,7 @@ function trDeleteScope(key) {
     // inaczej najbliższy zapis wskrzesiłby go z powrotem.
     trWithoutPersist(() => {
       trDone.clear();
+      trHideUndo();
       trClearSigs();
       trUnmatched = [];
       trChangeInfo = null;
@@ -2128,6 +2131,7 @@ function trClearAllScopes() {
   } catch { /* prywatne okno — i tak nie było czego kasować */ }
   trWithoutPersist(() => {
     trDone.clear();
+    trHideUndo();
     trClearSigs();
     trUnmatched = [];
     trChangeInfo = null;

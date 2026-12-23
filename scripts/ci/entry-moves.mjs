@@ -1,4 +1,4 @@
-// Wpisywanie z mniejszą liczbą ruchów: szybkość i świeża tabela, zostawiona data, literówki przy Wydaj, przeniesienie
-// ustawień, dymki (scripts/entry-safety-playwright.js, części T–X; F na telefonie: data bez roku).
+// Wpisywanie z mniejszą liczbą ruchów: szybkość i świeża tabela, literówki przy Wydaj, przeniesienie ustawień, dymki
+// (scripts/entry-safety-playwright.js, części T, V–X; F na telefonie: data bez roku). Zostawiona data: entry-dates.mjs.
 import { runEach } from "../ci-run.mjs";
-runEach("scripts/entry-safety-playwright.js", [{ ENGINE: "chromium", ONLY: "T,U,V,W,X" }, { MOBILE: "1", ONLY: "F,T,U,V,W,X" }]);
+runEach("scripts/entry-safety-playwright.js", [{ ENGINE: "chromium", ONLY: "T,V,W,X" }, { MOBILE: "1", ONLY: "F,T,V,W,X" }]);

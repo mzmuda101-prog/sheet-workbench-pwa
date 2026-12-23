@@ -704,7 +704,28 @@ async function run() {
       const next = async () => { await page.click("#enReviewBtn"); await step(3); await page.click("#enCommitBtn"); await step(2); };
       await next(); ok("U. kolejka: następna pozycja ma zostawioną datę", (await date()) === OLD && !!(await note()), await date());
       await page.click("#enKeepDate"); ok("U. kolejka: zdjęte „Zostaje” nie zmienia tej karty", (await date()) === OLD && (await kept()) === "false", await date());
-      await next(); ok("U. kolejka: po zdjęciu wraca wspólna data", (await date()) === TODAY, await date());
+      ok("U. zdjęte „Zostaje”: uwaga o starej dacie dalej widoczna", (await note()).includes(OLD) && (await note()).includes(TODAY), await note());
+      await next(); ok("U. kolejka: po zdjęciu wraca wspólna data", (await date()) === TODAY && !(await note()), await date());
+
+      // „Zostaw” na ekranie kolejki, dokończona następnego dnia: „Wpisz dzisiejszą” obejmuje też dalsze karty
+      await load("Obieg"); await openEntry();
+      await pickRow("001, 002, 003"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.click("#enKeepDate"); await closeEntry();
+      await page.clock.setSystemTime(new Date(2026, 11, 11, 9)); await openEntry(); await step("queue"); await page.click("#enQWalk"); await step(2);
+      await page.fill("#enSmartDate", "9.12"); await next();
+      await page.click("#enDateToday"); await next();
+      ok("U. kolejka z „Zostaw”: trzecia karta ma dzisiejszą", (await date()) === "11.12.2026" && !(await note()), [await date(), await note()]);
+      await page.clock.setSystemTime(new Date(2026, 11, 10, 9));
+
+      // zdjęte „Zostaje” na zwykłej karcie: data z poprzedniej karty nie zmienia się po cichu i nie traci uwagi
+      await load("Obieg"); await openEntry();
+      await zdaj("001"); await page.click("#enKeepDate"); await page.fill("#enSmartDate", "7.12"); await page.focus("#enSmartDate"); await save();
+      await zdaj("002"); await page.click("#enKeepDate");
+      ok("U. po odpięciu: ta sama data i uwaga", (await date()) === OLD && (await kept()) === "false" && (await note()).includes(OLD), [await date(), await note()]);
+      await page.click("#enReviewBtn"); await step(3); ok("U. po odpięciu: uwaga też w podglądzie", (await note()).includes(OLD), await page.textContent("#enStage"));
+      await page.click("#enBackBtn"); await step(2); await page.fill("#enSmartDate", "8.12"); ok("U. własna data: uwaga znika", !(await note()), await note());
+      await page.fill("#enSmartDate", OLD); await page.click("#enReviewBtn"); await step(3); await page.click("#enDateToday");
+      ok("U. „Wpisz dzisiejszą” w podglądzie", (await page.textContent("#enStage .en-after")) === TODAY && !(await note()), await page.textContent("#enStage"));
+      await page.click("#enCommitBtn"); await step(1); ok("U. po odpięciu: w arkuszu dzisiejsza", (await colOf("D"))[3] === "2026-12-10", await colOf("D"));
 
       // kartka zaczęta wczoraj: swoja data, napis i jeden ruch do dzisiejszej (karta i ekran kolejki)
       await load("Obieg"); await openEntry();
@@ -719,6 +740,98 @@ async function run() {
       ok("U. kolejka z wczoraj: swoja data i napis", (await date("#enQSmartDate")) === "11.12.2026" && (await note()).includes("14.12.2026"), [await date("#enQSmartDate"), await note()]);
       await page.click("#enDateToday"); await page.click("#enQAll"); await step("queueReview"); await page.click("#enCommitBtn"); await step("queueAfter");
       ok("U. kolejka z wczoraj: zapis z dzisiejszą", (await colOf("D"))[2] === "2026-12-14" && (await colOf("D"))[4] === "2026-12-14", await colOf("D"));
+      await page.clock.setSystemTime(new Date());
+    },
+
+    // Y. Północ przy otwartej karcie: stara data nigdy nie idzie do arkusza bez uwagi, a rok zostaje taki, jak w podglądzie.
+    async Y() {
+      const note = () => page.$eval("#enDateNote", (e) => (e.hidden ? "" : e.querySelector(".tr-notice-text").textContent));
+      const noted = (day) => page.waitForFunction((d) => { const e = document.querySelector("#enDateNote"); return e && !e.hidden && e.textContent.includes(`Dziś jest ${d}`); }, day);
+      const at = (y, m, d, h = 9, min = 0) => page.clock.setSystemTime(new Date(y, m - 1, d, h, min));
+      const after = () => page.$$eval("#enStage .en-after", (l) => l.map((x) => x.textContent).join());
+      const zdaj = async (q) => { await pickRow(q); await step(2); };
+      await page.clock.install({ time: new Date(2026, 11, 22, 21) });
+      await load("Obieg"); await openEntry();
+      await zdaj("001"); await at(2026, 12, 23); await page.clock.runFor(21000); // Mac: bez przejścia w tło
+      await noted("23.12.2026"); ok("Y. karta przez północ: data zostaje, uwaga się pojawia", (await page.inputValue("#enSmartDate")) === "22.12.2026", await note());
+      await page.click("#enChangeTarget"); await step(1);
+
+      await at(2026, 12, 22, 21); await zdaj("002"); await at(2026, 12, 23);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await noted("23.12.2026"); // iPad: powrót do aplikacji
+      await page.click("#enChangeTarget"); await step(1);
+
+      // podgląd: pierwszy klik po północy pokazuje uwagę zamiast zapisać, jeden ruch daje dzisiejszą
+      await at(2026, 12, 22, 21); await zdaj("003"); await page.click("#enReviewBtn"); await step(3); ok("Y. podgląd tego samego dnia bez uwagi", !(await note()), await note());
+      await at(2026, 12, 23); await page.click("#enCommitBtn"); await noted("23.12.2026");
+      ok("Y. podgląd przez północ: nic nie zapisane bez uwagi", (await st()).step === 3 && !(await colOf("D"))[4], await colOf("D"));
+      await page.click("#enDateToday"); ok("Y. podgląd: dzisiejsza jednym ruchem", (await after()) === "23.12.2026" && !(await note()), await after());
+      await page.click("#enCommitBtn"); await step(1); ok("Y. zapisana dzisiejsza", (await colOf("D"))[4] === "2026-12-23", await colOf("D"));
+
+      // bez kroku „Sprawdź” i w kolejce „po kolei”
+      await page.evaluate(() => { window.__entry.ui.options.confirmStep = false; });
+      await at(2026, 12, 22, 21); await zdaj("005"); await at(2026, 12, 23); await page.click("#enReviewBtn"); await step(3); await noted("23.12.2026");
+      ok("Y. bez podglądu: stara data zatrzymuje na podglądzie", !(await colOf("D"))[6], await colOf("D"));
+      await page.click("#enCommitBtn"); await step(1); ok("Y. świadoma zgoda zapisuje datę z podglądu", (await colOf("D"))[6] === "2026-12-22", await colOf("D"));
+      await page.evaluate(() => { window.__entry.ui.options.confirmStep = true; });
+      await at(2026, 12, 22, 21); await pickRow("007, 009"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.click("#enQWalk"); await step(2);
+      await at(2026, 12, 23); await page.clock.runFor(21000); await noted("23.12.2026");
+      await page.click("#enReviewBtn"); await step(3); ok("Y. po kolei: uwaga w podglądzie", !!(await note()), await note());
+      await page.click("#enDateToday"); await page.click("#enCommitBtn"); await step(2);
+      ok("Y. po kolei: następna karta z dzisiejszą albo z uwagą", (await page.inputValue("#enSmartDate")) === "23.12.2026" || !!(await note()), await page.inputValue("#enSmartDate"));
+
+      // kolejka „naraz”
+      await at(2026, 12, 22, 21); await load("Obieg"); await openEntry();
+      await pickRow("001, 002"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.click("#enQAll"); await step("queueReview");
+      await at(2026, 12, 23); await page.click("#enCommitBtn"); await noted("23.12.2026"); ok("Y. naraz: nic nie zapisane bez uwagi", !(await colOf("D"))[2], await colOf("D"));
+      await page.click("#enDateToday"); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("Y. naraz: dzisiejsza w obu wierszach", (await colOf("D"))[2] === "2026-12-23" && (await colOf("D"))[3] === "2026-12-23", await colOf("D"));
+      await page.clock.setSystemTime(new Date());
+    },
+
+    // Z. Nowy Rok: data bez roku zapisuje się dokładnie tak, jak w podglądzie, a szkic z grudnia zostaje w swoim roku.
+    async Z() {
+      const noted = (day) => page.waitForFunction((d) => { const e = document.querySelector("#enDateNote"); return e && !e.hidden && e.textContent.includes(`Dziś jest ${d}`); }, day);
+      const note = () => page.$eval("#enDateNote", (e) => (e.hidden ? "" : e.querySelector(".tr-notice-text").textContent));
+      const at = (y, m, d, h = 9, min = 0) => page.clock.setSystemTime(new Date(y, m - 1, d, h, min));
+      const after = () => page.$$eval("#enStage .en-after", (l) => l.map((x) => x.textContent).join());
+      const zdaj = async (q) => { await pickRow(q); await step(2); };
+      await page.clock.install({ time: new Date(2026, 11, 30, 9) });
+      // szkice z grudnia otwarte w styczniu: Zdaj, zwykłe pola i kolejka
+      await at(2026, 12, 30); await load("Obieg"); await openEntry(); await zdaj("007"); await page.fill("#enSmartDate", "30.12"); await closeEntry();
+      await at(2027, 1, 4); await load("Obieg", { keep: true }); await openEntry(); await page.click("#enDraftResume"); await step(2);
+      ok("Z. szkic Zdaj z grudnia: rok 2026 i uwaga", (await page.inputValue("#enSmartDate")) === "30.12.2026" && (await note()).includes("30.12.2026"), [await page.inputValue("#enSmartDate"), await note()]);
+      await page.click("#enReviewBtn"); await step(3); ok("Z. szkic Zdaj z grudnia: podgląd 2026", (await after()) === "30.12.2026", await after());
+      await at(2026, 12, 30); await load("Lista"); await openEntry(0); await pickRow("jan kowalski"); await step(2); await page.fill("#enF2", "30.12"); await closeEntry();
+      await at(2027, 1, 4); await load("Lista", { keep: true }); await openEntry(); await page.click("#enDraftResume"); await step(2);
+      ok("Z. szkic pól z grudnia: rok 2026", (await page.inputValue("#enF2")) === "30.12.2026", await page.inputValue("#enF2"));
+      await at(2026, 12, 30); await load("Lista"); await openEntry(0); await pickRow("piotr zając, ola maj"); await step("queue"); await page.fill("#enQF2", "30.12"); await closeEntry();
+      await at(2027, 1, 4); await load("Lista", { keep: true }); await openEntry(); await page.click("#enQueueDraftResume"); await step("queue");
+      ok("Z. kolejka z grudnia: rok 2026", (await page.inputValue("#enQF2")) === "30.12.2026", await page.inputValue("#enQF2"));
+
+      // sylwester: data bez roku zapisuje się dokładnie tak, jak w podglądzie (zwykła karta, Zdaj, kolejki)
+      const EVE = [2026, 12, 31, 23, 50], NEW = [2027, 1, 1, 0, 10], ISO = "2026-12-30";
+      await at(...EVE); await load("Lista"); await openEntry(0);
+      for (const [text, who, i] of [["30.12", "jan kowalski", 2], ["30 gru", "anna nowak", 6]]) {
+        await at(...EVE); await pickRow(who); await step(2); await page.fill("#enF2", text); await page.click("#enReviewBtn"); await step(3);
+        const seen = await after(); await page.check("[data-en-overwrite]"); await at(...NEW); await page.click("#enCommitBtn"); await step(1);
+        ok(`Z. sylwester, karta „${text}”: zapis jak w podglądzie`, seen === "30.12.2026" && (await colOf("C"))[i] === ISO, [seen, (await colOf("C"))[i]]);
+      }
+      await at(...EVE); await pickRow("piotr zając, ola maj"); await step("queue"); await page.fill("#enQF2", "30.12"); await page.click('[data-en-q-perrow="f1"]'); await page.click("#enQAll"); await step("queueReview");
+      await page.check("#enQOverwrite"); await at(...NEW); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("Z. sylwester, kolejka pól: zapis jak w podglądzie", (await colOf("C"))[7] === ISO && (await colOf("C"))[8] === ISO, await colOf("C"));
+      await at(...EVE); await load("Obieg"); await openEntry();
+      await zdaj("001"); await page.fill("#enSmartDate", "30.12"); await page.click("#enReviewBtn"); await step(3); await at(...NEW); await page.click("#enCommitBtn"); await noted("01.01.2027");
+      ok("Z. sylwester, Zdaj: podgląd dalej z 2026", (await after()) === "30.12.2026", await after());
+      await page.click("#enCommitBtn"); await step(1); ok("Z. sylwester, Zdaj: w arkuszu 2026", (await colOf("D"))[2] === ISO, await colOf("D"));
+      await at(...EVE); await pickRow("002, 003"); await step("queue"); await page.click('[data-en-q-action="close"]'); await page.fill("#enQSmartDate", "30.12"); await page.click("#enQAll"); await step("queueReview");
+      await at(...NEW); await page.click("#enCommitBtn"); await noted("01.01.2027"); await page.click("#enCommitBtn"); await step("queueAfter");
+      ok("Z. sylwester, kolejka Zdaj: w arkuszu 2026", (await colOf("D"))[3] === ISO && (await colOf("D"))[4] === ISO, await colOf("D"));
+      await page.click("#enQAfterEnd"); await step(1);
+      // wpisane już po północy ma nowy rok, choć karta stoi od starego
+      await at(...EVE); await zdaj("005"); await at(...NEW); await page.fill("#enSmartDate", "1.01"); await page.click("#enReviewBtn"); await step(3);
+      ok("Z. wpisane po północy: nowy rok", (await after()) === "01.01.2027", await after());
+      await page.click("#enCommitBtn"); await step(1);
+
       await page.clock.setSystemTime(new Date());
     },
 
@@ -799,12 +912,27 @@ async function run() {
       await load("Obieg"); await openEntry(); await save("009"); await closeEntry();
       await rowOps("del", 10); await page.evaluate(() => { [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow")).click(); });
       await page.waitForFunction(() => [...document.querySelectorAll(".toast .toast-msg")].some((e) => e.textContent.includes("nie ma w arkuszu")));
+      // usunięty wiersz wrócił przez Cofnij: starszy dymek znowu go znajduje, także z innego arkusza
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry(); await rowOps("del", 10);
+      await page.evaluate(() => undoLast()); await page.waitForFunction(() => !swbSheetOpsUi.isBusy() && document.body.getAttribute("aria-busy") !== "true" && currentDisplayModel.rows.length === 24); await settled(page);
+      await showSheet("Lista"); const g = await show(); ok("X. usunięty i cofnięty wiersz: ten sam wpis", g.row === 10 && g.sheet === "Obieg", g);
 
       await load("Obieg"); await openEntry(); await save("009"); await closeEntry();
       await load("Lista", { fresh: false, v: 2 });
       await page.evaluate(() => { [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow"))?.click(); });
       await page.waitForFunction(() => [...document.querySelectorAll(".toast .toast-msg")].some((e) => e.textContent.includes("nie jest już otwarty")));
       ok("X. inny plik: komunikat, bez skoku", (await page.evaluate(() => currentSheetName)) === "Lista", null);
+
+      // inny plik wczytany w trakcie przechodzenia do arkusza z dymka: bez skoku w cudzy wiersz
+      await load("Obieg"); await openEntry(); await save("009"); await closeEntry(); await showSheet("Lista");
+      await page.evaluate(() => {
+        hasUnsavedChanges = false; window.__jump = []; const wb = workbook, real = setFocusedCell;
+        window.setFocusedCell = (...a) => { if (workbook !== wb) window.__jump.push(a[0]); return real(...a); };
+        [...document.querySelectorAll(".toast button")].find((x) => x.textContent === t("entryDoneShow")).click();
+      });
+      await load("Obieg", { fresh: false, v: 2 });
+      await page.waitForFunction(() => window.__jump.length || [...document.querySelectorAll(".toast .toast-msg")].some((e) => e.textContent.includes("nie jest już otwarty")));
+      ok("X. inny plik w trakcie przechodzenia: bez skoku", !(await page.evaluate(() => window.__jump.length)), await page.evaluate(() => window.__jump));
 
       // dymek pokazany PRZED otwarciem Wpisywania
       await load("Obieg");

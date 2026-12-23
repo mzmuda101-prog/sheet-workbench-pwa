@@ -438,6 +438,8 @@ const swbEntry = (() => {
     smartCfg: null, smart: null, smartLast: null,
     fresh: /** @type {string | null} */ (null), // odcisk ustawień domyślnych pliku, w którym człowiek jeszcze nic nie ustawił ani nie odpowiedział na „Przenieść?”
     keepDate: /** @type {string | null} */ (null), // data Zdaj/Wydaj zostawiona na następne karty
+    year: new Date().getFullYear(), // rok, który dostają daty bez roku na kartce, w kolejce i szkicach (freezeYears)
+    noteSeen: "", // uwaga o starej dacie, którą człowiek ma teraz przed oczami
   };
 
   // ── Pamięć (localStorage, tylko na tym urządzeniu) ──
@@ -475,6 +477,7 @@ const swbEntry = (() => {
     rec.smart = { ...ui.smartCfg };
     rec.fresh = ui.fresh;
     rec.keepDate = filledVal(ui.keepDate) ? ui.keepDate : null;
+    rec.year = ui.year;
     store.scopes[ui.scope] = rec; // nie scopeKey(): w tle mógł się otworzyć inny plik
     saveStore(store);
   }
@@ -483,7 +486,7 @@ const swbEntry = (() => {
     const s = ui.smart;
     const derived = smartActive() && !!ui.smartLast; // pola wyliczone z Zdaj/Wydaj, nie wpisane
     return { fields: derived ? {} : cleanFields(ui.fields), notes: derived ? {} : cleanFields(ui.notes),
-      smart: s ? { off: s.off, action: s.action, date: s.date, day: s.day, data: { ...s.data }, note: s.note } : null };
+      smart: s ? { off: s.off, action: s.action, date: s.date, day: s.day, carried: s.carried, data: { ...s.data }, note: s.note } : null };
   }
   // Co wpisano na kartce, do pokazania przy zgubionym wierszu: „kolumna: wartość”
   const cardVals = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).map((c) => `${headers()[c]}: ${d.fields[c]}`)
@@ -537,6 +540,7 @@ const swbEntry = (() => {
     ui.smartCfg = { ...DEFAULT_SMART, ...((rec && rec.smart) || {}) };
     ui.fresh = rec ? rec.fresh || null : ""; // "" = plik otwarty tu pierwszy raz: odcisk domyślnych ustawień liczy open()
     ui.keepDate = rec && filledVal(rec.keepDate) ? String(rec.keepDate) : null;
+    ui.year = recYear(rec);
     if (!ui.smart) ui.smart = newSmart();
     ui.pinned = new Set();
     const pinnedVals = {};
@@ -554,6 +558,7 @@ const swbEntry = (() => {
 
   // ── Ustawienia z poprzedniej wersji pliku („…_edited.xlsx” to dla pamięci inny plik) ──
   // Tylko propozycja nad wyborem wiersza, jak w Spisywaniu: przenosi je człowiek, a odmowa niczego nie zmienia.
+  const recYear = (rec) => (rec && (rec.year || (rec.at && new Date(rec.at).getFullYear()))) || new Date().getFullYear();
   const settingsNow = () => ({ keyCol: ui.keyCol, fieldOrder: ui.fieldOrder, selected: ui.selected, pinned: Object.fromEntries([...ui.pinned].map((c) => [c, String(ui.fields[c] ?? "")])), smart: cfg(), keepDate: ui.keepDate });
   const settingsSig = (x) => JSON.stringify([x.keyCol, x.fieldOrder, [...x.selected].sort((a, b) => a - b), Object.entries(x.pinned).sort(), { ...DEFAULT_SMART, ...x.smart }, x.keepDate || null]);
   const fileFamily = (name) => C.fold(name.replace(/\.[^.]+$/, "").replace(/ \(\d+\)$/, "").replace(/_edited.*$/i, ""));
@@ -571,9 +576,9 @@ const swbEntry = (() => {
       keyCol: map[rec.keyCol] >= 0 ? map[rec.keyCol] : ui.keyCol,
       fieldOrder: order.concat(cols.filter((c) => !order.includes(c))),
       selected: new Set(list(rec.selected).concat(cols.filter((c) => !same.includes(c)))),
-      pinned: Object.fromEntries(Object.entries(rec.pinned || {}).filter(([c]) => map[c] >= 0).map(([c, v]) => [map[c], String(v ?? "")])),
+      pinned: withYears(Object.fromEntries(Object.entries(rec.pinned || {}).filter(([c]) => map[c] >= 0).map(([c, v]) => [map[c], String(v ?? "")])), null, recYear(rec)),
       smart: { ...DEFAULT_SMART, ...(rec.smart || {}), ...(src && labels && labels.join("\t") === src.labels.join("\t") ? {} : { roles: null }) },
-      keepDate: filledVal(rec.keepDate) ? String(rec.keepDate) : null,
+      keepDate: filledVal(rec.keepDate) ? smartDateText(rec.keepDate, recYear(rec)) : null,
     };
   }
   function findSettings() {
@@ -669,6 +674,7 @@ const swbEntry = (() => {
       if (r !== null) ui.target = aimAt(r);
       else { dropTarget(); lost = true; }
     }
+    freezeYears();
     if (lost) toast(t("entryRowLost"), "warning");
     return lost;
   }
@@ -854,6 +860,7 @@ const swbEntry = (() => {
   }
   const suggests = [];
   let wakeLock = null;
+  let dayTimer = 0;
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const headers = () => currentDisplayModel.headers;
@@ -900,8 +907,9 @@ const swbEntry = (() => {
   const smartName = (a) => cfg()[a === "issue" ? "issueName" : "closeName"] || t(a === "issue" ? "entrySmartIssue" : "entrySmartClose");
   const itemWord = () => cfg().item || t("entrySmartItem");
   const smartDefaultDate = () => (filledVal(ui.keepDate) ? ui.keepDate : cfg().dateDefault === "empty" ? "" : C.todayText());
-  // day = dzień, w którym data stanęła na kartce (kartka z wczoraj wraca ze swoją datą i to widać)
-  function newSmart(over = {}) { return { off: false, action: null, date: null, day: null, data: {}, resolve: null, note: "", ...over }; }
+  // day = dzień, w którym data stanęła na kartce (kartka z wczoraj wraca ze swoją datą i to widać),
+  // carried = data przeniesiona z poprzedniej karty: uwaga zostaje przy niej także po odpięciu „Zostaje”
+  function newSmart(over = {}) { return { off: false, action: null, date: null, day: null, carried: null, data: {}, resolve: null, note: "", ...over }; }
   // ── Data zostawiona na następne karty („Zostaw”) i data z kartki sprzed dziś ──
   // s = ui.smart (karta) albo ui.queue.smart (ekran kolejki). Zmiana zostawionej daty zmienia też to, co zostaje.
   const dateKept = (s) => ui.keepDate !== null && s.date === ui.keepDate;
@@ -910,6 +918,7 @@ const swbEntry = (() => {
     ui.keepDate = s.date;
     const q = inWalk(s);
     if (q) q.keep = true; // następne pozycje kolejki biorą zostawioną datę zamiast wspólnej
+    if (ui.queue && s === ui.queue.smart) s.kept = true;
   }
   function setSmartDate(s, v) {
     const kept = dateKept(s);
@@ -927,27 +936,29 @@ const swbEntry = (() => {
     if (!dateKept(s)) { keepDateOf(s); return; }
     ui.keepDate = null;
     const q = inWalk(s);
-    if (!q) return;
+    if (!q) { if (ui.queue) s.kept = false; return; }
     q.keep = false;
-    if (q.smart && q.smart.kept) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), kept: false });
+    if (q.smart && q.smart.kept) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), carried: null, kept: false });
   }
   function useToday(s) {
     const q = inWalk(s), was = s.date;
     ui.keepDate = null;
-    [s, q && q.smart && (q.smart.date === was || q.smart.kept) ? q.smart : null].forEach((x) => { if (x) Object.assign(x, { date: C.todayText(), day: C.todayText(), kept: false }); });
+    [s, q && q.smart && (q.smart.date === was || q.smart.kept) ? q.smart : null].forEach((x) => { if (x) Object.assign(x, { date: C.todayText(), day: C.todayText(), carried: null, kept: false }); });
     if (q) q.keep = false;
   }
   function dateNoticeText(s) {
     const date = smartDateText(s.date), today = C.todayText();
     if (!date || date === today) return "";
     if (dateKept(s)) return t("entryKeepDate", { date, today });
+    if (filledVal(s.carried) && smartDateText(s.carried) === date) return t("entryCarriedDate", { date, today });
     return s.day && s.day !== today ? t("entryOldDate", { day: s.day, date, today }) : "";
   }
+  const dateNoteHtml = () => `<div class="tr-notice en-date-note" id="enDateNote" hidden><div class="tr-notice-text"></div>
+        <div class="tr-notice-actions"><button class="btn btn-xs" id="enDateToday" type="button">${esc(t("entryDateToday"))}</button></div></div>`;
   const dateFieldHtml = (s, label, id, attrs) => `<div class="tr-field en-field" id="enDateField">
       <div class="en-field-head"><label class="tr-field-label" for="${id}">${esc(label)}</label>
         <button class="btn btn-xs ghost en-pin" id="enKeepDate" type="button" aria-pressed="false">${ICON_PIN}<span></span></button></div>
-      <div class="tr-notice en-date-note" id="enDateNote" hidden><div class="tr-notice-text"></div>
-        <div class="tr-notice-actions"><button class="btn btn-xs" id="enDateToday" type="button">${esc(t("entryDateToday"))}</button></div></div>
+      ${dateNoteHtml()}
       <input class="en-input" id="${id}" type="text" autocomplete="off" spellcheck="false" ${attrs} value="${esc(s.date)}">
       <div class="en-preview" id="enSmartNotes"></div>
     </div>`;
@@ -958,8 +969,32 @@ const swbEntry = (() => {
     pin.setAttribute("aria-pressed", String(on));
     /** @type {HTMLElement} */ (pin).dataset.hint = t(on ? "entryUnpin" : "entryKeepDateHint");
     pin.querySelector("span").textContent = t(on ? "entryPinOn" : "entryPinOff");
-    note.querySelector(".tr-notice-text").textContent = text;
+    showDateNote(note, text);
+  }
+  function showDateNote(note, text) {
+    note.querySelector(".tr-notice-text").textContent = ui.noteSeen = text;
     note.hidden = !text;
+  }
+  // Podgląd ma tę samą uwagę o dacie co karta. Kartka mogła też stać na ekranie przez północ, więc nic nie idzie do
+  // arkusza, dopóki aktualna uwaga nie była pokazana.
+  const smartWrites = () => smartActive() && ui.smartLast && !ui.smartLast.note;
+  const reviewedDate = () => (ui.step === "queueReview" ? (qSmartOn() ? qSmart() : null) : smartWrites() ? ui.smart : null);
+  const unseenNote = (s) => !!s && !!dateNoticeText(s) && dateNoticeText(s) !== ui.noteSeen;
+  function wireReviewDate(stage, s, redo) {
+    const note = stage.querySelector("#enDateNote"), text = s ? dateNoticeText(s) : "";
+    showDateNote(note, text);
+    note.querySelector("#enDateToday").addEventListener("click", () => { useToday(s); redo(); render(); persistNow(); });
+    return text;
+  }
+  // Nowy dzień przy otwartym Wpisywaniu (także na Macu, który nie przechodzi w tło)
+  function dayTick() {
+    if (!ui.open || committing || !current()) return;
+    const turned = freezeYears(), review = ui.step === 3 || ui.step === "queueReview";
+    if (review) { if (turned || unseenNote(reviewedDate())) render(); return; }
+    const s = ui.step === 2 ? (smartActive() ? ui.smart : null) : ui.step === "queue" && qSmartOn() ? qSmart() : null;
+    if (!unseenNote(s)) return;
+    drawDateNote(s);
+    live(dateNoticeText(s));
   }
   function wireDateField(s, input) {
     overlay.querySelector("#enKeepDate").addEventListener("click", () => { toggleKeepDate(s); drawDateNote(s); persistNow(); });
@@ -1169,7 +1204,10 @@ const swbEntry = (() => {
   }
   async function showInTable(x) {
     if (written.wb !== workbook || !written.list.includes(x)) { toast(t("entryShowOther"), "warning"); return; }
-    if (x.rowIndex0 < 0 || !workbook.Sheets[x.sheet]) { toast(t("entryShowGone"), "warning"); return; }
+    if (!workbook.Sheets[x.sheet]) { toast(t("entryShowGone"), "warning"); return; }
+    // po sortowaniu wiersz stoi gdzie indziej, a usunięty mógł wrócić przez Cofnij: najpierw szukamy go po treści
+    const find = () => swbEntry.locate(x.id, x.rowIndex0, x.rowIndex0 >= 0) ?? x.rowIndex0;
+    if (currentSheetName === x.sheet && swbEntry.ready() && find() < 0) { toast(t("entryShowGone"), "warning"); return; }
     close();
     if (currentSheetName !== x.sheet || !swbEntry.ready()) {
       const was = currentDisplayModel, end = Date.now() + 6000;
@@ -1178,9 +1216,10 @@ const swbEntry = (() => {
       loadBtn.click();
       while (!there() && Date.now() < end) await new Promise((res) => setTimeout(res, 60));
       if (!there()) return;
+      if (written.wb !== workbook) { toast(t("entryShowOther"), "warning"); return; } // w tym czasie wczytał się inny plik
+      if (find() < 0) { toast(t("entryShowGone"), "warning"); return; }
     }
-    // po sortowaniu wiersz stoi gdzie indziej, więc najpierw szukamy go po treści
-    setFocusedCell(`wide:${swbEntry.locate(x.id, x.rowIndex0, true) ?? x.rowIndex0}`, x.col, { scroll: true });
+    setFocusedCell(`wide:${find()}`, x.col, { scroll: true });
   }
 
   const live = (msg) => { const el = overlay.querySelector("#enLive"); if (el) el.textContent = msg; };
@@ -1576,7 +1615,7 @@ const swbEntry = (() => {
     const src = smartSrc();
     const row = swbEntry.rowAt(ui.target.rowIndex0);
     const s = ui.smart;
-    if (s.date === null) { s.date = smartDefaultDate(); s.day = C.todayText(); }
+    if (s.date === null) { s.date = smartDefaultDate(); s.day = C.todayText(); s.carried = ui.keepDate; }
     const now = swbEntry.smartPlan(row.rowIndex0, "close", smartOpts(s, null));
     if (!s.action) s.action = now.state && now.state.open.length ? "close" : "issue";
     const walking = !!(ui.queue && ui.queue.mode === "walk");
@@ -1778,9 +1817,9 @@ const swbEntry = (() => {
   }
   const lastRef = () => (swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow;
   // data Zdaj/Wydaj tak, jak się zapisze (z rokiem)
-  function smartDateText(v) {
+  function smartDateText(v, year = ui.year) {
     const s = cycleSrc(), raw = String(v ?? "").trim();
-    const d = s ? fullDate(s.first + s.roles.indexOf("end"), raw, lastRef()) : null;
+    const d = s ? fullDate(s.first + s.roles.indexOf("end"), raw, lastRef(), year) : null;
     return d ? C.todayText(d) : raw;
   }
   // czy wpis tego typu nie pasuje do kolumny dat (kolumna bez dat, ale w formacie daty: tylko liczba)
@@ -1797,21 +1836,58 @@ const swbEntry = (() => {
     if (code !== "General") return fcIsDateFormat(code) && !swbFillIsTimeFmt(code);
     return profile(col).type === "date" || !!dateRole(col);
   }
-  // Data bez roku („5.12”, „5 gru”) → data z bieżącym rokiem; null = to nie jest dzień i miesiąc
-  function fullDate(col, raw, refIdx, year = new Date().getFullYear()) {
+  // Data bez roku („5.12”, „5 gru”) → data z rokiem kartki; null = to nie jest dzień i miesiąc
+  function fullDate(col, raw, refIdx, year = ui.year) {
     const m = /^(\d{1,2})[.,/-](\d{1,2})\.?$/.exec(raw);
     if (!m && !/^\d{1,2}[\s.-]*\p{L}+\.?$/u.test(raw)) return null;
     if (!isDateCell(col, refIdx)) return null;
     const p = parseCellInput(m ? `${m[1]}.${m[2]}.${year}` : raw, refIdx, col);
-    return p && p.type === "date" && p.value instanceof Date ? p.value : null;
+    if (!p || p.type !== "date" || !(p.value instanceof Date)) return null;
+    return m || p.value.getFullYear() === year ? p.value : new Date(year, p.value.getMonth(), p.value.getDate()); // „5 gru” czyta się z dzisiejszym rokiem
   }
   // Pola tak, jak pójdą do arkusza: daty bez roku dostają rok (w polu zostaje to, co wpisano)
-  function withYears(fields, rowIndex0) {
+  function withYears(fields, rowIndex0, year = ui.year) {
     const refIdx = Number.isInteger(rowIndex0) ? rowIndex0 : lastRef();
     return Object.fromEntries(Object.entries(fields || {}).map(([c, v]) => {
-      const d = fullDate(Number(c), String(v ?? "").trim(), refIdx);
+      const d = fullDate(Number(c), String(v ?? "").trim(), refIdx, year);
       return [c, d ? C.todayText(d) : v];
     }));
+  }
+  // Nowy rok: to, co wpisano bez roku w starym, dostaje na stałe tamten rok, więc zapis daje to, co pokazał podgląd,
+  // a szkic z grudnia nie przeskakuje w styczniu o rok. Zapis i rysowanie idą przez sync(), pisanie w polu niżej.
+  function freezeYears() {
+    const from = ui.year, now = new Date().getFullYear();
+    if (from === now) return false;
+    const src = smartSrc(), pos = src ? dataPositions(src) : [];
+    const dataCol = (/** @type {string} */ k) => (src && pos[k] !== undefined ? src.first + pos[k] : -1);
+    const fix = (obj, /** @type {(k: string) => number} */ colOf = Number, row = null) => Object.keys(obj || {}).forEach((k) => {
+      const c = colOf(k), d = c >= 0 ? fullDate(c, String(obj[k] ?? "").trim(), Number.isInteger(row) ? row : lastRef(), from) : null;
+      if (d) obj[k] = C.todayText(d);
+    });
+    const fixSmart = (s) => {
+      if (!s) return;
+      ["date", "carried"].forEach((k) => { if (filledVal(s[k])) s[k] = smartDateText(s[k], from); });
+      fix(s.data, dataCol);
+    };
+    const fixCard = (d, row) => { fix(d.fields, Number, row); fixSmart(d.smart); };
+    const untouched = ui.cardStart && ui.cardStart === JSON.stringify(cardNow());
+    const at = ui.target ? ui.target.rowIndex0 : null;
+    if (filledVal(ui.keepDate)) ui.keepDate = smartDateText(ui.keepDate, from);
+    fixCard(ui, at);
+    if (ui.smartLast && !ui.smartLast.note) { fix(ui.smartLast.writes, Number, at); fixSmart(ui.smartLast.opts); }
+    ui.drafts.forEach((d) => fixCard(d, d.lost ? null : d.target.rowIndex0));
+    [ui.queue, ui.queueDraft].forEach((q) => {
+      if (!q) return;
+      fix(q.common); fix(q.walkCommon); fixSmart(q.smart);
+      q.items.forEach((it) => {
+        fix(it.vals, (k) => (k[0] === "f" ? Number(k.slice(1)) : dataCol(k.slice(1))), it.choice);
+        if (it.card) fixCard(it.card, it.choice);
+      });
+    });
+    Object.entries(ui.queueMeta || {}).forEach(([r, m]) => fix(m.writes, Number, Number(r)));
+    ui.year = now;
+    if (untouched) ui.cardStart = JSON.stringify(cardNow());
+    return true;
   }
   // Zdania i wydania są z ostatnich dni, więc tam „daleko” to już ponad miesiąc; terminy w innych kolumnach: pół roku.
   const FAR_DAYS = 183, FAR_DAYS_CYCLE = 31;
@@ -1824,7 +1900,7 @@ const swbEntry = (() => {
   const withYear = (text, d) => (text.includes(String(d.getFullYear())) ? text : C.todayText(d));
   function dateFix(col, raw, refIdx) {
     const m = /^(\d{1,2})[.,](\d{1,2})$/.exec(raw);
-    const full = m ? `${m[1]}.${m[2]}.${new Date().getFullYear()}` : null;
+    const full = m ? `${m[1]}.${m[2]}.${ui.year}` : null;
     const p = full ? parseCellInput(full, refIdx, col) : null;
     return p && p.type === "date" ? full : null;
   }
@@ -1969,7 +2045,7 @@ const swbEntry = (() => {
     swbEntry.plan(planInput()).changes.forEach((c) => { if (agreed.get(`${c.kind}${c.col}`) !== c.raw) (c.kind === "note" ? ui.overwriteNotes : ui.overwrite).delete(c.col); });
     ui.lastPlan = swbEntry.plan(planInput());
     const notes = dateNotes(ui.fields, ui.target.rowIndex0);
-    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && (notes.get(c.col) || []).some((n) => n.kind !== "full"))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
+    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && (notes.get(c.col) || []).some((n) => n.kind !== "full"))) || unseenNote(smartWrites() ? ui.smart : null) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
     if (!ui.options.confirmStep && !needsLook) { doCommit(); return; }
     ui.step = 3;
     render();
@@ -2008,6 +2084,7 @@ const swbEntry = (() => {
     stage.innerHTML = `<div class="tr-card en-card">
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span></div>
       ${smartLine}
+      ${dateNoteHtml()}
       <h2 class="en-review-title">${esc(t("entryReviewTitle"))}</h2>
       ${p.changes.length || blocked.length ? `<ul class="en-changes">${items}${extra}</ul>` : `<p class="en-nothing">${esc(t("entryNothing"))}</p>`}
     </div>`;
@@ -2027,10 +2104,11 @@ const swbEntry = (() => {
       bar.querySelector("#enCommitBtn").disabled = !(q.ok && q.changes.length);
     }));
     stage.querySelectorAll("[data-en-fix]").forEach((b) => b.addEventListener("click", () => fixInReview(Number(b.dataset.enFix), b.dataset.v)));
+    const old = wireReviewDate(stage, reviewedDate(), () => { ui.overwrite = new Set(); redoSmart(); });
     // zła data: Enter poprawia ją jednym ruchem, dopiero następny zapisuje
     wireConsent(stage, bar);
     (stage.querySelector("[data-en-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
-    live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).filter((n) => n.kind !== "full").map((n) => n.text).join(" "));
+    live([old, ...p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).filter((n) => n.kind !== "full").map((n) => n.text)].join(" "));
   }
 
   function fixInReview(col, v) {
@@ -2044,11 +2122,15 @@ const swbEntry = (() => {
         const src = smartSrc(), pos = (col - src.first) % src.span;
         s.data[src.roles.slice(0, pos).filter((r) => r === "data").length] = v;
       }
-      sl.opts = { ...sl.opts, date: s.date, data: s.data };
-      sl.writes = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts).writes;
-      ui.fields = { ...sl.writes };
+      redoSmart();
     }
     render(); persistSoon();
+  }
+  function redoSmart() {
+    const s = ui.smart, sl = ui.smartLast;
+    sl.opts = { ...sl.opts, date: s.date, data: s.data };
+    sl.writes = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts).writes;
+    ui.fields = { ...sl.writes };
   }
 
   // Zgoda z klawiatury: fokus stoi na pierwszej potrzebnej zgodzie, spacja ją zaznacza, a Enter bez zgody
@@ -2080,6 +2162,7 @@ const swbEntry = (() => {
         const again = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts);
         if (again.status !== "ok" || JSON.stringify(again.writes) !== JSON.stringify(sl.writes)) { toast(t("entryStale"), "warning"); ui.step = 2; render(); return; }
       }
+      if (unseenNote(sl && !sl.note ? ui.smart : null)) { render(); return; }
       const input = planInput();
       if (ui.lastPlan) input.expect = swbEntry.expectOf(ui.lastPlan);
       const res = await swbEntry.commit(input);
@@ -2211,7 +2294,7 @@ const swbEntry = (() => {
 
   // ── Kolejka z akcją smart: każda pozycja dostaje decyzję dla SWOJEGO wiersza ──
   const qSmartOn = () => !!(ui.queue && ui.queue.action && ui.queue.action !== "fields" && smartSrc());
-  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), kept: filledVal(ui.keepDate) }); return q.smart; }
+  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), carried: ui.keepDate, kept: filledVal(ui.keepDate) }); return q.smart; }
   // { p, base, needs } dla pozycji z wierszem; needs = wymaga wyboru (poprzedni otwarty / do sprawdzenia)
   function queueDecision(it) {
     const q = ui.queue, sm = qSmart();
@@ -2628,7 +2711,7 @@ const swbEntry = (() => {
     if (it.choice === "new") ui.fields[ui.keyCol] = it.text;
     ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
     const sm = q.smart || {};
-    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, ...(q.keep && filledVal(ui.keepDate) ? { date: ui.keepDate } : { date: sm.date ?? null, day: sm.day ?? null }), data: { ...(sm.data || {}) } }) : newSmart({ off: true });
+    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, ...(q.keep && filledVal(ui.keepDate) ? { date: ui.keepDate, carried: ui.keepDate } : { date: sm.date ?? null, day: sm.day ?? null, carried: (sm.kept ? sm.date : sm.carried) ?? null }), data: { ...(sm.data || {}) } }) : newSmart({ off: true });
     ui.smartLast = null;
     ui.step = 2;
     openQueueCard(it);
@@ -2685,6 +2768,7 @@ const swbEntry = (() => {
     const owCount = p.overwriteCount;
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQReviewTitle", targets.length))}</h2>
+      ${dateNoteHtml()}
       ${skipped.length ? `<p class="en-hint">${esc(t("entryQSkippedNote", { list: skipped.join(", ") }))}</p>` : ""}
       ${owCount ? `<label class="en-ow"><input type="checkbox" id="enQOverwrite" ${q.ow ? "checked" : ""}> ${esc(tn("entryQOverwrite", owCount))}</label>` : ""}
       ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc([...new Set([...fixes.values()].map((f) => f.text))].join(" "))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
@@ -2712,7 +2796,8 @@ const swbEntry = (() => {
       q.ow = false;
       render(); persistSoon();
     }));
-    live([...heard].join(" "));
+    const old = wireReviewDate(stage, reviewedDate(), () => { q.ow = false; });
+    live([old, ...heard].join(" "));
     wireConsent(stage, bar);
     (stage.querySelector("[data-en-q-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
   }
@@ -2750,6 +2835,7 @@ const swbEntry = (() => {
       const qi = queueInput();
       // decyzje smart liczone jeszcze raz na świeżych danych — inne niż w podglądzie = „stale”, nic nie piszemy
       if (qi.meta && JSON.stringify(qi.meta) !== JSON.stringify(ui.queueMeta)) { toast(t("entryStale"), "warning"); render(); return; }
+      if (unseenNote(reviewedDate())) { render(); return; }
       const res = await swbEntry.commitMany({ ...qi.input, overwriteAll: q.ow, expect: ui.queuePlan ? ui.queuePlan.expect : null });
       if (!res.ok && res.reason !== "write-failed") {
         if (res.reason === "stale") { toast(t("entryStale"), "warning"); dropConsent(); }
@@ -2854,6 +2940,7 @@ const swbEntry = (() => {
     document.body.classList.add("en-active");
     setInert(true);
     requestWake();
+    dayTimer = setInterval(dayTick, 20000); // nie jeden budzik na północ: uśpiony Mac by go przespał
     // dymki stoją nad dolnym paskiem, a ten w kolejce ma na telefonie kilka rzędów przycisków
     const bar = /** @type {HTMLElement} */ (overlay.querySelector("#enBar"));
     // dymek sprzed otwarcia stał na telefonie u góry i układał się w dół: tu miejsce jest nad paskiem, więc układamy stos od nowa
@@ -2866,6 +2953,7 @@ const swbEntry = (() => {
   function close() {
     if (!ui.open) return;
     destroySuggests();
+    clearInterval(dayTimer);
     ui.open = false;
     overlay.classList.add("hidden");
     document.body.classList.remove("en-active");
@@ -2913,7 +3001,7 @@ const swbEntry = (() => {
         if (x.sheet !== sheet) return;
         if (x.rowIndex0 >= 0) x.rowIndex0 = swbShiftIndex(x.rowIndex0, "row", ops || []);
         const c = swbShiftIndex(currentStartCol + x.col, "col", ops || []); // przesunięcia liczą od kolumny A
-        if (c >= 0) x.col = c - currentStartCol;
+        x.col = c >= 0 ? c - currentStartCol : 0; // kolumny już nie ma: wiersz jest ten, więc pokazujemy jego początek
       });
     }
     if (!ui.scope || ui.wb !== before) return;
@@ -2949,8 +3037,10 @@ const swbEntry = (() => {
   document.addEventListener("visibilitychange", () => {
     if (!ui.open) return;
     if (document.visibilityState === "hidden") persistNow(); // iOS potrafi zamknąć aplikację w tle bez ostrzeżenia
-    else if (!wakeLock) requestWake();
+    else { dayTick(); if (!wakeLock) requestWake(); }
   });
+  // wpisane po północy w sylwestra ma już nowy rok, a to, co stało na kartce wcześniej, stary
+  overlay.addEventListener("input", () => { if (current()) freezeYears(); }, true);
   window.addEventListener("pagehide", () => { if (ui.open) persistNow(); });
   if (btn) btn.addEventListener("click", () => {
     open();

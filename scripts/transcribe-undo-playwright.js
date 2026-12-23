@@ -84,6 +84,24 @@ async function run() {
   await page.keyboard.press("Backspace"); await doneIs(start.done + 2);
   ok("seria cofnięta w całości", (await st()).pos === hiddenPos, await st());
 
+  // usunięty albo zaimportowany postęp: „Cofnij” nie ma już swojego odhaczenia i nie zdejmuje cudzego
+  await page.evaluate(() => document.getElementById("trHideDone").click());
+  const none = async (name) => { const n = (await st()).done; ok(`${name}: „Cofnij” znika`, !(await st()).undo, await st()); await page.keyboard.press("Backspace"); ok(`${name}: Backspace nic nie zdejmuje`, (await st()).done === n, await st()); };
+  await mark(); await page.evaluate(() => trDeleteScope(trScope)); await doneIs(0); await none("usunięty zapis arkusza");
+  await mark(); await page.evaluate(() => trClearAllScopes()); await doneIs(0); await none("usunięte wszystkie zapisy");
+  await mark(); await mark();
+  await page.evaluate(() => { const s = trLoadStore(); s.scopes["inny.xlsx::Lista"] = JSON.parse(JSON.stringify(s.scopes[trScope])); trSaveStore(s); trImportFromScope("inny.xlsx::Lista"); });
+  await none("import postępu");
+
+  // licznik poprzedniej serii (12 s) nie podmienia tego, co cofnie bieżąca
+  const burstOf = async (n) => { const from = (await st()).done; await page.focus("#trMarkBtn"); await page.keyboard.down(" "); await page.waitForFunction((x) => window.__transcribe.state().done >= x, from + n); return from; };
+  await page.evaluate(() => { const real = window.setTimeout; window.__late = null; window.setTimeout = (fn, ms, ...a) => { if (ms === 12000) { const id = real(() => {}, 1e8); window.__late = { id, fn, live: true }; return id; } return real(fn, ms, ...a); }; const clear = window.clearTimeout; window.clearTimeout = (id) => { if (window.__late && window.__late.id === id) window.__late.live = false; clear(id); }; });
+  await burstOf(3); await page.keyboard.up(" "); await page.waitForFunction(() => !window.__transcribe.state().turbo && window.__late);
+  const base = await burstOf(3); await page.evaluate(() => { if (window.__late.live) window.__late.fn(); }); // czas starego licznika minął w trakcie serii
+  await page.keyboard.up(" "); await page.waitForFunction(() => !window.__transcribe.state().turbo);
+  await page.keyboard.press("Backspace"); await page.waitForFunction(() => !window.__transcribe.state().undoVisible);
+  ok("druga seria cofa się w całości mimo starego licznika", (await st()).done === base, { base, now: await st() });
+
   ok("bez błędów JS", !errors.length, errors);
   await browser.close();
 }
