@@ -1,5 +1,5 @@
 // godziny-sumy-playwright.js — godziny w pasku, sumach i sortowaniu, SUMY.CZĘŚCIOWE po filtrze, widok po Cofnij, „Przywróć”.
-//   node scripts/godziny-sumy-playwright.js     ENGINE=webkit …
+//   node scripts/godziny-sumy-playwright.js     ENGINE=webkit …     PART=1 (godziny, sumy) albo PART=2 (widok, szkic); bez PART: całość
 // Oczekiwane wyniki sum częściowych: wyrocznia Excela (Mac, 2026-12-22).
 
 const pw = require("playwright");
@@ -11,6 +11,9 @@ const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
+const PART = process.env.PART || "";
+if (!["", "1", "2"].includes(PART)) throw new Error(`Nieznana część: PART=${PART}`);
+const LABEL = `godziny-sumy (${ENGINE}${PART && `, część ${PART}`})`;
 const VENV_PY = path.join(__dirname, "..", ".venv/bin/python");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "godziny-sumy-"));
 const py = (code, ...args) => {
@@ -19,12 +22,16 @@ const py = (code, ...args) => {
   return r.stdout;
 };
 const fails = [];
+const sec = () => `${Math.round(performance.now() / 1000)} s`;
+let last = "start";
 const same = (name, got, want) => {
   const ok = JSON.stringify(got) === JSON.stringify(want);
-  console.log(`${ok ? "ok  " : "BŁĄD"} ${name}`);
-  if (!ok) fails.push(`${name}\n      jest:   ${JSON.stringify(got)}\n      ma być: ${JSON.stringify(want)}`);
+  last = `${name} (${sec()})`;
+  // jedna linia: bramka pokazuje tylko te z ✗
+  console.log(`${ok ? "ok" : "✗ "} ${sec().padStart(5)}  ${name}${ok ? "" : ` | jest: ${JSON.stringify(got)} | ma być: ${JSON.stringify(want)}`}`);
+  if (!ok) fails.push(name);
 };
-setTimeout(() => { console.error(`BŁĄD godziny-sumy (${ENGINE}): przekroczony czas`); process.exit(1); }, 170000).unref();
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas ${sec()}, ostatnie sprawdzenie: ${last}`); process.exit(1); }, 170000).unref();
 
 // godziny (1900 i 1904), sumy częściowe z wynikami zapisanymi jak przez Excela, długi arkusz
 py(`
@@ -151,6 +158,7 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
   const stats = ({ sum, avg, min, max }) => [sum, avg, min, max];
   let page;
 
+  if (PART !== "2") {
   // ── 1 i 2: godziny ─────────────────────────────────────────────────────────
   for (const sys of ["1900", "1904"]) {
     page = await open(`${sys}.xlsx`);
@@ -216,7 +224,7 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
 
   // ── 3b: filtr nigdy nie trafia do pliku, a ekran nie miesza wyników ─────────
   const idle = async () => { await page.evaluate(() => swbFormulaWhenIdle(15000)); await settled(page); };
-  const step = async (fn, arg) => { await run(page, fn, arg); await idle(); };
+  const step = (fn, arg) => run(page, fn, arg); // settled czeka też na formuły
   const val = (...refs) => page.evaluate((r) => T.v(currentSheetName, ...r), refs);
   page = await open("male.xlsx");
   await idle();
@@ -279,6 +287,9 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
     await page.close();
   }
 
+  }
+
+  if (PART !== "1") {
   // ── 4: widok po Cofnij i Ponów wstawienia / usunięcia wiersza ──────────────
   page = await open("dlugi.xlsx");
   const view = () => page.evaluate(() => {
@@ -346,9 +357,11 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
   await ready(page);
   same(".xls po „Przywróć”: polski przecinek", [before, await page.evaluate(() => T.see("A2", "A3"))], [["1,50", "46361,00"], ["1,50", "46361,00"]]);
 
+  }
+
   same("bez błędów strony", errors, []);
   await browser.close();
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log(fails.length ? `\n✗ godziny-sumy (${ENGINE}):\n  ${fails.map((f) => `✗ ${f}`).join("\n  ")}` : `✅ godziny-sumy (${ENGINE})`);
+  console.log(fails.length ? `✗ ${LABEL}, porażek: ${fails.length}` : `✅ ${LABEL}, ${sec()}`);
   process.exit(fails.length ? 1 : 0);
-})().catch((e) => { console.error("BŁĄD", e); process.exit(1); });
+})().catch((e) => { console.error(`✗ ${LABEL}, po: ${last}:`, e); process.exit(1); });
