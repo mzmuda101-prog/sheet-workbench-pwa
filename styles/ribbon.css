@@ -974,6 +974,7 @@ body.rb-on.swb-nofile .main { margin-left: 0 !important; }
   body.ph-on .quick-search-popup-row .qs-flag::before { content: ""; position: absolute; inset: -5px 0; }
   /* krótka nazwa pod znaczkiem (data-short); czytnik czyta pełną z aria-label */
   body.ph-on .quick-search-popup-row .qs-flag::after { content: attr(data-short); display: block; margin-block-start: 5px; font: 500 10px/1 var(--font); letter-spacing: 0; }
+  [data-theme="dark"] body.ph-on .quick-search-popup-row .qs-flag[aria-pressed="true"]::after { color: color-mix(in srgb, currentColor 70%, white); } /* drobny napis na barwnym tle: kontrast co najmniej 4,5 */
   body.ph-on .quick-search-popup .seg-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; border: 0; border-radius: 0; overflow: visible; background: none; }
   body.ph-on .quick-search-popup :is(.seg-group [role="radio"], .qs-where > .btn.ghost, .qs-operators-toggle) {
     box-sizing: border-box; display: flex; align-items: center; justify-content: center; block-size: auto; min-block-size: 44px; padding: 4px 6px;
