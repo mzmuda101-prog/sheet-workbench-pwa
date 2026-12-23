@@ -90,6 +90,8 @@ async function run() {
   check("2a. czas dymka rośnie z długością tekstu, najwyżej 20 s", times === "2800,2800,5000,6300,8500,6000,9500,20000,9000,20000", times);
   await page.evaluate(() => {
     document.querySelectorAll(".toast").forEach((x) => x.remove());
+    window.__d = { t0: performance.now(), gaps: [] }; { let l = performance.now(); const f = (n) => { __d.gaps.push(Math.round(n - l)); l = n; if (n - __d.t0 < 9000) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+    document.addEventListener("pointermove", () => { __d.hover ??= Math.round(performance.now() - __d.t0); });
     toast("stos A", "warning", { duration: 60000 }); toast("stos B", "error", { duration: 60000 }); toast("stos C krótki", "warning", { duration: 3500 });
   });
   // jednorazowa podpowiedź (rozsunięcie brzegów) startuje po 450 ms i trwa ~260 ms + przejście; stały sleep skracany
@@ -99,6 +101,7 @@ async function run() {
   await page.waitForTimeout(500); // dokończenie przejścia transform
   const geo = () => page.evaluate(() => [...document.querySelectorAll(".toast:not(.out)")].reverse().map((el) => { const r = el.getBoundingClientRect(); return { t: el.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), behind: el.classList.contains("is-behind") }; }));
   let g = await geo();
+  const d1 = await page.evaluate(() => ({ at: Math.round(performance.now() - __d.t0), nudge: !!window.__nudgeSeen, raf: toastRaf }));
   check("2b. stos złożony: przedni bez is-behind, starsze schowane i wystają najwyżej ~25 px", g.length === 3 && !g[0].behind && g[1].behind && g[2].behind && g[0].top - g[2].top <= 25 && g[0].top - g[2].top > 0, g);
   await page.mouse.move(0, 0);
   const box = await page.locator(".toast:not(.out)").last().boundingBox();
@@ -106,6 +109,8 @@ async function run() {
   await sleep(3700); // dłużej niż 3,5 s „stosu C” (zapas na wolne CI) — rozłożony stos nie znika
   g = await geo();
   check("2b. najechanie: stos rozłożony, dymki się nie nakładają, krótki dymek nie zniknął", g.length === 3 && g.every((x, i) => i === 0 || x.bottom <= g[i - 1].top) && g.every((x) => !x.behind), g);
+  const d2 = await page.evaluate(() => ({ hover: __d.hover, frames: __d.gaps.length, max: Math.max(...__d.gaps) }));
+  if (process.env.SLEEP_SCALE === "0.5") { console.log(`✗ POMIAR ux ${JSON.stringify({ d1, d2 })}`); fails.push("pomiar"); }
   await page.mouse.move(5, 5);
   await sleep(500);
   g = await geo();

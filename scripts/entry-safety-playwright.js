@@ -961,7 +961,7 @@ async function run() {
     if (ONLY.length && !ONLY.includes(name)) continue;
     const t0 = Date.now();
     try { await fn(); } catch (e) { failures.push(`${name}. przerwane: ${String(e.message).split("\n").slice(0, process.env.DEBUG ? 12 : 3).join(" ")} · ${await toasts().catch(() => "")}`); }
-    if (process.env.DEBUG) console.log(name, Date.now() - t0, "ms");
+    (globalThis.DIAG ||= []).push(`${name}:${Math.round((Date.now() - t0) / 100) / 10}`);
   }
   ok("bez błędów JS", !errors.length, errors);
   await browser.close();
@@ -971,5 +971,6 @@ async function run() {
 run().catch((e) => failures.push(e.message)).then(() => {
   const label = `entry-safety (${ENGINE}${MOBILE ? ", telefon" : ""})`;
   if (failures.length) { console.log(`❌ ${label}`); failures.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
+  if (process.env.SLEEP_SCALE === "0.5") { console.log(`✗ POMIAR ${label}: ${globalThis.DIAG.join(" ")}`); process.exit(1); }
   console.log(`✅ ${label}: wszystko przeszło`);
 });
