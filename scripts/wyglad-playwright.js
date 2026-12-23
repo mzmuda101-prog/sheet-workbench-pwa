@@ -47,6 +47,7 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
 
     await page.tap("#nlqOpenBtn");
     await page.waitForFunction(() => document.getElementById("nlqBtn")?.getClientRects().length);
+    const POP = "#quickSearchPopup";
     const out = await page.evaluate(() => {
       const box = document.querySelector(".quick-search-popup-box"), p = box.getBoundingClientRect();
       const rect = (s) => [...box.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
@@ -61,6 +62,24 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
       };
     });
     check(`${width}: w oknie „Szukaj w tabeli” nic nie wystaje za okno ani za ekran`, out.l >= 0 && out.r <= width && !out.wide.length, out);
+    check(`${width}: okno szukania — rzędy mają równe krawędzie, kafle równe szerokości i co najmniej 44 px`, out.rows.every((r) => near(r.l, out.rows[0].l) && near(r.r, out.rows[0].r) && r.h >= 43.5 && r.w.every((w) => near(w, r.w[0])) && r.t.every((t) => near(t, r.t[0]))), out.rows);
+    check(`${width}: okno szukania — podpowiedź mieści się w polu`, out.hint[0] <= out.hint[1], out.hint);
+    check(`${width}: znaczki ≠ = a… .* równo rozstawione, pole dotyku co najmniej 40 px`, out.flags.length === 4 && out.flags.every((f, i, a) => f.tall && (!i || near(f.x - a[i - 1].x, a[1].x - a[0].x))), out.flags);
+    // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
+    const same = [];
+    for (const sel of [...["negate", "equals", "starts_with", "regex"].map((f) => `[data-qs-flag=${f}]`), ...["highlight", "cells", "filter-cells", "filter"].map((v) => `[role=radio][data-value=${v}]`), "#qsAllSheetsPopup", ".qs-operators-toggle"]) {
+      const el = page.locator(`${POP} ${sel}`), style = () => el.evaluate((e) => { const c = getComputedStyle(e); return [c.borderColor, c.color, c.backgroundColor].join(); });
+      const before = await style();
+      await el.tap();
+      await page.waitForTimeout(250);
+      if (await style() === before) same.push(sel);
+    }
+    check(`${width}: każdy włączony znaczek i kafel się wyróżnia`, !same.length, same);
+    check(`${width}: Operatory to nadal przełącznik z pełną nazwą`, await page.getByRole("switch", { name: "Operatory wyszukiwania" }).and(page.locator("#quickSearchPopupOperators")).isChecked());
+    await page.setViewportSize({ width, height: 320 });
+    const low = await page.evaluate(() => { const b = document.getElementById("quickSearchPopupBtn"); b.scrollIntoView({ block: "end" }); const r = b.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; });
+    check(`${width}: przy klawiaturze (niskie okno) da się dojechać do „Szukaj”`, low[0] >= 0 && low[1] <= low[2], low);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 });
     await page.keyboard.press("Escape");
 
     await page.tap("#appMenuBtn");
