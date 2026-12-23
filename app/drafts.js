@@ -31,6 +31,7 @@ const swbDrafts = (() => {
   let storedBytes = null;
   let stamp = null; // { size, lastModified } oryginału na dysku, gdy szkic powstał
   let persistAsked = false;
+  let entryInDraft = false;
   let suspended = 0; // >0 = trwa przywracanie (handleFile nie kasuje szkicu)
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("swb-drafts") : null;
 
@@ -82,11 +83,15 @@ const swbDrafts = (() => {
   let restoring = null; // „Przywróć” w toku: arkusz jeszcze się wczytuje
 
   // ── zapis szkicu ───────────────────────────────────────────────────────────
-  async function writeNow() {
+  async function writeNow(leaving = document.visibilityState === "hidden") {
     clearTimeout(timer);
     timer = 0;
-    if (!originalFileBytes || !workbook || !hasUnsavedChanges) return;
-    const count = editCount(pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
+    if (!originalFileBytes || !workbook) return;
+    let withEntry = null; // edycje razem z niedokończonym wpisem w komórce (ui-controls.js)
+    if (leaving) try { withEntry = swbOpenEntryEdits(); } catch (e) { console.error("Szkic bez otwartego wpisu", e); } // reszta zmian i tak idzie do szkicu
+    if (withEntry) entryInDraft = true;
+    if (!hasUnsavedChanges && !withEntry) return;
+    const count = editCount(withEntry || pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
     if (!count && !swbStructureDirty) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
     const wb = workbook;
@@ -105,7 +110,7 @@ const swbDrafts = (() => {
       id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
-        view, edits: pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
+        view, edits: withEntry || pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
         isNew: currentFileIsNew, headerRow: headerRowEl?.value || "", autoHeader: !!autoHeaderRowEl?.checked,
         ...(wait && { view: wait.view, sheet: wait.sheet, headerRow: wait.headerRow, autoHeader: wait.autoHeader }),
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
@@ -135,8 +140,14 @@ const swbDrafts = (() => {
     timer = setTimeout(() => { saving = writeNow().finally(() => { saving = null; }); }, delay);
   }
   function saveImmediately() {
-    if (suspended || !hasUnsavedChanges || !originalFileBytes) return;
-    saving = writeNow().finally(() => { saving = null; });
+    if (suspended) return;
+    saving = writeNow(true).finally(() => { saving = null; });
+  }
+  // Pole w komórce zamknięte: szkic zapisany w tle może mieć wpis porzucony przez Esc.
+  function entryClosed() {
+    if (!entryInDraft) return;
+    entryInDraft = false;
+    if (hasUnsavedChanges) save(); else dropOwn();
   }
   async function dropOwn() {
     const id = sessionId; // po otwarciu innego pliku sesja dostaje nowy numer, zanim skończy się czekanie
@@ -357,7 +368,7 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
+  return { init, save, saveImmediately, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
 })();
 
 // Inny plik przy niezapisanych zmianach: pytamy (dawniej Sheet podmieniał plik bez słowa —

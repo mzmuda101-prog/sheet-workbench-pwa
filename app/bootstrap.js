@@ -812,11 +812,12 @@ document.addEventListener("keydown", (e) => {
       }
     } else if (e.key.length === 1) {
       // komórka przewinięta daleko poza ekran nie jest narysowana: wróć do niej, jak Excel, zamiast gubić znak
+      const left = swbTakeLeftEntry();
       if (!findCellElement(focusedCellState)) syncFocusedCellInDom({ clearMissing: false, scroll: true });
       const td = findCellElement(focusedCellState);
       if (td) {
         e.preventDefault();
-        openCellEditor(td, { initialChar: e.key });
+        openCellEditor(td, { initialChar: left + e.key });
         return;
       }
     }

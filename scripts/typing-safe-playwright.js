@@ -1,7 +1,7 @@
 // typing-safe-playwright.js — żaden znak wpisany z klawiatury nie ginie i nie trafia do innej komórki,
 // także gdy w połowie wpisu coś przerysowuje tabelę (wynik formuły z tła, filtr, zmiana rozmiaru okna…).
 //   node scripts/typing-safe-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)
-//   SERIE=20 — więcej losowych serii (seria = 30 wpisów w każdym tempie), SEED=7 — inne losowanie
+//   SERIE=20 — więcej losowych serii (seria = 30 wpisów w każdym tempie), SEED=7 — inne losowanie, TYLKO=serie — jedna grupa
 // 1. zdarzenie dokładnie w połowie wpisu, 2. pasek formuły, Wpisywanie i składanie znaków, 3. serie co 30, 60 i 90 ms.
 
 const pw = require("playwright");
@@ -11,6 +11,7 @@ const settled = require("./table-settled.js");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const MOBILE = process.env.MOBILE === "1";
+const ONLY = process.env.TYLKO || ""; // zdarzenia | przerwy | dotyk | serie
 const SERIE = Number(process.env.SERIE || 1);
 const LABEL = `bezpieczne pisanie (${ENGINE}${MOBILE ? ", 390 px" : ""})`;
 const VIEW = MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 860 };
@@ -20,13 +21,14 @@ const ok = (name, cond, got) => {
   console.log(`${cond ? "ok" : "✗ "} ${name}${cond ? "" : ` | jest: ${JSON.stringify(got)}`}`);
   if (!cond) fails.push(name);
 };
-setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000 * SERIE).unref();
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000 * Math.max(1, SERIE)).unref();
 
-function fixture() {
+// plain = same zwykłe formuły (C+D): liczą się w tym samym zadaniu co wpis, bez Workera
+function fixture({ plain = false } = {}) {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([["Nr", "Kat", "Kwota", "Druga", "Tlo", "Suma"], ...Array.from({ length: ROWS }, (_, i) => [i + 1, "ABC"[i % 3], 5, 5, 5, 10])]);
   for (let r = 2; r <= ROWS + 1; r++) {
-    if (r <= 200) ws[`E${r}`] = { t: "n", v: 5, f: `INDIRECT("C${r}")` }; // ADR.POŚR liczy Worker, wynik przychodzi w trakcie pisania
+    if (r <= 200 && !plain) ws[`E${r}`] = { t: "n", v: 5, f: `INDIRECT("C${r}")` }; // ADR.POŚR liczy Worker, wynik przychodzi w trakcie pisania
     ws[`F${r}`] = { t: "n", v: 10, f: `C${r}+D${r}` };
   }
   XLSX.utils.book_append_sheet(wb, ws, "Dane");
@@ -34,8 +36,9 @@ function fixture() {
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 }
 
-async function open(browser) {
-  const page = await (await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: VIEW, ...(MOBILE ? { hasTouch: true, isMobile: true } : {}) })).newPage();
+const TOUCH = { hasTouch: true, isMobile: true };
+async function open(browser, { context = {}, ...file } = {}) {
+  const page = await (await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: VIEW, ...(MOBILE ? TOUCH : {}), ...context })).newPage();
   page.setDefaultTimeout(20000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(e.stack || e.message));
@@ -45,7 +48,7 @@ async function open(browser) {
   });
   await page.goto(APP_URL);
   await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); });
-  await load(page);
+  await load(page, "pisanie.xlsx", file);
   await page.evaluate(() => {
     sheetEditUi.setMode("edit");
     const at = (ref) => { const { r, c } = XLSX.utils.decode_cell(ref); return [`wide:${r}`, c - currentStartCol]; };
@@ -55,13 +58,30 @@ async function open(browser) {
       focus: () => focusedCellState && XLSX.utils.encode_cell({ r: Number(focusedCellState.rowKey.split(":")[1]), c: focusedCellState.colIndex0 + currentStartCol }),
       field: () => activeCellEditor && activeCellEditor.input.isConnected ? activeCellEditor.input.value : null,
       shown: (ref) => { const [k, c] = at(ref); return findCellElement({ rowKey: k, colIndex0: c })?.textContent ?? null; },
+      f: (ref) => workbook.Sheets[currentSheetName][ref]?.f ?? null,
+      at,
+      async leave() { // aplikacja schodzi w tło; na koniec szkic jest już na dysku
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        await swbDrafts._flush();
+      },
+      async back() {
+        delete document.visibilityState;
+        document.dispatchEvent(new Event("visibilitychange"));
+        await T.frames(2);
+      },
+      draft: (ref) => new Promise((done, bad) => { // wpis komórki w szkicu na dysku; null = szkicu nie ma
+        const r = indexedDB.open("swb-drafts", 1);
+        r.onerror = () => bad(r.error);
+        r.onsuccess = () => { const q = r.result.transaction("drafts").objectStore("drafts").get(swbDrafts._id()); q.onsuccess = () => { r.result.close(); done(q.result ? q.result.data.edits?.Dane?.[ref] ?? {} : null); }; };
+      }),
       frames: (n) => new Promise((done) => { const step = () => (n-- ? requestAnimationFrame(step) : done()); step(); }),
     };
   });
   return page;
 }
-async function load(page, name = "pisanie.xlsx") {
-  await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(fixture()) });
+async function load(page, name, file) {
+  await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(fixture(file)) });
   await page.waitForFunction(() => currentDisplayModel && document.querySelector("#dataTable tr.header-row th"));
   await settled(page);
 }
@@ -122,17 +142,16 @@ async function midEntry(page) {
   }
 }
 // ADR.POŚR i zwykła suma liczą z wpisanej komórki; na ekran wchodzą po chwili, więc czekamy na skutek
-async function fresh(page, name, r, v = 1037) {
-  const read = ([a, want]) => { const got = [`E${a}`, `F${a}`].map((ref) => [T.v(ref), Number(String(T.shown(ref)).replace(/\s/g, ""))]); return want === undefined ? got : got.every((x, i) => x[0] === want + i * 5 && x[1] === want + i * 5); };
-  await page.waitForFunction(read, [r, v], { timeout: 6000 }).catch(() => {});
-  ok(`${name}: po wpisie wyniki formuł świeże w danych i na ekranie`, await page.evaluate(read, [r, v]), await page.evaluate(read, [r]));
+async function fresh(page, name, r, v = 1037, cols = ["E", "F"]) {
+  const read = ([a, cols, want]) => { const got = cols.map((c) => c + a).map((ref) => [T.v(ref), Number(String(T.shown(ref)).replace(/\s/g, ""))]); return want === undefined ? got : got.every((x, i) => { const w = want + (cols[i] === "F" ? 5 : 0); return x[0] === w && x[1] === w; }); };
+  await page.waitForFunction(read, [r, cols, v], { timeout: 6000 }).catch(() => {});
+  ok(`${name}: po wpisie wyniki formuł świeże w danych i na ekranie`, await page.evaluate(read, [r, cols, v]), await page.evaluate(read, [r, cols]));
 }
 
 // ── 2. inne miejsca i sposoby pisania ────────────────────────────────────────
 async function otherWays(page) {
   const start = async (ref) => { await page.evaluate((x) => T.pick(x), ref); };
   const vals = (...refs) => page.evaluate((list) => [...list.map((x) => T.v(x)), T.focus()], refs);
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const draw = () => page.evaluate(async () => { renderActiveTable(); rebuildCurrentSheetData(); await T.frames(2); });
 
   await start("C60"); await press(page, "107"); await page.keyboard.press("ArrowLeft"); await draw(); await press(page, "3"); await page.keyboard.press("Enter");
@@ -192,7 +211,8 @@ async function otherWays(page) {
     activeCellEditor.input.dispatchEvent(new FocusEvent("blur"));
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
-    window.__naBoku = T.v("C82"); // system może zamknąć aplikację w tle: wpis musi już być w arkuszu
+    await swbDrafts._flush();
+    window.__naBoku = (await T.draft("C82"))?.v; // system może zamknąć aplikację w tle: wpis musi już być w szkicu
     delete document.visibilityState;
     document.dispatchEvent(new Event("visibilitychange"));
     await T.frames(2);
@@ -264,6 +284,141 @@ async function otherWays(page) {
   ok("inny plik otwarty w trakcie wpisu: wpis nie wchodzi do nowego pliku", same(got, [true, 5, 7, null]), got);
 }
 
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Aplikacja schodzi w tło w połowie wpisu: szkic ma już to, co wpisano, ale wpis dalej jest niezatwierdzony.
+async function leaveAndReturn(page) {
+  const start = async (ref) => { await page.evaluate((x) => T.pick(x), ref); };
+  const away = () => page.evaluate(async () => { await T.leave(); });
+  const back = () => page.evaluate(async () => { await T.back(); });
+  await page.evaluate(async () => { await swbFormulaWhenIdle(15000); });
+  await settled(page);
+
+  await start("C110"); await press(page, "1"); await away();
+  const draft = await page.evaluate(() => T.draft("C110"));
+  await back(); await page.keyboard.press("Escape"); await settled(page);
+  let got = await page.evaluate(() => [T.v("C110"), T.shown("C110"), T.v("F110"), T.field()]);
+  ok("ukrycie aplikacji w połowie wpisu: szkic ma to, co wpisano", draft?.v === 1, draft);
+  ok("ukrycie, powrót i Esc: wraca stara wartość", same(got, [5, "5", 10, null]), got);
+
+  await start("C112"); await press(page, "10"); await away(); await back(); await away(); await back(); // dwa razy
+  await press(page, "37"); await page.keyboard.press("Enter");
+  got = await page.evaluate(() => { const list = [T.v("C112")]; undoLast(); list.push(T.v("C112")); redoLast(); list.push(T.v("C112")); undoLast(); return list; });
+  ok("ukrycie w połowie wpisu: cały wpis to jeden krok Cofnij i Ponów", same(got, [1037, 5, 1037]), got);
+
+  // po Cofnij czeka krok „Ponów”; ukrycie i Esc nie mogą go zabrać ani zapisać komórki jako zmienionej
+  await start("C114"); await press(page, "9"); await away(); await back(); await page.keyboard.press("Escape");
+  got = await page.evaluate(() => { const edit = pendingEdits.Dane?.C114 ?? null; redoLast(); const v = T.v("C112"); undoLast(); return [edit, v]; });
+  ok("ukrycie i Esc: Ponów dalej działa, komórka nie jest zmieniona", same(got, [null, 1037]), got);
+
+  await start("C116"); await press(page, "77"); await away(); await back(); await page.keyboard.press("Enter");
+  got = await page.evaluate(() => { const list = [T.v("C116")]; undoLast(); list.push(T.v("C116")); return list; });
+  ok("ukrycie, powrót i od razu Enter: wpis zapisany, jedno Cofnij", same(got, [77, 5]), got);
+
+  // zastąpiona formuła wraca po Esc, a dopisana trafia do szkicu
+  await start("F118"); await press(page, "3"); await away(); await back(); await page.keyboard.press("Escape"); await settled(page);
+  got = await page.evaluate(() => [T.f("F118"), T.v("F118"), T.shown("F118")]);
+  ok("ukrycie i Esc na komórce z formułą: formuła zostaje", same(got, ["C118+D118", 10, "10"]), got);
+  await start("D120"); await press(page, "=C120*2"); await away();
+  got = await page.evaluate(async () => [(await T.draft("D120"))?.f, T.field()]);
+  await back(); await page.keyboard.press("Escape"); await settled(page);
+  got.push(...await page.evaluate(() => [T.f("D120"), T.v("D120"), T.v("F120")]));
+  ok("ukrycie w trakcie pisania formuły: jest w szkicu, a Esc ją porzuca", same(got, ["C120*2", "=C120*2", null, 5, 10]), got);
+
+  // nowy wiersz pod danymi: szkic bierze go razem z dopisaną formułą, a po Esc arkusz jest taki jak przedtem
+  await start(`A${ROWS + 1}`); await page.keyboard.press("Enter"); await start(`C${ROWS + 2}`);
+  got = [await page.evaluate(() => workbook.Sheets.Dane["!ref"])];
+  await press(page, "7"); await away();
+  got.push(await page.evaluate(async (r) => [(await T.draft(`C${r}`))?.v, (await T.draft(`F${r}`))?.f, T.v(`C${r}`)], ROWS + 2));
+  await back(); await page.keyboard.press("Escape");
+  got.push(await page.evaluate(() => workbook.Sheets.Dane["!ref"]));
+  ok("ukrycie i Esc w nowym wierszu: szkic go ma, arkusz nie rośnie", same(got, [`A1:F${ROWS + 1}`, [7, `C${ROWS + 2}+D${ROWS + 2}`, null], `A1:F${ROWS + 1}`]), got);
+  await start("C120"); await settled(page);
+
+  // plik bez żadnej zmiany: po Esc nie zostaje szkic „Niezapisana praca” z porzuconym wpisem
+  await page.evaluate(async () => { undoStack = []; redoStack = []; pendingEdits = {}; setDirtyState(false); await swbDrafts._flush(); });
+  await start("C122"); await press(page, "8"); await away();
+  got = [await page.evaluate(async () => (await T.draft("C122"))?.v)];
+  await back(); await page.keyboard.press("Escape");
+  await page.waitForFunction(async () => (await T.draft("C122")) === null, null, { timeout: 4000 }).catch(() => {});
+  got.push(...await page.evaluate(async () => [await T.draft("C122"), hasUnsavedChanges]));
+  ok("ukrycie i Esc w niezmienionym pliku: porzucony wpis nie zostaje w szkicu", same(got, [8, null, false]), got);
+}
+
+// Przewinięcie daleko od otwartego wpisu zapisuje go. Dopisywać można tylko, dopóki tej komórki nie widać.
+async function scrollAwayAndBack(page) {
+  const wheel = async (px) => { for (let i = 0; i < 20; i++) { await page.evaluate((d) => { tableWrapEl.scrollTop += d; }, px / 20); await page.evaluate(() => T.frames(1)); } };
+  const away = async () => { await wheel(14000); await page.waitForFunction(() => !activeCellEditor); };
+  const back = async (ref) => { await page.evaluate((r) => { const [rowKey] = T.at(r); swbVirt.ensureRowRendered(rowKey); findCellElement(focusedCellState).scrollIntoView({ block: "center" }); }, ref); await settled(page); };
+  const enter = async (ref, text) => { await press(page, text); await page.keyboard.press("Enter"); return page.evaluate((r) => [T.v(r), T.focus()], ref); };
+
+  await page.evaluate(() => T.pick("C14")); await press(page, "10"); await away(); await wheel(-14000); await settled(page);
+  let got = [await page.evaluate(() => [T.field(), T.shown("C14")]), await enter("C14", "5")];
+  ok("przewinięcie daleko i powrót: następna liczba zastępuje wpis, nie dopisuje się", same(got, [[null, "10"], [5, "C15"]]), got);
+
+  await page.evaluate(() => T.pick("C16")); await press(page, "10"); await away(); await back("C16"); await away();
+  got = await enter("C16", "6");
+  ok("powrót do wpisu i znów daleko: następna liczba zastępuje wpis", same(got, [6, "C17"]), got);
+
+  // wynik ADR.POŚR przychodzi, gdy komórki nie widać; formuła dalej jest tym samym wpisem
+  await page.evaluate(() => T.pick("D18")); await press(page, "="); await page.keyboard.insertText('ADR.POŚR("C18")'); await away();
+  await page.evaluate(async () => { await swbFormulaWhenIdle(15000); await T.frames(2); });
+  await press(page, "+1"); await page.keyboard.press("Enter");
+  got = await page.evaluate(() => T.f("D18"));
+  ok("przewinięcie daleko w połowie formuły: dopisek nie kasuje jej początku", got === 'INDIRECT("C18")+1', got);
+  await settled(page);
+}
+
+// Dotknięcie, po którym system nie przysłał ani puszczenia, ani przerwania: pisanie z klawiatury i tak odświeża tabelę.
+async function stuckPress(page) {
+  await page.evaluate(() => { T.pick("C20"); findCellElement({ rowKey: "wide:22", colIndex0: 2 }).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 7, pointerType: "touch", button: 0, buttons: 1 })); });
+  await press(page, "1037"); await page.keyboard.press("Enter");
+  await fresh(page, "dotyk bez puszczenia, potem pisanie", 20);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, pointerType: "touch" })));
+}
+
+// Wynik formuły dodał wiersz (lista rozlana niżej), a ktoś właśnie pisał: panel analizy nie może zostać przy starych wierszach.
+async function panelsAfterHeldRebuild(page) {
+  await page.evaluate(() => { document.getElementById("panel-sheet-inspector").open = true; T.pick("C24"); });
+  await settled(page);
+  await press(page, "4");
+  await page.evaluate((r) => { // tak samo robi to wynik z Workera (repaint w formula-calc.js)
+    workbook.Sheets.Dane[`A${r}`] = { t: "n", v: 12345 }; swbEnsureSheetRef(workbook.Sheets.Dane, r - 1, 0);
+    bumpSheetDataStamp(); rebuildCurrentSheetData(); scheduleViewRefresh({ analyses: true });
+  }, ROWS + 2);
+  await page.waitForFunction(() => ANALYSIS_PANELS.inspector.seen === sheetDataStamp, null, { timeout: 8000 }).catch(() => {});
+  await page.keyboard.press("Escape");
+  const read = () => [baseRows.length, ANALYSIS_PANELS.inspector.rows === viewRows, ANALYSIS_PANELS.columns.rows === viewRows];
+  await page.waitForFunction((n) => baseRows.length === n && ANALYSIS_PANELS.inspector.rows === viewRows && ANALYSIS_PANELS.columns.rows === viewRows, ROWS + 1, { timeout: 5000 }).catch(() => {});
+  const got = await page.evaluate(read);
+  ok("nowy wiersz z wyniku formuły w trakcie pisania, potem Esc: panel liczy z nowych wierszy", same(got, [ROWS + 1, true, true]), got);
+  await page.evaluate((r) => { document.getElementById("panel-sheet-inspector").open = false; delete workbook.Sheets.Dane[`A${r}`]; bumpSheetDataStamp(); rebuildCurrentSheetData(); }, ROWS + 2);
+  await settled(page);
+}
+
+// Palcem: przeglądarka wysyła puszczenie PRZED mousedown, który zapisuje wpis. Przy zwykłych formułach tabela rysowała się
+// między mousedown a kliknięciem: stuknięcie przepadało, a następna liczba nadpisywała poprzednią. Telefon i iPad z klawiaturą.
+async function touchPlain(browser) {
+  for (const [device, viewport] of [["telefon", { width: 390, height: 844 }], ["iPad", { width: 1024, height: 1366 }]]) {
+    const page = await open(browser, { plain: true, context: { ...TOUCH, viewport } });
+    const bad = [];
+    for (let k = 0; k < 6; k++) {
+      const r = 4 + k * 2, v = 1000 + k, w = 2000 + k;
+      await page.evaluate((ref) => T.pick(ref), `C${r}`);
+      await press(page, String(v), 20);
+      const [x, y] = await page.evaluate((ref) => { const [rowKey, colIndex0] = T.at(ref); const b = findCellElement({ rowKey, colIndex0 }).getBoundingClientRect(); return [b.x + b.width / 3, b.y + b.height / 2]; }, `C${r + 1}`);
+      await page.touchscreen.tap(x, y);
+      await page.waitForFunction((ref) => T.focus() === ref, `C${r + 1}`, { timeout: 1500 }).catch(() => {});
+      await press(page, String(w), 20); await page.keyboard.press("Enter");
+      const got = await page.evaluate(([a, b]) => [T.v(a), T.v(b)], [`C${r}`, `C${r + 1}`]);
+      if (!same(got, [v, w])) bad.push([`C${r}`, [v, w], got]);
+    }
+    ok(`dotyk (${device}), same zwykłe formuły: stuknięcie innej komórki po wpisie i następny wpis`, !bad.length && !page.errors.length, { bad, bledy: page.errors });
+    await fresh(page, `dotyk (${device})`, 4, 1000, ["F"]);
+    await page.context().close();
+  }
+}
+
 // Wynik formuły czeka na koniec przewijania. Zegar Safari bywa zaokrąglony, licznik odpalał się wtedy „za wcześnie”
 // i wynik nie wchodził na ekran wcale. Tu zegar strony chodzi co 100 ms, więc za wczesny licznik jest pewny.
 async function idleAlways(page) {
@@ -318,17 +473,20 @@ async function series(page, delay, seed) {
 
 (async () => {
   const browser = await pw[ENGINE].launch();
-  const page = await open(browser);
-  if (process.env.TYLKO !== "serie") {
-    await midEntry(page);
-    await idleAlways(page);
-    await otherWays(page);
-  }
-  ok("bez błędów strony", !page.errors.length, page.errors);
-  await page.context().close();
+  const groups = {
+    zdarzenia: async () => { const page = await open(browser); await midEntry(page); await idleAlways(page); await otherWays(page); return page; },
+    przerwy: async () => { const page = await open(browser); await leaveAndReturn(page); await scrollAwayAndBack(page); await stuckPress(page); await panelsAfterHeldRebuild(page); return page; },
+    dotyk: () => touchPlain(browser),
+  };
+  await Promise.all(Object.entries(groups).filter(([name]) => !ONLY || ONLY === name).map(async ([name, run]) => {
+    const page = await run();
+    if (!page) return;
+    ok(`bez błędów strony (${name})`, !page.errors.length, page.errors);
+    await page.context().close();
+  }));
   const seed0 = Number(process.env.SEED || 1);
   let typed = 0;
-  for (let s = 0; s < SERIE; s++) {
+  for (let s = 0; s < SERIE && (!ONLY || ONLY === "serie"); s++) {
     await Promise.all([30, 60, 90].map(async (delay) => {
       const p = await open(browser);
       const bad = await series(p, delay, seed0 + s * 10 + delay);

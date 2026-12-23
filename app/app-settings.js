@@ -10,12 +10,12 @@
 const SWB_WHATS_NEW = [
   { v: "v1.16.34", pl: [
     "Szybkie pisanie nie gubi już cyfr. W arkuszu z formułami, na przykład ADR.POŚR, z wpisanego 1037 potrafiło zostać 37. Teraz tabela czeka z odświeżeniem, aż skończysz wpis.",
-    "Po wpisie możesz od razu kliknąć inną komórkę i pisać dalej. Wcześniej w arkuszu z formułami kliknięcie potrafiło przepaść, a nowa liczba zastępowała poprzednią.",
-    "Gdy w połowie wpisu przejdziesz do innej aplikacji albo przewiniesz arkusz daleko w dół, po powrocie piszesz dalej w tej samej komórce.",
+    "Po wpisie możesz od razu kliknąć albo stuknąć inną komórkę i pisać dalej. Wcześniej w arkuszu z formułami to kliknięcie potrafiło przepaść, a nowa liczba zastępowała poprzednią.",
+    "Gdy w połowie wpisu przejdziesz do innej aplikacji, po powrocie piszesz dalej w tej samej komórce, a Esc przywraca starą wartość.",
   ], en: [
     "Fast typing no longer loses digits. In a sheet with formulas such as INDIRECT, typing 1037 could leave 37. The table now waits to refresh until you finish the entry.",
-    "After an entry you can click another cell right away and keep typing. In a sheet with formulas the click could get lost and the new number replaced the previous one.",
-    "If you switch to another app or scroll far down in the middle of an entry, you carry on typing in the same cell when you come back.",
+    "After an entry you can click or tap another cell right away and keep typing. In a sheet with formulas the click could get lost and the new number replaced the previous one.",
+    "If you switch to another app in the middle of an entry, you carry on typing in the same cell when you come back, and Esc restores the old value.",
   ] },
   { v: "v1.16.33", pl: [
     "Na telefonie sumy mają cały dolny pasek i większe cyfry. Otwiera je Σ, a zamyka krzyżyk w tym samym miejscu. Dopóki są otwarte, karty arkuszy ustępują im miejsca, a liczby idą za zaznaczeniem. Tak samo po obróceniu telefonu.",

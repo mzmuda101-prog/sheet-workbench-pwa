@@ -487,6 +487,7 @@ const swbVirt = (() => {
     if (typeof syncFocusedCellInDom === "function") syncFocusedCellInDom({ clearMissing: false, passive: true });
     if (typeof syncSelectedCellInDom === "function") syncSelectedCellInDom({ clearMissing: false });
     if (typeof syncRangeHighlightInDom === "function") syncRangeHighlightInDom();
+    swbForgetSeenEntry(); // ui-controls.js
   }
 
   // Przewinięcie na sam dół (pasek przewijania, End, „machnięcie”), gdy wysokości dalszych wierszy
