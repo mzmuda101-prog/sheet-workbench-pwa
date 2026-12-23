@@ -4463,6 +4463,7 @@ const STATIC_TRANSLATIONS = {
     aiFailed: "Asystent AI nie odpowiedział: {msg}",
     nlqPlaceholder: "Opisz słowami, np. otwarte sprawy Kowalskiej dłużej niż 30 dni",
     nlqAria: "Opisz słowami, czego szukasz",
+    nlqPlaceholderShort: "Opisz, czego szukasz",
     nlqRun: "Zrozum",
     nlqOpenAria: "Zapytaj zwykłymi słowami",
     nlqUnderstood: "Zrozumiałem:",
@@ -4560,6 +4561,7 @@ const STATIC_TRANSLATIONS = {
     quickSearchOperatorsLabel: "&&·||",
     quickSearchOperatorsTitle: "Włącz operatory szukania: || (lub) · && (oraz) · ! (bez słowa) · {…} (grupowanie) · >> (większe) · << (mniejsze; z „=” → ≥/≤) · dl>>/dl<< (długość tekstu) · Kolumna:wartość (tylko ta kolumna) · @notatka (wiersze z notatką; @notatka:słowo — w treści, !@notatka — bez notatek). /| Przykłady: „Kowalski && Faktura”, „>>1000”, „dl>>20”, „Status:!Anulowana”, „Kwota:>>1000”, „!\"Jan Kowalski\"”, „@notatka:faktura”.",
     searchOperatorsToggle: "Operatory wyszukiwania",
+    searchOperatorsShort: "Operatory",
     searchOperatorsTitle: "Operatory wyszukiwania",
     arrows: "Strzałki",
     clickKey: "Klik",
@@ -4849,6 +4851,7 @@ const STATIC_TRANSLATIONS = {
     aiFailed: "The AI assistant did not answer: {msg}",
     nlqPlaceholder: "Describe in words, e.g. open cases for Smith longer than 30 days",
     nlqAria: "Describe in words what you are looking for",
+    nlqPlaceholderShort: "What to look for",
     nlqRun: "Understand",
     nlqOpenAria: "Ask in plain words",
     nlqUnderstood: "Understood:",
@@ -4946,6 +4949,7 @@ const STATIC_TRANSLATIONS = {
     quickSearchOperatorsLabel: "&&·||",
     quickSearchOperatorsTitle: "Enable search operators: || (or) · && (and) · ! (without word) · {…} (grouping) · >> (greater) · << (less; add „=” → ≥/≤) · dl>>/dl<< (text length) · Column:value (that column only) · @note (rows with a note; @note:word — in the text, !@note — without notes). /| Examples: „Kowalski && Invoice”, „>>1000”, „len>>20”, „Status:!Cancelled”, „Amount:>>1000”, „!\"John Smith\"”, „@note:invoice”.",
     searchOperatorsToggle: "Search operators",
+    searchOperatorsShort: "Operators",
     searchOperatorsTitle: "Search operators",
     arrows: "Arrow keys",
     clickKey: "Click",
@@ -5558,6 +5562,9 @@ function applyStaticTranslations() {
   setText("#panel-shortcuts .panel-title", copy.shortcuts);
   setOperatorsToggleText("quickSearchOperators", copy.searchOperatorsToggle, copy.quickSearchOperatorsTitle);
   setOperatorsToggleText("quickSearchPopupOperators", copy.searchOperatorsToggle, copy.quickSearchOperatorsTitle);
+  // telefon: kafel z krótką nazwą (ribbon.css), dla czytnika zostaje pełna
+  quickSearchPopupOperatorsEl?.setAttribute("aria-label", copy.searchOperatorsToggle);
+  quickSearchPopupOperatorsEl?.closest("label")?.setAttribute("data-short", copy.searchOperatorsShort);
   setShortcutTexts(copy);
   // kontrakt UX 2026-11-07: menu ⋯, ściąga z rejestru, przykłady na pustym ekranie
   setText("#shortcutsMenuText", t("shortcutsMenu"));
@@ -5599,14 +5606,15 @@ function applyStaticTranslations() {
   setText("#applyPickBtn", copy.apply);
   setText(".quick-search-popup-label", copy.searchInTable);
   setAttr("#quickSearchPopupInput", "placeholder", copy.quickSearchPopupPlaceholder);
-  setAttr("#nlqInput", "placeholder", copy.nlqPlaceholder);
+  if (typeof syncNlqPlaceholder === "function") syncNlqPlaceholder();
   setAttr("#nlqInput", "aria-label", copy.nlqAria);
   setText("#nlqBtn", copy.nlqRun);
+  setText("#quickSearchPopupBtn", copy.search);
   setAttr("#nlqOpenBtn", "aria-label", copy.nlqOpenAria);
   setText(".quick-search-popup-hint", copy.quickSearchHint);
   setAttr("#tableSkeleton", "aria-label", t("skeletonAria"));
   // Na wąskim ekranie pole dzieli rząd z ikonkami ≠ = a… .* — długi napis był ucięty.
-  setAttr("#quickSearch", "placeholder", (typeof matchMedia === "function" && matchMedia("(max-width: 768px)").matches) ? copy.quickSearchPlaceholderShort : copy.quickSearchPlaceholder);
+  setAttr("#quickSearch", "placeholder", (typeof matchMedia === "function" && matchMedia("(max-width: 768px), (pointer: coarse)").matches) ? copy.quickSearchPlaceholderShort : copy.quickSearchPlaceholder);
   setText("#exportCsvBtn", copy.exportCsv);
   setText("#exportModalTitle", t("exportModalTitle"));
   setText("#exportSelectAll", t("exportSelectAll"));
@@ -5627,7 +5635,7 @@ function applyStaticTranslations() {
   setText("#entryBtn", t("entryBtn"));
   setAttr("#entryBtn", "data-hint-pl", I18N.pl.entryBtnHint);
   setAttr("#entryBtn", "data-hint-en", I18N.en.entryBtnHint);
-  setText("#reportBtn", t("rpBtn"));
+  setText("#reportBtnText", t("rpBtn"));
   setText("#rpHeading", t("rpHeading"));
   setText('#rpPresets [data-preset="short"]', t("rpPresetShortBtn"));
   setText('#rpPresets [data-preset="normal"]', t("rpPresetNormalBtn"));

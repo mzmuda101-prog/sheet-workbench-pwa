@@ -183,7 +183,7 @@ body.rb-on .rb-search > .quick-search .qs-field { flex: 1 1 120px; min-inline-si
   body.rb-on .rb-search > .quick-search { min-block-size: 36px; }
   body.rb-on .rb-search > .quick-search input,
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) input { block-size: 34px; }
-  body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; }
+  body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; border-color: transparent; }
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) .qs-flag { block-size: 36px; min-inline-size: 36px; }
   /* przełączniki leżą W polu — szersze zjadałyby miejsce na tekst i wchodziły pod listę „Filtruj” */
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) { inline-size: min(720px, calc(100vw - 320px)); }
@@ -329,6 +329,7 @@ body.rb-reading .rb-act .hero-save { display: none; }
 .rb-mi small { grid-column: 2 / 4; color: var(--muted); font-size: 12px; line-height: 1.35; }
 .rb-mi[aria-checked="true"] { background: var(--accent-light); }
 .rb-mi[aria-checked="true"] :is(svg, b) { color: var(--accent); }
+#viewMenuBtn > svg { order: -1; } /* w kodzie po napisie: frame-compact.js podmienia pierwszy węzeł tekstu */
 .rb-menu-sep { block-size: 1px; margin: 4px 2px; background: var(--rb-line); }
 .rb-menu .rb-slot > .btn { justify-content: flex-start; inline-size: 100%; block-size: 34px; border: 0; background: none; box-shadow: none; font-weight: 600; padding: 0 10px; border-radius: 8px; }
 
@@ -482,10 +483,16 @@ body.rb-on :is(#panelToggle, #panelHandle, .sidebar-finder, .drawer-tabs) { disp
 /* powiększenie na dolnym pasku (ribbon.js przenosi #zoomGroup do #tableFoot): zawsze po prawej */
 body.rb-on .table-foot > .zoom-group { margin-inline-start: auto; block-size: 28px; }
 body.rb-on .table-foot > .zoom-group :is(.tb-btn, .zoom-now) { block-size: 24px; }
+@media (pointer: coarse) {
+  body.rb-on .table-foot > .zoom-group { block-size: 38px; }
+  body.rb-on .table-foot > .zoom-group :is(.tb-btn, .zoom-now) { block-size: 36px; min-inline-size: 36px; }
+}
 /* jedna linia także przy 1024 px (iPad poziomo): statystyki biorą resztę miejsca (co najmniej 140 px —
    ściskają się wtedy karty arkuszy, które same się przewijają) i przewijają się w bok; wygaszone
    krawędzie daje attachOverflowFade (frame-compact.js). Zasada: nic nie ucina się po cichu. */
 body.rb-on .table-foot { flex-wrap: nowrap; }
+/* oddech od ramki tabeli i od dołu panelu; telefon poziomo ma za mało wysokości */
+@media (min-height: 501px) { body.rb-on .table-foot { margin-block: 4px; } }
 /* jedna oś i jedna wysokość z kartami i powiększeniem (28 px); margines 8 px z dawnego układu pod tabelą spychał je w dół */
 body.rb-on .table-foot > :is(.add-row-btn, .cell-stats-bar) { margin-block-start: 0; }
 /* na dotyku przyciski zostają 38 px (cel pod palec), środki i tak są na jednej osi */
@@ -687,6 +694,11 @@ body.rb-classic .rb-cl .fmt-gcap[data-g="edit"] { grid-column: 14 / 17; }
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 body.ph-on .hero, body.ph-on #heroGrip { display: none !important; }
+/* Górny pasek i rząd poleceń sięgają krawędzi ekranu, a treść między nimi ma z obu stron ten sam margines */
+body.ph-on { --ph-l: max(8px, env(safe-area-inset-left, 0px)); --ph-r: max(8px, env(safe-area-inset-right, 0px)); }
+body.ph-on .app { padding: 0; }
+:root body.ph-on .table-panel.panel { padding: 6px var(--ph-r) 0 var(--ph-l); border-width: 0; }
+body.ph-on .table-panel > :is(.ph-bottom, .ph-sheet) { margin-inline: calc(-1 * var(--ph-l)) calc(-1 * var(--ph-r)); }
 .ph-slot { display: contents; }
 .ph-qb, .ph-top .undo-btn, .ph-top .app-menu-btn {
   inline-size: 40px; block-size: 40px; min-inline-size: 40px; min-block-size: 40px; padding: 0;
@@ -712,7 +724,10 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
   .ph-top .hero-save { padding: 0 10px; }
 }
 /* menu trybu pod przyciskiem: ribbon.js liczy pozycję od okna (wstążka schowana), więc fixed */
-.ph-top #rbModeMenu { position: fixed; z-index: 60; }
+.ph-top #rbModeMenu { position: fixed; z-index: 60; max-inline-size: calc(100vw - 16px); }
+/* Spisywanie i Wpisywanie: ta sama wielkość liter i ta sama linia co Edycja i Podgląd */
+.ph-top #rbModeMenu .rb-slot > .btn { font-size: 16px; }
+.ph-top #rbModeMenu .rb-slot > .btn::before { margin-inline-end: 2px; }
 /* Szukaj: 16 px tekstu — mniej i iPhone powiększa stronę przy stuknięciu w pole */
 body.ph-on #quickSearch { font-size: 16px; }
 /* lupa zbędna: szukanie uruchamia klawisz „Szukaj” na klawiaturze (enterkeyhint) — więcej miejsca na pole */
@@ -722,8 +737,12 @@ body.ph-on .table-toolbar { align-items: center; }
 /* tylko zwinięte pole: po „suwakach” (qs-expanded) opcje szukania schodzą do drugiego rzędu — stała wysokość je ucinała */
 body.ph-on .table-toolbar > #quickSearchWrap:not(.qs-expanded) { block-size: 40px; min-block-size: 40px; }
 body.ph-on .table-toolbar > #quickSearchWrap.qs-expanded { min-block-size: 40px; }
+body.ph-on .table-toolbar > #quickSearchWrap { padding: 1px 2px; }
 body.ph-on .table-toolbar > :is(#fmtSheetBtn, #panelToggle, #toolbarToggle) { block-size: 40px; min-block-size: 40px; inline-size: 40px; min-inline-size: 40px; padding: 0; margin-block: 0; }
-body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { block-size: 36px; min-block-size: 36px; min-inline-size: 36px; }
+/* ramka pola 1 px + odstęp 1 px: 36 px mieści się równo (przy odstępie 2 px wystawało na dolną ramkę); pole dotyku 42 px daje ::before */
+body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { position: relative; block-size: 36px; min-block-size: 36px; inline-size: 36px; min-inline-size: 36px; margin-block: 0; border-color: transparent; border-radius: 9px; }
+body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn)::before { content: ""; position: absolute; inset: -3px; }
+body.ph-on .table-toolbar > #panelToggle { background: var(--surface); border-radius: var(--r); }
 /* pasek formuły tylko podczas edycji — wtedy w miejscu paska Szukaj */
 body.ph-on:not(.ph-editing) #editBars { display: none !important; }
 body.ph-on.ph-editing .table-toolbar { display: none !important; }
@@ -734,8 +753,8 @@ body.ph-on .table-foot > #sheetTabs { display: flex !important; flex: 0 1 auto; 
 body.ph-on .table-foot > #sheetTabs.hidden { display: none !important; }
 /* dolny pasek: jedna oś, 40 px (stary margines 8 px nad sumami spychał je w dół — jak na komputerze).
    Mateusz na iPhonie: przy 34 px palec trafiał w kreskę systemu — wyżej i z lekkim odstępem od niej: nie cała
-   strefa kreski (34 px wyglądało jak dziura), tylko ok. 14 px (bez kreski 6 px). */
-body.ph-on .table-foot { align-items: center; padding-block-end: max(6px, calc(env(safe-area-inset-bottom, 0px) - 20px)); }
+   strefa kreski (34 px wyglądało jak dziura), ok. 28 px (bez kreski 8 px). */
+body.ph-on .table-foot { align-items: center; margin-block-start: 4px; padding-block-end: max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)); }
 body.ph-on .table-foot > :is(#sheetTabs, .cell-stats-bar) { block-size: 40px; margin-block: 0; padding-block: 0; align-items: center; }
 body.ph-on .table-foot > #sheetTabs .sheet-tab { block-size: 40px; }
 body.ph-on .table-foot > :is(#heroSheetBtn, #sheetTabs) { order: -2; }
@@ -775,7 +794,8 @@ body.ph-on .ph-cmds-slot > #rbCmds .rb-panel :is(.rb-btn, .fmt-btn, .tb-btn, .tb
 }
 body.ph-on .ph-cmds-slot > #rbCmds .rb-panel .rb-btn.rb-ic { inline-size: 40px; }
 body.ph-on #rbCmds .rb-panel .fmt-select { block-size: 36px; font-size: 16px; }
-body.ph-on #rbCmds .rb-panel #zoomGroup { block-size: 40px; }
+body.ph-on #rbCmds .rb-panel #zoomGroup { block-size: 40px; padding-block: 0; }
+body.ph-on #rbCmds .rb-panel #zoomGroup :is(.tb-btn, .zoom-now) { block-size: 38px; min-inline-size: 40px; }
 /* Aa, ▾ i pasek „Kopiuj / Wklej / Wypełnij” — ich polecenia są teraz w kartach (bez dubli) */
 body.ph-on :is(#fmtSheetBtn, #toolbarToggle, #tableActions, #cellActions) { display: none !important; }
 /* Narzędzia → Filtry (licznik działających filtrów zostaje) */
@@ -787,8 +807,8 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 
 /* arkusz kart „w miejscu klawiatury” */
 .ph-sheet {
-  display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: min(260px, 42dvh);
-  padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, calc(env(safe-area-inset-bottom, 0px) - 20px)) max(8px, env(safe-area-inset-left, 0px));
+  display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: calc(min(260px, 42dvh) + max(0px, env(safe-area-inset-bottom, 0px) - 14px));
+  padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)) max(8px, env(safe-area-inset-left, 0px));
   background: var(--surface); border-top: 1px solid var(--border);
 }
 .ph-sheet-head { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
@@ -796,23 +816,27 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 .ph-sheet-tabs::-webkit-scrollbar { display: none; }
 .ph-sheet .rb-tabs { display: flex; gap: 4px; }
 .ph-sheet .rb-tab {
-  flex: none; block-size: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 18px;
+  flex: none; block-size: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 20px;
   background: var(--panel, var(--surface)); color: var(--ink); font: inherit; font-size: 13px; white-space: nowrap;
   touch-action: manipulation;
 }
 .ph-sheet .rb-tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .ph-sheet .rb-tab::after { display: none; }
 .ph-sheet-body { overflow-y: auto; overscroll-behavior: contain; padding-block-start: 8px; min-block-size: 0; }
-.ph-sheet #rbCmds { block-size: auto; padding: 0; border: 0; background: none; display: block; }
+/* rogi i overflow wstążki (.rb-r2) ścinały dół ostatniego paska w karcie */
+.ph-sheet #rbCmds { block-size: auto; padding: 0; border: 0; border-radius: 0; overflow: visible; background: none; display: block; }
 .ph-sheet #rbCmds :is(.rb-fixed, .rb-end, .rb-nudge, .rb-sep) { display: none !important; }
 .ph-sheet #rbCmds .rb-strip, .ph-sheet #rbCmds .rb-sc { display: block; block-size: auto; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 .ph-sheet #rbCmds .rb-panel { block-size: auto; }
 .ph-sheet #rbCmds .rb-panel:not([hidden]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: stretch; }
 .ph-sheet #rbCmds .rb-panel :is(.rb-btn, .rb-slot > .btn, #reportBtn, #resetSortBtn, #wideLongToggle, #aiMenuItem, .tb-menu-btn) {
-  display: grid; justify-items: center; align-content: center; gap: 4px; inline-size: auto; min-block-size: 60px; block-size: auto;
-  padding: 8px 2px; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
+  display: grid; justify-items: center; align-content: start; gap: 4px; inline-size: auto; min-block-size: 60px; block-size: auto;
+  padding: 8px 2px; border: 0; background: none; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
 }
-.ph-sheet #rbCmds .rb-panel .rb-btn svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
+.ph-sheet #rbCmds .rb-panel :is(.rb-btn, #reportBtn, #viewMenuBtn) svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
+.ph-sheet #rbCmds .rb-panel :is(#reportBtn, #viewMenuBtn) { color: var(--ink); font-weight: 400; }
+.ph-sheet #rbCmds .rb-panel .tb-menu-btn > span[aria-hidden] { display: none; } /* ▾ wisiała pod napisem jak kropka */
+.ph-sheet #rbCmds .rb-panel #aiMenuItem > [aria-hidden] { order: -1; font-size: 20px; line-height: 22px; color: var(--accent); }
 /* przyciski z samą ikoną: podpis z aria-label (polecenia w arkuszu zawsze z podpisem) */
 .ph-sheet #rbCmds .rb-panel .rb-btn.rb-ic::after { content: attr(aria-label); }
 .ph-sheet #rbCmds .rb-panel .rb-slot { display: contents; }
@@ -827,11 +851,11 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
   body.ph-on:not(.tr-active, .en-active) .toast-container { top: calc(env(safe-area-inset-top, 0px) + 52px); }
 }
 
-/* odstęp od kreski iPhone'a (ok. 14 px, bez kreski 6 px) ma ten element, który stoi najniżej:
+/* odstęp od kreski iPhone'a (ok. 28 px do krawędzi ekranu, bez kreski 8 px) ma ten element, który stoi najniżej:
    w Edycji rząd poleceń (dolny pasek z kartami już nie), w Podglądzie dolny pasek, przy otwartym arkuszu kart arkusz;
    w pasku cyfr nad klawiaturą odstępu nie trzeba */
-body.ph-on:not(.ph-reading) .table-foot { padding-block-end: 0; }
-.ph-bottom { padding-block-end: max(4px, calc(env(safe-area-inset-bottom, 0px) - 20px)); }
+body.ph-on:not(.ph-reading) .table-foot { padding-block-end: 4px; }
+.ph-bottom { padding-block-end: max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)); }
 body.ph-sheet-open .ph-bottom, .key-bar .ph-bottom { padding-block-end: 4px; }
 
 /* rząd Szukaj na telefonie: pole | Filtry. Rozwinięte opcje (suwaki) rosną w dół w kolumnie pola,
@@ -847,10 +871,11 @@ body.ph-on #quickSearchWrap .qs-operators-toggle { min-block-size: 40px; padding
    ← u góry po lewej (ten sam przycisk co „Schowaj panel”), obok tytuł panelu. Wjazd z prawej, jak ekran
    w aplikacji na iPhonie. Bez uchwytu „Wysuń”, „Znajdź ustawienie…”, zakładek grup i pinezki. */
 body.ph-on :is(#panelHandle, .sidebar-finder, .drawer-tabs, #sidebarPinBtn) { display: none !important; }
-body.ph-on .sidebar {
+/* :root, bo inaczej wygrywa wygląd szuflady z app.css (:root:not(.sidebar-docked) .sidebar): jej cień wystawał zza prawej krawędzi */
+:root body.ph-on .sidebar {
   inset: 0; inline-size: 100vw; block-size: 100dvh; max-block-size: none; margin: 0; z-index: 70;
   border: 0; border-radius: 0; box-shadow: none; background: var(--bg);
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
   transform: translateX(100%); opacity: 1;
   transition: transform 280ms var(--ease-out);
 }
@@ -863,7 +888,7 @@ body.ph-on .rb-panel .rb-rail-btn {
   display: inline-grid; place-items: center; inline-size: 40px; block-size: 40px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--ink-2); touch-action: manipulation;
 }
-.ph-sheet #rbCmds .rb-panel .rb-rail-btn { display: grid; justify-items: center; align-content: center; gap: 4px; inline-size: auto; block-size: auto; min-block-size: 60px; padding: 8px 2px; font-size: 11.5px; line-height: 1.2; text-align: center; }
+.ph-sheet #rbCmds .rb-panel .rb-rail-btn { display: grid; justify-items: center; align-content: start; gap: 4px; inline-size: auto; block-size: auto; min-block-size: 60px; padding: 8px 2px; font-size: 11.5px; line-height: 1.2; text-align: center; }
 .ph-sheet #rbCmds .rb-panel .rb-rail-btn::after { content: attr(aria-label); color: var(--ink); }
 .ph-sheet #rbCmds .rb-panel .rb-rail-btn svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
 /* linki z ekranu Plik w ⋯ — jak pozycje menu */
@@ -916,6 +941,7 @@ body.rb-on.swb-nofile .rb-appname { display: block; flex: 1 1 auto; min-inline-s
 body.rb-on.swb-nofile :is(.rb-r1 > .rb-strip[data-strip="tabs"], #rbCmds, .rb-search, #rbModeBtn, #rbEditBtn, #sidebarRail) { display: none !important; }
 body.rb-on.swb-nofile .rb-act > .rb-slot:has(> #panelToggle) { display: none; }
 body.swb-nofile .table-foot { display: none !important; }
+body.swb-nofile:not(.rb-on) .table-panel.panel { padding-inline: 0; } /* odstęp na uchwyt panelu, którego bez pliku nie ma */
 body.swb-nofile:not(.rb-on) :is(.table-toolbar, #panelHandle, #heroGrip) { display: none !important; }
 /* bez pliku szyny nie ma — tabela/ekran startowy bez odstępu zarezerwowanego na nią */
 body.rb-on.swb-nofile .main { margin-left: 0 !important; }
@@ -923,3 +949,42 @@ body.rb-on.swb-nofile .main { margin-left: 0 !important; }
 /* strzałka przy Wstaw ▾ / Usuń ▾ (row-ops-ui.js) — mała i przygaszona, także na telefonie */
 .rb-btn svg.rb-chev { color: var(--muted); inline-size: 12px; block-size: 12px; }
 .ph-sheet #rbCmds .rb-panel .rb-btn svg.rb-chev { inline-size: 12px; block-size: 12px; color: var(--muted); }
+
+/* ── telefon: okno „Szukaj w tabeli” (układ zaakceptowany przez Mateusza 2026-12-23) ─────────────────────
+   Wszystko w tych samych liniach z lewej i prawej, przyciski 44 px, odstępy 8 px. iPad i komputer bez zmian. */
+@media (max-width: 600px) {
+  body.ph-on .quick-search-popup { padding: max(48px, calc(env(safe-area-inset-top, 0px) + 8px)) 12px 12px; overflow-y: auto; overscroll-behavior: contain; }
+  body.ph-on .quick-search-popup-box { box-sizing: border-box; inline-size: 100%; min-width: 0; max-width: none; padding: 12px; }
+  body.ph-on .quick-search-popup .nlq { gap: 8px; margin: 0 0 8px; }
+  body.ph-on .quick-search-popup .nlq-row { box-sizing: border-box; block-size: 44px; gap: 6px; padding-inline: 12px 3px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--field); }
+  body.ph-on .quick-search-popup .nlq-row:focus-within { border-color: var(--border-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  body.ph-on .quick-search-popup .nlq-row input { min-width: 0; block-size: 100%; padding: 0; border: 0; background: none; box-shadow: none; }
+  body.ph-on .quick-search-popup #nlqBtn { position: relative; flex: none; block-size: 36px; min-block-size: 0; padding-inline: 10px; border-color: transparent; background: var(--accent-light); color: var(--accent); }
+  body.ph-on .quick-search-popup #nlqBtn::before { content: ""; position: absolute; inset: -5px -3px; } /* pole dotyku na całą wysokość pola */
+  body.ph-on .quick-search-popup-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 0; }
+  body.ph-on .quick-search-popup-row > :is(.qs-field, .seg-group, #quickSearchPopupBtn) { grid-column: 1 / -1; min-width: 0; }
+  body.ph-on .quick-search-popup-row .qs-field input:not([type="checkbox"]) { box-sizing: border-box; block-size: 44px; padding-inline: 12px 150px; }
+  body.ph-on .quick-search-popup-row .qs-flags { right: 4px; gap: 0; }
+  body.ph-on .quick-search-popup-row .qs-flag { position: relative; inline-size: 36px; min-width: 0; block-size: 36px; padding: 0; font-size: 14px; text-align: center; }
+  body.ph-on .quick-search-popup-row .qs-flag::before { content: ""; position: absolute; inset: -5px 0; }
+  body.ph-on .quick-search-popup .seg-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; border-radius: 0; overflow: visible; background: none; }
+  body.ph-on .quick-search-popup :is(.seg-group [role="radio"], .quick-search-popup-row > .btn.ghost, .qs-operators-toggle) {
+    box-sizing: border-box; display: flex; align-items: center; justify-content: center; block-size: auto; min-block-size: 44px; padding: 4px 6px;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--ink);
+    font-size: 13px; font-weight: 500; line-height: 1.2; text-align: center; white-space: normal;
+  }
+  body.ph-on .quick-search-popup :is(.quick-search-popup-row > .btn.ghost, .qs-operators-toggle) { grid-column: span 2; }
+  body.ph-on .quick-search-popup-row > .btn.ghost { order: 1; }
+  body.ph-on .quick-search-popup .qs-operators-toggle { position: relative; order: 2; }
+  body.ph-on .quick-search-popup #quickSearchPopupBtn { order: 3; min-block-size: 44px; font-size: 14px; }
+  body.ph-on .quick-search-popup :is(.seg-group [role="radio"][aria-checked="true"], .quick-search-popup-row > .btn.ghost[aria-pressed="true"], .qs-operators-toggle:has(input:checked)) {
+    border-color: var(--accent); background: var(--accent-light); color: var(--accent); font-weight: 600; box-shadow: none;
+  }
+  body.ph-on .quick-search-popup .qs-scope-toggle svg { display: none; }
+  body.ph-on .quick-search-popup .qs-scope-text { display: inline; }
+  /* nadal przełącznik (role="switch"): pole leży niewidoczne na całym kaflu, a krótka nazwa jest w data-short */
+  body.ph-on .quick-search-popup .qs-operators-toggle input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
+  body.ph-on .quick-search-popup .qs-operators-toggle-text { display: none; }
+  body.ph-on .quick-search-popup .qs-operators-toggle::after { content: attr(data-short); }
+  body.ph-on .quick-search-popup .smart-chips { margin-block: 8px 0; }
+}

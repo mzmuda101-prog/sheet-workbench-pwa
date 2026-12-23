@@ -188,6 +188,14 @@ const nlqBtnEl = /** @type {HTMLButtonElement | null} */ (document.getElementByI
 const nlqResultEl = document.getElementById("nlqResult");
 let nlqLast = null;
 
+// Telefon: długa podpowiedź była ucięta w pół słowa, więc dostaje krótszą
+const nlqNarrowMq = matchMedia("(max-width: 600px)");
+function syncNlqPlaceholder() {
+  if (nlqInputEl) nlqInputEl.placeholder = t(nlqNarrowMq.matches ? "nlqPlaceholderShort" : "nlqPlaceholder");
+}
+nlqNarrowMq.addEventListener("change", syncNlqPlaceholder);
+syncNlqPlaceholder();
+
 function nlqChip(text, cls = "") {
   return Object.assign(document.createElement("span"), { className: `nlq-chip ${cls}`.trim(), textContent: text });
 }
