@@ -183,7 +183,7 @@ body.rb-on .rb-search > .quick-search .qs-field { flex: 1 1 120px; min-inline-si
   body.rb-on .rb-search > .quick-search { min-block-size: 36px; }
   body.rb-on .rb-search > .quick-search input,
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) input { block-size: 34px; }
-  body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; }
+  body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; border-color: transparent; }
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) .qs-flag { block-size: 36px; min-inline-size: 36px; }
   /* przełączniki leżą W polu — szersze zjadałyby miejsce na tekst i wchodziły pod listę „Filtruj” */
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) { inline-size: min(720px, calc(100vw - 320px)); }
@@ -482,10 +482,16 @@ body.rb-on :is(#panelToggle, #panelHandle, .sidebar-finder, .drawer-tabs) { disp
 /* powiększenie na dolnym pasku (ribbon.js przenosi #zoomGroup do #tableFoot): zawsze po prawej */
 body.rb-on .table-foot > .zoom-group { margin-inline-start: auto; block-size: 28px; }
 body.rb-on .table-foot > .zoom-group :is(.tb-btn, .zoom-now) { block-size: 24px; }
+@media (pointer: coarse) {
+  body.rb-on .table-foot > .zoom-group { block-size: 38px; }
+  body.rb-on .table-foot > .zoom-group :is(.tb-btn, .zoom-now) { block-size: 36px; min-inline-size: 36px; }
+}
 /* jedna linia także przy 1024 px (iPad poziomo): statystyki biorą resztę miejsca (co najmniej 140 px —
    ściskają się wtedy karty arkuszy, które same się przewijają) i przewijają się w bok; wygaszone
    krawędzie daje attachOverflowFade (frame-compact.js). Zasada: nic nie ucina się po cichu. */
 body.rb-on .table-foot { flex-wrap: nowrap; }
+/* oddech od ramki tabeli i od dołu panelu; telefon poziomo ma za mało wysokości */
+@media (min-height: 501px) { body.rb-on .table-foot { margin-block: 4px; } }
 /* jedna oś i jedna wysokość z kartami i powiększeniem (28 px); margines 8 px z dawnego układu pod tabelą spychał je w dół */
 body.rb-on .table-foot > :is(.add-row-btn, .cell-stats-bar) { margin-block-start: 0; }
 /* na dotyku przyciski zostają 38 px (cel pod palec), środki i tak są na jednej osi */

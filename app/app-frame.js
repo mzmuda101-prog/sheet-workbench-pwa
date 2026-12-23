@@ -596,6 +596,8 @@ const appFrame = (() => {
   }
   function dockedInitialOpen() {
     // niski ekran (telefon poziomo) — panel zasłaniałby tabelę, startuje zamknięty
+    // iPad w pionie: panel to szuflada NAD ekranem — na starcie zasłaniał „Otwórz plik…”
+    if (!isDocked() && sidebarIsDrawer() && matchMedia("(pointer: coarse)").matches) return false;
     if (!isDocked()) return typeof matchMedia === "function" && matchMedia("(min-width: 769px) and (min-height: 501px)").matches;
     // Pasek ikon (frame-compact.js): na starcie panel jest otwarty tylko wtedy, gdy
     // użytkownik go przypiął — inaczej tabela dostaje całą szerokość.
