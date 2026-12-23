@@ -55,6 +55,7 @@ const peopleBook = async () => {
   await page.goto(APP_URL);
   await page.evaluate(() => {
     document.getElementById("heroSplash")?.remove();
+    window.fxText = () => /** @type {any} */ (document.getElementById("formulaInput")).value;
     window.T = {
       pick(ref) {
         const { r, c } = XLSX.utils.decode_cell(ref);
@@ -187,6 +188,41 @@ const peopleBook = async () => {
     // inny plik: czyszczenie poprzedniego go nie dotyczy
     await load("osoby 2.xlsx", people);
     ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);
+  }
+
+  // ── pisanie w trakcie wczytywania: nic nie znika po cichu i nic nie trafia do cudzej komórki ──
+  if (part("pisanie")) {
+    // wolne wczytywanie, jak przy pliku 7 MB: `ms` przed każdym kolejnym odczytem pliku
+    const slow = (ms) => page.evaluate((n) => { window.__read = window.__read || readWorkbookFile; window.readWorkbookFile = async (...a) => { await new Promise((r) => setTimeout(r, n)); return window.__read(...a); }; }, ms);
+    const busy = () => page.waitForFunction(() => swbSheetOpsUi.isBusy() && document.body.getAttribute("aria-busy") === "true" && !document.getElementById("loadingOverlay").classList.contains("hidden"));
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("fileBusyBlocked"))));
+    await load("wolny.xlsx", two());
+    await type("C6", "100");
+    await slow(1500);
+    for (const [name, run] of [["wstawianie", () => page.evaluate(() => { swbRowOpsUi.run("ins", "row", "before"); })], ["Cofnij", () => page.evaluate(() => { undoLast(); })], ["Ponów", () => page.evaluate(() => { redoLast(); })]]) {
+      await pick("B4");
+      const before = await all();
+      await run();
+      await busy();
+      await page.keyboard.type("777"); await page.keyboard.press("Enter");
+      await page.keyboard.press("Delete");
+      await page.focus("#formulaInput"); await page.keyboard.type("888"); await page.keyboard.press("Enter");
+      ok(`${name}, pisanie w trakcie: komunikat, bez pola do pisania`, [await toasts(), await page.evaluate(() => !!activeCellEditor), await page.evaluate(() => swbSheetOpsUi.isBusy())], [true, false, true]);
+      ok(`${name}, pisanie w trakcie: stary arkusz bez zmian`, diff(before, await all()).filter((k) => !["undo", "redo", "dirty"].includes(k)), []);
+      await idle();
+      ok(`${name}, pisanie w trakcie: nic obcego w pliku`, await page.evaluate(() => /777|888/.test(JSON.stringify([T.cells(), pendingEdits, fxText()]))), false);
+    }
+    await type("B5", "po wczytaniu");
+    ok("po wczytaniu można pisać od razu", await page.evaluate(() => workbook.Sheets.Dane.B5.v), "po wczytaniu");
+    // zaczęty wpis, a potem operacja: wpis zapisuje się przed nią i idzie za swoim wierszem
+    await slow(0);
+    await load("wolny.xlsx", two());
+    await pick("B6"); await page.keyboard.type("zaczęty");
+    await page.evaluate(() => { swbRowOpsUi.run("ins", "row", "before"); }); await idle();
+    ok("wpis zaczęty przed wstawieniem: jest w swoim wierszu", await page.evaluate(() => [workbook.Sheets.Dane.B6?.v ?? null, workbook.Sheets.Dane.B7.v, workbook.Sheets.Dane.A7.v]), [null, "zaczęty", 5]);
+    await pick("B9"); await page.keyboard.type("drugi");
+    await undo();
+    ok("wpis zaczęty przed Cofnij: Cofnij cofa jego, a nie wiersze", await page.evaluate(() => [workbook.Sheets.Dane.B9.v, workbook.Sheets.Dane.B7.v, redoStack.length]), ["A", "zaczęty", 1]);
   }
 
   // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──

@@ -229,9 +229,11 @@ const swbSheetOpsUi = (() => {
   async function apply(op, okMessage, opts = {}) {
     if (busy || !workbook || !originalFileBytes) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
+    if (typeof flushCellEditor === "function") flushCellEditor();
+    if (typeof swbFlushHeaderEditor === "function") swbFlushHeaderEditor();
     busy = true;
+    setLoading(true, t("loadingFile"), { mode: "file" });
     try {
-      if (typeof flushCellEditor === "function") flushCellEditor();
       const base = await currentBytes();
       const zip = await JSZip.loadAsync(base);
       const target = await op(zip);
@@ -258,6 +260,7 @@ const swbSheetOpsUi = (() => {
       const key = err && (err.i18nKey || (/^sheet[A-Z]/.test(err.message) ? err.message : null)) || failKey;
       toast(t(key, err && err.i18nParams), key === failKey ? "error" : "warning", key === failKey ? { details: err?.message } : null);
       log(`Operacja na arkuszu nie powiodła się: ${(err && err.message) || err}`, "error");
+      setLoading(false);
       return false;
     } finally {
       busy = false;
@@ -279,6 +282,7 @@ const swbSheetOpsUi = (() => {
     const inverse = { ...step, state: fileState(), shift: swbShiftInverse(step.shift), view: now, seen: null };
     const saved = [swbStructureDirty, hasUnsavedChanges]; // undoRedo zaraz po nas ustawi „niezapisane”
     busy = true;
+    setLoading(true, t("loadingFile"), { mode: "file" });
     inverse.done = Promise.resolve().then(async () => {
       const u = undoStack;
       const r = redoStack;
@@ -295,6 +299,7 @@ const swbSheetOpsUi = (() => {
         setDirtyState(saved[1]);
         toast(t("sheetOpFailed"), "error", { details: err?.message });
         log(`Cofnij/Ponów operacji na pliku nie powiodło się: ${(err && err.message) || err}`, "error");
+        setLoading(false);
       } finally {
         undoStack = u;
         redoStack = r;

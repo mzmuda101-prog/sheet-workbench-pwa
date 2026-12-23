@@ -24,11 +24,13 @@ let swbGuardToastAt = 0;
 // Jedyna bramka dla wszystkich zmian w arkuszu. W Podglądzie — krótki komunikat
 // (najwyżej co 2,5 s, żeby pisanie po klawiaturze nie sypało toastami) i odmowa.
 function swbEditGuard() {
-  if (swbEditMode !== "view") return true;
+  // operacja albo Cofnij wczytuje plik od nowa: wpis przepadłby albo trafił w przesunięty wiersz
+  const busy = typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy();
+  if (swbEditMode !== "view" && !busy) return true;
   const now = Date.now();
   if (now - swbGuardToastAt > 2500) {
     swbGuardToastAt = now;
-    toast(t("viewModeBlocked"), "info");
+    toast(t(busy ? "fileBusyBlocked" : "viewModeBlocked"), "info");
   }
   return false;
 }
@@ -547,6 +549,7 @@ var sheetEditUi = (() => {
   }
 
   if (fxInput) {
+    fxInput.addEventListener("beforeinput", (e) => { if (swbSheetOpsUi.isBusy()) { e.preventDefault(); swbEditGuard(); } }); // wczytanie pliku podmieni tekst w polu
     fxInput.addEventListener("input", () => setFxDirty(fxInput.value !== fxBaseline));
     fxInput.addEventListener("focus", () => {
       if (!activeForCommit() && fxInput.readOnly) return;

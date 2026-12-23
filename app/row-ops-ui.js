@@ -101,7 +101,7 @@ const swbRowOpsUi = (() => {
   let busy = false;
   /** @param {"ins"|"del"} kind @param {"row"|"col"} axis @param {"before"|"after"} [side] */
   async function run(kind, axis, side = "before") {
-    if (busy || (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy())) return false;
+    if (busy) return false;
     const tg = target();
     if (!tg) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;

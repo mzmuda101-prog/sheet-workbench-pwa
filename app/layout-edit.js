@@ -43,6 +43,7 @@ const swbLayoutEdit = (() => {
   function commit(kind, i, px, prevManual) {
     if (typeof workbook === "undefined" || !workbook || !currentSheetName || !(px > 0)) return false;
     if (typeof swbIsEditMode === "function" && !swbIsEditMode()) return false; // Podgląd: tylko widok
+    if (swbSheetOpsUi.isBusy()) return false; // plik wczytuje się od nowa: rozmiar i tak by przepadł
     if (kind === "cols" && (typeof swbRealHeaderCount === "function" ? i >= swbRealHeaderCount() : false)) return false; // kolumna wyliczana — nie ma jej w pliku
     const sheet = currentSheetName;
     const key = kind === "cols" ? currentStartCol + i : i;
