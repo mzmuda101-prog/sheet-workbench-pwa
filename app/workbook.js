@@ -2179,6 +2179,7 @@ function applyFilters() {
   // Filtrowanie i reset sortowania (przez applyCurrentSort) przechodzą tędy —
   // następny render ma animować odsłonięcie/przestawienie wierszy (FLIP).
   flipNextRender = true;
+  dcRefresh(); // filtr i sortowanie po kolumnie wyliczanej biorą świeże wartości
   swbValuesFollowFormat();
   const { rowPasses, valuesPass, criteria, dateFilter, notesOnly, changedOnly, smartScoped } = swbBuildRowFilter();
   // Podświetlanie komórek: checkbox z filtra tekstowego LUB dat (zsynchronizowane),

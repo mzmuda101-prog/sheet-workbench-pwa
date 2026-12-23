@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.31", pl: [
+    "Kolumny wyliczane zmieniają się od razu, gdy zmienisz dane: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij, wstawieniu wiersza i Wpisywaniu. Świeże wartości biorą też filtr, sortowanie i eksport.",
+    "Agregacje, Podsumowanie miesięczne i pozostałe panele Analizy same przeliczają się po zmianie danych. Dopóki liczą, stare liczby są przygaszone. Twoje ustawienia, wpisywany tekst i miejsce przewinięcia zostają.",
+  ], en: [
+    "Calculated columns change as soon as your data does: after typing, pasting, deleting, filling, replacing, Undo, inserting a row and data entry. Filters, sorting and export use the fresh values too.",
+    "Aggregations, Monthly summary and the other Analysis panels recalculate on their own after a change. Old numbers are dimmed until the new ones are ready. Your settings, the text you are typing and the scroll position stay.",
+  ] },
   { v: "v1.16.30", pl: [
     "Gdy plik jest uszkodzony albo wcale nie jest arkuszem, aplikacja mówi o tym wprost. Otwarty wcześniej plik i niezapisane zmiany zostają na miejscu.",
     "ADR.POŚR i PRZESUNIĘCIE od razu pokazują nowy wynik, także gdy czytają komórkę z AGREGUJ. Ta sama liczba trafia do zapisanego pliku.",

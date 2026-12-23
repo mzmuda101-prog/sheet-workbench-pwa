@@ -7,7 +7,9 @@ function extractFormulaFunctionName(formulaText) {
   return match ? match[1].toUpperCase() : "INNE";
 }
 
+let formulaEntriesStamp = -1; // sheetDataStamp, z którego są currentFormulaEntries
 function collectFormulaEntries(sheet, data, headerRow) {
+  formulaEntriesStamp = sheetDataStamp;
   if (!sheet || !data || !Array.isArray(data.headers) || !data.headers.length) return [];
   const entries = [];
   const range = computeEffectiveSheetRange(sheet, headerRow);
@@ -144,7 +146,11 @@ function aggregateFormulaEntries(entries) {
 }
 
 function renderFormulaWorkbench() {
+  if (deferAnalysis("formulas")) return;
   if (!formulaWorkbenchSummaryEl || !formulaWorkbenchListEl) return;
+  if (formulaEntriesStamp !== sheetDataStamp && workbook && workbook.Sheets[currentSheetName]) {
+    currentFormulaEntries = collectFormulaEntries(workbook.Sheets[currentSheetName], { headers: dcBaseHeaders(), startCol: currentStartCol }, currentHeaderRow);
+  }
   formulaWorkbenchSummaryEl.replaceChildren();
   formulaWorkbenchListEl.replaceChildren();
   renderFormulaFunctionFilter();

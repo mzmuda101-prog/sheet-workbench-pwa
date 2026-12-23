@@ -5039,7 +5039,9 @@ number-flow {
 }
 /* Dane się zmieniły, a sumy jeszcze się liczą: stara liczba nie może wyglądać na aktualną.
    Opóźnienie, żeby w zwykłym arkuszu (gotowe po ok. 0,1 s) nic nie mrugało. */
-.cell-stats-bar.view-totals[aria-busy="true"] .cell-stat-value {
+.cell-stats-bar.view-totals[aria-busy="true"] .cell-stat-value,
+.panel[aria-busy="true"] :is(.insight-value, .sheet-inspector-chip-value, .duration-person-value, .duration-person-meta,
+  .monthly-value, .monthly-bar, .kpi-value, .column-profile-stats, .formula-item-meta) {
   opacity: 0.4;
   transition: opacity 0.12s ease 0.15s;
 }

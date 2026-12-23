@@ -335,6 +335,18 @@ function buildDurationAnalysisFromRows(group, rows, meta = {}) {
   };
 }
 
+// Nagłówki z danego wiersza tak, jak złoży je buildRows. Samo buildRows dla każdego kandydata to razem ok. 1 s
+// przy 15 tys. wierszy — za dużo na odświeżenie po wpisie, a zwykle żaden kandydat nie ma powtarzalnych bloków.
+function headersOfRow(sheet, headerRow) {
+  const { s, e } = computeEffectiveSheetRange(sheet, headerRow);
+  const raw = [];
+  for (let c = s.c; c <= e.c; c++) {
+    const v = sheet[XLSX.utils.encode_cell({ r: headerRow - 1, c })]?.v;
+    raw.push(v ? (v instanceof Date ? toDisplay(v) : String(v).trim()) : XLSX.utils.encode_col(c));
+  }
+  return { headers: makeHeadersUnique(raw), startCol: s.c, merges: sheet["!merges"] || [] };
+}
+
 function tryBuildDurationAnalysisFromAlternateHeaders() {
   if (!workbook || !currentSheetName) return null;
   const sheet = workbook.Sheets[currentSheetName];
@@ -356,6 +368,7 @@ function tryBuildDurationAnalysisFromAlternateHeaders() {
 
   candidateRows.forEach((headerRow) => {
     try {
+      if (!detectRepeatingBlocks(sheet, headerRow, headersOfRow(sheet, headerRow)).length) return;
       const data = buildRows(sheet, headerRow, workbook);
       const groups = detectRepeatingBlocks(sheet, headerRow, data);
       const group = Array.isArray(groups) && groups.length ? groups[0] : null;
@@ -683,7 +696,6 @@ document.addEventListener("click", (e) => {
 });
 
 function renderAggregationWorkbench() {
-  renderMonthlySummary(); // panel „Podsumowanie miesięczne" odświeża się tym samym cyklem (ma własną bramkę)
   if (deferAnalysis("aggregation")) return;
   if (!aggregationWorkbenchSummaryEl || !aggregationWorkbenchListEl) return;
   aggregationWorkbenchSummaryEl.replaceChildren();
