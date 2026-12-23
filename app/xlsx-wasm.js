@@ -989,6 +989,11 @@
     }
   }
 
+  /** Plik jest uszkodzony (DAMAGED w rust/sheet-core/src/zip_reader.rs), więc inny czytnik nie pomoże. */
+  function isDamagedError(e) {
+    return /^Uszkodzony plik: /.test((e && e.message) || "");
+  }
+
   /**
    * Asynchroniczne parsowanie `.xlsx`: ciężkie ZIP + XML + shared formulas lecą w Web Workerze
    * (Rust/WASM), a 4 płaskie bufory wracają przez Transferable bez kopiowania.
@@ -1013,7 +1018,8 @@
           w.postMessage({ id, bytes: copy }, [copy.buffer]);
         });
         return materializeWorkbook(buffers, XLSXRef, opts);
-      } catch {
+      } catch (e) {
+        if (isDamagedError(e)) throw e;
         // Fallback na lokalny WASM w tym samym wątku
       }
     }
@@ -1263,6 +1269,7 @@
     patchXlsxBytes,
     patchXlsx,
     patchXlsxAsync,
+    isDamagedError,
     zipList,
     zipReadEntry,
     zipRepackBytes,

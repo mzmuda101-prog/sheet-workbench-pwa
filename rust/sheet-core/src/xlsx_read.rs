@@ -28,7 +28,7 @@ use crate::styles::{
     json_kv_u32, parse_styles, parse_theme, resolve_num_fmt, write_styles_json, WorkbookStyles,
 };
 use crate::xml_scan::{attr_raw, attr_str as attr_val, local_name, unescape_xml, AttrIter, XmlEvent, XmlScanner};
-use crate::zip_reader::ZipArchive;
+use crate::zip_reader::{ZipArchive, DAMAGED};
 use std::collections::HashMap;
 
 pub struct ParsedWorkbook {
@@ -176,7 +176,8 @@ fn parse_workbook_xml(
                         }
                     }
                     b"sheet" => {
-                        if let (Some(sname), Some(rid)) = (attr_val(attrs, b"name"), attr_val(attrs, b"id")) {
+                        if let Some(sname) = attr_val(attrs, b"name") {
+                            let rid = attr_val(attrs, b"id").unwrap_or_default();
                             let sheet_id = attr_val(attrs, b"sheetId").unwrap_or_default();
                             let hidden = match attr_val(attrs, b"state").as_deref() {
                                 Some("hidden") => 1,
@@ -1283,31 +1284,53 @@ fn handle_hyperlink(
     }
 }
 
+/// Czy XML ma znacznik zamykający korzeń (urwany plik czyta się bez błędu, tylko z częścią komórek).
+fn xml_is_complete(xml: &[u8]) -> bool {
+    let mut scanner = XmlScanner::new(xml);
+    let mut root = None;
+    while let Some(ev) = scanner.next_event() {
+        match ev {
+            XmlEvent::Start { name, .. } if root.is_none() => root = Some(name),
+            XmlEvent::Empty { .. } if root.is_none() => return xml.get(scanner.pos - 1) == Some(&b'>'),
+            // skaner oddaje też `</worksheet` ucięte przed „>”
+            XmlEvent::End { name } if Some(name) == root => return xml.get(scanner.pos - 1) == Some(&b'>'),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Główna funkcja parsująca cały plik `.xlsx` z pamięci.
 pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
     let zip = ZipArchive::parse(data)?;
 
     let wb_xml = zip
-        .read_bytes("xl/workbook.xml")?
+        .read_checked("xl/workbook.xml")?
         .ok_or_else(|| "Brak xl/workbook.xml (to nie jest poprawny plik .xlsx)".to_string())?;
-    let rels_xml = zip.read_bytes("xl/_rels/workbook.xml.rels")?.unwrap_or_default();
+    let rels_xml = zip.read_checked("xl/_rels/workbook.xml.rels")?.unwrap_or_default();
+    if !rels_xml.is_empty() && !xml_is_complete(&rels_xml) {
+        return Err(format!("{DAMAGED}: urwany xl/_rels/workbook.xml.rels"));
+    }
     let wb_rels = parse_rels(&rels_xml);
 
     let (sheets_meta, defined_names, active_tab, date1904, full_calc) = parse_workbook_xml(&wb_xml, &wb_rels);
+    if sheets_meta.is_empty() || !xml_is_complete(&wb_xml) {
+        return Err(format!("{DAMAGED}: niepełny xl/workbook.xml"));
+    }
 
     // Style i motywy (+ lekki wycinek <dxfs> dla formatowania warunkowego bez drugiego ZIP)
-    let (styles, dxfs_xml) = match zip.read_bytes("xl/styles.xml")? {
+    let (styles, dxfs_xml) = match zip.read_checked("xl/styles.xml")? {
         Some(b) => {
             let dxfs = extract_dxfs_xml(&b);
             (parse_styles(&b), dxfs)
         }
         None => (WorkbookStyles::default(), None),
     };
-    let theme_colors = match zip.read_bytes("xl/theme/theme1.xml")? {
+    let theme_colors = match zip.read_checked("xl/theme/theme1.xml")? {
         Some(b) => parse_theme(&b),
         None => Vec::new(),
     };
-    let persons = match zip.read_bytes("xl/persons/person.xml")? {
+    let persons = match zip.read_checked("xl/persons/person.xml")? {
         Some(b) => parse_persons_xml(&b),
         None => HashMap::new(),
     };
@@ -1321,7 +1344,8 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
 
     // Wspólne bufory dla stringów i komórek
     let mut strings_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
-    let shared_offsets = match zip.read_bytes("xl/sharedStrings.xml")? {
+    let shared_offsets = match zip.read_checked("xl/sharedStrings.xml")? {
+        Some(b) if !xml_is_complete(&b) => return Err(format!("{DAMAGED}: urwany xl/sharedStrings.xml")),
         Some(b) => parse_shared_strings(&b, &mut strings_buf),
         None => Vec::new(),
     };
@@ -1334,17 +1358,22 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         let base_dir = sm.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("xl/worksheets");
         let file_name = sm.path.rsplit_once('/').map(|(_, f)| f).unwrap_or(&sm.path);
         let rels_path = format!("{base_dir}/_rels/{file_name}.rels");
-        let sheet_rels = match zip.read_bytes(&rels_path)? {
+        let sheet_rels = match zip.read_checked(&rels_path)? {
             Some(rb) => parse_rels(&rb),
             None => HashMap::new(),
         };
 
-        let mut info = match zip.read_bytes(&sm.path)? {
+        let mut info = match zip.read_checked(&sm.path)? {
+            Some(sxml) if !xml_is_complete(&sxml) => {
+                return Err(format!("{DAMAGED}: urwany arkusz „{}”", sm.name));
+            }
             Some(sxml) => {
                 let mut si = parse_sheet_xml(&sxml, &sheet_rels, &styles, &is_date_xf, &mut strings_buf, &mut cells_bin);
                 si.cf_dv_xml = extract_sheet_cf_dv_xml(&sxml);
                 si
             }
+            None if !sm.path.is_empty() => return Err(format!("{DAMAGED}: brak danych arkusza „{}”", sm.name)),
+            // bez r:id albo wpisu w rels (np. dawny arkusz makr „Module”): Excel otwiera, my pokazujemy pusty
             None => {
                 push_u32(&mut cells_bin, 0);
                 ParsedSheetInfo {
@@ -1382,7 +1411,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
                 }
             } else if rtype.ends_with("/threadedComment") {
                 let cpath = resolve_rel_path(base_dir, target);
-                if let Some(cxml) = zip.read_bytes(&cpath)? {
+                if let Some(cxml) = zip.read_checked(&cpath)? {
                     let tc = parse_threaded_comments_xml(&cxml, &persons);
                     if !tc.is_empty() {
                         has_threaded = true;
@@ -1391,7 +1420,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
                 }
             } else if rtype.ends_with("/comments") {
                 let cpath = resolve_rel_path(base_dir, target);
-                if let Some(cxml) = zip.read_bytes(&cpath)? {
+                if let Some(cxml) = zip.read_checked(&cpath)? {
                     legacy_comments.extend(parse_comments_xml(&cxml));
                 }
             }
@@ -1418,7 +1447,7 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
     let mut tables_xml: Vec<TableXmlEntry> = Vec::new();
     for (entry_name, _) in zip.ordered_entries() {
         if is_table_xml_path(entry_name) {
-            if let Some(tb) = zip.read_bytes(entry_name)? {
+            if let Some(tb) = zip.read_checked(entry_name)? {
                 let sheet_name = table_to_sheet.get(&entry_name.to_ascii_lowercase()).cloned();
                 tables_xml.push(TableXmlEntry {
                     path: entry_name.to_string(),
@@ -1630,6 +1659,23 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
 #[cfg(test)]
 mod cf_dv_tests {
     use super::{extract_dxfs_xml, extract_sheet_cf_dv_xml, is_table_xml_path};
+
+    #[test]
+    fn test_xml_is_complete() {
+        assert!(super::xml_is_complete(b"<?xml version=\"1.0\"?><x:worksheet><x:sheetData/></x:worksheet>\n"));
+        assert!(super::xml_is_complete(b"<worksheet/>"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><v>1"));
+        assert!(!super::xml_is_complete(b""));
+        // zamknięcie w komentarzu albo CDATA się nie liczy, także gdy plik urywa się w ich środku
+        assert!(super::xml_is_complete(b"<worksheet><!-- </worksheet> --><c><![CDATA[<!-- ]]></c></worksheet ><!-- a -->"));
+        assert!(!super::xml_is_complete(b"<worksheet><!-- </worksheet> --><sheetData><row r=\"1\">"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/><!-- </worksheet>"));
+        assert!(!super::xml_is_complete(b"<worksheet><t><![CDATA[</worksheet>]]></t>"));
+        assert!(!super::xml_is_complete(b"<worksheet><t><![CDATA[</worksheet>"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/></worksheet"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/></worksheets>"));
+        assert!(!super::xml_is_complete(b"<worksheet/"));
+    }
 
     #[test]
     fn test_extract_sheet_cf_dv_xml_variants() {

@@ -15,6 +15,13 @@ const SWB_WHATS_NEW = [
     "Calculated columns change as soon as your data does: after typing, pasting, deleting, filling, replacing, Undo, inserting a row and data entry. Filters, sorting and export use the fresh values too.",
     "Aggregations, Monthly summary and the other Analysis panels recalculate on their own after a change. Old numbers are dimmed until the new ones are ready. Your settings, the text you are typing and the scroll position stay.",
   ] },
+  { v: "v1.16.30", pl: [
+    "Gdy plik jest uszkodzony albo wcale nie jest arkuszem, aplikacja mówi o tym wprost. Otwarty wcześniej plik i niezapisane zmiany zostają na miejscu.",
+    "ADR.POŚR i PRZESUNIĘCIE od razu pokazują nowy wynik, także gdy czytają komórkę z AGREGUJ. Ta sama liczba trafia do zapisanego pliku.",
+  ], en: [
+    "When a file is damaged or isn’t a spreadsheet at all, the app tells you so. The file you had open and your unsaved changes stay in place.",
+    "INDIRECT and OFFSET show the new result right away, also when they read a cell with AGGREGATE. The saved file gets the same number.",
+  ] },
   { v: "v1.16.29", pl: [
     "Suma kolumny w dolnym pasku zgadza się z tabelą po każdej zmianie: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij i Wpisywaniu. W dużym arkuszu stara suma przygasa na chwilę, dopóki nowa się nie policzy.",
   ], en: [

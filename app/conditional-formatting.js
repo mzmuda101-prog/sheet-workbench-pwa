@@ -320,7 +320,8 @@ function cfFunc(name, args) {
 }
 
 // ---- parsowanie dxf + reguł CF z XML ----
-function cfColorFromEl(el) {
+// `wb` (skoroszyt z motywem) podaje się przy wczytywaniu; bez niego: otwarty plik.
+function cfColorFromEl(el, wb) {
   if (!el) return null;
   const node = {};
   if (el.hasAttribute("rgb")) node.rgb = el.getAttribute("rgb");
@@ -328,16 +329,16 @@ function cfColorFromEl(el) {
   if (el.hasAttribute("tint")) node.tint = parseFloat(el.getAttribute("tint"));
   if (el.hasAttribute("indexed")) node.indexed = parseInt(el.getAttribute("indexed"), 10);
   if (el.hasAttribute("auto")) node.auto = el.getAttribute("auto");
-  return colorFromStyleNode(node, true);
+  return colorFromStyleNode(node, true, wb);
 }
 const cfEl = (el, name) => el.getElementsByTagNameNS("*", name)[0];
-function parseDxfEl(dxf) {
+function parseDxfEl(dxf, wb) {
   let fontColor = null;
   const fontEl = cfEl(dxf, "font");
-  if (fontEl) fontColor = cfColorFromEl(cfEl(fontEl, "color"));
+  if (fontEl) fontColor = cfColorFromEl(cfEl(fontEl, "color"), wb);
   let fillColor = null;
   const pf = cfEl(dxf, "patternFill");
-  if (pf && pf.getAttribute("patternType") !== "none") fillColor = cfColorFromEl(cfEl(pf, "bgColor")) || cfColorFromEl(cfEl(pf, "fgColor"));
+  if (pf && pf.getAttribute("patternType") !== "none") fillColor = cfColorFromEl(cfEl(pf, "bgColor"), wb) || cfColorFromEl(cfEl(pf, "fgColor"), wb);
   // ramka reguły („podświetl osobę z wyszukiwarki” obwódką): kolor pierwszego boku ze stylem
   let borderColor = null;
   const border = cfEl(dxf, "border");
@@ -345,25 +346,25 @@ function parseDxfEl(dxf) {
     for (const side of ["left", "right", "top", "bottom"]) {
       const el = cfEl(border, side);
       if (el && el.getAttribute("style") && el.getAttribute("style") !== "none") {
-        borderColor = cfColorFromEl(cfEl(el, "color")) || "#000000";
+        borderColor = cfColorFromEl(cfEl(el, "color"), wb) || "#000000";
         break;
       }
     }
   }
   return { fontColor, fillColor, borderColor };
 }
-function parseDxfs(stylesXml) {
+function parseDxfs(stylesXml, wb) {
   const out = [];
   let doc;
   try { doc = new DOMParser().parseFromString(stylesXml, "application/xml"); } catch { return out; }
   const dxfs = doc.getElementsByTagName("dxf");
-  for (let i = 0; i < dxfs.length; i++) out.push(parseDxfEl(dxfs[i]));
+  for (let i = 0; i < dxfs.length; i++) out.push(parseDxfEl(dxfs[i], wb));
   return out;
 }
 function cfDecodeRange(ref) {
   try { return XLSX.utils.decode_range(ref); } catch { return null; }
 }
-function parseSheetCF(sheetXml) {
+function parseSheetCF(sheetXml, wb) {
   const blocks = [];
   let doc;
   try { doc = new DOMParser().parseFromString(sheetXml, "application/xml"); } catch { return blocks; }
@@ -392,7 +393,7 @@ function parseSheetCF(sheetXml) {
         text: re.getAttribute("text") || "",
         stopIfTrue: re.getAttribute("stopIfTrue") === "1",
         formulas: Array.from(re.children).filter((el) => el.localName === "formula" || el.localName === "f").map((f) => f.textContent),
-        dxf: cfEl(re, "dxf") ? parseDxfEl(cfEl(re, "dxf")) : null,
+        dxf: cfEl(re, "dxf") ? parseDxfEl(cfEl(re, "dxf"), wb) : null,
         rank: re.hasAttribute("rank") ? parseInt(re.getAttribute("rank"), 10) : 10,
         percent: re.getAttribute("percent") === "1",
         bottom: re.getAttribute("bottom") === "1",
@@ -404,7 +405,7 @@ function parseSheetCF(sheetXml) {
       const cs = cfEl(re, "colorScale");
       if (cs) {
         const cfvos = Array.from(cs.getElementsByTagNameNS("*", "cfvo")).map((v) => ({ type: v.getAttribute("type"), val: v.getAttribute("val") }));
-        const colors = Array.from(cs.getElementsByTagNameNS("*", "color")).map(cfColorFromEl);
+        const colors = Array.from(cs.getElementsByTagNameNS("*", "color")).map((el) => cfColorFromEl(el, wb));
         rule.colorScale = { cfvos, colors };
       }
       rules.push(rule);
@@ -441,13 +442,13 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
         );
         cfClearFormulaAstCache();
       }
-      if (wasmMeta.dxfsXml) currentDxfs = parseDxfs(wasmMeta.dxfsXml);
+      if (wasmMeta.dxfsXml) currentDxfs = parseDxfs(wasmMeta.dxfsXml, wb);
       const rules = new Map();
       const tails = wasmMeta.sheetTailXml;
       if (tails && typeof tails.forEach === "function") {
         tails.forEach((xml, name) => {
           if (!xml || xml.indexOf("conditionalFormatting") === -1) return;
-          const blocks = parseSheetCF(xml);
+          const blocks = parseSheetCF(xml, wb);
           if (blocks.length) rules.set(name, blocks);
         });
       }
@@ -466,7 +467,7 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
     currentTables = await parseTables(zip);
     cfClearFormulaAstCache();
     const stylesXml = await readSharedZipText(zip, "xl/styles.xml");
-    if (stylesXml) currentDxfs = parseDxfs(stylesXml);
+    if (stylesXml) currentDxfs = parseDxfs(stylesXml, wb);
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
     const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
     if (!wbXml || !relsXml) return;
@@ -480,7 +481,7 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
       const xml = path ? await readSharedZipText(zip, path) : undefined;
       if (xml == null) continue;
       if (xml.indexOf("conditionalFormatting") === -1) continue;
-      const blocks = parseSheetCF(sheetXmlWithoutData(xml));
+      const blocks = parseSheetCF(sheetXmlWithoutData(xml), wb);
       if (blocks.length) rules.set(name, blocks);
     }
     currentCFRules = rules.size ? rules : null;

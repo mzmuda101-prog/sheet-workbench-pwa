@@ -1104,20 +1104,68 @@ function formatFileSize(bytes) {
   return `${bytes} B`;
 }
 
-// Zamienia surowy błąd XLSX.read/arrayBuffer na komunikat, który user może
-// sam zdiagnozować (zamiast jednego ogólnego "nie udało się wczytać" na wszystko).
+// Zamienia surowy błąd czytnika na komunikat, z którym człowiek wie, co zrobić
+// (zamiast jednego ogólnego "nie udało się wczytać" na wszystko).
 function describeFileLoadError(err, file) {
   const msg = (err && err.message) || String(err || "");
   const lower = msg.toLowerCase();
   const ext = ((file && file.name) || "").toLowerCase().split(".").pop();
 
   if (file && file.size === 0) return t("fileLoadFailedEmpty");
+  if (err && err.swbLoad === "notExcel") return t("fileLoadFailedNotExcel");
+  if (err && err.swbLoad === "damaged") return t("fileLoadFailedCorrupt");
   if (lower.includes("password") || lower.includes("encrypt")) return t("fileLoadFailedPassword");
   if (ext === "xls" || lower.includes("cfb") || lower.includes("ole compound")) return t("fileLoadFailedOldFormat");
-  if (lower.includes("zip") || lower.includes("central directory") || lower.includes("corrupt") || lower.includes("end of data")) {
-    return t("fileLoadFailedCorrupt");
-  }
   return msg ? t("fileLoadFailedDetail", { detail: msg }) : t("fileLoadFailed");
+}
+
+/** @param {"notExcel" | "damaged"} kind @param {string} detail */
+function fileLoadError(kind, detail) {
+  return Object.assign(new Error(detail), { swbLoad: kind });
+}
+
+// Banki i systemy firmowe dają pod nazwą .xls tabelę HTML, XML 2003 albo tekst z tabulatorami. Excel takie pliki
+// otwiera, więc my też. Pod nazwą .xlsx tekst nie jest arkuszem.
+const TEXT_BOOK_EXT = /\.(xls|xlt|xml|html?|mht|txt|prn|slk|dif|dbf)$/i;
+
+// Czyta skoroszyt z bajtów i niczego w aplikacji nie zmienia: gdy plik jest zły, rzuca błąd,
+// a to, co było otwarte, zostaje. Czytniki są pobłażliwe (SheetJS czyta każdy tekst jako arkusz),
+// więc rodzaj i całość pliku sprawdzamy sami.
+/** @param {Uint8Array} bytes @param {string} name @param {boolean} isCsv */
+async function readWorkbookFile(bytes, name, isCsv) {
+  if (isCsv) return { wb: swbCsvWorkbook(bytes, name), wasmParsed: null };
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  const isCfb = bytes[0] === 0xd0 && bytes[1] === 0xcf; // stary .xls albo plik z hasłem
+  const isBiff = bytes[0] === 0x09 && bytes[1] <= 0x08; // Excel 2–4: sam BIFF, bez opakowania
+  if (!isZip && !isCfb && !isBiff && !TEXT_BOOK_EXT.test(name)) throw fileLoadError("notExcel", name);
+  const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
+  if (wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
+    try {
+      const wasmParsed = await wasmApi.parseXlsxAsync(bytes, XLSX, { localDates: true });
+      if (wasmParsed && wasmParsed.workbook) return { wb: wasmParsed.workbook, wasmParsed };
+    } catch (e) {
+      if (wasmApi.isDamagedError(e)) throw fileLoadError("damaged", e.message);
+    }
+  }
+  let wb, zip = null;
+  try {
+    if (isZip) zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    try {
+      wb = XLSX.read(bytes, { cellDates: true, cellStyles: true });
+    } catch {
+      wb = XLSX.read(bytes, { cellDates: true });
+    }
+  } catch (e) {
+    throw isZip ? fileLoadError("damaged", e && e.message) : e;
+  }
+  const names = wb.SheetNames || [];
+  if (!names.length) throw fileLoadError("damaged", name);
+  // Arkusz bez własnej części (np. dawny arkusz makr „Module”) jest pusty; wskazana, ale nieobecna część = uszkodzony plik.
+  const missing = names.filter((n) => !wb.Sheets[n]);
+  const paths = missing.length && zip ? await resolveSheetPaths(zip) : {};
+  if (missing.some((n) => paths[n])) throw fileLoadError("damaged", name);
+  missing.forEach((n) => { wb.Sheets[n] = {}; });
+  return { wb, wasmParsed: null };
 }
 
 async function handleFile(file, fileHandle = null, opts = {}) {
@@ -1126,69 +1174,56 @@ async function handleFile(file, fileHandle = null, opts = {}) {
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
     setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
+    const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(bytes[0] === 0x50 && bytes[1] === 0x4b);
+    const { wb, wasmParsed } = await readWorkbookFile(bytes, file.name, isCsv);
+    // Od tego miejsca plik jest dobry (wyżej nic z poprzedniego nie wolno ruszyć). Bajty, skoroszyt i zmiany podmieniamy
+    // dopiero po ostatnim `await`, razem: aplikacja zepchnięta w tło w połowie zapisałaby pod szkicem pracy dane nowego pliku.
+    // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
+    // rzucał wyjątek i przełączenie na taki arkusz po cichu nie działało
+    (wb.SheetNames || []).forEach((n) => { const ws = wb.Sheets[n]; if (ws && !ws["!ref"]) ws["!ref"] = "A1"; });
+    if (!isCsv && !(wasmParsed && wasmParsed.datesLocalized)) { // daty z CSV są już lokalne
+      swbLocalizeFileDates(wb); // daty z pliku: czas „ścienny”, nie północ UTC (przed formatowaniem tekstu)
+    }
+    if (!(wasmParsed && wasmParsed.missingTextFilled)) {
+      swbFillMissingCellText(wb); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
+    }
+    // Odzyskaj mapę indeksów stylów z surowego pliku (font/kolor/rozmiar jak w Excelu).
+    const styleIndexMap = wasmParsed && wasmParsed.styleIndexMap instanceof Map
+      ? (wasmParsed.styleIndexMap.size ? wasmParsed.styleIndexMap : null)
+      : await buildStyleIndexMap(bytes, wb);
+    const wasmCfDvMeta = wasmParsed && wasmParsed.cfDvMeta ? wasmParsed.cfDvMeta : null;
+    // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
+    await buildConditionalFormatting(bytes, wb, wasmCfDvMeta);
+    // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
+    // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
+    if (typeof buildDataValidations === "function") await buildDataValidations(bytes, wb, wasmCfDvMeta);
+    const activeSheet = (wasmParsed && wasmParsed.activeSheet) || await readActiveSheetName(bytes, wb);
+    const frozenRows = wasmParsed ? null : await readFrozenRows(bytes, wb);
+    // Podmiana: stąd do setDirtyState(false) bez `await`.
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
-    const data = await file.arrayBuffer();
-    originalFileBytes = new Uint8Array(data); // do zapisu metodą ZIP-patch (zachowanie pliku)
-    // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
-    const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b);
+    originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
+    workbook = wb;
     if (isCsv) fileHandle = null; // „Zapisz” nie może wpisać skoroszytu xlsx do pliku .csv
     pendingEdits = {}; // świeży plik → brak naniesionych edycji
     pendingLayout = {}; // (po operacji na arkuszu układ jest już w pliku — też od zera)
     if (typeof swbNotesOnly !== "undefined") swbNotesOnly = false; // filtr notatek nie przechodzi na inny plik
     if (!opts.reopen && typeof swbChangedReset === "function") swbChangedReset(); // nowy plik: „zmienione od otwarcia” od zera
     if (!opts.reopen) swbViews.clear();
-    let wasmParsed = null;
-    const wasmApi = /** @type {any} */ (globalThis).SWB_XLSX_WASM;
-    if (!isCsv && wasmApi && typeof wasmApi.parseXlsxAsync === "function") {
-      try {
-        wasmParsed = await wasmApi.parseXlsxAsync(originalFileBytes, XLSX, { localDates: true });
-      } catch {
-        wasmParsed = null;
-      }
-    }
-    if (wasmParsed && wasmParsed.workbook) {
-      workbook = wasmParsed.workbook;
-    } else if (isCsv) {
-      workbook = swbCsvWorkbook(originalFileBytes, file.name);
-    } else {
-      try {
-        workbook = XLSX.read(data, { cellDates: true, cellStyles: true });
-      } catch {
-        workbook = XLSX.read(data, { cellDates: true });
-      }
-    }
-    // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
-    // rzucał wyjątek i przełączenie na taki arkusz po cichu nie działało
-    (workbook.SheetNames || []).forEach((n) => { const ws = workbook.Sheets[n]; if (ws && !ws["!ref"]) ws["!ref"] = "A1"; });
-    if (!isCsv && !(wasmParsed && wasmParsed.datesLocalized)) { // daty z CSV są już lokalne
-      swbLocalizeFileDates(workbook); // daty z pliku: czas „ścienny”, nie północ UTC (przed formatowaniem tekstu)
-    }
-    if (!(wasmParsed && wasmParsed.missingTextFilled)) {
-      swbFillMissingCellText(workbook); // „dd.mm.yyyy” itp. — SSF nie umiał ich sformatować
-    }
-    // Odzyskaj mapę indeksów stylów z surowego pliku (font/kolor/rozmiar jak w Excelu).
     bumpSheetDataStamp(); // nowy skoroszyt -> cache'e liczone na starych danych do kosza
     currentVolatileDateSheets = wasmParsed && wasmParsed.volatileDateSheets instanceof Set ? wasmParsed.volatileDateSheets : null;
-    currentStyleIndexMap = wasmParsed && wasmParsed.styleIndexMap instanceof Map
-      ? (wasmParsed.styleIndexMap.size ? wasmParsed.styleIndexMap : null)
-      : await buildStyleIndexMap(originalFileBytes, workbook);
-    const wasmCfDvMeta = wasmParsed && wasmParsed.cfDvMeta ? wasmParsed.cfDvMeta : null;
-    // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
-    await buildConditionalFormatting(originalFileBytes, workbook, wasmCfDvMeta);
-    // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
-    // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
-    if (typeof buildDataValidations === "function") await buildDataValidations(originalFileBytes, workbook, wasmCfDvMeta);
-    if (wasmParsed && wasmParsed.workbook) {
-      currentWorkbookActiveSheet = wasmParsed.activeSheet || await readActiveSheetName(originalFileBytes, workbook);
+    currentStyleIndexMap = styleIndexMap;
+    currentWorkbookActiveSheet = activeSheet;
+    if (wasmParsed) {
       currentFrozenRowsBySheet = wasmParsed.frozenRows || new Map();
       currentFrozenColsBySheet = wasmParsed.frozenCols || new Map();
       currentSheetViewBySheet = wasmParsed.sheetViews || new Map();
-      excelStartViewDone.clear();
     } else {
-      currentWorkbookActiveSheet = await readActiveSheetName(originalFileBytes, workbook);
-      currentFrozenRowsBySheet = await readFrozenRows(originalFileBytes, workbook);
+      currentFrozenRowsBySheet = frozenRows;
     }
+    excelStartViewDone.clear();
     if (autoHeaderRowEl) autoHeaderRowEl.checked = autoHeaderPreferred(); // nowy plik = preferencja
     releaseSharedZipTextCache(); // rozpakowany XML nie jest już potrzebny
     sheetSelect.replaceChildren();
@@ -2729,8 +2764,9 @@ if (fileInput && dropZone && dropZone.contains(fileInput)) {
 }
 
 fileInput.addEventListener("change", async (e) => {
-  const file = /** @type {HTMLInputElement} */ (e.target).files[0];
-  if (await handleFile(file)) openDefaultSheet();
+  const input = /** @type {HTMLInputElement} */ (e.target);
+  if (await handleFile(input.files[0])) openDefaultSheet();
+  else input.value = ""; // ten sam plik pobrany jeszcze raz musi dać się wybrać ponownie
 });
 
 if (loadSampleBtn) {
