@@ -116,6 +116,39 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
     await page.evaluate((d) => { setPrimarySort("Kat", d); sortRows(); renderActiveTable(); }, dir); await settled(page);
     ok(`sortowanie ${dir}: ponowne sortowanie układa także nowe wiersze`, await page.evaluate(() => currentDisplayModel.rows.map((r) => T.v(`B${r.rowIndex0 + 1}`)).filter((v) => v === "c" || v === "z")), dir === "desc" ? ["z", "c"] : ["c", "z"]);
   }
+  // ── kliknięcie zaraz po filtrze i po blokadzie kolumn ──
+  if (!MOBILE) {
+    // wciśnięcie i puszczenie w tym samym miejscu ekranu, bez czekania po przewinięciu
+    const spot = (rowKey, col) => page.evaluate(([k, c]) => { const b = findCellElement({ rowKey: k, colIndex0: c }).getBoundingClientRect(); return [b.x + 8, b.y + 8]; }, [rowKey, col]);
+    const press = async (at) => {
+      await page.mouse.move(...at); await page.mouse.down(); await page.mouse.up();
+      return page.evaluate(() => focusedCellState && [focusedCellState.rowKey, focusedCellState.colIndex0]);
+    };
+    const wide = XLSX.utils.aoa_to_sheet([Array.from({ length: 30 }, (_, i) => `K${i}`), ...Array.from({ length: 60 }, (_, r) => Array.from({ length: 30 }, (_, i) => (i === 1 ? "ABC"[r % 3] : r + i)))]);
+    await load("klik.xlsx", book({ Dane: wide }));
+    await page.evaluate(() => sheetEditUi.setMode("edit"));
+    await page.evaluate(() => { searchQueryEl.value = "B"; document.getElementById("applyFilterBtn").click(); });
+    await page.waitForFunction(() => viewRows.length < baseRows.length && document.querySelector(".flip-ghosts"));
+    const range = await page.evaluate(() => { const layer = document.querySelector(".flip-ghosts"); const during = tableWrapEl.scrollHeight; layer.style.display = "none"; const real = tableWrapEl.scrollHeight; layer.style.display = ""; return [during, real]; });
+    ok("animacja filtra nie wydłuża przewijanego obszaru", range[0], range[1]);
+    const key = await page.evaluate(() => { tableWrapEl.scrollTop = 1e6; const view = tableWrapEl.getBoundingClientRect(); return [...tbodyEl.querySelectorAll("tr[data-row-key]")].filter((tr) => tr.getBoundingClientRect().bottom < view.bottom - 40).at(-1).dataset.rowKey; });
+    ok("kliknięcie w trakcie animacji filtra zaznacza wskazaną komórkę", await press(await spot(key, 2)), [key, 2]);
+    await page.evaluate(() => { document.getElementById("resetFiltersBtn").click(); for (const e of [freezeHeadersEl, freezeFirstColEl]) { e.checked = true; e.dispatchEvent(new Event("change", { bubbles: true })); } });
+    await page.waitForFunction(() => viewRows.length === baseRows.length && tableWrapEl.classList.contains("freeze-first-col")); await settled(page);
+    for (const [name, left, typed] of [["w dół", 0, "7"], ["w dół i w bok", 600, "8"]]) {
+      await page.evaluate((x) => { setFocusedCell("", -1); document.activeElement?.blur(); tableWrapEl.scrollTo(x, 0); }, left);
+      await page.waitForFunction(() => !__freezePane.isActive());
+      await page.evaluate(() => new Promise((r) => { tableWrapEl.addEventListener("scroll", () => requestAnimationFrame(r), { once: true }); tableWrapEl.scrollTop = 500; }));
+      await page.waitForFunction(() => !__freezePane.isActive());
+      const row = await page.evaluate(() => document.elementFromPoint(tableWrapEl.getBoundingClientRect().x + 60, 450).closest("tr").dataset.rowKey);
+      const at = await spot(row, 0); // szyba odkleja prawdziwą komórkę, więc miejsce na ekranie mierzymy przed nią
+      ok(`blokada, przewinięte ${name}: szyba jak w trakcie przewijania`, await page.evaluate(() => __freezePane.start()), true); // sama zostaje do następnego przewinięcia
+      ok(`blokada, przewinięte ${name}: kliknięcie w zablokowaną kolumnę zaznacza ją od razu`, await press(at), [row, 0]);
+      await page.keyboard.press(typed); await page.keyboard.press("Enter");
+      ok(`blokada, przewinięte ${name}: wpis trafia w klikniętą komórkę`, await page.evaluate((k) => T.v(`A${Number(k.split(":")[1]) + 1}`), row), Number(typed));
+      await page.evaluate(() => __freezePane.stop());
+    }
+  }
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);
