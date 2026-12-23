@@ -368,7 +368,7 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
+  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
 })();
 
 // Inny plik przy niezapisanych zmianach: pytamy (dawniej Sheet podmieniał plik bez słowa —

@@ -9,7 +9,8 @@
 // Jak: bieżące poprawki trafiają najpierw do pliku w pamięci (ten sam ZIP-patch co przy zapisie),
 // potem operacja na pliku i ponowne wczytanie skoroszytu — bez okna „porzucić zmiany?” i bez
 // wpisu w „Ostatnio otwierane”. Plik zostaje niezapisany (Zapisz jak zawsze). Jak w Excelu
-// operacji na arkuszach nie da się cofnąć — historia Cofnij zaczyna się od nowa.
+// operacji na arkuszach nie da się cofnąć — historia Cofnij zaczyna się od nowa. Wstawianie i usuwanie
+// wierszy i kolumn (row-ops-ui.js) historię zachowuje: patrz fileState.
 
 // Zapamiętane PRZED owinięciem przez drafts/recent-files/session-resume (DOMContentLoaded):
 // ponowne wczytanie po operacji na arkuszu to ten sam plik, nie „otwarcie innego”.
@@ -72,11 +73,45 @@ const swbSheetOpsUi = (() => {
     const edits = typeof swbFormulaSaveEdits === "function" ? swbFormulaSaveEdits(pendingEdits) : pendingEdits;
     return buildPatchedXlsx(originalFileBytes, edits, buildSheetFormulaMaps(), { grow, layout: pendingLayout });
   }
+  // Stan pliku w pamięci: bajty i poprawki OSOBNO. Kroki komórek leżące w historii pod operacją przywracają wpis do zapisu
+  // względem tych bajtów, więc Cofnij operacji musi oddać dokładnie tę parę, a nie plik z wpisami już wpisanymi w środek.
+  // tables/dv/cf/grow: zakresy, które urosły w aplikacji razem z nowymi wierszami (row-grow.js growInApp).
+  const fileState = () => ({
+    bytes: originalFileBytes, edits: pendingEdits, layout: pendingLayout,
+    tables: currentTables, dv: dvRulesBySheet, cf: currentCFRules, grow: swbRowGrow.state(), changed: swbChangedState(),
+  });
+  function restoreFileState(state) {
+    // zakresy przed poprawkami: applyEdits buduje indeks formuł od nowa już na nich; bez zmian zostają wyniki z pliku
+    const grown = Object.keys(state.tables).some((k) => state.tables[k].ref !== currentTables[k]?.ref);
+    currentTables = state.tables;
+    dvRulesBySheet = state.dv;
+    currentCFRules = state.cf;
+    if (grown || Object.values(state.edits).some((cells) => Object.keys(cells).length)) swbDrafts.applyEdits(state.edits);
+    swbLayoutEdit.restoreAll(state.layout);
+    swbRowGrow.restoreState(state.grow);
+    swbChangedRestore(state.changed);
+  }
+  // Każda operacja trzyma w pamięci plik sprzed siebie; najstarsze odpadają razem z historią pod nimi.
+  const UNDO_FILE_BYTES = 120e6;
+  function trimFileSteps() {
+    const seen = new Set();
+    let sum = 0;
+    for (let i = undoStack.length - 1; i >= 0; i--) {
+      const bytes = undoStack[i].file && undoStack[i].state.bytes;
+      if (!bytes || seen.has(bytes)) continue;
+      seen.add(bytes);
+      sum += bytes.length;
+      if (sum > UNDO_FILE_BYTES && seen.size > 1) { undoStack.splice(0, i + 1); return; }
+    }
+    while (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  }
+
   // Wczytanie pliku od nowa (po operacji albo przy Cofnij/Ponów kroku „cały plik”) z zachowaniem
   // nazwy, uchwytu, trybu i stanu „niezapisane”; arkusz `sheet` na wierzchu.
   // keep = { view, ops, anchor }: widok, z którym arkusz ma wrócić (filter-bar.js, swbViews); shift: zmiany
-  // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`.
-  async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "" } = {}) {
+  // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`;
+  // state: stan z fileState, do którego należą `bytes` (Cofnij i Ponów).
+  async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null } = {}) {
     const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
     swbViews.save();
     if (typeof swbChangedCarry === "function") swbChangedCarry();
@@ -103,6 +138,7 @@ const swbSheetOpsUi = (() => {
       swbFormulaRecalcCells(keys);
     }
     if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
+    if (state && state.edits) restoreFileState(state);
     // wiersz nagłówka zostaje ten sam (z nim nazwy kolumn, do których odwołują się filtry); usunięty → wykrywanie
     if (scroll) excelStartViewDone.add(sheet); // zostajemy w miejscu zmiany, bez skoku do widoku startowego z pliku
     openSheet(sheet, keep ? swbShiftIndex(keep.view.headerRow - 1, "row", keep.ops) + 1 : 0);
@@ -131,8 +167,10 @@ const swbSheetOpsUi = (() => {
   }
 
   // Poprawki do pliku → operacja na ZIP → ponowne wczytanie, arkusz `target` na wierzchu.
-  // Historia Cofnij zaczyna się od nowa (kroki komórek odnoszą się do starego pliku). Z `opts.undo`
-  // (nazwa) operacja sama staje się krokiem Cofnij „cały plik”: przed = `opts.before` albo baza.
+  // Bez `opts.undo` historia Cofnij zaczyna się od nowa (kroki komórek odnoszą się do starego pliku). Z `opts.undo`
+  // (nazwa) operacja sama staje się krokiem Cofnij „cały plik”, a wcześniejsze kroki zostają pod nią: cofa się po kolei,
+  // więc zanim przyjdzie ich kolej, plik ma znów układ, w którym je nagrano. `opts.before` (Formatuj jako tabelę): stan
+  // „przed” to te bajty i historia zaczyna się od nowa. Po anonimizacji też, żeby Cofnij nie wczytało oryginału bez czyszczenia śladów.
   async function apply(op, okMessage, opts = {}) {
     if (busy || !workbook || !originalFileBytes) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
@@ -145,11 +183,17 @@ const swbSheetOpsUi = (() => {
       const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
       const view = swbViews.get(opts.renamed || target);
       const ops = opts.shift || [];
+      undoCloseStep();
+      const anon = swbAnonPendingCleanup?.workbook === workbook || undoStack.some((s) => s.workbook === workbook && "anonCleanup" in s);
+      const history = opts.undo && !opts.before && !anon ? undoStack.filter((s) => s.workbook === workbook) : null;
+      const state = history ? fileState() : { bytes: opts.before || base };
       await reopen(bytes, target, { keep: view && { view, ops, anchor: opts.anchor || null }, shift: ops, renamed: opts.renamed });
-      undoStack = [];
+      undoStack = history || [];
       redoStack = [];
-      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, bytes: opts.before || base, other: bytes, undoKey: opts.undoKey, redoKey: opts.redoKey,
+      for (const s of undoStack) s.workbook = workbook; // nowy obiekt skoroszytu po wczytaniu
+      if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, state, undoKey: opts.undoKey, redoKey: opts.redoKey,
         shift: swbShiftInverse(ops), sel: opts.sel, view, seen: view && swbViews.get(target) });
+      trimFileSteps();
       if (typeof updateUndoButtons === "function") updateUndoButtons();
       toastDone(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
       return true;
@@ -165,8 +209,7 @@ const swbSheetOpsUi = (() => {
     }
   }
 
-  // Cofnij / Ponów kroku „cały plik” (undo.js undoApplyStep): wczytuje zapisany plik, a historia
-  // (same kroki „cały plik” — kroki komórek zniknęły przy operacji) zostaje. Zwraca krok odwrotny od
+  // Cofnij / Ponów kroku „cały plik” (undo.js undoApplyStep): wczytuje zapisany plik, a historia zostaje. Zwraca krok odwrotny od
   // razu; wczytanie biegnie potem (undoRedo kończy się synchronicznie, kolejne Cofnij czeka na isBusy).
   function fileStep(step) {
     // Widok nieruszony od operacji → wraca dokładnie ten sprzed niej (także filtr usuniętej kolumny);
@@ -178,13 +221,13 @@ const swbSheetOpsUi = (() => {
     if (keep && changed && !(keep.view.vs.filter && keep.view.vs.filter.changed)) {
       keep.view = { ...keep.view, vs: { ...keep.view.vs, filter: { ...keep.view.vs.filter, changed } } };
     }
-    const inverse = { ...step, bytes: step.other, other: step.bytes, shift: swbShiftInverse(step.shift), view: now, seen: null };
+    const inverse = { ...step, state: fileState(), shift: swbShiftInverse(step.shift), view: now, seen: null };
     busy = true;
     inverse.done = Promise.resolve().then(async () => {
       const u = undoStack;
       const r = redoStack;
       let ok = true;
-      try { await reopen(step.bytes, step.sheet, { model: true, keep, shift: step.shift }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
+      try { await reopen(step.state.bytes, step.sheet, { model: true, keep, shift: step.shift, state: step.state }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
         ok = false;
         toast(t("sheetOpFailed"), "error", { details: err?.message });
         log(`Cofnij/Ponów operacji na pliku nie powiodło się: ${(err && err.message) || err}`, "error");
