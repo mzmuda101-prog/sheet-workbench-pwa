@@ -309,6 +309,7 @@ body.splashing {
 }
 
 .hero-logo { flex-shrink: 0; }
+.hero-logo svg { display: block; } /* w linii tekstu znak stał 2,5 px za wysoko */
 
 .hero-info { display: flex; flex-direction: column; gap: 2px; }
 
@@ -2798,7 +2799,9 @@ details.panel[open] > summary {
 }
 
 .field input::placeholder,
-.field textarea::placeholder { color: var(--placeholder); }
+.field textarea::placeholder,
+.quick-search input::placeholder,
+.quick-search-popup input::placeholder { color: var(--muted); opacity: 1; }
 
 .field input[type="date"] { color-scheme: light; }
 [data-theme="dark"] .field input[type="date"] { color-scheme: dark; }
@@ -2822,7 +2825,7 @@ details.panel[open] > summary {
 [data-theme="dark"] .field input:not([type="checkbox"]):not([type="radio"]),
 [data-theme="dark"] .field select,
 [data-theme="dark"] .field textarea {
-  background: var(--field);
+  background-color: var(--field); /* nie `background`: kasowało strzałkę listy */
   box-shadow: inset 0 1px 3px rgba(0,0,0,0.15);
 }
 
@@ -4277,7 +4280,10 @@ tbody td.cell-has-fill:not([style*="background"]) {
 tbody td.cell-editing {
   position: relative;
   overflow: visible;
+  /* stary tekst zostaje w DOM pod polem, a dłuższy wystawał na sąsiednią komórkę; text-fill wygrywa też z kolorem z pliku */
+  -webkit-text-fill-color: transparent;
 }
+:is(tbody, thead) td.cell-editing, :is(tbody, thead) td.cell-editing > :not(.cell-editor) { text-decoration: none !important; }
 input.cell-editor {
   position: absolute;
   inset: 0;
@@ -4289,6 +4295,7 @@ input.cell-editor {
   border-radius: 6px;
   background: var(--surface, #fff);
   color: var(--ink);
+  -webkit-text-fill-color: currentcolor;
   font: inherit;
   font-size: calc(12.5px * var(--table-zoom));
   outline: none;
@@ -5286,8 +5293,7 @@ tbody tr.row-focused td.cell-filter-match:not(.cell-selected):not(.cell-in-range
 .sheet-tabs::-webkit-scrollbar { display: none; }
 .sheet-tabs.hidden { display: none; }
 .sheet-tab {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block; /* w inline-flex wielokropek nie działa */
   padding: 3px 12px;
   border-radius: var(--r-xl);
   font-size: 12px;
@@ -5565,11 +5571,14 @@ kbd {
 .modal-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap; /* 320 px: trzy przyciski nie mieszczą się w jednym rzędzie */
   justify-content: flex-end;
   padding: 11px 16px;
   border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
+
+@media (max-width: 430px) { #columnPicker .modal-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
 
 /* ── Własne okno pytania (app-dialog.js) zamiast confirm()/prompt() ── */
 .modal.app-dialog { z-index: 250; } /* nad modalami (150) i ładowaniem (200), pod dymkami (300) */
@@ -5679,6 +5688,8 @@ html.low-power .loading-overlay.is-file {
   animation: fadeIn 100ms ease;
 }
 .quick-search-popup.hidden { display: none; }
+/* dymek komórki stuknięty tuż przed otwarciem okna leżał nad polem szukania */
+.quick-search-popup:not(.hidden) ~ .cell-tooltip { display: none; }
 .quick-search-popup-box {
   background: var(--glass-sheen), var(--glass-bg);
   -webkit-backdrop-filter: var(--glass);
@@ -5762,6 +5773,8 @@ html.low-power .loading-overlay.is-file {
   color: var(--muted);
   margin: 0;
 }
+@media (hover: none) and (pointer: coarse) { .quick-search-popup-hint { display: none; } }
+@media (max-width: 768px) { #quickSearchPopupBtn { flex: 1 1 100%; justify-content: center; } }
 
 .loading-overlay.hidden { display: none; }
 
@@ -7104,6 +7117,7 @@ body.en-active .toast-container { bottom: calc(var(--en-bar, 87px) + 10px); }
   html:not(.force-glass) .sheet-picker-fab,
   html:not(.force-glass) .scroll-top-fab,
   html:not(.force-glass) .clear-sel-fab,
+  html:not(.force-glass) .sheet-picker-sheet,
   html:not(.force-glass) .quick-search-popup-box,
   html:not(.force-glass) .loading-box,
   html:not(.force-glass) .toast {
@@ -7689,6 +7703,8 @@ thead tr.header-row th.col-filtered { padding-right: 24px; }
   border-radius: var(--r-full);
   background: var(--panel);
 }
+/* „Systemowy” jest dłuższy niż 1/3 wąskiego menu na telefonie */
+#themeSeg { grid-template-columns: minmax(max-content, 1fr) repeat(2, minmax(0, 1fr)); }
 .theme-seg-btn {
   min-height: 30px;
   padding: 0 6px;
@@ -8088,8 +8104,8 @@ thead tr.header-row th.col-filtered { padding-right: 24px; }
 :root.sidebar-docked .sidebar {
   top: var(--dock-top, 120px);
   left: max(16px, calc((100vw - var(--content-max, 1380px) - var(--sidebar-w, 320px) - 14px) / 2 + 16px));
-  height: calc(100dvh - var(--dock-top, 120px) - 16px);
-  max-height: calc(100dvh - var(--dock-top, 120px) - 16px);
+  height: calc(100dvh - var(--dock-top, 120px) - 12px);
+  max-height: calc(100dvh - var(--dock-top, 120px) - 12px);
 }
 :root.sidebar-docked .sidebar-close { display: grid; }
 :root.sidebar-docked .sidebar-scrim { display: none; }
@@ -9253,7 +9269,7 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   position: fixed; z-index: 31;
   top: var(--dock-top, 120px); left: var(--rail-left);
-  width: var(--rail-w); height: calc(100dvh - var(--dock-top, 120px) - 16px);
+  width: var(--rail-w); height: calc(100dvh - var(--dock-top, 120px) - 12px); /* dół równo z panelem tabeli */
   box-sizing: border-box; padding: 8px 0;
   border: 1px solid var(--border); border-radius: var(--r-lg, 16px);
   background: var(--panel);
@@ -9453,7 +9469,7 @@ thead tr.header-row th .hdr-editor:focus-visible { outline: none; border-color: 
   line-height: 1.35;
   color: var(--muted);
 }
-thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; }
+thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; -webkit-text-fill-color: transparent; }
 
 /* Pasek cyfr i operatorów nad klawiaturą telefonu (key-bar.js). Pozycję (transform)
    ustawia skrypt z visualViewport; jeden rząd przewijany w bok z wygaszeniem krawędzi. */
@@ -9572,11 +9588,13 @@ thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; }
 .similar-members { color: var(--muted); overflow-wrap: anywhere; }
 
 /* ── ✦ Zapytaj zwykłymi słowami (nl-query.js) ── */
-.nlq { display: grid; gap: 6px; margin: 4px 0 8px; }
+.nlq { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 8px; }
 .nlq-row { display: flex; gap: 6px; align-items: center; }
 .nlq-icon { color: var(--accent); font-size: 1rem; }
 .nlq-row input { flex: 1 1 auto; min-width: 0; }
 .nlq-result { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--accent-light); font-size: 0.85rem; }
+.nlq-result[hidden] { display: none; }
+.nlq-row input { text-overflow: ellipsis; }
 .nlq-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .nlq-lead { color: var(--muted); }
 .nlq-chip { padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }

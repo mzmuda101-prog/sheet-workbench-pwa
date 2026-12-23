@@ -142,6 +142,7 @@ const swbRibbon = (() => {
     txt.textContent = current === "home" ? tr("phTabHome") : (tab?.textContent.trim() || "");
     phSheet?.setAttribute("aria-label", tr("phSheetAria"));
   }
+  const centerPhTab = () => phSheet?.querySelector('.rb-tab[aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
   // arkusz kart „w miejscu klawiatury”: klawiatura się chowa, karty jako pigułki, polecenia z podpisami
   function openPhSheet() {
     if (!phOn || !phSheet || !phSheet.hidden) return;
@@ -152,7 +153,8 @@ const swbRibbon = (() => {
     phSheet.hidden = false;
     document.body.classList.add("ph-sheet-open");
     phTabBtn?.setAttribute("aria-expanded", "true");
-    phSheet.querySelector('.rb-tab[aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+    if (typeof attachOverflowFade === "function") attachOverflowFade(phSheetTabs);
+    centerPhTab();
   }
   function closePhSheet() {
     if (!phSheet || phSheet.hidden) return;
@@ -311,6 +313,7 @@ const swbRibbon = (() => {
     if (cmds) { cmds.sc.scrollLeft = 0; cmds.sync(); }
     tabStrip?.reveal(tab);
     if (focus) /** @type {HTMLElement} */ (tab).focus();
+    centerPhTab();
     syncPhTab();
   }
   tabs.forEach((x) => x.addEventListener("click", () => onTabClick(/** @type {HTMLElement} */ (x).dataset.rtab)));

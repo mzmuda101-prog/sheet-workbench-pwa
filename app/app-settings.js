@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.38", pl: [
+    "Porządki w wyglądzie na telefonie: górny pasek i rząd poleceń sięgają krawędzi ekranu, tabela ma równe marginesy, a karty arkuszy nie stykają się już z tabelą. Lista arkuszy ma pełne tło, więc nic pod nią nie przebija.",
+    "Gdy poprawiasz komórkę z długim tekstem, stary tekst nie nachodzi już na sąsiednią komórkę.",
+    "Na iPadzie trzymanym pionowo panel nie zasłania na starcie przycisku „Otwórz plik…”. Przyciski powiększenia są tam większe i łatwiej w nie trafić.",
+    "Polecenia w kartach na telefonie mają ikony w jednej linii, także Raport i Widok. Podpowiedzi w polach filtrów są czytelne, również w ciemnym trybie.",
+    "Okno „Szukaj w tabeli” na telefonie ma nowy układ: wszystko w równych rzędach i duże przyciski z nazwami, w które łatwo trafić.",
+  ], en: [
+    "A tidier look on the phone: the top bar and the command row reach the screen edges, the table has even margins, and the sheet tabs no longer touch the table. The sheet list has a solid background, so nothing shows through it.",
+    "When you edit a cell with long text, the old text no longer covers the neighbouring cell.",
+    "On an iPad held upright the panel no longer hides the “Open file…” button at start. The zoom buttons there are bigger and easier to hit.",
+    "Commands in the phone tabs have their icons in one line, including Report and View. Hints in the filter fields are readable, in dark mode too.",
+    "The “Search in table” window on the phone has a new layout: everything in even rows, with big labelled buttons that are easy to hit.",
+  ] },
   { v: "v1.16.37", pl: [
     "Gęstość wierszy działa teraz także w plikach, które mają własne wysokości wierszy. Standardowa pokazuje je tak jak w pliku, Wygodna jest wyraźnie wyższa, a Kompaktowa niższa. Wyższe wiersze zostają proporcjonalnie wyższe.",
     "To zmiana tylko na ekranie: zapisany plik zachowuje swoje wysokości. Po zmianie gęstości zostajesz przy tym samym wierszu.",

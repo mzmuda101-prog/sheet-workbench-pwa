@@ -18,14 +18,14 @@
     <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=20261114-logo" />
     <link rel="preload" as="font" type="font/woff2" href="assets/fonts/space-grotesk-latin.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="assets/fonts/space-grotesk-latin-ext.woff2" crossorigin />
-    <link rel="stylesheet" href="styles/toast-stack.css?v=v1.16.37" />
-    <link rel="stylesheet" href="styles/app.css?v=v1.16.37" />
-    <link rel="stylesheet" href="styles/ribbon.css?v=v1.16.37" />
-    <link rel="stylesheet" href="styles/quick-wheel.css?v=v1.16.37" />
-    <link rel="stylesheet" href="styles/command-palette.css?v=v1.16.37" />
+    <link rel="stylesheet" href="styles/toast-stack.css?v=v1.16.38" />
+    <link rel="stylesheet" href="styles/app.css?v=v1.16.38" />
+    <link rel="stylesheet" href="styles/ribbon.css?v=v1.16.38" />
+    <link rel="stylesheet" href="styles/quick-wheel.css?v=v1.16.38" />
+    <link rel="stylesheet" href="styles/command-palette.css?v=v1.16.38" />
     <!-- Motyw PRZED pierwszym malowaniem (bez mignięcia jasnego tła w trybie ciemnym). Plik, nie
          skrypt w treści — CSP pozwala tylko na script-src 'self'. Brak klucza = motyw systemu. -->
-    <script src="app/theme-early.js?v=v1.16.37"></script>
+    <script src="app/theme-early.js?v=v1.16.38"></script>
   </head>
   <body>
     <!-- Intro splash -->
@@ -1498,7 +1498,7 @@
                   <button class="zoom-now" id="zoomNowBtn" type="button" aria-haspopup="true" aria-expanded="false" data-hint data-hint-pl="Powiększenie i gęstość wierszy" data-hint-en="Zoom and row density" data-hint-delay="0.8"><span id="zoomNowText">100%</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
                   <button class="tb-btn" id="zoomInBtn" type="button" aria-label="Powiększ tabelę" data-hint data-hint-pl="Powiększ tabelę" data-hint-en="Zoom in the table" data-hint-delay="0.8">+</button>
                 </div>
-                <button class="btn btn-sm ghost tb-menu-btn" id="viewMenuBtn" type="button" aria-haspopup="true" aria-expanded="false">Widok <span aria-hidden="true">▾</span></button>
+                <button class="btn btn-sm ghost tb-menu-btn" id="viewMenuBtn" type="button" aria-haspopup="true" aria-expanded="false">Widok <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><span aria-hidden="true">▾</span></button>
                 <button class="btn btn-sm ghost tb-menu-btn" id="moreMenuBtn" type="button" aria-haspopup="true" aria-expanded="false">Więcej <span aria-hidden="true">▾</span></button>
               </div>
               <!-- Telefon: „Aa” = formatowanie wysuwane od dołu (tryb Edycja). -->
@@ -1832,7 +1832,7 @@
     <div class="app-menu tb-menu" id="moreMenu" role="menu" aria-label="Więcej" hidden>
                   <button class="btn btn-sm ghost" id="transcribeBtn" type="button" data-hint data-hint-pl="Tryb spisywania — jeden wiersz naraz, dużą czcionką, z odhaczaniem. Do przepisywania danych ręcznie na papier." data-hint-en="Transcribe mode — one row at a time, large type, with tick-off. For copying data onto paper by hand." data-hint-delay="1.1" data-hint-touch="on">Spisywanie</button>
                   <button class="btn btn-sm ghost" id="entryBtn" type="button" data-hint data-hint-pl="" data-hint-en="" data-hint-delay="1.1" data-hint-touch="on">Wpisywanie</button>
-                  <button class="btn btn-sm ghost" id="reportBtn" type="button" data-hint data-hint-pl="Raport — jedna kartka A4: najważniejsze liczby, wnioski i wykres z bieżącego widoku. Do druku albo zapisania jako PDF." data-hint-en="Report — one A4 page: key numbers, findings and a chart from the current view. Print it or save as PDF." data-hint-delay="1.1" data-hint-touch="on">Raport</button>
+                  <button class="btn btn-sm ghost" id="reportBtn" type="button" data-hint data-hint-pl="Raport — jedna kartka A4: najważniejsze liczby, wnioski i wykres z bieżącego widoku. Do druku albo zapisania jako PDF." data-hint-en="Report — one A4 page: key numbers, findings and a chart from the current view. Print it or save as PDF." data-hint-delay="1.1" data-hint-touch="on"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 17v-3M12 17v-6M16 17v-2"/></svg><span id="reportBtnText">Raport</span></button>
                   <button class="btn btn-sm ghost" id="exportCsvBtn" type="button">Eksport…</button>
     </div>
     <!-- Powiększenie i gęstość wierszy (dymek pod procentem) -->
@@ -2143,90 +2143,90 @@
          Dogrywa je leniwie ensureXlsxLibs() (app/workbook.js) przy pierwszym wczytaniu/zapisie
          pliku — apka bootuje bez ~512K JS. SW i tak je precache'uje (offline OK). -->
     <!-- defer: skrypty pobierają się równolegle i wykonują po sparsowaniu HTML, z zachowaniem kolejności -->
-    <script defer src="app/toast-stack.js?v=v1.16.37"></script>
-    <script defer src="app/core.js?v=v1.16.37"></script>
-    <script defer src="app/nf-engine.js?v=v1.16.37"></script>
-    <script defer src="app/nf-bridge.js?v=v1.16.37"></script>
-    <script defer src="app/render-budget.js?v=v1.16.37"></script>
-    <script defer src="app/language.js?v=v1.16.37"></script>
-    <script defer src="app/app-dialog.js?v=v1.16.37"></script>
-    <script defer src="app/similar-names.js?v=v1.16.37"></script>
-    <script defer src="app/analysis.js?v=v1.16.37"></script>
-    <script defer src="app/smart-filters.js?v=v1.16.37"></script>
-    <script defer src="app/excel-date-format.js?v=v1.16.37"></script>
-    <script defer src="app/excel-fonts.js?v=v1.16.37"></script>
-    <script defer src="app/workbook.js?v=v1.16.37"></script>
-    <script defer src="app/xlsx-patch.js?v=v1.16.37"></script>
-    <script defer src="app/xlsx-grow.js?v=v1.16.37"></script>
-    <script defer src="app/xlsx-layout.js?v=v1.16.37"></script>
-    <script defer src="app/table.js?v=v1.16.37"></script>
-    <script defer src="app/virt-rows.js?v=v1.16.37"></script>
-    <script defer src="app/conditional-formatting.js?v=v1.16.37"></script>
-    <script defer src="app/formula-engine.js?v=v1.16.37"></script>
-    <script defer src="app/formula-backend.js?v=v1.16.37"></script>
-    <script defer src="app/sheet-ops.js?v=v1.16.37"></script>
-    <script defer src="app/row-ops.js?v=v1.16.37"></script>
-    <script defer src="app/formula-calc.js?v=v1.16.37"></script>
-    <script defer src="app/formula-explain.js?v=v1.16.37"></script>
-    <script defer src="app/data-validation.js?v=v1.16.37"></script>
-    <script defer src="app/derived-columns.js?v=v1.16.37"></script>
-    <script defer src="app/formulas.js?v=v1.16.37"></script>
-    <script defer src="app/edit-tools.js?v=v1.16.37"></script>
-    <script defer src="app/cell-format.js?v=v1.16.37"></script>
-    <script defer src="app/xlsx-wasm.js?v=v1.16.37"></script>
-    <script defer src="app/csv-import.js?v=v1.16.37"></script>
-    <script defer src="app/ui-controls.js?v=v1.16.37"></script>
-    <script defer src="app/offline-status.js?v=v1.16.37"></script>
-    <script defer src="app/filter-bar.js?v=v1.16.37"></script>
-    <script defer src="app/qs-history.js?v=v1.16.37"></script>
-    <script defer src="app/undo.js?v=v1.16.37"></script>
-    <script defer src="app/layout-edit.js?v=v1.16.37"></script>
-    <script defer src="app/cell-notes.js?v=v1.16.37"></script>
-    <script defer src="app/changed-rows.js?v=v1.16.37"></script>
-    <script defer src="app/anonymize-core.js?v=v1.16.37"></script>
-    <script defer src="app/anonymize-tools.js?v=v1.16.37"></script>
-    <script defer src="app/anonymize-zip.js?v=v1.16.37"></script>
-    <script defer src="app/anonymize-ui.js?v=v1.16.37"></script>
-    <script defer src="app/drafts.js?v=v1.16.37"></script>
-    <script defer src="app/session-resume.js?v=v1.16.37"></script>
-    <script defer src="app/recent-files.js?v=v1.16.37"></script>
-    <script defer src="app/row-grow.js?v=v1.16.37"></script>
-    <script defer src="app/shortcuts.js?v=v1.16.37"></script>
-    <script defer src="app/app-settings.js?v=v1.16.37"></script>
-    <script defer src="app/transcribe.js?v=v1.16.37"></script>
-    <script defer src="app/entry-core.js?v=v1.16.37"></script>
-    <script defer src="app/entry.js?v=v1.16.37"></script>
-    <script defer src="app/local-ai.js?v=v1.16.37"></script>
-    <script defer src="app/nl-query.js?v=v1.16.37"></script>
-    <script defer src="app/report.js?v=v1.16.37"></script>
-    <script defer src="app/freeze-pane.js?v=v1.16.37"></script>
-    <script defer src="app/app-frame.js?v=v1.16.37"></script>
-    <script defer src="app/sheet-edit-ui.js?v=v1.16.37"></script>
-    <script defer src="app/frame-compact.js?v=v1.16.37"></script>
-    <script defer src="app/ribbon-classic.js?v=v1.16.37"></script>
-    <script defer src="app/ribbon.js?v=v1.16.37"></script>
-    <script defer src="app/backstage.js?v=v1.16.37"></script>
-    <script defer src="app/rail.js?v=v1.16.37"></script>
-    <script defer src="app/drawer-tabs.js?v=v1.16.37"></script>
-    <script defer src="app/key-bar.js?v=v1.16.37"></script>
-    <script defer src="app/cell-spill.js?v=v1.16.37"></script>
-    <script defer src="app/autofill.js?v=v1.16.37"></script>
-    <script defer src="app/move-cells.js?v=v1.16.37"></script>
-    <script defer src="app/header-edit.js?v=v1.16.37"></script>
-    <script defer src="app/value-filter.js?v=v1.16.37"></script>
-    <script defer src="app/sheet-ops-ui.js?v=v1.16.37"></script>
-    <script defer src="app/row-ops-ui.js?v=v1.16.37"></script>
-    <script defer src="app/formula-ui.js?v=v1.16.37"></script>
-    <script defer src="app/mini-bar.js?v=v1.16.37"></script>
-    <script defer src="app/quick-wheel.js?v=v1.16.37"></script>
-    <script defer src="app/quick-wheel-sheet.js?v=v1.16.37"></script>
-    <script defer src="app/command-palette.js?v=v1.16.37"></script>
-    <script defer src="app/sheet-palette.js?v=v1.16.37"></script>
+    <script defer src="app/toast-stack.js?v=v1.16.38"></script>
+    <script defer src="app/core.js?v=v1.16.38"></script>
+    <script defer src="app/nf-engine.js?v=v1.16.38"></script>
+    <script defer src="app/nf-bridge.js?v=v1.16.38"></script>
+    <script defer src="app/render-budget.js?v=v1.16.38"></script>
+    <script defer src="app/language.js?v=v1.16.38"></script>
+    <script defer src="app/app-dialog.js?v=v1.16.38"></script>
+    <script defer src="app/similar-names.js?v=v1.16.38"></script>
+    <script defer src="app/analysis.js?v=v1.16.38"></script>
+    <script defer src="app/smart-filters.js?v=v1.16.38"></script>
+    <script defer src="app/excel-date-format.js?v=v1.16.38"></script>
+    <script defer src="app/excel-fonts.js?v=v1.16.38"></script>
+    <script defer src="app/workbook.js?v=v1.16.38"></script>
+    <script defer src="app/xlsx-patch.js?v=v1.16.38"></script>
+    <script defer src="app/xlsx-grow.js?v=v1.16.38"></script>
+    <script defer src="app/xlsx-layout.js?v=v1.16.38"></script>
+    <script defer src="app/table.js?v=v1.16.38"></script>
+    <script defer src="app/virt-rows.js?v=v1.16.38"></script>
+    <script defer src="app/conditional-formatting.js?v=v1.16.38"></script>
+    <script defer src="app/formula-engine.js?v=v1.16.38"></script>
+    <script defer src="app/formula-backend.js?v=v1.16.38"></script>
+    <script defer src="app/sheet-ops.js?v=v1.16.38"></script>
+    <script defer src="app/row-ops.js?v=v1.16.38"></script>
+    <script defer src="app/formula-calc.js?v=v1.16.38"></script>
+    <script defer src="app/formula-explain.js?v=v1.16.38"></script>
+    <script defer src="app/data-validation.js?v=v1.16.38"></script>
+    <script defer src="app/derived-columns.js?v=v1.16.38"></script>
+    <script defer src="app/formulas.js?v=v1.16.38"></script>
+    <script defer src="app/edit-tools.js?v=v1.16.38"></script>
+    <script defer src="app/cell-format.js?v=v1.16.38"></script>
+    <script defer src="app/xlsx-wasm.js?v=v1.16.38"></script>
+    <script defer src="app/csv-import.js?v=v1.16.38"></script>
+    <script defer src="app/ui-controls.js?v=v1.16.38"></script>
+    <script defer src="app/offline-status.js?v=v1.16.38"></script>
+    <script defer src="app/filter-bar.js?v=v1.16.38"></script>
+    <script defer src="app/qs-history.js?v=v1.16.38"></script>
+    <script defer src="app/undo.js?v=v1.16.38"></script>
+    <script defer src="app/layout-edit.js?v=v1.16.38"></script>
+    <script defer src="app/cell-notes.js?v=v1.16.38"></script>
+    <script defer src="app/changed-rows.js?v=v1.16.38"></script>
+    <script defer src="app/anonymize-core.js?v=v1.16.38"></script>
+    <script defer src="app/anonymize-tools.js?v=v1.16.38"></script>
+    <script defer src="app/anonymize-zip.js?v=v1.16.38"></script>
+    <script defer src="app/anonymize-ui.js?v=v1.16.38"></script>
+    <script defer src="app/drafts.js?v=v1.16.38"></script>
+    <script defer src="app/session-resume.js?v=v1.16.38"></script>
+    <script defer src="app/recent-files.js?v=v1.16.38"></script>
+    <script defer src="app/row-grow.js?v=v1.16.38"></script>
+    <script defer src="app/shortcuts.js?v=v1.16.38"></script>
+    <script defer src="app/app-settings.js?v=v1.16.38"></script>
+    <script defer src="app/transcribe.js?v=v1.16.38"></script>
+    <script defer src="app/entry-core.js?v=v1.16.38"></script>
+    <script defer src="app/entry.js?v=v1.16.38"></script>
+    <script defer src="app/local-ai.js?v=v1.16.38"></script>
+    <script defer src="app/nl-query.js?v=v1.16.38"></script>
+    <script defer src="app/report.js?v=v1.16.38"></script>
+    <script defer src="app/freeze-pane.js?v=v1.16.38"></script>
+    <script defer src="app/app-frame.js?v=v1.16.38"></script>
+    <script defer src="app/sheet-edit-ui.js?v=v1.16.38"></script>
+    <script defer src="app/frame-compact.js?v=v1.16.38"></script>
+    <script defer src="app/ribbon-classic.js?v=v1.16.38"></script>
+    <script defer src="app/ribbon.js?v=v1.16.38"></script>
+    <script defer src="app/backstage.js?v=v1.16.38"></script>
+    <script defer src="app/rail.js?v=v1.16.38"></script>
+    <script defer src="app/drawer-tabs.js?v=v1.16.38"></script>
+    <script defer src="app/key-bar.js?v=v1.16.38"></script>
+    <script defer src="app/cell-spill.js?v=v1.16.38"></script>
+    <script defer src="app/autofill.js?v=v1.16.38"></script>
+    <script defer src="app/move-cells.js?v=v1.16.38"></script>
+    <script defer src="app/header-edit.js?v=v1.16.38"></script>
+    <script defer src="app/value-filter.js?v=v1.16.38"></script>
+    <script defer src="app/sheet-ops-ui.js?v=v1.16.38"></script>
+    <script defer src="app/row-ops-ui.js?v=v1.16.38"></script>
+    <script defer src="app/formula-ui.js?v=v1.16.38"></script>
+    <script defer src="app/mini-bar.js?v=v1.16.38"></script>
+    <script defer src="app/quick-wheel.js?v=v1.16.38"></script>
+    <script defer src="app/quick-wheel-sheet.js?v=v1.16.38"></script>
+    <script defer src="app/command-palette.js?v=v1.16.38"></script>
+    <script defer src="app/sheet-palette.js?v=v1.16.38"></script>
     <!-- Diagnostyka przewijania: NIE ładowana na starcie (czysty narzut ~29KB dla kodu,
          który i tak nic nie robi bez `?scrolltest`). Dogrywamy ją leniwie TYLKO gdy
          flaga jest włączona — loader w osobnym pliku, żeby CSP mogło zostać script-src 'self'. -->
-    <script defer src="app/debug-loaders.js?v=v1.16.37"></script>
-    <script defer src="app/launch-files.js?v=v1.16.37"></script>
-    <script defer src="app/bootstrap.js?v=v1.16.37"></script>
+    <script defer src="app/debug-loaders.js?v=v1.16.38"></script>
+    <script defer src="app/launch-files.js?v=v1.16.38"></script>
+    <script defer src="app/bootstrap.js?v=v1.16.38"></script>
   </body>
 </html>
