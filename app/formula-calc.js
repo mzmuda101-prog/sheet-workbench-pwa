@@ -877,7 +877,7 @@ function fcRefreshRow(sheet, r, c) {
   const col = c - currentStartCol;
   if (!row || col < 0 || !Array.isArray(row.values) || col >= row.values.length) return false;
   const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
-  const v = cell ? (cell.t === "e" ? null : (cell.v === undefined ? null : cell.v)) : null;
+  const v = cell?.v ?? null; // błąd zostaje swoim kodem („#DIV/0!”), jak po otwarciu pliku (buildRows)
   row.values[col] = v;
   if (Array.isArray(row.rawValues) && row.rawValues !== row.values) row.rawValues[col] = v;
   if (Array.isArray(row.display)) {
@@ -2223,8 +2223,8 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   const useWasm = !!(fcBackend && trulyUnknown.length === 0 && (unknownJs.length > 0 || remainingWasm > 0));
 
   if (useWasm) {
-    fcWasmAutoDate.add(`${currentSheetName}\u0000${ref}`);
     updateSheetFormulaCell(r, col, fileF, null, { pendingAsync: true });
+    fcWasmAutoDate.add(`${currentSheetName}\u0000${ref}`); // po zapisie: stan „przed” do Cofnij go nie ma
     fcRefreshRow(currentSheetName, r, c);
     fcLastUnknown = false;
     return "ok";

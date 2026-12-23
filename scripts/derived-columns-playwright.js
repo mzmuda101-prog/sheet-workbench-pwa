@@ -135,7 +135,8 @@ async function run() {
     failures.push("WYSZUKAJ Cena wrong: " + JSON.stringify(out.cena));
   if (out.cenaDisp[4] !== "#N/D")
     failures.push("missing lookup should display #N/D, got: " + out.cenaDisp[4]);
-  if (!eq(out.razem, [300, 250, 400, 1000, 0]))
+  // 1 × #N/D = #N/D jak w Excelu (dawniej błąd liczył się jako zero)
+  if (!eq(out.razem, [300, 250, 400, 1000, null]))
     failures.push("[Ilosc]*[Cena] wrong: " + JSON.stringify(out.razem));
   if (out.applied !== 3) failures.push(`dcAppliedCount expected 3, got ${out.applied}`);
   if (!out.sortHasDerived) failures.push("derived columns missing from sort select");

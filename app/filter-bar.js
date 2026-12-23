@@ -1189,7 +1189,7 @@ function swbRestoreView(v, /** @type {SwbShift[]} */ ops = [], /** @type {{ row:
       const c = colOf(v.validation.colIdx);
       if (c < 0) { lost.add(v.heads[v.validation.colIdx]); delete f.validation; }
       else {
-        validationState = { ...v.validation, colIdx: c };
+        validationState = { ...v.validation, colIdx: c, dictIdx: (v.validation.dictIdx ?? -1) >= 0 ? colOf(v.validation.dictIdx) : -1 };
         if (validationColumnEl) validationColumnEl.value = String(c);
         if (validationShowOnlyWrapEl) validationShowOnlyWrapEl.classList.remove("hidden");
       }

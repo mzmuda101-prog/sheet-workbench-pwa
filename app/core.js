@@ -767,6 +767,7 @@ let highlightMatchedCells = false; // true = podświetl pasujące komórki po fi
 let filtersCommitted = false; // true dopiero po jawnym „Filtruj" — wtedy applyFilters ukrywa wiersze
 // Walidacja listą referencyjną: gdy showOnly === true, applyFilters zostawia w widoku
 // tylko wiersze z wartością w `colIdx` SPOZA `allowed` (kompozycja z filtrami tekstu/dat).
+/** @type {{ colIdx: number, allowed: Set<string> | null, ignoreEmpty: boolean, caseInsensitive: boolean, showOnly: boolean, dictIdx?: number }} */
 let validationState = { colIdx: -1, allowed: null, ignoreEmpty: true, caseInsensitive: true, showOnly: false };
 // Map<sheetName, Map<cellRef, xfIndex>> odzyskana z surowego .xlsx (JSZip) — bo ten
 // build xlsx-js-style gubi font/border/alignment z cell.s; indeks pozwala je odtworzyć
@@ -902,7 +903,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.35";
+const APP_BUILD_VERSION = "v1.16.36";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;

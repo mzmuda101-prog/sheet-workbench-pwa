@@ -379,6 +379,7 @@ async function stuckPress(page) {
 
 // Wynik formuły dodał wiersz (lista rozlana niżej), a ktoś właśnie pisał: panel analizy nie może zostać przy starych wierszach.
 async function panelsAfterHeldRebuild(page) {
+  await page.evaluate((phone) => { if (phone) setSidebarOpen(true); else document.getElementById("sidebarPinBtn").click(); }, MOBILE); // przypięta szuflada: Esc zamyka wpis, nie ją
   await page.evaluate(() => { document.getElementById("panel-sheet-inspector").open = true; T.pick("C24"); });
   await settled(page);
   await press(page, "4");
@@ -392,7 +393,7 @@ async function panelsAfterHeldRebuild(page) {
   await page.waitForFunction((n) => baseRows.length === n && ANALYSIS_PANELS.inspector.rows === viewRows && ANALYSIS_PANELS.columns.rows === viewRows, ROWS + 1, { timeout: 5000 }).catch(() => {});
   const got = await page.evaluate(read);
   ok("nowy wiersz z wyniku formuły w trakcie pisania, potem Esc: panel liczy z nowych wierszy", same(got, [ROWS + 1, true, true]), got);
-  await page.evaluate((r) => { document.getElementById("panel-sheet-inspector").open = false; delete workbook.Sheets.Dane[`A${r}`]; bumpSheetDataStamp(); rebuildCurrentSheetData(); }, ROWS + 2);
+  await page.evaluate((r) => { document.getElementById("panel-sheet-inspector").open = false; if (document.documentElement.classList.contains("panel-pinned")) document.getElementById("sidebarPinBtn").click(); setSidebarOpen(false); delete workbook.Sheets.Dane[`A${r}`]; bumpSheetDataStamp(); rebuildCurrentSheetData(); }, ROWS + 2);
   await settled(page);
 }
 

@@ -22,17 +22,19 @@ const ANALYSIS_PANELS = {
   duration:    { panelId: "panel-sheet-inspector",      fn: () => renderDurationAnalysis(),      dirty: true, heavy: true },
   aggregation: { panelId: "panel-aggregation-workbench", fn: () => renderAggregationWorkbench(),  dirty: true, heavy: true },
   monthly:     { panelId: "panel-monthly-summary",      fn: () => renderMonthlySummary(),        dirty: true },
+  validation:  { panelId: "panel-validation",           fn: () => renderValidation(),            dirty: true, heavy: true },
   kpi:         { panelId: "panel-kpi-extractor",        fn: () => renderKpiExtractor(),          dirty: true, heavy: true },
   formulas:    { panelId: "panel-formula-workbench",    fn: () => renderFormulaWorkbench(),      dirty: true, heavy: true },
 };
 // Pola dopisywane w trakcie: seen / rows = z jakich danych (sheetDataStamp) i wierszy (viewRows) jest treść panelu,
-// cost = ile ms trwało ostatnie rysowanie, kept = wybór człowieka, którego chwilowo nie da się pokazać.
+// failed = ostatnie rysowanie się nie udało (treść jest stara, więc zostaje przygaszona), cost = ile ms trwało ostatnie rysowanie, kept = wybór człowieka, którego chwilowo nie da się pokazać.
 let forcingAnalysisRender = false; // true = renderuj mimo zwiniętego panelu (prewarm / rozwinięcie)
 let analysisPrewarmHandle = null;
 
 function analysisPanelIsOpen(panelId) {
   const el = /** @type {HTMLDetailsElement | null} */ (document.getElementById(panelId));
-  return !el || el.open; // brak panelu (nietypowy layout) → renderuj normalnie
+  if (!el) return true; // brak panelu (nietypowy layout) → renderuj normalnie
+  return el.open && (isSidebarOpen() || !el.closest(".sidebar")); // rozwinięty w schowanej szufladzie = niewidoczny
 }
 
 // Zwraca true = render odroczony (panel zwinięty) i należy przerwać funkcję.
@@ -41,6 +43,8 @@ function deferAnalysis(key) {
   if (!meta) return false;
   if (forcingAnalysisRender || analysisPanelIsOpen(meta.panelId)) {
     meta.dirty = false;
+    meta.failed = false;
+    meta.draws = (meta.draws || 0) + 1;
     meta.seen = sheetDataStamp;
     meta.rows = viewRows;
     return false;
@@ -51,6 +55,7 @@ function deferAnalysis(key) {
 }
 
 function runAnalysisPrewarm(deadline) {
+  if (!isSidebarOpen()) return; // schowana szuflada: nic nie liczymy na zapas, ruszy po jej otwarciu (setSidebarOpen)
   forcingAnalysisRender = true;
   try {
     for (const key of Object.keys(ANALYSIS_PANELS)) {
@@ -124,8 +129,26 @@ function renderDirtyAnalysesForPanel(panelId) {
   for (const key of Object.keys(ANALYSIS_PANELS)) {
     if (ANALYSIS_PANELS[key].panelId === panelId && ANALYSIS_PANELS[key].dirty) runAnalysis(key);
   }
-  document.getElementById(panelId)?.removeAttribute("aria-busy");
+  if (!analysisFailed(panelId)) document.getElementById(panelId)?.removeAttribute("aria-busy");
 }
+
+// Panel właśnie się pokazał (rozwinięty albo otwarta szuflada): policz to, co pominięto, gdy był niewidoczny.
+// Najpierw „Liczę…” i klatka rysowania, potem liczenie — ciężka analiza nie zacina animacji otwarcia.
+function renderShownAnalyses(panelId) {
+  if (!analysisPanelIsOpen(panelId) || !panelHasDirtyAnalyses(panelId)) return;
+  showHeavyComputingHint(panelId);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (analysisPanelIsOpen(panelId)) renderDirtyAnalysesForPanel(panelId);
+  }));
+}
+
+// Nieudane rysowanie: kolejna próba po następnej zmianie danych albo po ponownym otwarciu panelu.
+function markAnalysisFailed(key) {
+  const meta = ANALYSIS_PANELS[key];
+  meta.failed = meta.dirty = true;
+  if (analysisPanelIsOpen(meta.panelId)) document.getElementById(meta.panelId)?.setAttribute("aria-busy", "true");
+}
+const analysisFailed = (panelId) => Object.values(ANALYSIS_PANELS).some((m) => m.panelId === panelId && m.failed);
 
 // ── Panele po zmianie danych ─────────────────────────────────────────────────
 // Ta sama zasada co przy sumach w pasku (scheduleColumnProfiles): wpis tylko oznacza otwarte panele jako nieaktualne
@@ -167,11 +190,12 @@ function runStaleAnalyses() {
     stale.push(key);
     busy.add(meta.panelId);
   }
-  for (const { panelId } of Object.values(ANALYSIS_PANELS)) if (!busy.has(panelId)) document.getElementById(panelId)?.removeAttribute("aria-busy");
+  for (const { panelId } of Object.values(ANALYSIS_PANELS)) if (!busy.has(panelId) && !analysisFailed(panelId)) document.getElementById(panelId)?.removeAttribute("aria-busy");
   if (!stale.length) return;
   busy.forEach((id) => document.getElementById(id)?.setAttribute("aria-busy", "true")); // także otwarte przed chwilą
   // profile kolumn liczą się osobno, po kawałku — te dwa rysunki tylko je pokazują
-  const ready = stale.filter((key) => !(columnProfilesTimer && (key === "inspector" || key === "columns")));
+  const ready = stale.filter((key) => !(columnProfilesTimer && (key === "inspector" || key === "columns"))
+    && panelInHand(ANALYSIS_PANELS[key].panelId) !== Infinity); // panel trzymany w ręku nie wstrzymuje pozostałych
   const key = ready.sort((a, b) => (ANALYSIS_PANELS[a].cost || 0) - (ANALYSIS_PANELS[b].cost || 0))[0];
   let wait = 50;
   if (key) {
@@ -215,8 +239,16 @@ function runAnalysis(key) {
   const settings = rememberAnalysisSettings(key);
   const was = forcingAnalysisRender;
   const t0 = performance.now();
+  const draws = meta.draws || 0;
   forcingAnalysisRender = true;
-  try { meta.fn(); } catch (err) { console.error(`Panel ${key}`, err); /* jeden panel nie psuje pozostałych */ } finally { forcingAnalysisRender = was; }
+  try { meta.fn(); } catch (err) {
+    // Wyjęcie pola z niezatwierdzoną liczbą zatwierdza ją i rysuje panel jeszcze raz w środku tego rysowania.
+    // Zewnętrzne wtedy pada, ale panel jest już kompletny i świeży.
+    if ((meta.draws || 0) <= draws + 1) {
+      console.error(`Panel ${key}`, err); // jeden panel nie psuje pozostałych
+      markAnalysisFailed(key);
+    }
+  } finally { forcingAnalysisRender = was; }
   meta.cost = performance.now() - t0;
   settings();
   restore();
@@ -244,7 +276,8 @@ function rememberAnalysisSettings(key) {
 
 function rememberPanel(panel) {
   if (!panel) return () => {};
-  const idOf = (el) => `${el.tagName}|${el.className}|${JSON.stringify({ ...el.dataset })}`;
+  // karty wyników mają takie same kontrolki, więc rozróżnia je tytuł karty
+  const idOf = (el) => `${el.tagName}|${el.className}|${JSON.stringify({ ...el.dataset })}|${el.closest(".aggregation-item")?.querySelector(".duration-person-title")?.textContent ?? ""}`;
   const find = (id) => [...panel.querySelectorAll("input, select, button, summary")].find((el) => idOf(el) === id);
   const scrolled = [document.querySelector(".sidebar-scroll") || document.querySelector(".sidebar"), ...panel.querySelectorAll(".panel-body, .panel-body > div")]
     .filter((el) => el && el.scrollTop > 0).map((el) => /** @type {[Element, number]} */ ([/** @type {Element} */ (el), /** @type {Element} */ (el).scrollTop]));
@@ -701,14 +734,14 @@ function ensureAnalysisHeavy() {
 function renderDurationAnalysis() {
   if (deferAnalysis("duration")) return;
   if (!window.__analysisHeavyLoaded) {
-    ensureAnalysisHeavy().then(() => renderDurationAnalysis()).catch(() => {});
+    ensureAnalysisHeavy().then(() => renderDurationAnalysis(), () => markAnalysisFailed("duration"));
   }
 }
 
 function renderAggregationWorkbench() {
   if (deferAnalysis("aggregation")) return;
   if (!window.__analysisHeavyLoaded) {
-    ensureAnalysisHeavy().then(() => renderAggregationWorkbench()).catch(() => {});
+    ensureAnalysisHeavy().then(() => renderAggregationWorkbench(), () => markAnalysisFailed("aggregation"));
   }
 }
 function pluralizeDays(days) {
@@ -829,7 +862,10 @@ function collectAggregationProfiles(model) {
 
     // Rodzaj nagłówka zależy tylko od kolumny — liczony raz, nie raz na wiersz.
     // (Wcześniej: klasyfikacja × liczba wierszy = setki tysięcy wywołań na panel.)
-    const headerKind = classifyAggregationHeader(header);
+    let headerKind = classifyAggregationHeader(header);
+    // „Sprzedaż rok” z kwotami to liczby, nie daty z 1902 roku
+    if (headerKind === "time" && SWB_YEAR_END_RE.test(header) && !/^(rok|year)\b/i.test(header)
+      && !swbIsYearColumn(header, model.mode === "wide" && model.headers[idx] === currentHeaders[idx] ? baseRows : model.rows, idx)) headerKind = "other";
 
     model.rows.forEach((row) => {
       const raw = row.values?.[idx];
@@ -2561,6 +2597,7 @@ function* columnProfileSteps() {
       minDate: null,
       maxDate: null,
       sum: 0,
+      digits: 2, // miejsca po przecinku widoczne w komórkach
       unique: new Map(),
     };
 
@@ -2583,6 +2620,7 @@ function* columnProfileSteps() {
       if (num != null) {
         stats.numericCount += 1;
         stats.sum += num;
+        stats.digits = Math.max(stats.digits, time != null ? 6 : swbShownDecimals(text));
         stats.minValue = stats.minValue == null ? num : Math.min(stats.minValue, num);
         stats.maxValue = stats.maxValue == null ? num : Math.max(stats.maxValue, num);
       }
@@ -2648,6 +2686,7 @@ function* columnProfileSteps() {
       numericCount: stats.numericCount,
       timeCount: stats.timeCount,
       sum: stats.sum,
+      digits: stats.digits,
       type,
       topValues,
       rangeLabel: formatColumnProfileRange({

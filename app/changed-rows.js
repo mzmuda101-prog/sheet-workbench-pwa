@@ -30,7 +30,8 @@ function swbRowFromRef(/** @type {string} */ cellRef) {
 /** Wołane z recordPendingEdit (workbook.js) przy każdej zmianie komórki. */
 function swbNoteChangedCell(/** @type {string} */ sheetName, /** @type {string} */ cellRef) {
   const r = swbRowFromRef(cellRef);
-  if (!sheetName || r < 0) return;
+  // @ts-ignore — undo.js: zapis na próbę zaraz się cofnie
+  if (!sheetName || r < 0 || undoTrialOn) return;
   let set = swbChangedSinceOpen.get(sheetName);
   if (!set) { set = new Set(); swbChangedSinceOpen.set(sheetName, set); }
   set.add(r);

@@ -135,6 +135,15 @@ function dcNum(v) {
   return cfNum(v);
 }
 
+// Wartość wejściowa z wiersza. Błąd leży w values jako kod z pliku („#DIV/0!”) albo, w kolumnie wyliczanej, jako
+// pusty (dcStorableValue); do liczenia ma iść jako błąd, jak w Excelu — inaczej „[Iloraz]+1” dawało 1.
+function dcInput(row, idx) {
+  const first = currentHeaders.length - (dcPlan ? dcPlan.cols.length : 0);
+  const v = (idx >= first && row._dc?.[idx - first]?.err) || row.values?.[idx];
+  return dcErrCode(v);
+}
+const dcErrCode = (v) => (typeof v === "string" && FC.ERR[v] ? (v === "#N/A" ? DC_NA : CF_ERR) : v);
+
 function dcEval(node, ctx) {
   if (!node) return CF_ERR;
   switch (node.k) {
@@ -142,8 +151,7 @@ function dcEval(node, ctx) {
     case "col": {
       const idx = ctx.colMap.get(node.v.trim().toLowerCase());
       if (idx === undefined) return CF_ERR; // nieznana kolumna
-      const raw = ctx.row && Array.isArray(ctx.row.values) ? ctx.row.values[idx] : null;
-      return dcCoerceArg(raw == null ? null : raw);
+      return dcCoerceArg(dcInput(ctx.row, idx) ?? null);
     }
     case "un": {
       const a = dcEval(node.a, ctx); if (cfIsErr(a)) return a;
@@ -224,6 +232,12 @@ function dcGetSheetTable(sheetName, headerRow) {
       const ref = sheet["!ref"];
       const end = ref ? XLSX.utils.decode_range(ref).e : { r: 0, c: 0 };
       const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null, blankrows: true, range: { s: { r: 0, c: 0 }, e: end } });
+      // sheet_to_json gubi błędy, a WYSZUKAJ ma oddać błąd, nie pustą komórkę
+      for (const ref in sheet) {
+        if (sheet[ref]?.t !== "e") continue;
+        const { r, c } = XLSX.utils.decode_cell(ref);
+        if (aoa[r]) aoa[r][c] = sheet[ref].v;
+      }
       const hdr = aoa[headerRow - 1] || [];
       const headers = hdr.map((h, i) => (h == null || String(h).trim() === "") ? XLSX.utils.encode_col(i) : String(h).trim());
       const rows = aoa.slice(headerRow).filter((r) => r && r.some((v) => v != null && v !== ""));
@@ -294,8 +308,7 @@ function dcLookup(key, sheetName, keyCol, retCol, headerRow) {
   const map = dcGetKeyMap(sheetName, headerRow, keyIdx);
   const r = map.get(dcNormKey(key));
   if (r === undefined) return DC_NA; // nie znaleziono → #N/D
-  const val = (table.rows[r] || [])[retIdx];
-  return val == null ? null : val;
+  return dcErrCode((table.rows[r] || [])[retIdx] ?? null);
 }
 
 // Surowe wartości nagłówka i użytych kolumn — tylko do porównania „czy źródło się zmieniło” (bez budowania tabeli).
@@ -451,21 +464,22 @@ function dcFillRows(all, checkSource = false) {
     cols.forEach(({ ast, colMap, deps, lookup }, k) => {
       const at = first + k;
       const was = memo[k];
-      if (was && !all && !(lookup && staleSource) && was.blank === blank && values[at] === was.out && deps.every((d, i) => values[d] === was.in[i])) {
+      if (was && !all && !(lookup && staleSource) && was.blank === blank && values[at] === was.out && deps.every((d, i) => dcInput(row, d) === was.in[i])) {
         if (was.err) errRows[k]++;
         return;
       }
       values[at] = null; // kolumna odwołująca się do samej siebie nie może brać poprzedniego wyniku
+      memo[k] = null;
       let val = blank ? null : CF_ERR;
       if (ast && !blank) { try { val = dcEval(ast, { row, colMap }); } catch { val = CF_ERR; } }
-      const err = !!(val && val.__cfError);
+      const err = val && val.__cfError ? val : null;
       if (err) errRows[k]++;
       const out = dcStorableValue(val);
       values[at] = out;
       if (Array.isArray(rawValues) && rawValues !== values) rawValues[at] = out;
       if (Array.isArray(display)) display[at] = dcDisplayValue(val);
       if (Array.isArray(cellStyles) && !was) cellStyles[at] = null;
-      memo[k] = { in: deps.map((d) => values[d]), out, err, blank };
+      memo[k] = { in: deps.map((d) => dcInput(row, d)), out, err, blank };
       changed.add(row);
     });
   });
@@ -504,7 +518,9 @@ function dcDataChanged() {
 function dcCheckSources() {
   const rest = COLUMN_PROFILES_DELAY_MS - (performance.now() - handsAt);
   dcSourceTimer = rest > 0 ? window.setTimeout(dcCheckSources, rest) : 0;
-  if (dcSourceTimer) return;
+  if (!dcSourceTimer) dcRefreshNow();
+}
+function dcRefreshNow() {
   const changed = dcRefresh();
   if (changed && changed.size) dcPatchTable(changed);
 }

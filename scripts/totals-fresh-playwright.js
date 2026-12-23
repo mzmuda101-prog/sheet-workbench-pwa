@@ -148,7 +148,7 @@ function fixture() {
   const sel = await page.waitForFunction(() => document.querySelector('#cellStatsBar [data-stat-key="sum"] .cell-stat-value')?.textContent.replace(/\D/g, "").startsWith("74"), null, { timeout: 5000 }).then(() => true, () => false);
   ok("suma zaznaczenia po zmianie", sel, await page.evaluate(() => document.getElementById("cellStatsBar").textContent));
   await act(() => T.pick("A2"));
-  await act(() => { document.getElementById("panel-sheet-inspector").open = true; });
+  await act(() => { setSidebarOpen(true); document.getElementById("panel-sheet-inspector").open = true; });
   const top = (want) => page.waitForFunction((w) => [...document.querySelectorAll("#columnProfiler .column-profile-item")]
     .some((e) => e.querySelector(".column-profile-title").textContent === "Kwota" && e.textContent.includes(w)), want, { timeout: 5000 }).then(() => true, () => false);
   ok("profil kolumny przed zmianą", await top("50 ×1"));

@@ -53,7 +53,7 @@ async function run() {
 
   // Ustaw kolumnę + listę dozwolonych i sprawdź (przycisk w sidebarze → klik przez evaluate).
   await page.evaluate((info) => {
-    document.getElementById("panel-validation").open = true;
+    setSidebarOpen(true); document.getElementById("panel-validation").open = true;
     document.getElementById("validationColumn").value = String(info.idx);
     const src = document.getElementById("validationSource");
     src.value = "list";

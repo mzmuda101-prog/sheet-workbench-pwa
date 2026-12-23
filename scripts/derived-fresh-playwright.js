@@ -108,6 +108,7 @@ function fixture() {
   await page.evaluate(() => {
     Object.assign(aggregationWorkbenchState, { groupBy: "Kat", groupBy2: "", groupBy3: "", measures: [`column:${T.col("Razy3")}`], aggregation: "sum", sourceMode: "wide" });
     Object.assign(monthlySummaryState, { dateCols: [T.col("Data")], metric: "sum", measureCols: [T.col("Razy3")] });
+    setSidebarOpen(true); // schowana szuflada niczego nie liczy
     document.getElementById("panel-aggregation-workbench").open = true;
     document.getElementById("panel-monthly-summary").open = true;
     renderAggregationWorkbench(); renderMonthlySummary(); // mogły się policzyć w tle z ustawieniami domyślnymi
@@ -170,6 +171,7 @@ function fixture() {
   await check("usunięcie wiersza", 333063);
   const entry = await page.evaluate(() => window.__entry.commit({ target: { rowIndex0: 1 }, fields: { 1: "8" }, overwrite: [1] }));
   ok("Wpisywanie: kartka zapisana", entry && entry.ok, entry);
+  await act(() => setSidebarOpen(true)); // na telefonie Wpisywanie chowa szufladę
   await check("Wpisywanie", 333066);
 
   await act(() => T.quiet("D7", "5"));
@@ -236,7 +238,7 @@ function fixture() {
   await act(() => document.activeElement.blur());
   ok("wpisana liczba zostaje i działa", half.nowe && half.value === "25" && half.here && await page.evaluate(() => aggregationWorkbenchState.havingValue === 25), half);
   await act(() => { aggregationWorkbenchState.havingMode = "all"; T.quiet("B3", "42"); renderAggregationWorkbench(); });
-  await act(() => { document.querySelector("#aggregationWorkbenchList .aggregation-result-search").value = ""; document.activeElement.blur(); setSidebarOpen(false); });
+  await act(() => { document.querySelector("#aggregationWorkbenchList .aggregation-result-search").value = ""; document.activeElement.blur(); });
 
   // otwarta komórka: świeże liczby obok nie zamykają edytora ani nie zjadają tekstu
   await act(() => document.querySelector('#dataTable tr[data-row-key="wide:3"] td[data-col-index="1"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
@@ -246,7 +248,7 @@ function fixture() {
   await check("zmiana innej komórki przy otwartym edytorze", 337557);
   ok("edytor i wpisywany tekst zostają", await page.evaluate(() => document.querySelector("#dataTable .cell-editor")?.value) === "77");
   await page.keyboard.press("Escape");
-  await act(() => { T.type("A2", "A"); T.type("B2", "6"); });
+  await act(() => { setSidebarOpen(true); T.type("A2", "A"); T.type("B2", "6"); }); // Esc mógł schować szufladę
 
   // kolumna na chwilę bez danych nie kasuje wyboru człowieka
   await act(() => { monthlySummaryState.dateCols = [T.col("Data2")]; renderMonthlySummary(); T.pick("F2", "F7"); cfmtClearContents(); T.pick("A2", "A7"); cfmtClearContents(); });

@@ -451,13 +451,19 @@ function swbLocalizeFileDates(wb) {
 
 // Przed XLSX.write (zapis, gdy nie ma xlsx do załatania, np. otwarty CSV): biblioteka liczy numer
 // dnia z czasu UTC, więc lokalna północ 1.12 szła do pliku jako 30.11 23:00. Kopia z numerami dni.
-function swbDatesAsSerials(wb) {
+// Błąd musi iść jako numer (w aplikacji v to kod), bo inaczej w pliku zostaje „undefined” albo #NULL!.
+const SWB_ERR_NUM = { "#NULL!": 0, "#DIV/0!": 7, "#VALUE!": 15, "#REF!": 23, "#NAME?": 29, "#NUM!": 36, "#N/A": 42, "#GETTING_DATA": 43 };
+function swbCellsForWrite(wb) {
   const Sheets = {};
   for (const name of wb.SheetNames) {
     const ws = { ...wb.Sheets[name] };
     for (const ref in ws) {
       const c = ws[ref];
       const d = ref[0] !== "!" && c ? c.v : null;
+      if (c && c.t === "e" && typeof d === "string") {
+        ws[ref] = { ...c, v: SWB_ERR_NUM[d] ?? 15 }; // #SPILL!, #CALC! i inne spoza listy: #VALUE!
+        continue;
+      }
       if (!(d instanceof Date)) continue;
       // data wpisana w komórkę Ogólną starego .xls ma format „General” i wychodziła jako goła liczba; zapis .xlsx
       // daje takiej komórce krótką datę (format 14), więc tu tak samo
@@ -2084,6 +2090,7 @@ function rowIsValidationViolation(row) {
 // exceptValues — kolumna, której filtr wartości pomijamy (jej własna lista, value-filter.js).
 // preview — bez skutków ubocznych (nie startuje przebiegu trybów auto, nie zapamiętuje trafień).
 function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, exceptValues = "" } = {}) {
+  if (validationState.showOnly && !preview) refreshValidationDict(); // panel mógł być schowany, gdy zmienił się słownik
   const criteria = [
     {
       query: normalizeTermForMode(query1 != null ? query1 : searchQueryEl.value, getNormalizedSelectValue(filterModeEl)),

@@ -633,16 +633,22 @@ const swbFillHandle = (() => {
   }
   function onMove(e) {
     if (!drag || e.pointerId !== drag.id) return;
+    if (e.pointerType === "mouse" && !e.buttons) { finish(e, true); return; } // puszczenie zgubione (np. poza oknem)
     e.preventDefault();
     drag.last = { x: e.clientX, y: e.clientY };
     preview(cellAt(e.clientX, e.clientY));
   }
   function onUp(e) { finish(e, false); }
+  // Puszczenia system czasem nie przyśle, a od „dragging” zależy rysowanie tabeli (swbHoldRedraw).
+  // Nowe dotknięcie albo utrata okna kończy przeciąganie bez wypełniania.
+  window.addEventListener("pointerdown", (e) => { if (drag && e.isPrimary) finish(null, true); }, true);
+  window.addEventListener("blur", (e) => { if (drag && e.target === window) finish(null, true); }, true);
   function onCancel(e) { finish(e, true); }
   const finish = (e, cancelled) => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     const d = drag;
     drag = null;
+    swbDrawHeldSoon(); // przebudowa, która czekała na puszczenie uchwytu
     cancelAnimationFrame(d.raf);
     window.removeEventListener("pointermove", onMove, true);
     window.removeEventListener("pointerup", onUp, true);
