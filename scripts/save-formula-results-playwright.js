@@ -33,8 +33,7 @@ const LISTA = [
 ].join("");
 
 // zawieszona strona nie może trzymać całej bramki
-const DIAG = { t0: Date.now(), l: [], k: "" };
-setTimeout(() => { console.error(`✗ POMIAR save ${ENGINE} (limit): ${DIAG.l.join(" ")}`); console.error(`❌ save-formula-results (${ENGINE}): przekroczony czas`); process.exit(1); }, 90000).unref();
+setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroczony czas`); process.exit(1); }, 90000).unref();
 
 (async () => {
   const browser = await pw[ENGINE].launch();
@@ -113,7 +112,7 @@ setTimeout(() => { console.error(`✗ POMIAR save ${ENGINE} (limit): ${DIAG.l.jo
   });
 
   let path = "";
-  const ok = (name, cond, got) => { const k = `${path}${name.match(/^\d+/)?.[0] || "k"}`; if (k !== DIAG.k) { DIAG.k = k; DIAG.l.push(`${k}:${Math.round((Date.now() - DIAG.t0) / 100) / 10}`); } console.log(`${cond ? "ok  " : "BŁĄD"} [${path}] ${name}${cond ? "" : ` — ${JSON.stringify(got)}`}`); if (!cond) fails.push(`[${path}] ${name} — ${JSON.stringify(got)}`); };
+  const ok = (name, cond, got) => { console.log(`${cond ? "ok  " : "BŁĄD"} [${path}] ${name}${cond ? "" : ` — ${JSON.stringify(got)}`}`); if (!cond) fails.push(`[${path}] ${name} — ${JSON.stringify(got)}`); };
   const vals = (m, refs) => refs.map((r) => (m[r] ? m[r].v : undefined)).join("|");
   const run = (fn, arg) => page.evaluate(fn, arg);
 
@@ -432,6 +431,5 @@ setTimeout(() => { console.error(`✗ POMIAR save ${ENGINE} (limit): ${DIAG.l.jo
 
   await browser.close();
   if (fails.length) { console.log(`❌ save-formula-results (${ENGINE}): ${fails.length} błędów`); fails.forEach((x) => console.log("  ✗", x)); process.exit(1); }
-  if (process.env.SLEEP_SCALE === "0.5") { console.log(`✗ POMIAR save ${ENGINE}: ${DIAG.l.join(" ")}`); process.exit(1); }
   console.log(`✅ save-formula-results (${ENGINE}): wszystko przeszło`);
 })().catch((e) => { console.error(e); process.exit(1); });

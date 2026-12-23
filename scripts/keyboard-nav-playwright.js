@@ -279,7 +279,8 @@ async function run() {
   check("skip-link niewidoczny dopóki nie dostanie fokusu", skip.opacity === "0", `opacity: ${skip.opacity}`);
 
   await page.evaluate(() => document.getElementById("skipToTable").focus());
-  await sleep(600); // pozwól dobiec animacji zjazdu (transition na transform+opacity)
+  // koniec animacji zjazdu (transition na transform+opacity), nie stały czas: w tłoku klatki stoją i opacity jeszcze było 0
+  await page.evaluate(() => Promise.all(document.getElementById("skipToTable").getAnimations().map((a) => a.finished)));
   const skipVisible = await page.evaluate(() =>
     getComputedStyle(document.getElementById("skipToTable")).opacity);
   await page.keyboard.press("Enter");
