@@ -40,7 +40,7 @@ async function run() {
   await sleep(1200);
 
   // Panel agregacji: grupujemy po „Osoba", miara = liczba wierszy.
-  await page.evaluate(() => { document.getElementById("panel-aggregation-workbench").open = true; });
+  await page.evaluate(() => { setSidebarOpen(true); document.getElementById("panel-aggregation-workbench").open = true; });
   // Fire-and-forget: NIE zwracamy promisy do Playwrighta — dogrywanie modułu potrafi
   // przeżyć re-render strony, a wtedy await na zniszczonym kontekście wywala test.
   await page.evaluate(() => { if (typeof ensureAnalysisHeavy === "function") ensureAnalysisHeavy(); });

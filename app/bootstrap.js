@@ -8,21 +8,7 @@ if (panelHandle) panelHandle.addEventListener("click", toggleSidebar);
 if (sidebarScrim) sidebarScrim.addEventListener("click", () => setSidebarOpen(false));
 document.querySelectorAll("details.panel").forEach((/** @type {HTMLDetailsElement} */ det) => {
   det.addEventListener("toggle", () => {
-    // Rozwinięcie panelu → dorenderuj jego analizy, które były pominięte gdy był
-    // zwinięty (leniwe renderowanie analiz, perf na słabszych urządzeniach).
-    // Ciężkie analizy (duration ~1,9s) ODRACZAMY do następnej klatki: najpierw niech
-    // panel płynnie się rozsunie i pojawi (paint), potem liczymy — inaczej synchroniczne
-    // liczenie w handlerze zacina animację otwarcia. Re-otwarcia bez brudnych analiz
-    // pomijają to całkowicie (renderDirtyAnalysesForPanel liczy tylko brudne).
-    if (det.open && typeof renderDirtyAnalysesForPanel === "function"
-        && typeof panelHasDirtyAnalyses === "function" && panelHasDirtyAnalyses(det.id)) {
-      // Najpierw natychmiast pokaż „Liczę…" (panel nie wygląda na pusty/niedziałający),
-      // dopiero potem (po paincie) policz — ciężkie liczenie nie zacina animacji otwarcia.
-      if (typeof showHeavyComputingHint === "function") showHeavyComputingHint(det.id);
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (det.open) renderDirtyAnalysesForPanel(det.id);
-      }));
-    }
+    renderShownAnalyses(det.id); // to, co pominięto, gdy panel był zwinięty
     if (!isSidebarOpen()) return;
     requestAnimationFrame(() => syncSidebarHandle()); // [EN] :has() width changes — no resize event; keep handle aligned
     window.setTimeout(() => syncSidebarHandle(), 260);

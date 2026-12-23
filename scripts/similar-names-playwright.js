@@ -68,7 +68,7 @@ async function run() {
   await page.waitForFunction(() => document.getElementById("sheetSelect")?.options?.length > 0, null, { timeout: 15000 });
   await page.evaluate(() => loadBtn.click());
   await page.waitForFunction(() => typeof viewRows !== "undefined" && viewRows.length > 0, null, { timeout: 15000 });
-  await page.evaluate(() => { document.getElementById("panel-aggregation-workbench").open = true; if (typeof ensureAnalysisHeavy === "function") ensureAnalysisHeavy(); });
+  await page.evaluate(() => { setSidebarOpen(true); document.getElementById("panel-aggregation-workbench").open = true; if (typeof ensureAnalysisHeavy === "function") ensureAnalysisHeavy(); });
   await page.waitForFunction(() => typeof renderSimilarNamesNote === "function", null, { timeout: 15000 });
 
   const counts = (mode) => page.evaluate((mode) => {

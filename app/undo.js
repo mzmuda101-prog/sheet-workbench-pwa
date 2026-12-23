@@ -44,7 +44,8 @@ function undoSnapshot(sheetName, cellRef, rowIndex0, col, rowMap) {
   const cell = sheet && sheet[cellRef] ? { ...sheet[cellRef] } : null;
   const pend = pendingEdits[sheetName];
   const pendingHas = !!pend && Object.prototype.hasOwnProperty.call(pend, cellRef);
-  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: null };
+  // autoDate: wynik formuły z tła jeszcze nie przyszedł i ma dostać format daty (formula-calc.js)
+  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: null, autoDate: fcWasmAutoDate.has(`${sheetName}\u0000${cellRef}`) };
   const row = rowMap ? rowMap.get(rowIndex0) : null;
   if (row) {
     snap.rowVals = {
@@ -185,6 +186,7 @@ function undoApplyStep(step) {
       pendingSheetEdits(step.sheet);
       if (ch.snap.pendingHas) pendingEdits[step.sheet][ch.cellRef] = ch.snap.pending;
       else delete pendingEdits[step.sheet][ch.cellRef];
+      fcWasmAutoDate[ch.snap.autoDate ? "add" : "delete"](`${step.sheet}\u0000${ch.cellRef}`);
       const row = rowMap ? rowMap.get(ch.rowIndex0) : null;
       // Komórka nowej kolumny (row-grow.js): w chwili nagrania kolumny w wierszu nie było
       // (v i d undefined) — nie wpisujemy „undefined” do wiersza; układ i tak wczyta się od nowa.
@@ -221,7 +223,7 @@ function undoApplyStep(step) {
 }
 
 // Zapis na próbę: write() zmienia arkusz (false = nic nie zapisał), read() czyta wynik i wszystko wraca, bez śladu w Cofnij i Ponów.
-let undoTrialOn = false; // row-grow.js: nowy wiersz nie rozszerza wtedy tabel i zakresów
+let undoTrialOn = false; // nowy wiersz nie rozszerza wtedy tabel ani nie pokazuje dymka (row-grow.js), wiersz nie jest „zmieniony” (changed-rows.js)
 function undoTrial(write, read) {
   undoCloseStep(); // wcześniejsze zmiany z tego zadania to osobny krok
   const undo = undoStack, redo = redoStack;

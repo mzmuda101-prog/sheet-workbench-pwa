@@ -1121,6 +1121,7 @@ function renderAggregationWorkbench() {
   searchWrap.appendChild(opsLabel);
 
   const searchCount = document.createElement("span");
+  searchCount.className = "aggregation-search-count";
   searchCount.style.fontSize = "12px";
   searchCount.style.color = "var(--muted)";
   searchCount.style.marginLeft = "8px";

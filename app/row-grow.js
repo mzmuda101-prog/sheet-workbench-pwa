@@ -352,7 +352,7 @@ const swbRowGrow = (() => {
       if (text && swbFormulaCommitAt(r, i, text, { silent: true }) === "ok") filled.push(XLSX.utils.encode_col(c));
     });
     // dymek tylko za pierwszym razem w pliku — przy każdym wierszu byłby natrętny (Excel: mała ikonka)
-    if (filled.length && !rowToastShown) {
+    if (filled.length && !rowToastShown && !undoTrialOn) {
       rowToastShown = true;
       autoToast(t("autoFillRowDone", { cols: filled.join(", ") }));
     }

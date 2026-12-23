@@ -643,6 +643,7 @@ const swbFillHandle = (() => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     const d = drag;
     drag = null;
+    swbDrawHeldSoon(); // przebudowa, która czekała na puszczenie uchwytu
     cancelAnimationFrame(d.raf);
     window.removeEventListener("pointermove", onMove, true);
     window.removeEventListener("pointerup", onUp, true);

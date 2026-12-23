@@ -572,7 +572,7 @@ function parseCellNumber(raw, display) {
   if (raw instanceof Date) return null; // z „5 gru 2026” wychodziło 52026
   let s = display != null && String(display).trim() ? String(display) : String(raw ?? "");
   s = s.trim();
-  if (!s || /\d:\d/.test(s)) return null; // tekst „23:30” to nie 2330
+  if (!s || /\d:\d/.test(s) || /^#\p{L}/u.test(s)) return null; // tekst „23:30” to nie 2330, a błąd „#DZIEL/0!” to nie 0
   const percent = /%\s*$/.test(s);
   s = s.replace(/[^\d.,\-]/g, "");
   if (!s || s === "-" || s === "." || s === ",") return null;
@@ -633,6 +633,7 @@ function computeSelectionStats(rect) {
   let timeCount = 0;
   let minTime = false; // najmniejsza / największa wartość jest godziną (w zaznaczeniu mieszanym)
   let maxTime = false;
+  let digits = 2;
   for (let r = rowStart; r <= rowEnd; r++) {
     const row = model.rows[r];
     if (!row) continue;
@@ -644,6 +645,7 @@ function computeSelectionStats(rect) {
       if (num != null && Number.isFinite(num)) {
         numericCount += 1;
         sum += num;
+        digits = Math.max(digits, time != null ? 6 : swbShownDecimals(display));
         if (time != null) timeCount += 1;
         if (num < min) { min = num; minTime = time != null; }
         if (num > max) { max = num; maxTime = time != null; }
@@ -657,16 +659,24 @@ function computeSelectionStats(rect) {
     minTime,
     maxTime,
     sum,
+    digits,
     avg: numericCount ? sum / numericCount : 0,
     min: numericCount ? min : 0,
     max: numericCount ? max : 0,
   };
 }
 
-function formatStatNumber(n) {
+function formatStatNumber(n, digits = 6) {
   const locale = (I18N[currentLang] && I18N[currentLang].locale) || "pl-PL";
   const rounded = Math.round(n * 1e6) / 1e6;
-  return rounded.toLocaleString(locale, { maximumFractionDigits: 6 });
+  return rounded.toLocaleString(locale, { maximumFractionDigits: digits });
+}
+// Suma ma tyle miejsc po przecinku, ile widać w zsumowanych komórkach (co najmniej 2): 547,10, nie 547,10004.
+function swbShownDecimals(/** @type {any} */ shown) {
+  const s = String(shown ?? "");
+  if (/\de[+-]?\d/i.test(s)) return 6;
+  const m = /[.,](\d+)\D*$/.exec(s);
+  return Math.min(6, Math.max(2, (m ? m[1].length : 0) + (s.includes("%") ? 2 : 0)));
 }
 
 const RANGE_EDGE_CLASSES = [
@@ -1513,10 +1523,13 @@ function clearPreActiveCell() { return false; }
 
 // Nagłówki, których sumowanie nie ma sensu (identyfikatory: Nr/ID/LP/kod… oraz lata)
 // — pomijamy je w totalach widoku, bo „suma ID/lat" to szum, nie informacja.
-function isNonSummableHeader(header) {
+// Nagłówek kończący się na „rok” to lata („Rok”, „Data rok”) albo kwoty za rok („Sprzedaż rok”): rozstrzygają liczby.
+const SWB_YEAR_END_RE = /\b(rok|year)$/i;
+const swbLooksLikeYear = (/** @type {number} */ n) => Number.isInteger(n) && n >= 1900 && n <= 2100;
+function isNonSummableHeader(header, years = true) {
   const h = String(header || "").trim().toLowerCase();
   if (!h) return false;
-  if (/^(rok|lata|year)\b/.test(h) || /\b(rok|year)$/.test(h)) return true;
+  if (/^(rok|lata|year)\b/.test(h) || (years && SWB_YEAR_END_RE.test(h))) return true;
   return /^(id|nr|nr\.|lp|lp\.|l\.?p\.?|kod|numer|no|nº|#|poz|poz\.)\b/.test(h) || /\bid$/.test(h);
 }
 
@@ -1540,12 +1553,12 @@ function computeViewTotals() {
         p.numericCount > 0 &&
         p.nonEmpty > 0 &&
         p.numericCount / p.nonEmpty >= 0.8 &&
-        !isNonSummableHeader(p.header) &&
+        !isNonSummableHeader(p.header, p.years) &&
         !(p.timeCount && SWB_CLOCK_HEADER_RE.test(String(p.header).trim()))
     )
     .sort((a, b) => a.colIdx - b.colIdx)
     .slice(0, 8) // chronimy pasek przed zalaniem przy arkuszach z wieloma kolumnami liczb
-    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum, time: p.timeCount === p.numericCount }));
+    .map((p) => ({ colIdx: p.colIdx, header: p.header, sum: p.sum, digits: p.digits, time: p.timeCount === p.numericCount }));
   return { rowCount: viewRows.length, columns };
 }
 
@@ -1787,8 +1800,8 @@ function renderCellStats() {
       ];
       if (stats.numericCount > 0) {
         // godziny zmieszane z liczbami: suma i średnia jak w Excelu, w dobach (12:00 = 0,5)
-        const show = (/** @type {number} */ n, /** @type {boolean} */ time) => (time ? swbTimeText(n) : formatStatNumber(n));
-        parts.push(["sum", t("cellStatsSum"), show(stats.sum, stats.time), !stats.time, true]);
+        const show = (/** @type {number} */ n, /** @type {boolean} */ time, digits = 6) => (time ? swbTimeText(n) : formatStatNumber(n, digits));
+        parts.push(["sum", t("cellStatsSum"), show(stats.sum, stats.time, stats.digits), !stats.time, true]);
         parts.push(["avg", t("cellStatsAvg"), show(stats.avg, stats.time), !stats.time, true]);
         parts.push(["min", t("cellStatsMin"), show(stats.min, stats.minTime), !stats.minTime, false]);
         parts.push(["max", t("cellStatsMax"), show(stats.max, stats.maxTime), !stats.maxTime, false]);
@@ -1811,7 +1824,7 @@ function renderCellStats() {
     return;
   }
   /** @type {Array<[string, string, string, boolean, boolean]>} */
-  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, col.time ? swbTimeText(col.sum) : formatStatNumber(col.sum), idx < 4 && !col.time, idx < 2]);
+  const parts = totals.columns.map((col, idx) => [`tot:${col.colIdx ?? idx}:${col.header}`, `Σ ${col.header}`, col.time ? swbTimeText(col.sum) : formatStatNumber(col.sum, col.digits), idx < 4 && !col.time, idx < 2]);
   const modeChanged = !cellStatsBarEl.classList.contains("view-totals");
   cellStatsBarEl.classList.add("view-totals");
   renderCellStatsChips(parts, { animate: !modeChanged });

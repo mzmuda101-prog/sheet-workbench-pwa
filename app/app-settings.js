@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.36", pl: [
+    "Na telefonie górny pasek ma stałą wysokość. Wcześniej po Cofnij robiły się z niego dwie linie, tabela zjeżdżała w dół i liczba mogła trafić do innej komórki, niż chcesz.",
+    "Wycofany wpis nie zostawia śladów: znika też format daty i wiersz na liście „Zmienione wiersze”. Po wypełnianiu uchwytem tabela pokazuje nowe liczby także wtedy, gdy w tle liczą się formuły.",
+    "Sumy mają tyle miejsc po przecinku, ile widać w komórkach, na przykład 547,1 zamiast 547,10004. Kolumna „Sprzedaż rok” z kwotami też się sumuje, a błąd w kolumnie wyliczanej zostaje błędem, zamiast udawać zero.",
+    "Sprawdzanie wartości samo odświeża wynik po zmianie danych, a panele w schowanym pasku bocznym nie spowalniają już każdego wpisu.",
+  ], en: [
+    "On a phone the top bar keeps its height. After Undo it used to split into two lines, the table slid down and a number could land in a different cell than you wanted.",
+    "A withdrawn entry leaves no traces: the date format and the row in “Changed rows” go away too. After dragging the fill handle the table shows the new numbers even while formulas are being calculated in the background.",
+    "Totals show as many decimals as the cells do, for example 547.1 instead of 547.10004. A “Sales year” column with amounts is summed too, and an error in a calculated column stays an error instead of passing for zero.",
+    "Value checking refreshes its result when the data changes, and panels in a hidden sidebar no longer slow down every entry.",
+  ] },
   { v: "v1.16.34", pl: [
     "Szybkie pisanie nie gubi już cyfr. W arkuszu z formułami, na przykład ADR.POŚR, z wpisanego 1037 potrafiło zostać 37. Teraz tabela czeka z odświeżeniem, aż skończysz wpis.",
     "Po wpisie możesz od razu kliknąć albo stuknąć inną komórkę i pisać dalej. Wcześniej w arkuszu z formułami to kliknięcie potrafiło przepaść, a nowa liczba zastępowała poprzednią.",

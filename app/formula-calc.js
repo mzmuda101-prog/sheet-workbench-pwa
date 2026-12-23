@@ -2223,8 +2223,8 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
   const useWasm = !!(fcBackend && trulyUnknown.length === 0 && (unknownJs.length > 0 || remainingWasm > 0));
 
   if (useWasm) {
-    fcWasmAutoDate.add(`${currentSheetName}\u0000${ref}`);
     updateSheetFormulaCell(r, col, fileF, null, { pendingAsync: true });
+    fcWasmAutoDate.add(`${currentSheetName}\u0000${ref}`); // po zapisie: stan „przed” do Cofnij go nie ma
     fcRefreshRow(currentSheetName, r, c);
     fcLastUnknown = false;
     return "ok";

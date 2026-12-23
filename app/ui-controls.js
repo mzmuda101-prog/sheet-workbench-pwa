@@ -646,6 +646,10 @@ function setSidebarOpen(open) {
     setPanelToggleLabel(shouldOpen);
   }
   if (stateChanged) replayPop(panelHandle, "handle-pop");
+  if (stateChanged && shouldOpen) {
+    new Set(Object.values(ANALYSIS_PANELS).map((m) => m.panelId)).forEach(renderShownAnalyses);
+    scheduleAnalysisPrewarm(); // zwinięte, tanie panele — na zapas
+  }
   requestAnimationFrame(() => syncSidebarHandle());
   window.setTimeout(() => syncSidebarHandle(), 270);
 }
@@ -1798,6 +1802,7 @@ function saveExportPrefs(prefs) {
 let exportPrefs = loadExportPrefs();
 
 function exportModelOrNull() {
+  dcRefreshNow(); // kolumny wyliczane także z tego, co przed chwilą zmieniło się w innym arkuszu
   const model = currentDisplayModel || getDisplayModel();
   if (!model.headers.length || !model.rows.length) {
     toast(t("noDataForExport"), "warning");
@@ -2288,12 +2293,16 @@ function clearDvManualRules() {
   renderDvManualActiveList();
 }
 
-function buildValidationAllowedSet(caseInsensitive) {
-  const source = validationSourceEl ? validationSourceEl.value : "list";
+// Kolumna-słownik wybrana w panelu; -1 = wpisana lista.
+function validationDictIdx() {
+  const idx = validationSourceEl?.value === "column" && validationDictColumnEl?.value ? Number(validationDictColumnEl.value) : -1;
+  return Number.isInteger(idx) ? idx : -1;
+}
+
+function buildValidationAllowedSet(caseInsensitive, dictIdx = validationDictIdx()) {
   const set = new Set();
-  if (source === "column" && validationDictColumnEl) {
-    const dictIdx = Number(validationDictColumnEl.value);
-    if (Number.isInteger(dictIdx) && dictIdx >= 0) {
+  if (dictIdx >= 0 || validationSourceEl?.value === "column") {
+    if (dictIdx >= 0) {
       baseRows.forEach((row) => {
         const raw = getDisplayValue(row, dictIdx);
         if (String(raw == null ? "" : raw).trim() === "") return;
@@ -2367,8 +2376,21 @@ function runValidation() {
     allowed,
     ignoreEmpty,
     caseInsensitive,
+    dictIdx: validationDictIdx(),
     showOnly: !!(validationShowOnlyEl && validationShowOnlyEl.checked),
   };
+  runAnalysis("validation");
+  refreshValidationView();
+}
+
+// Wynik ostatniego „Sprawdź” policzony z bieżących danych; po ich zmianie woła to kolejka paneli (analysis.js).
+function renderValidation() {
+  if (deferAnalysis("validation")) return;
+  const st = validationState;
+  if (!st.allowed) return;
+  const { colIdx, ignoreEmpty, caseInsensitive } = st;
+  if (st.dictIdx >= 0) st.allowed = buildValidationAllowedSet(caseInsensitive, st.dictIdx);
+  const { allowed } = st;
 
   // Liczymy po CAŁYM arkuszu (baseRows) — to samo, co rowIsValidationViolation.
   let total = 0;
@@ -2390,8 +2412,7 @@ function runValidation() {
 
   renderValidationSummary(violations, total, badValues.size);
   renderValidationResults(badValues);
-  if (validationShowOnlyWrapEl) validationShowOnlyWrapEl.classList.toggle("hidden", violations === 0);
-  refreshValidationView();
+  if (validationShowOnlyWrapEl) validationShowOnlyWrapEl.classList.toggle("hidden", violations === 0 && !st.showOnly);
 }
 
 function clearValidation() {
@@ -5442,7 +5463,7 @@ let swbHeldRedraw = null; // null | "table" | "rows" (dane arkusza od nowa)
 let swbGridPressed = ""; // rodzaj wskaźnika ("mouse", "touch", "pen"); "" = puszczony
 function swbHoldRedraw(kind) {
   const ed = activeCellEditor;
-  const wait = !!swbGridPressed
+  const wait = !!swbGridPressed || swbFillHandle.dragging // uchwyt trzyma wiersze, które zaraz wypełni
     || (!!ed && ed.typing && document.activeElement === ed.input && ed.book === workbook && ed.sheet === currentSheetName);
   if (wait) { if (swbHeldRedraw !== "rows") swbHeldRedraw = kind; return true; }
   // to rysowanie załatwia zaległe; panele mogły się w tym czasie policzyć ze starych wierszy
@@ -5451,7 +5472,7 @@ function swbHoldRedraw(kind) {
   return false;
 }
 function swbDrawHeld() {
-  if (!swbHeldRedraw || activeCellEditor || swbGridPressed) return;
+  if (!swbHeldRedraw || activeCellEditor || swbGridPressed || swbFillHandle.dragging) return;
   if (swbHeldRedraw === "rows") rebuildCurrentSheetData(); else renderActiveTable();
 }
 // Chwila przerwy po puszczeniu: zdąży przyjść kliknięcie (po dotyku trochę później) i drugie z dwukliku.
