@@ -1279,7 +1279,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     fileNameEl.classList.remove("hidden");
     if (typeof appFrame !== "undefined") appFrame.syncFile();
     dropZone.classList.add("has-file");
-    if (!opts.reopen) swbStructureDirty = false;
+    if (!opts.reopen) swbStructureDirty = swbSavedOver = false;
     setDirtyState(false);
     setStatus(t("statusFileLoaded"));
     scheduleViewRefresh({ analyses: true });
@@ -2950,10 +2950,8 @@ loadBtn.addEventListener("click", () => {
         applyExcelSheetZoom(sheetName); // przed rysowaniem — bez drugiego renderu
         scheduleViewRefresh({ table: true, analyses: true, formula: true, sync: true });
       });
-      // Inny arkusz TEGO SAMEGO pliku: zmiany z poprzedniego arkusza dalej czekają na zapis
-      // (pendingEdits). Dawniej setDirtyState(false) gasiło „Zapisz” — brak ostrzeżenia przy
-      // zamykaniu, a zmiany przepadały (znalezione 2026-10-01 przy szkicach).
-      setDirtyState(swbStructureDirty || (typeof swbLayoutEdit !== "undefined" && swbLayoutEdit.count() > 0) || Object.values(pendingEdits || {}).some((cells) => cells && Object.keys(cells).length > 0));
+      // „Niezapisane” zostaje, jakie było: arkusz to tylko widok pliku. Liczone tu od nowa z poprawek gasło po zapisie i Cofnij
+      // (a szkic znikał), a po samym zapisie wracało.
       if ((currentSheetStats?.trimmedColumns || 0) > 0) {
         log(`Przycięto puste kolumny poza realnym zakresem danych: ${currentSheetStats.trimmedColumns}`, "info");
       }

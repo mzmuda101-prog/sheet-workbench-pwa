@@ -92,7 +92,7 @@ const swbDrafts = (() => {
     if (withEntry) entryInDraft = true;
     if (!hasUnsavedChanges && !withEntry) return;
     const count = editCount(withEntry || pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
-    if (!count && !swbStructureDirty) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
+    if (!count && !swbStructureDirty && !swbSavedOver) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
     const wb = workbook;
     const id = sessionId;

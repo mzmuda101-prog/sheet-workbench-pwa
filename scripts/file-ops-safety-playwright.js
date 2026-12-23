@@ -189,6 +189,32 @@ const peopleBook = async () => {
     ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);
   }
 
+  // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──
+  if (part("niezapisane")) {
+    const save = () => page.evaluate(() => downloadWorkbook("zapis.xlsx", "xlsx"));
+    const sheet = async (name) => { await page.evaluate((n) => { sheetSelect.value = n; loadBtn.click(); }, name); await page.waitForFunction((n) => currentSheetName === n && currentDisplayModel, name); await idle(); };
+    // [niezapisane, przycisk Zapisz to pokazuje, szkic leży w przeglądarce]
+    const state = async () => { await page.waitForTimeout(1500); return page.evaluate(async () => { await swbDrafts._flush(); const all = await new Promise((res) => { const r = indexedDB.open("swb-drafts"); r.onsuccess = () => { const q = r.result.transaction([...r.result.objectStoreNames]).objectStore(DRAFT_STORE).getAll(); q.onsuccess = () => { r.result.close(); res(q.result); }; }; }); return [hasUnsavedChanges, statusEl.classList.contains("unsaved"), all.some((x) => x.id === swbDrafts._id())]; }); };
+    await load("stan.xlsx", two());
+    await type("C6", "100");
+    ok("wpis: niezapisane, jest szkic", await state(), [true, true, true]);
+    await sheet("Drugi");
+    ok("wpis, inny arkusz: dalej niezapisane", await state(), [true, true, true]);
+    await sheet("Dane"); await save();
+    ok("zapis: czysto", await state(), [false, false, false]);
+    await sheet("Drugi");
+    ok("zapis, inny arkusz: dalej czysto", await state(), [false, false, false]);
+    await sheet("Dane"); await undo();
+    ok("zapis i Cofnij: niezapisane, jest szkic", await state(), [true, true, true]);
+    await sheet("Drugi");
+    ok("zapis, Cofnij, inny arkusz: dalej niezapisane, szkic został", await state(), [true, true, true]);
+    await save(); await sheet("Dane");
+    ok("drugi zapis: czysto", await state(), [false, false, false]);
+    await load("inny.xlsx", two());
+    await type("C6", "100"); await undo();
+    ok("bez zapisu Cofnij do stanu z pliku: szkic niepotrzebny", (await state())[2], false);
+  }
+
   ok("bez błędów strony", errors.filter((x) => !x.endsWith("Out of memory")), []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);
