@@ -91,6 +91,23 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     }
     const high = await page.evaluate(() => document.querySelector(".quick-search-popup-box").offsetHeight);
     check(`${width}: okno szukania z podpisami urosło najwyżej o 28 px (było 398)`, high <= 426, high);
+    // przytrzymanie pokazuje nazwę i nic nie włącza; stuknięcie zaraz potem działa (przycisk, znaczek, przełącznik w etykiecie)
+    const hold = (sel, ms) => page.evaluate(async ([s, wait]) => {
+      const el = document.querySelector(s), r = el.getBoundingClientRect(), hint = document.getElementById("cursorHint");
+      const state = () => el.getAttribute("aria-pressed") ?? String(el.querySelector("input").checked);
+      const fire = (type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, clientX: r.left + 9, clientY: r.top + 9 }));
+      const before = state();
+      fire("pointerdown");
+      await new Promise((done) => setTimeout(done, wait));
+      const shown = hint.classList.contains("is-visible");
+      fire("pointerup");
+      el.click();
+      return { shown, changed: state() !== before, left: hint.classList.contains("is-visible") };
+    }, [sel, ms]);
+    for (const sel of [`${POP} [data-qs-flag=equals]`, "#qsAllSheetsPopup", `${POP} .qs-operators-toggle`]) {
+      const long = await hold(sel, 750), tap = await hold(sel, 60), back = await hold(sel, 60);
+      check(`${width}: ${sel} — przytrzymanie tylko pokazuje nazwę, stuknięcie włącza`, long.shown && !long.changed && !long.left && !tap.shown && tap.changed && back.changed, { long, tap, back });
+    }
     // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
     const same = [];
     for (const sel of [...["negate", "equals", "starts_with", "regex"].map((f) => `[data-qs-flag=${f}]`), ...["highlight", "cells", "filter-cells", "filter"].map((v) => `[role=radio][data-value=${v}]`), "#qsAllSheetsPopup", ".qs-operators-toggle"]) {

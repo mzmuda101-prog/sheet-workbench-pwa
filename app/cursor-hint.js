@@ -53,6 +53,7 @@
 //   włączyć obsługę dotyku. Czas przytrzymania i delay myszy są NIEZALEŻNE.
 //   Przy aktywnym timerze dotykowym blokowane jest systemowe context menu
 //   (iOS "Kopiuj / Szukaj", Android long-press menu) — brak przerywania hintu.
+//   Gdy dymek zdążył się pokazać, puszczenie palca NIE klika elementu; krótkie stuknięcie działa jak zwykle.
 //
 //   Warianty:
 //     data-hint-touch            ← dotyk włączony, domyślny delay (650ms)
@@ -174,6 +175,11 @@ window.MateuszCursorHint = (() => {
     const TOUCH_TAP_MAX = 500;     // krótsze przyciśnięcie = tap (zerknięcie)
     const TOUCH_MOVE_CANCEL = 12;  // ruch > tylu px przed pokazaniem = scroll, anuluj
     const TOUCH_PEEK_MS = 2600;    // domyślny czas „zerknięcia" (override: data-hint-duration)
+    // Element, na którym PRZYTRZYMANIE pokazało dymek: puszczenie palca kończy czytanie,
+    // więc klik, który przychodzi zaraz po nim, niczego już nie włącza (2026-12-23).
+    let heldEl = null;
+    let swallowClickIn = null;
+    let swallowTimer = 0;
     const nowMs = () => (window.performance && performance.now ? performance.now() : Date.now());
 
     // Sprawdza czy element jawnie zezwala na hint dotykowy przez data-hint-touch.
@@ -433,6 +439,7 @@ window.MateuszCursorHint = (() => {
         // mógł zjechać myszą zanim timer dobiegł
         if (activeHintEl !== el) return;
         showCursorHint(el, pendingHintX, pendingHintY);
+        if (activePointerType === "touch") heldEl = el;
       }, delayMs);
     }
 
@@ -486,6 +493,20 @@ window.MateuszCursorHint = (() => {
     // też: dotknięcie/kliknięcie poza elementem, puszczenie palca poza nim, przewinięcie
     // i zejście karty w tło. Zerknięcie (data-hint-tap) pokazuje się na pointerup ELEMENTU,
     // więc puszczenie nad samym elementem go nie rusza.
+    const endSwallow = () => { window.clearTimeout(swallowTimer); swallowClickIn = null; };
+    const swallowNextClick = (el) => {
+      heldEl = null;
+      swallowClickIn = el;
+      window.clearTimeout(swallowTimer);
+      swallowTimer = window.setTimeout(endSwallow, 400); // klik przychodzi zaraz po pointerup albo wcale
+    };
+    window.addEventListener("pointerdown", () => { heldEl = null; endSwallow(); }, true);
+    window.addEventListener("click", (event) => {
+      if (!swallowClickIn || !(event.target instanceof Node) || !swallowClickIn.contains(event.target)) return;
+      endSwallow();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     const isHintUp = () => !!activeHintEl || (cursorHint && cursorHint.classList.contains("is-visible"));
     const outsideActive = (target) => !activeHintEl || !(target instanceof Node) || !activeHintEl.contains(target);
     document.addEventListener("pointerdown", (event) => {
@@ -577,6 +598,7 @@ window.MateuszCursorHint = (() => {
             if (activeHintEl !== el || touchMoved) return;
             showCursorHint(el, px, py, { autoHide: false }); // trzymanie → pokazuj póki trzymasz
             touchHeldShown = true;
+            heldEl = el;
           }, TOUCH_HOLD_MS);
         });
 
@@ -602,10 +624,12 @@ window.MateuszCursorHint = (() => {
               const dur = getHintDurationMs(el);
               showCursorHint(el, event.clientX, event.clientY, { autoHide: true, durationMs: dur > 0 ? dur : TOUCH_PEEK_MS });
             } else {
+              if (heldEl === el) swallowNextClick(el);
               hideCursorHint(); // długie trzymanie → puszczenie chowa
             }
             return;
           }
+          if (heldEl === el) swallowNextClick(el);
           hideCursorHint();
         });
         el.addEventListener("pointercancel", () => {
