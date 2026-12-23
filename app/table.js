@@ -591,6 +591,29 @@ function swbMergeAt(view, rowIndex, col) {
   return { top, left: m.s.c - currentStartCol, bottom, right: Math.min(m.e.c - currentStartCol, lastCol), endRow: m.e.r };
 }
 
+// Scalenie, które przykrywa komórkę arkusza (r = wiersz pliku, col = kolumna widoku), także gdy filtr ukrył jego początek i komórka
+// wygląda na zwykłą, pustą. Po zdjęciu filtra i w Excelu widać tylko wartość z lewego górnego rogu, więc wpis tutaj by zniknął.
+function swbUnderMerge(r, col) {
+  const c = currentStartCol + col;
+  return currentMerges?.find((m) => m?.s && m.e && r >= m.s.r && r <= m.e.r && c >= m.s.c && c <= m.e.c && (r !== m.s.r || c !== m.s.c)) || null;
+}
+function swbUnderMergeRefuse(r, col) {
+  const m = swbUnderMerge(r, col);
+  if (m) toast(t("mergeCovered", { ref: XLSX.utils.encode_cell(m.s) }), "warning");
+  return !!m;
+}
+// Wklejanie i wypełnianie omijają takie komórki; liczymy te, przy których coś przepadło: wartość nie trafiła do scalenia na ekranie.
+let swbMergeSkipped = 0;
+function swbMergeSkips(model, row, col, filled, same) {
+  const m = swbUnderMerge(row.rowIndex0, col);
+  if (m && filled && !(same && model.rows.some((/** @type {any} */ x) => x.rowIndex0 === m.s.r))) swbMergeSkipped += 1;
+  return !!m;
+}
+function swbMergeSkippedTell() {
+  if (swbMergeSkipped) toast(t("mergeSkipped", { count: swbMergeSkipped }), "warning");
+  swbMergeSkipped = 0;
+}
+
 // Skąd liczy się ruch: ze scalenia od wiersza i kolumny sprzed wejścia, poza nim od samej komórki.
 function swbLaneStart(view, from, row, col) {
   const lane = from && swbMergeLane;
@@ -1151,6 +1174,10 @@ function swbMoveBlock(s, dr, dc) {
   if (!swbBlockVisible(s.r1 + dr, s.r2 + dr)) { toast(t("pasteCutHidden"), "warning"); return false; }
   const hdrR = currentHeaderRow - 1;
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
+  for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) {
+    const cell = workbook.Sheets[currentSheetName][XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
+    if (cell && (cell.f || (cell.v != null && cell.v !== "")) && swbUnderMergeRefuse(r + dr, c + dc)) return false;
+  }
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
   if (dr === 0 && swbWholeColumnData(s)) { // całe kolumny: filtry i sortowanie idą za nimi, także przy Cofnij (undo.js)
@@ -1449,6 +1476,7 @@ async function pasteClipboardToSelection(opts = {}) {
         if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
+        if (swbMergeSkips(model, row, col, String(raw).trim() !== "", repeats)) continue;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
           const text = clipFormulaText(own, src, row.rowIndex0, currentStartCol + col, cutElsewhere);
           if (text) { formulas.push({ row, col, src, text }); continue; }
@@ -1478,6 +1506,7 @@ async function pasteClipboardToSelection(opts = {}) {
   if (opts.text != null || opts.got) {
     if (typeof giveGridDomFocus === "function") giveGridDomFocus();
   }
+  swbMergeSkippedTell();
   if (skippedFormula > 0) toast(t("pasteSkippedFormulas", { count: skippedFormula }), "warning");
   if (asValues > 0) toast(t(own.file === swbFileId ? "pasteFormulasUnread" : "pasteFormulasAsValues", { count: asValues }), "warning");
   if (swbRowGrow.filtered() && targets.some((row, i) => i && row.rowIndex0 !== targets[i - 1].rowIndex0 + 1)) toast(t("pasteVisibleOnly"), "info");

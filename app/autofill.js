@@ -274,6 +274,7 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
   if (dstCol < 0 || dstCol >= model.headers.length) return "skip";
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(dstCol)) return "skip";
   if (srcRow === dstRow && srcCol === dstCol) return "skip";
+  if (swbMergeSkips(model, dstRow, dstCol, !item.copy || (srcRow.values?.[srcCol] ?? "") !== "", true)) return "skip";
   // format liczbowy NAJPIERW — zapis wartości zachowuje format komórki (i nie nadaje
   // automatycznego, gdy komórka już ma własny)
   if (typeof cfmtCopyNumFmt === "function") cfmtCopyNumFmt(srcRow, srcCol, dstRow, dstCol);
@@ -349,6 +350,7 @@ function swbFillRange(model, src, dir, toEnd, { mode = "series", invert = false,
   } else if (!quiet) {
     toast(t("editToolNoChange"), "info");
   }
+  swbMergeSkippedTell();
   if (skippedFormula > 0) toast(t("fillSkippedFormulas", { count: skippedFormula }), "warning");
   const damage = swbFillDamage;
   swbFillDamage = null;

@@ -156,6 +156,54 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     ok("początek scalenia ukryty filtrem: zakres nie rośnie", await box(), "B15:C15");
   }
 
+  // ── filtr ukrył początek scalenia: wpis w przykrytej części nie znika po cichu ──
+  if (part("wpis")) {
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].map((x) => x.textContent).join(" | "));
+    const clear = () => page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+    const filter = async (q) => { await page.evaluate((x) => { searchQueryEl.value = x; document.getElementById("applyFilterBtn").click(); }, q); await page.waitForFunction((x) => (viewRows.length < baseRows.length) === !!x, q); await settled(page); };
+    await load("wpis.xlsx", { Dane: grid(29, MERGES) });
+    const start = await cells();
+    const same = async () => changed(start, await cells());
+    await filter("B"); // z C14:D17 zostaje wiersz 15, z E20:F22 wiersz 21
+    await pick("C15"); await clear(); await page.keyboard.type("77"); await press("Enter"); await settled(page);
+    ok("pisanie w przykrytej komórce: odmowa ze wskazaniem scalenia", [await same(), (await toasts()).includes("C14")], [[], true]);
+    await pick("D15"); await clear(); await press("F2");
+    ok("F2: edytor się nie otwiera", [await page.evaluate(() => !!activeCellEditor), (await toasts()).includes("C14")], [false, true]);
+    if (!MOBILE) { // telefon pokazuje pasek formuły dopiero w trakcie pisania w komórce, a tu się ono nie zaczyna
+      await pick("C15"); await clear(); await page.focus("#formulaInput"); await page.keyboard.type("88"); await press("Enter"); await settled(page);
+      ok("pasek formuły: odmowa, tekst zostaje w polu", [await same(), (await toasts()).includes("C14"), await page.evaluate(() => /** @type {any} */ (document.getElementById("formulaInput")).value)], [[], true, "88"]);
+      await press("Escape");
+    }
+    // sąsiednia, zwykła komórka tego samego wiersza przyjmuje wpis
+    await pick("B15"); await page.keyboard.type("nowa"); await press("Enter"); await settled(page);
+    ok("zwykła komórka obok: wpis jak dotąd", await same(), ["B15"]);
+    await undo();
+    // wklejanie i wypełnianie: reszta trafia na miejsce, o pominiętej komórce mówi dymek
+    const paste = async (ref, text) => { await pick(ref); await clear(); await page.evaluate((x) => pasteClipboardToSelection({ got: { text: x, source: "os" } }), text); await settled(page); };
+    await paste("B15", "x\ty\tz\tw");
+    ok("wklejenie wiersza: przykryte pominięte i policzone", [await v("B15", "C15", "D15", "E15"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 2 })))], [["x", null, null, "w"], true]);
+    await undo();
+    await pick("C12"); await page.evaluate(() => { setSelectedCell("wide:14", 2, {}); }); await settled(page); await clear();
+    await page.evaluate(() => fillSelection("down")); await settled(page);
+    ok("wypełnianie w dół: przykryta pominięta, z komunikatem", [await v("C15"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 1 })))], [[null], true]);
+    // Wpisywanie
+    ok("Wpisywanie: przykryta komórka blokuje kartkę z powodem", await page.evaluate(() => { const p = swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 2: "9" } }); return [p.ok, p.errors.map((e) => e.reason)]; }), [false, ["merged"]]);
+    ok("Wpisywanie: zwykła komórka tego wiersza działa", await page.evaluate(() => swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 4: "9" } }).errors.map((e) => e.reason)), ["overwrite-not-allowed"]);
+    await filter("");
+    ok("po zdjęciu filtra: arkusz bez ukrytych wpisów", await same(), []);
+    // bez filtra: wpis w scalenie i wklejenie na nie działają, a pod nie nic nie wpada
+    await pick("C14"); await page.keyboard.type("55"); await press("Enter"); await settled(page);
+    ok("wpis w scalonej komórce", await v("C14"), [55]);
+    await paste("C13", "1\n2\n3");
+    ok("wklejenie przez scalenie: pierwsza wartość w nim, następna policzona jako pominięta", [await v("C13", "C14", "C15"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 1 })))], [[1, 2, null], true]);
+    await pick("C13"); await page.evaluate(() => { setSelectedCell("wide:17", 2, {}); }); await settled(page); await clear();
+    await page.evaluate(() => fillSelection("down")); await settled(page);
+    ok("wypełnianie przez scalenie: ono dostaje wartość, bez straszenia", [await v("C14", "C15", "C18"), (await toasts()).includes("pod scaloną")], [[1, null, 1], false]);
+    // przeniesienie bloku z wartościami pod scalenie
+    const before = await cells(); await clear();
+    ok("przeniesienie bloku pod scalenie: odmowa", [await page.evaluate(() => swbMoveBlock({ r1: 1, r2: 2, c1: 0, c2: 0 }, 13, 2)), changed(before, await cells()), (await toasts()).includes("C14")], [false, [], true]);
+  }
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `ok — ${LABEL}`);

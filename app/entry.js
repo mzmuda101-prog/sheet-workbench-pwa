@@ -169,6 +169,7 @@ const swbEntry = (() => {
       const parsed = parseCellInput(text, refIdx, col);
       const current = row ? row.values[col] : null;
       if (row && parsed && sameValue(parsed.value, current)) return;
+      if (row && swbUnderMerge(refIdx, col)) { out.errors.push({ col, reason: "merged" }); return; }
       const before = row ? String(getDisplayValue(row, col) ?? "") : "";
       const isOverwrite = !!row && !isBlank(current);
       const after = parsed && parsed.type === "formula" ? text : previewText(parsed, refIdx, col, text);
@@ -2053,7 +2054,7 @@ const swbEntry = (() => {
 
   // ── Krok 3: podgląd ──
   const ERR = { formula: "entryErrFormula", "dv-stop": "entryErrDvStop", "overwrite-not-allowed": "entryErrOverwrite", "not-real-col": "entryErrNotReal",
-    "note-threaded": "entryErrNoteThreaded", "new-row-needs-value": "entryErrNewRowNeedsValue" };
+    "note-threaded": "entryErrNoteThreaded", merged: "entryErrMerged", "new-row-needs-value": "entryErrNewRowNeedsValue" };
   const GATE = new Set(["overwrite-not-allowed", "note-overwrite-not-allowed"]); // te pokazuje checkbox, nie komunikat
   function renderReview(stage, bar) {
     const p = ui.lastPlan = swbEntry.plan(planInput());

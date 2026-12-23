@@ -5587,6 +5587,7 @@ function openCellEditor(td, options = {}) {
     return;
   }
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
+  if (swbUnderMergeRefuse(row.rowIndex0, colIndex0)) return;
 
   swbLeftEntry = null;
   setFocusedCell(rowKey, colIndex0, { scroll: false, keepLane: true });
