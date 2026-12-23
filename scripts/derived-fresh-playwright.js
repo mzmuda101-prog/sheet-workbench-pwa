@@ -177,9 +177,12 @@ function fixture() {
   ok("wyszukana wartość jest nowa", await page.evaluate(() => T.seen().cells[2][2]) === 16);
 
   // Kwota liczona w tle (Worker, ADR.POŚR): wynik przychodzi sam, bez udziału człowieka
+  const counted = (v) => page.waitForFunction((n) => workbook.Sheets.Dane.B2?.v === n, v); // w tłoku Worker odpowiada późno, a do tego czasu 0 jest poprawne
   await act(() => { T.type("D2", "70"); T.type("B2", '=ADR.POŚR("D2")'); });
+  await counted(70);
   await check("wynik formuły policzony w tle", 333252);
   await act(() => T.type("D2", "9"));
+  await counted(9);
   await check("zmiana źródła formuły liczonej w tle", 333069);
 
   // filtr i sortowanie po kolumnie wyliczanej biorą świeże wartości
