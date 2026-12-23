@@ -790,15 +790,15 @@ function fcSerialToDate(serial) {
   const u = new Date(Date.UTC(1899, 11, 30) + Math.round((serial < 60 ? serial + 1 : serial) * 86400000));
   return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds(), u.getUTCMilliseconds());
 }
-function fcIs1904() {
-  const p = workbook && workbook.Workbook && workbook.Workbook.WBProps;
+function fcIs1904(wb = workbook) {
+  const p = wb && wb.Workbook && wb.Workbook.WBProps;
   return !!(p && p.date1904);
 }
 // System 1904: Date stoi 1462 dni dalej niż liczba w pliku. Daty silnik liczy w systemie 1900, ale czas
 // trwania ([h]:mm) nie ma początku kalendarza — 48:00 to zawsze 2.
 // Date → liczba w systemie dat tego pliku (tak idzie do <v>).
 function fcFileSerial(/** @type {Date} */ d) { return FC.jsDateToSerial(d) - (fcIs1904() ? 1462 : 0); }
-function fcDurationShift(z) { return fcIs1904() && swbFillIsTimeFmt(z) ? 1462 : 0; }
+function fcDurationShift(z, wb = workbook) { return fcIs1904(wb) && swbFillIsTimeFmt(z) ? 1462 : 0; }
 function fcDateSerial(cell) { return FC.jsDateToSerial(cell.v) - fcDurationShift(cell.z); }
 function fcIsDateFormat(z) {
   return !!z && z !== "General" && typeof isDateFormatCode === "function" && isDateFormatCode(z);

@@ -2254,7 +2254,8 @@ function reuseNumberFormat(cachedW, num) {
   return m[1] + num + m[3];
 }
 
-function colorFromStyleNode(node, resolveTheme = false) {
+// `wb` = skoroszyt, z którego motywu jest kolor; w trakcie wczytywania podaje się nowy, bo `workbook` to jeszcze poprzedni plik.
+function colorFromStyleNode(node, resolveTheme = false, wb = workbook) {
   if (!node || typeof node !== "object") return null;
   const direct = normalizeHexColor(node.rgb ?? node.RGB);
   if (direct) return direct;
@@ -2267,7 +2268,7 @@ function colorFromStyleNode(node, resolveTheme = false) {
       return tint ? applyColorTint(INDEXED_COLORS[idx], tint) : INDEXED_COLORS[idx];
     }
     const themeIdx = node.theme ?? node.Theme;
-    const palette = swbThemeColors(typeof workbook !== "undefined" ? workbook : null);
+    const palette = swbThemeColors(wb);
     if (Number.isInteger(themeIdx) && palette[themeIdx]) {
       return applyColorTint(palette[themeIdx], tint);
     }
@@ -3871,7 +3872,7 @@ function getBuildRowsWorker() {
 function buildRowsViaWorker(sheet, headerRow, wb) {
   const worker = getBuildRowsWorker();
   if (!worker) return Promise.reject(new Error("worker unavailable"));
-  swbFillMissingCellText({ Sheets: { [currentSheetName]: sheet } }); // wątek roboczy nie umie sformatować komórek wpisanych w aplikacji
+  swbFillMissingCellText({ Sheets: { [currentSheetName]: sheet }, Workbook: wb?.Workbook }); // wątek roboczy nie umie sformatować komórek wpisanych w aplikacji
   const id = ++buildRowsWorkerJobId;
   return new Promise((resolve, reject) => {
     const onMessage = (event) => {
