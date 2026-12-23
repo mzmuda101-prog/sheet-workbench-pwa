@@ -2140,6 +2140,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
     else slots[p] = row;
   }
   sortRowsForHeaders(extra, headers);
+  for (const row of extra) if (!pos.has(row.rowIndex0)) pos.set(row.rowIndex0, pos.size); // od teraz mają swoje miejsce: następny render ich nie zamieni
   const out = [];
   for (const row of slots) if (row) out.push(row);
   for (const row of extra) out.push(row);

@@ -99,6 +99,23 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
   ok("przy filtrze skok staje w widocznej komórce i wpis się zapisuje", [await page.evaluate((r) => T.v(`A${r}`), filtered[0]), filtered[1]], [73, null]);
   await undo();
   await page.evaluate(() => document.getElementById("resetFiltersBtn").click()); await page.waitForFunction(() => viewRows.length === baseRows.length); await settled(page);
+  // ── nowe wiersze w posortowanym arkuszu nie zamieniają się miejscami ──
+  for (const dir of ["desc", "asc"]) {
+    await load("sort.xlsx", book({ Dane: grid(12) }));
+    await page.evaluate((d) => { sheetEditUi.setMode("edit"); setPrimarySort("Kat", d); sortRows(); renderActiveTable(); }, dir); await settled(page);
+    const last = await page.evaluate(() => currentDisplayModel.rows.at(-1).rowIndex0 + 1);
+    await start(`B${last}`); await keys("k", "Enter", dir === "desc" ? "c" : "z", "Enter", dir === "desc" ? "z" : "c", "Enter");
+    ok(`sortowanie ${dir}: nowe wiersze stoją w kolejności dodania`, await page.evaluate(() => T.order()), [14, 15, 16]);
+    await page.evaluate(() => { renderActiveTable(); }); await settled(page);
+    await start("B15"); await keys("Shift+Enter");
+    ok(`sortowanie ${dir}: po odświeżeniu Shift+Enter idzie wiersz wyżej`, await state("B14", "B15"), [dir === "desc" ? "c" : "z", dir === "desc" ? "z" : "c", "B14", null]);
+    await page.evaluate(() => { rebuildCurrentSheetData(); }); await settled(page);
+    ok(`sortowanie ${dir}: kolejność zostaje po przeliczeniu danych`, await page.evaluate(() => currentDisplayModel.rows.map((r) => r.rowIndex0 + 1).filter((r) => r > 13)), await page.evaluate(() => currentDisplayModel.rows.some((r) => r.rowIndex0 === 15)) ? [14, 15, 16] : [14, 15]);
+    await undo(); await redo();
+    ok(`sortowanie ${dir}: Cofnij i Ponów nie zamieniają wierszy`, await page.evaluate(() => currentDisplayModel.rows.map((r) => r.rowIndex0 + 1).filter((r) => r === 14 || r === 15)), [14, 15]);
+    await page.evaluate((d) => { setPrimarySort("Kat", d); sortRows(); renderActiveTable(); }, dir); await settled(page);
+    ok(`sortowanie ${dir}: ponowne sortowanie układa także nowe wiersze`, await page.evaluate(() => currentDisplayModel.rows.map((r) => T.v(`B${r.rowIndex0 + 1}`)).filter((v) => v === "c" || v === "z")), dir === "desc" ? ["z", "c"] : ["c", "z"]);
+  }
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);
