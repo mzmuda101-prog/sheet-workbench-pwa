@@ -1313,6 +1313,7 @@ async function pasteClipboardToSelection(opts = {}) {
   const got = opts.got || (opts.text != null ? { text: opts.text, source: "os" } : opts.source === "app"
     ? (internalClipboard && { text: internalClipboard.tsv, source: "app" })
     : await readClipboardTsv());
+  if (opts.got == null && !swbEditGuard()) return; // zanim schowek odpowiedział, mogło ruszyć wczytywanie pliku (Cofnij, wstawianie)
   // cel ustalamy TERAZ, z tego, co widać: otwarte pole (wstążka nie zabiera mu fokusu) najpierw się zamyka
   flushCellEditor();
   swbFlushHeaderEditor();

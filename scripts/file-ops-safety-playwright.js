@@ -212,6 +212,13 @@ const peopleBook = async () => {
       await idle();
       ok(`${name}, pisanie w trakcie: nic obcego w pliku`, await page.evaluate(() => /777|888/.test(JSON.stringify([T.cells(), pendingEdits, fxText()]))), false);
     }
+    // schowek odpowiada dopiero wtedy, gdy ktoś zdążył już kliknąć Cofnij
+    await pick("B12");
+    await page.evaluate(() => { window.readClipboardTsv = () => new Promise((r) => setTimeout(() => r({ text: "555", source: "os" }), 400)); pasteClipboardToSelection(); undoLast(); });
+    await page.waitForTimeout(700);
+    ok("wklejenie w trakcie Cofnij: komunikat zamiast wklejenia, które zaraz by zniknęło", [await toasts(), await page.evaluate(() => [swbSheetOpsUi.isBusy(), /555/.test(JSON.stringify(T.cells()))])], [true, [true, false]]);
+    await idle();
+    ok("wklejenie w trakcie Cofnij: nic nie wpadło", await page.evaluate(() => /555/.test(JSON.stringify([T.cells(), pendingEdits]))), false);
     await type("B5", "po wczytaniu");
     ok("po wczytaniu można pisać od razu", await page.evaluate(() => workbook.Sheets.Dane.B5.v), "po wczytaniu");
     // zaczęty wpis, a potem operacja: wpis zapisuje się przed nią i idzie za swoim wierszem
