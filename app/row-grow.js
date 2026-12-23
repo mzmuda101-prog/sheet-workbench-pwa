@@ -707,7 +707,7 @@ const swbRowGrow = (() => {
       // klik w ducha-kolumnę w konkretnym wierszu = od razu pisanie w tej komórce
       if (focusRowKey === target) requestAnimationFrame(() => {
         const cell = typeof findCellElement === "function" ? findCellElement(focusedCellState) : null;
-        if (cell && typeof openCellEditor === "function") openCellEditor(cell);
+        if (cell && typeof openCellEditor === "function") openCellEditor(cell, { entry: true });
       });
     }
     else if (focus && focus.rowKey) setFocusedCell(focus.rowKey, Math.min(focus.colIndex0, Math.max(0, currentDisplayModel.headers.length - 1)), { scroll: false });
@@ -763,7 +763,7 @@ const swbRowGrow = (() => {
     if (!addDraft({ col: Number.isInteger(col) ? col : 0, gap, row: Number.isFinite(label) ? label - 1 : null })) return;
     requestAnimationFrame(() => {
       const cell = typeof findCellElement === "function" ? findCellElement(focusedCellState) : null;
-      if (cell && typeof openCellEditor === "function") openCellEditor(cell);
+      if (cell && typeof openCellEditor === "function") openCellEditor(cell, { entry: true });
     });
   }
   function syncGhosts() {
@@ -910,7 +910,7 @@ const swbRowGrow = (() => {
         // od razu pisanie w pierwszej kolumnie nowego wiersza (jak „Dodaj wiersz” w Arkuszach Google)
         requestAnimationFrame(() => {
           const td = typeof findCellElement === "function" ? findCellElement(focusedCellState) : null;
-          if (td && typeof openCellEditor === "function") openCellEditor(td);
+          if (td && typeof openCellEditor === "function") openCellEditor(td, { entry: true });
         });
       });
       colBtn = document.createElement("button");

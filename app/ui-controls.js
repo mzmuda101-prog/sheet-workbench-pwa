@@ -5128,6 +5128,7 @@ function createCellSuggestions(input, values, onPick, options = {}) {
   // bez nawigacji Enter zatwierdza wpisany tekst jak dotychczas (bez zmian).
   const onKeydown = (e) => {
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (options.idle?.()) return; // nowy wpis: strzałka go kończy, jak w Excelu; z listy wybiera się po F2
     if (box.classList.contains("hidden") || !currentValues.length) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -5585,7 +5586,7 @@ function openCellEditor(td, options = {}) {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
 
   swbLeftEntry = null;
-  setFocusedCell(rowKey, colIndex0, { scroll: false });
+  setFocusedCell(rowKey, colIndex0, { scroll: false, keepLane: true });
 
   const prevText = td.dataset.fullText != null ? td.dataset.fullText : td.textContent;
   const input = document.createElement("input");
@@ -5650,11 +5651,15 @@ function openCellEditor(td, options = {}) {
       input,
       suggestValues,
       (v) => { input.value = v; commit(null); },
-      dvRule && dvRule.values.length ? {} : { variant: "soft", minChars: 1 },
+      dvRule && dvRule.values.length ? {} : { variant: "soft", minChars: 1, idle: () => entering },
     )
     : null;
   if (dvSuggest) input.classList.add("cell-editor-has-list");
 
+  // Tryby Excela: wpis zaczęty pisaniem kończy zwykła strzałka, a po F2, dwukliku albo kliknięciu w pole rusza ona kursorem.
+  // options.entry: puste pole otwarte przez aplikację do nowego wpisu (nowy wiersz, nowa kolumna), nie do poprawiania.
+  let entering = initialChar != null || (!!options.entry && input.value === "");
+  input.addEventListener("mousedown", () => { entering = false; });
   let finished = false;
   let blurred = false;
   const close = () => {
@@ -5777,6 +5782,7 @@ function openCellEditor(td, options = {}) {
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.keyCode === 229) return; // klawisz dla składania znaków (IME): Enter wybiera znak, nie kończy wpisu
+    const arrow = { ArrowUp: { row: -1 }, ArrowDown: { row: 1 }, ArrowLeft: { col: -1 }, ArrowRight: { col: 1 } }[e.key];
     if (e.key === "Enter") {
       // Enter = zatwierdź i w dół; Shift+Enter = zatwierdź i w górę (jak w Excelu).
       e.preventDefault();
@@ -5784,24 +5790,24 @@ function openCellEditor(td, options = {}) {
     } else if (e.key === "Tab") {
       e.preventDefault();
       commit({ col: e.shiftKey ? -1 : 1, tab: true });
-    } else if (
-      e.shiftKey &&
-      (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")
-    ) {
-      // Shift+strzałki = zatwierdź i przenieś EDYCJĘ do sąsiedniej komórki.
-      // Same strzałki (bez Shift) zostają domyślnym ruchem kursora w tekście.
+    } else if (e.key === "F2") {
       e.preventDefault();
-      const move =
-        e.key === "ArrowUp" ? { row: -1 } :
-        e.key === "ArrowDown" ? { row: 1 } :
-        e.key === "ArrowLeft" ? { col: -1 } : { col: 1 };
-      commit(move);
+      entering = false;
+    } else if (arrow && entering && !e.defaultPrevented && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+      && input.selectionStart === input.value.length && !swbFormulaKeepsArrow(input)) {
+      // kursor cofnięty w głąb wpisu (Home, ⌘+←) = poprawianie; defaultPrevented = strzałkę wzięła lista z pliku
+      e.preventDefault();
+      commit({ ...arrow, arrow: true });
+    } else if (e.shiftKey && arrow) {
+      // Shift+strzałki = zatwierdź i przenieś EDYCJĘ do sąsiedniej komórki.
+      e.preventDefault();
+      commit(arrow);
       // Zostań w trybie edycji: otwórz edytor na komórce, do której przeszliśmy.
       // Dzięki temu kolejne Shift+strzałki dalej przesuwają edycję (zamiast wpadać
       // w zaznaczanie zakresu w siatce) i zawsze widać, która komórka jest aktywna.
       if (!activeCellEditor && focusedCellState) {
         const nextTd = findCellElement(focusedCellState);
-        if (nextTd) openCellEditor(nextTd);
+        if (nextTd) openCellEditor(nextTd, { entry: true });
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
