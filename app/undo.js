@@ -76,7 +76,7 @@ function undoCaptureCell(rowIndex0, colIndex0) {
   if (undoApplying || !workbook || !currentSheetName) return;
   const cellRef = XLSX.utils.encode_cell({ r: rowIndex0, c: currentStartCol + colIndex0 });
   if (!undoOpenStep) {
-    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null };
+    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null, lane: swbMergeLane };
     queueMicrotask(undoCloseStep);
   }
   const step = undoOpenStep;
@@ -170,7 +170,7 @@ function undoApplyStep(step) {
   }
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
-  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [] };
+  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
@@ -281,6 +281,7 @@ function undoRedo(direction) {
     const rowKey = first ? `wide:${first.rowIndex0}` : "";
     if (first && currentDisplayModel?.mode === "wide" && currentDisplayModel.rows.some((r) => getRowSelectionKey(r) === rowKey)) {
       setFocusedCell(rowKey, first.col, { scroll: true });
+      swbMergeLane = step.lane || null; // wpis w scaleniu: dalej z kolumny, w której ktoś pisał (table.js)
     }
     // po Cofnij z dymka (albo Ctrl+Z) — w dymku od razu „Ponów”, po Ponów — „Cofnij”
     toast(step.auto ? t(direction === "undo" ? "undoAutoDone" : "redoAutoDone") : t(direction === "undo" ? "undoDone" : "redoDone", { count }), "info", {

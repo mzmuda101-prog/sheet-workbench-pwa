@@ -99,6 +99,23 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
   ok("przy filtrze skok staje w widocznej komórce i wpis się zapisuje", [await page.evaluate((r) => T.v(`A${r}`), filtered[0]), filtered[1]], [73, null]);
   await undo();
   await page.evaluate(() => document.getElementById("resetFiltersBtn").click()); await page.waitForFunction(() => viewRows.length === baseRows.length); await settled(page);
+  // ── Cofnij w scaleniu i zmiana arkusza ──
+  await start("D9"); await keys("1", "ArrowDown", "tytul", "ArrowDown"); await undo(); await keys("ArrowDown");
+  ok("Cofnij wpisu w scaleniu: ↓ wraca do kolumny D", await state("A10"), [9, "D11", null]);
+  await redo(); await keys("2", "ArrowDown");
+  ok("Ponów: wpis w scaleniu i ↓ też w kolumnie D", await state("A10", "A11"), [2, 10, "D11", null]);
+  await undo(); await undo(); await undo();
+  await start("B16"); await keys("ArrowRight", "=1/0", "ArrowRight"); await undo(); await keys("ArrowRight");
+  ok("Cofnij formuły z błędem w scaleniu: → wraca do wiersza 16", await state("C14"), [5, "E16", null]);
+  await start("A10"); await keys("3", "ArrowDown"); await undo(); await keys("ArrowDown");
+  ok("scalenie wybrane wprost: Cofnij nie wymyśla kolumny", await state("A10"), [9, "A11", null]);
+  await start("D9"); await keys("ArrowDown"); await sheet("Drugi"); await keys("ArrowDown");
+  ok("zmiana arkusza kasuje pamięć kolumny", await state(), ["A11", null]);
+  await start("D9"); await keys("ArrowDown", "4", "ArrowDown"); await sheet("Dane"); await undo(); await sheet("Drugi");
+  ok("Cofnij z drugiego arkusza wycofuje wpis", await page.evaluate(() => T.v("A10")), 9);
+  await start("D9"); await keys("ArrowDown"); await load("drugi-plik.xlsx", book({ Dane: grid(29, MERGES) }));
+  await page.evaluate(() => { sheetEditUi.setMode("edit"); if (!focusedCellState) T.pick("A10"); giveGridDomFocus(); }); await keys("ArrowDown");
+  ok("drugi plik kasuje pamięć kolumny", await state(), ["A11", null]);
   // ── nowe wiersze w posortowanym arkuszu nie zamieniają się miejscami ──
   for (const dir of ["desc", "asc"]) {
     await load("sort.xlsx", book({ Dane: grid(12) }));

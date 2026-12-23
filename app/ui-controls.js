@@ -2874,6 +2874,7 @@ loadBtn.addEventListener("click", () => {
       const headerRow = Math.max(1, parseInt(headerRowEl.value || "1", 10));
       flushCellEditor(); // otwarty wpis należy do poprzedniego arkusza
       swbHeldRedraw = null;
+      swbMergeLane = null;
       currentHeaderRow = headerRow;
       if (!Number.isFinite(aggregationWorkbenchState.customHeaderRow) || aggregationWorkbenchState.customHeaderRow < 1 || aggregationWorkbenchState.headerRowChoice === "auto") {
         aggregationWorkbenchState.customHeaderRow = headerRow;
