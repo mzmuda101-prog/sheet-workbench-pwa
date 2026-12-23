@@ -2544,6 +2544,23 @@ async function buildOutputBytes(ext) {
   return bytes;
 }
 
+// Składanie pliku do zapisu ze znakiem pracy. Duży plik blokuje stronę na czas składania (13 MB: ok. 1 s, na wolnym komputerze 3 s),
+// więc znak musi zdążyć się narysować przed startem; mały jest gotowy w kilka–kilkadziesiąt ms i nie miga.
+const SAVE_SHOW_BYTES = 2e6;
+async function buildForSave(ext) {
+  if (document.body.getAttribute("aria-busy") === "true") return buildOutputBytes(ext); // znak pracy należy do trwającego wczytywania
+  const big = (originalFileBytes?.length || 0) > SAVE_SHOW_BYTES;
+  setLoading(true, t("savingFile"), { mode: "file", ...(big ? { delay: 0 } : {}) });
+  const token = _loadingToken;
+  try {
+    // zegar obok klatek: karta w tle klatek nie dostaje
+    if (big) await Promise.race([new Promise((r) => setTimeout(() => requestAnimationFrame(() => setTimeout(r, 0)), 0)), new Promise((r) => setTimeout(r, 300))]);
+    return await buildOutputBytes(ext);
+  } finally {
+    if (token === _loadingToken) setLoading(false);
+  }
+}
+
 // Zapis wprost do uchwytu pliku (nadpisanie w miejscu) bez pobierania.
 // Dane owijamy w Blob — write(Blob) jest szerzej wspierane niż write(Uint8Array)
 // (niektóre implementacje FSA, np. Samsung Internet, zapisywały 0 B z surowego bufora).
@@ -2558,7 +2575,7 @@ async function writeBytesToHandle(handle, data) {
 // opts.toastKey / opts.toastType pozwalają dać inny komunikat, gdy pobranie jest
 // ratunkiem po nieudanym zapisie w miejscu (a nie zwykłym "Zapisz jako…"); opts.data = plik już złożony.
 async function downloadWorkbook(name, ext, opts = {}) {
-  const data = opts.data || await buildOutputBytes(ext);
+  const data = opts.data || await buildForSave(ext);
   const blob = new Blob([data], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
@@ -2628,7 +2645,7 @@ async function saveWorkbook() {
         toast(t("savePermissionDenied"), "warning");
         return;
       }
-      data = await buildOutputBytes(ext);
+      data = await buildForSave(ext);
       await writeBytesToHandle(currentFileHandle, data);
       markSavedAfterBuild();
       toast(t("fileSaved"), "success");
@@ -2737,12 +2754,12 @@ async function saveWorkbookAs() {
     if (defaultExt === "xlsm" && !(await confirmXlsmSave())) return;
     let data = null;
     try {
-      // Nieudane czyszczenie po anonimizacji też może zatrzymać zapis, więc
-      // taki plik składamy przed wyborem. Okno wyboru wymaga świeżego kliknięcia, więc po długim składaniu prosimy o nie.
-      if (swbAnon.draftState()) {
-        data = await buildOutputBytes(defaultExt);
-        if (navigator.userActivation && !navigator.userActivation.isActive && !(await appConfirm(t("saveReadyMsg"), { title: t("saveReadyTitle"), okLabel: t("saveReadyOk") }))) return;
-      }
+      // Plik składamy przed wyborem miejsca (z tego samego powodu): błąd składania nie zostawia pustego pliku. Okno wyboru wymaga
+      // świeżego kliknięcia (Chrome: do 5 s), więc tylko po dłuższym składaniu prosimy o nie jeszcze raz.
+      // Format = ten, który podaliśmy pickerowi (zgodny z plikiem bazowym).
+      // Nie czytamy handle.name, bo mobilne pickery potrafią dolepić zły sufiks.
+      data = await buildForSave(defaultExt);
+      if (navigator.userActivation && !navigator.userActivation.isActive && !(await appConfirm(t("saveReadyMsg"), { title: t("saveReadyTitle"), okLabel: t("saveReadyOk") }))) return;
       const handle = await window.showSaveFilePicker({
         suggestedName: `${base}.${defaultExt}`,
         types: fsaSaveTypes(defaultExt),
@@ -2759,7 +2776,7 @@ async function saveWorkbookAs() {
       log(`Zapisano plik: ${handle.name || base}`, "success");
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      // używamy defaultExt (ext żyje tylko w try) — np. Samsung Internet: ratuj pobraniem
+      // np. Samsung Internet: ratuj pobraniem
       await tryDownloadFallback(defaultExt, data);
     }
     return;

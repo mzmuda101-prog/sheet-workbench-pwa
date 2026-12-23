@@ -6,6 +6,7 @@
 // ENGINE=webkit — Safari; MOBILE=1 — telefon 390 px z dotykiem.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const settled = require("./table-settled.js");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
@@ -430,6 +431,17 @@ setTimeout(() => { console.error(`✗ value-filter (${ENGINE}): przekroczony cza
     await page.keyboard.press("Space");
     await page.keyboard.press("Escape");
     eq("Esc zamyka bez zmian", [await page.locator(".vf").count(), await t("rows")], [0, [2, 4, 5]]);
+    // kliknięcie w puste tło panelu: klawisze dalej są panelu, Tab go nie zamyka
+    await openList("Kategoria");
+    const bg = await page.locator(".vf-panel").boundingBox();
+    const at = () => page.evaluate(() => [document.querySelectorAll(".vf").length, document.activeElement.className.split(" ")[0], document.activeElement.textContent]);
+    await page.mouse.click(bg.x + 4, bg.y + 4);
+    await page.keyboard.press("Tab");
+    eq("tło panelu, Tab: panel zostaje, fokus w szukaniu", await at(), [1, "vf-search", ""]);
+    await page.mouse.click(bg.x + 4, bg.y + 4);
+    await page.keyboard.press("Shift+Tab");
+    eq("tło panelu, Shift+Tab: ostatni przycisk", (await at()).slice(0, 2), [1, "btn"]);
+    await page.keyboard.press("Escape");
     await openList("Kategoria");
     await page.keyboard.type("trans");
     eq("pisanie na liście od razu szuka", [await page.locator(".vf-search").inputValue(), await t("list")], ["trans", ["x (Zaznacz znalezione)", "x Transport 1"]]);

@@ -1,8 +1,9 @@
 // file-ops-safety-playwright.js — wstawianie wiersza, Cofnij i inne operacje wczytują plik od nowa. Nieudane wczytanie nic nie zmienia,
 // w trakcie nie da się pisać, inny plik czeka na swoją kolej, anonimizacja dalej czyści ślady, „niezapisane” mówi prawdę.
-//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | czyszczenie | niezapisane
+//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | czyszczenie | niezapisane | zapis
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const JSZip = require("../lib/jszip.min.js");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
@@ -403,6 +404,39 @@ const peopleBook = async () => {
     }
   }
 
+  // ── „Zapisz jako” zwykłego pliku: najpierw składanie, potem wybór miejsca; długie składanie widać ──
+  if (part("zapis")) {
+    const fsa = await page.evaluate(() => canFSA);
+    const setup = () => page.evaluate(() => {
+      window.S = { log: [], dialogs: 0, broken: false, down: 0 };
+      const build = window.__build = window.__build || buildOutputBytes;
+      const overlay = document.getElementById("loadingOverlay");
+      window.buildOutputBytes = async (...a) => { S.log.push(overlay.classList.contains("hidden") ? "składanie" : `składanie: ${document.getElementById("loadingText").textContent}`); if (S.broken) throw new Error("Out of memory"); return build(...a); };
+      if (canFSA) window.showSaveFilePicker = async () => { S.log.push("wybór"); return { name: "a.xlsx", createWritable: async () => ({ write: async () => { S.log.push("dysk"); }, close: async () => {} }) }; };
+      HTMLAnchorElement.prototype.click = function () { S.down++; };
+      new MutationObserver(() => { if (!overlay.classList.contains("hidden")) S.seen = true; if (document.querySelector(".app-dialog:not(.hidden)")) S.dialogs++; }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+      currentFileHandle = null;
+    });
+    const run = async (broken = false) => {
+      await setup();
+      await page.evaluate((b) => { S.broken = b; setDirtyState(true); window.__save = saveWorkbookAs(); }, broken);
+      if (!fsa) { await page.locator("#saveAsModal:not(.hidden)").waitFor(); await page.press("#saveAsNameInput", "Enter"); }
+      const end = await page.evaluate(() => window.__save.then(() => "ok", () => "błąd"));
+      return { end, ...await page.evaluate(() => ({ log: S.log, dialogs: S.dialogs, seen: !!S.seen, dirty: hasUnsavedChanges, busy: document.body.getAttribute("aria-busy") })) };
+    };
+    const after = fsa ? ["wybór", "dysk"] : [];
+    await load("maly.xlsx", two());
+    ok("mały plik: składanie przed wyborem, bez okien i bez mignięcia", await run(), { end: "ok", log: ["składanie", ...after], dialogs: 0, seen: false, dirty: false, busy: null });
+    if (fsa) {
+      const bad = await run(true);
+      ok("błąd składania: miejsca nikt nie wybiera, dalej niezapisane", [bad.log.includes("wybór"), bad.dirty, bad.busy, await page.evaluate(() => S.down)], [false, true, null, 0]);
+    }
+    const noise = Array.from({ length: 9000 }, (_, i) => Array.from({ length: 12 }, (_, j) => Math.sin(i * 12 + j) * 1e6));
+    await load("duzy.xlsx", book({ Dane: XLSX.utils.aoa_to_sheet([Array.from({ length: 12 }, (_, j) => `K${j}`), ...noise]) }));
+    ok("duży plik ma ponad 2 MB", await page.evaluate(() => originalFileBytes.length > 2e6), true);
+    ok("duży plik: znak pracy widać, zanim składanie zajmie stronę, i gaśnie po zapisie", await run(), { end: "ok", log: ["składanie: Zapisywanie pliku...", ...after], dialogs: 0, seen: true, dirty: false, busy: null });
+  }
+
   // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──
   if (part("niezapisane")) {
     const save = () => page.evaluate(() => downloadWorkbook("zapis.xlsx", "xlsx"));
@@ -437,6 +471,16 @@ const peopleBook = async () => {
     ok("zapis, Cofnij do początku: także wiersz, którego zapisana zmiana zniknęła", await rows(), [3, 9]);
     await redo(); await redo(); await redo();
     ok("Ponów wszystkiego: wiersz wpisu sprzed wstawienia znów zgodny z plikiem", (await rows()).includes(3), false);
+    // to samo na ekranie: filtr „niezapisane” idzie za Cofnij i Ponów
+    await load("filtr.xlsx", two());
+    const view = () => page.evaluate(() => [viewRows.map((r) => r.rowIndex0 + 1), [...swbUnsavedRows("Dane")].map((r) => r + 1)]);
+    await type("C3", "100"); await save(); await undo();
+    await page.evaluate(() => swbSetChangedOnly("unsaved")); await idle();
+    ok("filtr „niezapisane”, zapis i Cofnij: cofnięty wiersz", await view(), [[3], [3]]);
+    await redo();
+    ok("filtr „niezapisane”, potem Ponów: żadnego wiersza", await view(), [[], []]);
+    await undo();
+    ok("filtr „niezapisane”, znów Cofnij: wiersz wraca", await view(), [[3], [3]]);
     await load("inny.xlsx", two());
     await type("C6", "100"); await undo();
     ok("bez zapisu Cofnij do stanu z pliku: szkic niepotrzebny", (await state())[2], false);

@@ -276,7 +276,8 @@ function undoRedo(direction) {
 
   const count = step.changes.length || 1; // krok układu (szerokość/wysokość) nie ma komórek
   if (step.sheet === currentSheetName) {
-    renderActiveTable();
+    // filtr „niezapisane”: Cofnij i Ponów zmieniają, co różni się od pliku na dysku, tak samo jak zapis
+    if (swbChangedOnly === "unsaved") swbRerunFilters(); else renderActiveTable();
     scheduleViewRefresh({ analyses: true, filterBadge: true });
     // Pokaż, co się zmieniło: pierwsza komórka kroku (o ile jest w widoku).
     const first = step.changes[0];
