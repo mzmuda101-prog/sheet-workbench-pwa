@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.41", pl: [
+    "Cofnij działa dalej po wstawieniu albo usunięciu wiersza lub kolumny: cofasz najpierw tę zmianę, a potem wcześniejsze wpisy, każdy w swojej komórce. Wcześniej historia w tym miejscu się kończyła.",
+    "Zaznaczanie z Shiftem przechodzi przez scalone komórki i nie znika. Zakres wpisany w polu nazwy, na przykład D10:D12, obejmuje całą scaloną komórkę, od której się zaczyna.",
+    "Po przewinięciu w bok można od razu przeciągać myszą po zablokowanej kolumnie: zaznaczać zakres i wypełniać komórki.",
+  ], en: [
+    "Undo keeps working after you insert or delete a row or column: it takes back that change first, then your earlier entries, each in its own cell. Before, the history ended there.",
+    "Selecting with Shift goes through merged cells and no longer disappears. A range typed in the name box, such as D10:D12, covers the whole merged cell it starts on.",
+    "After scrolling sideways you can drag the mouse over a frozen column straight away, to select a range or fill cells.",
+  ] },
   { v: "v1.16.40", pl: [
     "Okno „Szukaj w tabeli” na telefonie: pod znaczkami ≠ = a… .* są krótkie nazwy (Nie, Równe, Start, Wzór), a nad kaflami podpisy „Co zrobić z wynikami” i „Gdzie i jak szukać”.",
     "Przytrzymanie przycisku pokazuje, co on robi, i już go nie włącza po puszczeniu palca. Zwykłe stuknięcie działa jak dotąd.",
