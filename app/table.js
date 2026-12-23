@@ -536,6 +536,13 @@ function swbMergeAt(view, rowIndex, col) {
   return { top, left: m.s.c - currentStartCol, bottom, right: Math.min(m.e.c - currentStartCol, lastCol), endRow: m.e.r };
 }
 
+// Skąd liczy się ruch: ze scalenia od wiersza i kolumny sprzed wejścia, poza nim od samej komórki.
+function swbLaneStart(view, from, row, col) {
+  const lane = from && swbMergeLane;
+  const laneRow = lane ? swbSelIndexOfKey(view, lane.rowKey) : -1;
+  return lane && laneRow >= from.top && laneRow <= from.bottom && lane.col >= from.left && lane.col <= from.right ? { row: laneRow, col: lane.col } : { row, col };
+}
+
 function moveFocusedCell(rowDelta, colDelta, opts = {}) {
   if (!focusedCellState || !currentDisplayModel?.rows?.length || !currentDisplayModel?.headers?.length) return false;
   const view = swbSelView(); // strzałka w górę z 1. wiersza danych wchodzi nad nagłówek
@@ -548,11 +555,7 @@ function moveFocusedCell(rowDelta, colDelta, opts = {}) {
   const merged = (/** @type {number} */ r, /** @type {number} */ c) => (opts.entry || isCellSelectionMode() || r < (view.preCount || 0) ? swbMergeAt(view, r, c) : null);
   // Ze scalonej komórki wychodzi się za całe scalenie, w wierszu albo kolumnie sprzed wejścia; wejście staje na jego lewym górnym rogu.
   const from = merged(rowIndex, focusedCellState.colIndex0);
-  let row = rowIndex, col = focusedCellState.colIndex0;
-  if (from && swbMergeLane) {
-    const laneRow = swbSelIndexOfKey(view, swbMergeLane.rowKey);
-    if (laneRow >= from.top && laneRow <= from.bottom && swbMergeLane.col >= from.left && swbMergeLane.col <= from.right) { row = laneRow; col = swbMergeLane.col; }
-  }
+  const { row, col } = swbLaneStart(view, from, rowIndex, focusedCellState.colIndex0);
   const bottom = from ? from.bottom : row;
   // Enter albo strzałka po wpisie w OSTATNIM wierszu = nowy wiersz pod danymi (row-grow.js), jak w Excelu
   if (opts.grow && rowDelta === 1 && bottom === view.rows.length - 1 && typeof swbRowGrow !== "undefined" && swbRowGrow.canAdd() && !swbRowGrow.filtered()) {
@@ -992,6 +995,15 @@ function swbDataEdge(view, rowIdx, col, dir) {
   while (!filled(r, c) && inside(next())) [r, c] = next();
   return { r, c };
 }
+// Przykrytej części scalenia nie ma na ekranie i wpis by w niej przepadł: skok i pole nazwy stają na całym scaleniu, jak zwykła strzałka.
+// Zaznaczony cały wiersz w Podglądzie to rekord: scalenia się nie liczą (moveFocusedCell), a pisać i tak się tam nie da.
+const swbWholeAt = (view, r, c) => (isCellSelectionMode() || swbIsEditMode() ? swbMergeAt(view, r, c) : null);
+function swbFocusWhole(view, r, c) {
+  const into = swbWholeAt(view, r, c);
+  setFocusedCell(getRowSelectionKey(view.rows[into ? into.top : r]), into ? into.left : c, { scroll: true });
+  swbMergeLane = into && { rowKey: getRowSelectionKey(view.rows[r]), col: c };
+  return into;
+}
 // Ruch fokusu (extend=false) albo końca zaznaczenia (extend=true) do krawędzi danych.
 function swbJumpToEdge(dir, extend) {
   if (!focusedCellState) return false;
@@ -1000,13 +1012,16 @@ function swbJumpToEdge(dir, extend) {
   const from = extend && selectedCellState ? selectedCellState : focusedCellState;
   const idx = swbSelIndexOfKey(view, from.rowKey);
   if (idx < 0) return false;
-  const { r, c } = swbDataEdge(view, idx, from.colIndex0, dir);
-  const key = getRowSelectionKey(view.rows[r]);
   if (extend) {
+    const { r, c } = swbDataEdge(view, idx, from.colIndex0, dir);
     setSelectionKind("cell", { repaint: false });
-    setSelectedCell(key, c, { scroll: true });
+    setSelectedCell(getRowSelectionKey(view.rows[r]), c, { scroll: true });
   } else {
-    setFocusedCell(key, c, { scroll: true });
+    const at = swbLaneStart(view, swbWholeAt(view, idx, from.colIndex0), idx, from.colIndex0);
+    const { r, c } = swbDataEdge(view, at.row, at.col, dir);
+    const into = swbFocusWhole(view, r, c);
+    const vertical = dir === "down" || dir === "up";
+    swbMergeLane = into && { rowKey: getRowSelectionKey(view.rows[vertical ? into.top : r]), col: vertical ? c : into.left };
   }
   return true;
 }
@@ -2130,6 +2145,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
     else slots[p] = row;
   }
   sortRowsForHeaders(extra, headers);
+  for (const row of extra) if (!pos.has(row.rowIndex0)) pos.set(row.rowIndex0, pos.size); // od teraz mają swoje miejsce: następny render ich nie zamieni
   const out = [];
   for (const row of slots) if (row) out.push(row);
   for (const row of extra) out.push(row);

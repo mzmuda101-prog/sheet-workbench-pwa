@@ -194,7 +194,7 @@ const swbRowGrow = (() => {
       viewRows.push(row);
       model.rows.push(row);
       // widok posortowany: nowe wiersze zostają na końcu, w kolejności wklejenia
-      if (swbRowOrderHold && swbRowOrderHold.src === viewRows) swbRowOrderHold.pos.set(r, swbRowOrderHold.pos.size);
+      if (swbRowOrderHold && swbRowOrderHold.src === viewRows && !swbRowOrderHold.pos.has(r)) swbRowOrderHold.pos.set(r, swbRowOrderHold.pos.size);
     }
     swbHoldRowOrder();
   }

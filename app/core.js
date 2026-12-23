@@ -425,6 +425,7 @@ function flipGhostAnimate(movers, entering, delayFor, enterOffset) {
   const originY = tableWrapEl.scrollTop - wrapRect.top - tableWrapEl.clientTop;
   const lastRow = tbodyEl.rows[tbodyEl.rows.length - 1];
   const colgroup = tableEl.querySelector("colgroup");
+  const area = { width: tableWrapEl.scrollWidth, height: tableWrapEl.scrollHeight };
   // Kopia tylko dla wierszy, które w trakcie ruchu da się zobaczyć: start i koniec poza widokiem
   // po TEJ SAMEJ stronie = nic nie widać, wiersz po prostu stoi na miejscu (mniej warstw GPU
   // w pierwszej klatce). Wiersz przelatujący PRZEZ widok (z góry na dół) dostaje kopię.
@@ -444,6 +445,9 @@ function flipGhostAnimate(movers, entering, delayFor, enterOffset) {
   const layer = document.createElement("div");
   layer.className = "flip-ghosts";
   layer.setAttribute("aria-hidden", "true");
+  // Kopie wierszy jadących z dołu nie mogą wydłużyć przewijanego obszaru: kliknięcie kończy animację, a przewinięta tabela
+  // skakała wtedy na swoje miejsce między wciśnięciem a puszczeniem i kliknięcie przepadało.
+  Object.assign(layer.style, { width: `${area.width}px`, height: `${area.height}px`, overflow: "hidden" });
   const tableClass = `${tableEl.className} flip-ghost-table`.trim();
   const ghosts = entries.map((e) => {
     const ghost = document.createElement("div");
@@ -904,7 +908,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.38";
+const APP_BUILD_VERSION = "v1.16.39";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
