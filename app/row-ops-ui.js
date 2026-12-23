@@ -45,6 +45,12 @@ const swbRowOpsUi = (() => {
     next.forEach((v) => set.add(v));
   }
 
+  // lista wraca, gdy wczytanie pliku po operacji się nie uda (sheet-ops-ui.js holdFile)
+  function holdKept() {
+    const copy = [...keptMap()].map(([k, e]) => /** @type {const} */ ([k, { rows: new Set(e.rows), cols: new Set(e.cols) }]));
+    return () => { const m = keptMap(); m.clear(); copy.forEach(([k, e]) => m.set(k, e)); };
+  }
+
   // ── co jest zaznaczone ───────────────────────────────────────────────────────
   // { rows: [indeksy arkusza 0-based, rosnąco], c0, c1 (kolumny arkusza 0-based), derived, wholeRows, wholeCols, viewCol }
   function target({ quiet = false } = {}) {
@@ -393,7 +399,7 @@ const swbRowOpsUi = (() => {
     document.addEventListener("keydown", onKey);
   }
 
-  return { init, run, reselect, kept, items, cellMenuItems, openMenu, closeMenu };
+  return { init, run, reselect, kept, holdKept, items, cellMenuItems, openMenu, closeMenu };
 })();
 
 document.addEventListener("DOMContentLoaded", () => swbRowOpsUi.init());

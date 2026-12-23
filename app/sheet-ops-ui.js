@@ -58,6 +58,7 @@ const swbSheetOpsUi = (() => {
   }
 
   function openSheet(name, headerRow = 0) {
+    sheetLoadedName = null; // ustawi ją dopiero wczytanie, które dobiegnie końca (ui-controls.js)
     if (autoHeaderRowEl) autoHeaderRowEl.checked = !headerRow;
     if (headerRow) headerRowEl.value = String(headerRow);
     sheetSelect.value = name;
@@ -106,6 +107,60 @@ const swbSheetOpsUi = (() => {
     while (undoStack.length > UNDO_LIMIT) undoStack.shift();
   }
 
+  // Czekamy, aż arkusz wczytany przez openSheet będzie gotowy. need: czy musi być model tabeli; still: tabela rysuje się dopiero w przejściu.
+  function sheetReady(need, still) {
+    const t0 = performance.now();
+    return /** @type {Promise<void>} */ (new Promise((resolve) => {
+      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel)
+        && (!still || !document.documentElement.classList.contains("vt-scene"));
+      const tick = () => (sheetLoadedName === null && document.body.getAttribute("aria-busy") !== "true") || ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40);
+      setTimeout(tick, 80);
+    }));
+  }
+  // Stan sprzed wczytania pliku od nowa. Zwrócona funkcja oddaje go w całości, gdy wczytanie się nie uda, także po podmianie skoroszytu:
+  // wracają te same obiekty, bez drugiego wczytywania (najczęstszy powód błędu to brak pamięci).
+  function holdFile() {
+    const state = fileState();
+    const [wb, sheet, headerRow, name, handle, stats, active] = [workbook, currentSheetName, currentHeaderRow, currentFileName, currentFileHandle, currentWorkbookStats, currentWorkbookActiveSheet];
+    const [styles, dates, frozenRows, frozenCols, sheetViews] = [currentStyleIndexMap, currentVolatileDateSheets, currentFrozenRowsBySheet, currentFrozenColsBySheet, currentSheetViewBySheet];
+    const [structure, dirty, notesOnly, auto, header, long] = [swbStructureDirty, hasUnsavedChanges, swbNotesOnly, autoHeaderRowEl?.checked, headerRowEl.value, tableViewMode];
+    const sinceOpen = new Map([...swbChangedSinceOpen].map(([k, set]) => [k, new Set(set)]));
+    const views = swbViews.hold(), kept = swbRowOpsUi.holdKept();
+    return async () => {
+      currentTables = state.tables;
+      dvRulesBySheet = state.dv;
+      currentCFRules = state.cf;
+      swbRowGrow.restoreState(state.grow);
+      swbChangedRestore(state.changed);
+      swbChangedSinceOpen.clear();
+      sinceOpen.forEach((set, k) => swbChangedSinceOpen.set(k, set));
+      const swapped = workbook !== wb;
+      views(swapped);
+      kept();
+      if (swapped) {
+        swbFormulaDispose();
+        workbook = wb;
+        originalFileBytes = state.bytes;
+        pendingEdits = state.edits;
+        pendingLayout = state.layout;
+        [currentStyleIndexMap, currentVolatileDateSheets, currentFrozenRowsBySheet, currentFrozenColsBySheet, currentSheetViewBySheet] = [styles, dates, frozenRows, frozenCols, sheetViews];
+        [currentWorkbookStats, currentWorkbookActiveSheet, currentFileName, currentFileHandle, swbNotesOnly] = [stats, active, name, handle, notesOnly];
+        bumpSheetDataStamp();
+        sheetSelect.replaceChildren(...wb.SheetNames.map((s) => Object.assign(document.createElement("option"), { value: s, textContent: s })));
+        buildSheetTabs();
+        swbFormulaPrewarm();
+        if (long === "long") tableViewMode = long;
+        excelStartViewDone.add(sheet);
+        openSheet(sheet, headerRow);
+        await sheetReady(() => baseRows.length > 0, false);
+        if (autoHeaderRowEl) autoHeaderRowEl.checked = !!auto;
+        headerRowEl.value = header;
+      }
+      swbStructureDirty = structure;
+      setDirtyState(dirty);
+    };
+  }
+
   // Wczytanie pliku od nowa (po operacji albo przy Cofnij/Ponów kroku „cały plik”) z zachowaniem
   // nazwy, uchwytu, trybu i stanu „niezapisane”; arkusz `sheet` na wierzchu.
   // keep = { view, ops, anchor }: widok, z którym arkusz ma wrócić (filter-bar.js, swbViews); shift: zmiany
@@ -114,47 +169,47 @@ const swbSheetOpsUi = (() => {
   async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null } = {}) {
     const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
     swbViews.save();
-    if (typeof swbChangedCarry === "function") swbChangedCarry();
-    if (renamed) {
-      swbViews.rename(renamed, sheet);
-      if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
-    }
-    if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
-    const scroll = shift.length && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
-    const name = currentFileName;
+    const giveBack = holdFile();
     const before = workbook;
-    const handle = currentFileHandle;
-    const mode = typeof swbEditMode !== "undefined" ? swbEditMode : null;
-    const ok = await swbHandleFileCore(new File([bytes], name), handle, { reopen: true });
-    if (!ok) throw new Error("reopen");
-    if (mode && typeof sheetEditUi !== "undefined") sheetEditUi.setMode(mode);
-    if (typeof swbRowGrow !== "undefined") swbRowGrow.snapshot(); // dopisane wiersze są już w pliku
-    swbStructureDirty = true;
-    setDirtyState(true);
-    // formuły z odwołaniem do usuniętego arkusza mają w pliku „#REF!”, a w komórce starą wartość — przelicz
-    if (typeof swbFormulaRecalcCells === "function") {
-      const keys = [];
-      workbook.SheetNames.forEach((sn) => { const ws = workbook.Sheets[sn]; Object.keys(ws).forEach((ref) => { if (ref[0] !== "!" && ws[ref] && ws[ref].f && ws[ref].f.includes("#REF!")) keys.push(`${sn}\u0000${ref}`); }); });
-      swbFormulaRecalcCells(keys);
-    }
-    if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
-    if (state && state.edits) restoreFileState(state);
-    // wiersz nagłówka zostaje ten sam (z nim nazwy kolumn, do których odwołują się filtry); usunięty → wykrywanie
-    if (scroll) excelStartViewDone.add(sheet); // zostajemy w miejscu zmiany, bez skoku do widoku startowego z pliku
-    openSheet(sheet, keep ? swbShiftIndex(keep.view.headerRow - 1, "row", keep.ops) + 1 : 0);
-    // dymek po wczytaniu arkusza — inaczej „Wczytano …” przychodzi później i go zastępuje. Czekamy też
-    // na model tabeli: bez niego kolejna operacja (np. „Tylko zaznaczenie” zaraz po Cofnij) widziała
-    // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
-    const t0 = performance.now();
-    await /** @type {Promise<void>} */ (new Promise((resolve) => {
-      // model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
+    const scroll = shift.length && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
+    try {
+      if (typeof swbChangedCarry === "function") swbChangedCarry();
+      if (renamed) {
+        swbViews.rename(renamed, sheet);
+        if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
+      }
+      if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
+      const name = currentFileName;
+      const handle = currentFileHandle;
+      const mode = typeof swbEditMode !== "undefined" ? swbEditMode : null;
+      const ok = await swbHandleFileCore(new File([bytes], name), handle, { reopen: true });
+      if (!ok) throw new Error("reopen");
+      if (mode && typeof sheetEditUi !== "undefined") sheetEditUi.setMode(mode);
+      if (typeof swbRowGrow !== "undefined") swbRowGrow.snapshot(); // dopisane wiersze są już w pliku
+      swbStructureDirty = true;
+      setDirtyState(true);
+      // formuły z odwołaniem do usuniętego arkusza mają w pliku „#REF!”, a w komórce starą wartość — przelicz
+      if (typeof swbFormulaRecalcCells === "function") {
+        const keys = [];
+        workbook.SheetNames.forEach((sn) => { const ws = workbook.Sheets[sn]; Object.keys(ws).forEach((ref) => { if (ref[0] !== "!" && ws[ref] && ws[ref].f && ws[ref].f.includes("#REF!")) keys.push(`${sn}\u0000${ref}`); }); });
+        swbFormulaRecalcCells(keys);
+      }
+      if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
+      if (state && state.edits) restoreFileState(state);
+      // wiersz nagłówka zostaje ten sam (z nim nazwy kolumn, do których odwołują się filtry); usunięty → wykrywanie
+      if (scroll) excelStartViewDone.add(sheet); // zostajemy w miejscu zmiany, bez skoku do widoku startowego z pliku
+      openSheet(sheet, keep ? swbShiftIndex(keep.view.headerRow - 1, "row", keep.ops) + 1 : 0);
+      // dymek po wczytaniu arkusza — inaczej „Wczytano …” przychodzi później i go zastępuje. Czekamy też
+      // na model tabeli: bez niego kolejna operacja (np. „Tylko zaznaczenie” zaraz po Cofnij) widziała
+      // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
+      // Model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
       // i usunięciu wierszy też, bo zaraz ustawiamy w nim zaznaczenie (chyba że nie ma czego pokazać)
-      const need = () => model || (shift.length > 0 && viewRows.length > 0);
-      const ready = () => document.body.getAttribute("aria-busy") !== "true" && (!need() || !!currentDisplayModel)
-        && (!scroll || !document.documentElement.classList.contains("vt-scene")); // tabela rysuje się dopiero w przejściu
-      const tick = () => (ready() || performance.now() - t0 > 15000 ? resolve() : setTimeout(tick, 40));
-      setTimeout(tick, 80);
-    }));
+      await sheetReady(() => model || (shift.length > 0 && viewRows.length > 0), !!scroll);
+      if (sheetLoadedName === null && document.body.getAttribute("aria-busy") !== "true") throw new Error("sheet"); // wczytanie arkusza przerwał błąd
+    } catch (err) {
+      await giveBack();
+      throw err;
+    }
     if (typeof swbEntry !== "undefined" && swbEntry.moved) swbEntry.moved(before, sheet, shift, renamed); // karta i kolejka Wpisywania
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
     if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
@@ -222,6 +277,7 @@ const swbSheetOpsUi = (() => {
       keep.view = { ...keep.view, vs: { ...keep.view.vs, filter: { ...keep.view.vs.filter, changed } } };
     }
     const inverse = { ...step, state: fileState(), shift: swbShiftInverse(step.shift), view: now, seen: null };
+    const saved = [swbStructureDirty, hasUnsavedChanges]; // undoRedo zaraz po nas ustawi „niezapisane”
     busy = true;
     inverse.done = Promise.resolve().then(async () => {
       const u = undoStack;
@@ -229,6 +285,14 @@ const swbSheetOpsUi = (() => {
       let ok = true;
       try { await reopen(step.state.bytes, step.sheet, { model: true, keep, shift: step.shift, state: step.state }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
         ok = false;
+        // historia jak sprzed próby: krok odwrotny znika, a ten wraca na swój stos. Inaczej następne Cofnij brało wpis nagrany w innym
+        // układzie wierszy i zmieniało cudzą komórkę.
+        const [from, to] = r.includes(inverse) ? [u, r] : [r, u];
+        to.splice(to.indexOf(inverse), 1);
+        from.push(step);
+        if (typeof swbEntry !== "undefined" && swbEntry.stepMoved) swbEntry.stepMoved(inverse, step, from === r);
+        swbStructureDirty = saved[0];
+        setDirtyState(saved[1]);
         toast(t("sheetOpFailed"), "error", { details: err?.message });
         log(`Cofnij/Ponów operacji na pliku nie powiodło się: ${(err && err.message) || err}`, "error");
       } finally {

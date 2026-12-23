@@ -1259,6 +1259,11 @@ const swbViews = (() => {
     },
     rename(/** @type {string} */ from, /** @type {string} */ to) { const k = kept.get(from); if (k) { kept.delete(from); kept.set(to, k); } },
     clear() { kept.clear(); shown = null; },
+    /** Odłożone widoki do oddania, gdy wczytanie pliku od nowa się nie uda (sheet-ops-ui.js); gone = ekran pokazuje już coś innego. */
+    hold() {
+      const copy = new Map(kept), was = shown;
+      return (/** @type {boolean} */ gone) => { kept.clear(); copy.forEach((v, k) => kept.set(k, v)); shown = gone ? null : was; };
+    },
     get lost() { return lost; },
     /** „kolumna „X” zniknęła, więc filtr też” albo "". */
     lostText() { return lost.length ? t("viewFilterGone", { names: lost.map((n) => `„${n}”`).join(", ") }) : ""; },
