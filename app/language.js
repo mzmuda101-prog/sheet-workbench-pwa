@@ -5614,7 +5614,7 @@ function applyStaticTranslations() {
   setText(".quick-search-popup-hint", copy.quickSearchHint);
   setAttr("#tableSkeleton", "aria-label", t("skeletonAria"));
   // Na wąskim ekranie pole dzieli rząd z ikonkami ≠ = a… .* — długi napis był ucięty.
-  setAttr("#quickSearch", "placeholder", (typeof matchMedia === "function" && matchMedia("(max-width: 768px)").matches) ? copy.quickSearchPlaceholderShort : copy.quickSearchPlaceholder);
+  setAttr("#quickSearch", "placeholder", (typeof matchMedia === "function" && matchMedia("(max-width: 768px), (pointer: coarse)").matches) ? copy.quickSearchPlaceholderShort : copy.quickSearchPlaceholder);
   setText("#exportCsvBtn", copy.exportCsv);
   setText("#exportModalTitle", t("exportModalTitle"));
   setText("#exportSelectAll", t("exportSelectAll"));

@@ -794,7 +794,8 @@ body.ph-on .ph-cmds-slot > #rbCmds .rb-panel :is(.rb-btn, .fmt-btn, .tb-btn, .tb
 }
 body.ph-on .ph-cmds-slot > #rbCmds .rb-panel .rb-btn.rb-ic { inline-size: 40px; }
 body.ph-on #rbCmds .rb-panel .fmt-select { block-size: 36px; font-size: 16px; }
-body.ph-on #rbCmds .rb-panel #zoomGroup { block-size: 40px; }
+body.ph-on #rbCmds .rb-panel #zoomGroup { block-size: 40px; padding-block: 0; }
+body.ph-on #rbCmds .rb-panel #zoomGroup :is(.tb-btn, .zoom-now) { block-size: 38px; min-inline-size: 40px; }
 /* Aa, ▾ i pasek „Kopiuj / Wklej / Wypełnij” — ich polecenia są teraz w kartach (bez dubli) */
 body.ph-on :is(#fmtSheetBtn, #toolbarToggle, #tableActions, #cellActions) { display: none !important; }
 /* Narzędzia → Filtry (licznik działających filtrów zostaje) */
@@ -830,10 +831,11 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 .ph-sheet #rbCmds .rb-panel:not([hidden]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: stretch; }
 .ph-sheet #rbCmds .rb-panel :is(.rb-btn, .rb-slot > .btn, #reportBtn, #resetSortBtn, #wideLongToggle, #aiMenuItem, .tb-menu-btn) {
   display: grid; justify-items: center; align-content: start; gap: 4px; inline-size: auto; min-block-size: 60px; block-size: auto;
-  padding: 8px 2px; border-color: transparent; background: none; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
+  padding: 8px 2px; border: 0; background: none; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
 }
 .ph-sheet #rbCmds .rb-panel :is(.rb-btn, #reportBtn, #viewMenuBtn) svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
 .ph-sheet #rbCmds .rb-panel :is(#reportBtn, #viewMenuBtn) { color: var(--ink); font-weight: 400; }
+.ph-sheet #rbCmds .rb-panel .tb-menu-btn > span[aria-hidden] { display: none; } /* ▾ wisiała pod napisem jak kropka */
 .ph-sheet #rbCmds .rb-panel #aiMenuItem > [aria-hidden] { order: -1; font-size: 20px; line-height: 22px; color: var(--accent); }
 /* przyciski z samą ikoną: podpis z aria-label (polecenia w arkuszu zawsze z podpisem) */
 .ph-sheet #rbCmds .rb-panel .rb-btn.rb-ic::after { content: attr(aria-label); }
@@ -869,10 +871,11 @@ body.ph-on #quickSearchWrap .qs-operators-toggle { min-block-size: 40px; padding
    ← u góry po lewej (ten sam przycisk co „Schowaj panel”), obok tytuł panelu. Wjazd z prawej, jak ekran
    w aplikacji na iPhonie. Bez uchwytu „Wysuń”, „Znajdź ustawienie…”, zakładek grup i pinezki. */
 body.ph-on :is(#panelHandle, .sidebar-finder, .drawer-tabs, #sidebarPinBtn) { display: none !important; }
-body.ph-on .sidebar {
+/* :root, bo inaczej wygrywa wygląd szuflady z app.css (:root:not(.sidebar-docked) .sidebar): jej cień wystawał zza prawej krawędzi */
+:root body.ph-on .sidebar {
   inset: 0; inline-size: 100vw; block-size: 100dvh; max-block-size: none; margin: 0; z-index: 70;
   border: 0; border-radius: 0; box-shadow: none; background: var(--bg);
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
   transform: translateX(100%); opacity: 1;
   transition: transform 280ms var(--ease-out);
 }
@@ -938,6 +941,7 @@ body.rb-on.swb-nofile .rb-appname { display: block; flex: 1 1 auto; min-inline-s
 body.rb-on.swb-nofile :is(.rb-r1 > .rb-strip[data-strip="tabs"], #rbCmds, .rb-search, #rbModeBtn, #rbEditBtn, #sidebarRail) { display: none !important; }
 body.rb-on.swb-nofile .rb-act > .rb-slot:has(> #panelToggle) { display: none; }
 body.swb-nofile .table-foot { display: none !important; }
+body.swb-nofile:not(.rb-on) .table-panel.panel { padding-inline: 0; } /* odstęp na uchwyt panelu, którego bez pliku nie ma */
 body.swb-nofile:not(.rb-on) :is(.table-toolbar, #panelHandle, #heroGrip) { display: none !important; }
 /* bez pliku szyny nie ma — tabela/ekran startowy bez odstępu zarezerwowanego na nią */
 body.rb-on.swb-nofile .main { margin-left: 0 !important; }

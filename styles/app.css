@@ -5293,8 +5293,7 @@ tbody tr.row-focused td.cell-filter-match:not(.cell-selected):not(.cell-in-range
 .sheet-tabs::-webkit-scrollbar { display: none; }
 .sheet-tabs.hidden { display: none; }
 .sheet-tab {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block; /* w inline-flex wielokropek nie działa */
   padding: 3px 12px;
   border-radius: var(--r-xl);
   font-size: 12px;
@@ -5572,11 +5571,14 @@ kbd {
 .modal-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap; /* 320 px: trzy przyciski nie mieszczą się w jednym rzędzie */
   justify-content: flex-end;
   padding: 11px 16px;
   border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
+
+@media (max-width: 430px) { #columnPicker .modal-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
 
 /* ── Własne okno pytania (app-dialog.js) zamiast confirm()/prompt() ── */
 .modal.app-dialog { z-index: 250; } /* nad modalami (150) i ładowaniem (200), pod dymkami (300) */
@@ -5686,6 +5688,8 @@ html.low-power .loading-overlay.is-file {
   animation: fadeIn 100ms ease;
 }
 .quick-search-popup.hidden { display: none; }
+/* dymek komórki stuknięty tuż przed otwarciem okna leżał nad polem szukania */
+.quick-search-popup:not(.hidden) ~ .cell-tooltip { display: none; }
 .quick-search-popup-box {
   background: var(--glass-sheen), var(--glass-bg);
   -webkit-backdrop-filter: var(--glass);
