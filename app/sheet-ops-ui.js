@@ -19,6 +19,24 @@ const swbHandleFileCore = handleFile;
 const swbSheetOpsUi = (() => {
   let bookCounter = 0;
   let busy = false;
+  let opening = false; // wczytuje się inny plik (openFile)
+  const isBusy = () => busy || opening;
+  // Jedno wczytywanie naraz: inny plik czeka, aż skończy się operacja albo Cofnij, a w trakcie jego wczytywania żadna nie ruszy.
+  // Inaczej operacja starego pliku kończyła się już na nowym (historia, a nawet stara treść pod nową nazwą).
+  /** @param {() => Promise<boolean>} ask pytanie o niezapisane zmiany @param {() => Promise<any>} open */
+  async function openFile(ask, open) {
+    const idle = async () => { while (isBusy()) await new Promise((r) => setTimeout(r, 40)); };
+    await idle(); // pytanie dopiero o stan po operacji
+    if (!(await ask())) return undefined;
+    await idle();
+    opening = true;
+    try { return await open(); } finally { opening = false; }
+  }
+  // Czekanie przed operacją (bajty pliku) w tej samej kolejce: do końca `work` nic innego się nie zacznie.
+  async function hold(work) {
+    busy = true;
+    try { return await work(); } finally { busy = false; }
+  }
 
   const SVG = {
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -43,7 +61,7 @@ const swbSheetOpsUi = (() => {
 
   // ── Nowy skoroszyt ───────────────────────────────────────────────────────────
   async function newWorkbook() {
-    if (busy) return false;
+    if (isBusy()) return false;
     if (!(await ensureXlsxLibs(true))) return false;
     const zip = await swbSheetOps.newWorkbook(JSZip, { sheetName: `${t("sheetBase")}1`, headingSheets: t("sheetHeadingPair") });
     const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
@@ -227,7 +245,7 @@ const swbSheetOpsUi = (() => {
   // więc zanim przyjdzie ich kolej, plik ma znów układ, w którym je nagrano. `opts.before` (Formatuj jako tabelę): stan
   // „przed” to te bajty i historia zaczyna się od nowa. Po anonimizacji też, żeby Cofnij nie wczytało oryginału bez czyszczenia śladów.
   async function apply(op, okMessage, opts = {}) {
-    if (busy || !workbook || !originalFileBytes) return false;
+    if (!workbook || !originalFileBytes) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
     if (typeof flushCellEditor === "function") flushCellEditor();
     if (typeof swbFlushHeaderEditor === "function") swbFlushHeaderEditor();
@@ -331,13 +349,14 @@ const swbSheetOpsUi = (() => {
     if (!workbook || !from) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
     const names = workbook.SheetNames;
+    const file = swbFileId;
     const raw = await appPrompt(t("sheetRenamePrompt", { name: from }), from, {
       title: t("sheetRenameTitle"),
       okLabel: t("sheetRenameOk"),
       maxLength: 31,
       validate: (v) => { const k = swbSheetOps.nameProblem(v, names, from); return k ? t(k) : ""; },
     });
-    if (raw == null || raw === from) return false;
+    if (raw == null || raw === from || file !== swbFileId) return false; // przy otwartym oknie mógł się wczytać inny plik
     return apply((zip) => swbSheetOps.renameSheet(zip, { from, to: raw }), (n) => t("sheetRenamed", { name: n }), { renamed: from });
   }
 
@@ -349,18 +368,20 @@ const swbSheetOpsUi = (() => {
     if (visible.length <= 1 && visible.includes(name)) { toast(t("sheetDeleteLast"), "info"); return false; }
     // jak Excel: pytamy, gdy w arkuszu coś jest (pusty znika od razu)
     const ws = workbook.Sheets[name];
+    const file = swbFileId;
     const hasData = ws && Object.keys(ws).some((k) => k[0] !== "!" && (typeof isMeaningfulSheetCell !== "function" || isMeaningfulSheetCell(ws[k])));
     if (hasData && !(await appConfirm(t("sheetDeleteMsg"), { title: t("sheetDeleteTitle", { name }), okLabel: t("sheetDeleteOk"), danger: true }))) return false;
+    if (file !== swbFileId) return false;
     return apply((zip) => swbSheetOps.deleteSheet(zip, { name }), () => t("sheetDeleted", { name }));
   }
 
   // „Ustaw jako arkusz startowy” (Mateusz 2026-11-20): Excel otworzy plik na tym arkuszu (po zapisaniu).
   // W apce zostajemy na bieżącym arkuszu.
   async function setStartSheet(name = currentSheetName) {
-    if (!workbook || !name || !originalFileBytes) return false;
+    if (!workbook || !name || !originalFileBytes || isBusy()) return false;
     try {
-      const zip = await JSZip.loadAsync(await currentBytes());
-      if (swbSheetOps.startSheetName(await zip.file("xl/workbook.xml")?.async("string")) === name) {
+      const now = await hold(async () => swbSheetOps.startSheetName(await (await JSZip.loadAsync(await currentBytes())).file("xl/workbook.xml")?.async("string")));
+      if (now === name) {
         toast(t("sheetStartAlready", { name }), "info");
         return false;
       }
@@ -413,7 +434,7 @@ const swbSheetOpsUi = (() => {
   // exact = zakres arkusza { s, e } (przycisk „Tylko zaznaczenie” w komunikacie): tabela dokładnie
   // na nim, pierwszy wiersz to nagłówek — jak Ctrl+T w Excelu na zaznaczeniu.
   async function formatAsTable(exact = null) {
-    if (busy || !workbook || !currentSheetName) return false;
+    if (!workbook || !currentSheetName) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
     if (!currentDisplayModel || currentDisplayModel.mode !== "wide") { toast(t("tableNotWide"), "info"); return false; }
     const real = typeof swbRealHeaderCount === "function" ? swbRealHeaderCount() : currentHeaders.length;
@@ -455,7 +476,7 @@ const swbSheetOpsUi = (() => {
     // Cofnij wraca do stanu PRZED wpisaniem nazw kolumn do nagłówka (niżej), nie tylko sprzed tabeli;
     // otwarty edytor komórki zatwierdzamy najpierw, żeby jego wpis był w tym stanie
     if (typeof flushCellEditor === "function") flushCellEditor();
-    const before = await currentBytes();
+    const before = await hold(currentBytes);
     // Excel: nagłówek tabeli to zawsze tekst równy nazwie kolumny (formuła i liczba też stają się tekstem)
     columns.forEach((name, i) => {
       const cell = ws[XLSX.utils.encode_cell({ r: r0, c: range.s.c + i })];
@@ -520,7 +541,7 @@ const swbSheetOpsUi = (() => {
   }
 
   // apply/currentBytes — także dla wstawiania i usuwania wierszy/kolumn (row-ops-ui.js)
-  return { newWorkbook, addSheet, renameSheet, deleteSheet, setStartSheet, formatAsTable, fileStep, menuActions, init, apply, currentBytes, isBusy: () => busy };
+  return { newWorkbook, addSheet, renameSheet, deleteSheet, setStartSheet, formatAsTable, fileStep, menuActions, init, apply, currentBytes, openFile, isBusy };
 })();
 
 document.addEventListener("DOMContentLoaded", () => swbSheetOpsUi.init());

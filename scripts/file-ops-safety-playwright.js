@@ -96,6 +96,8 @@ const peopleBook = async () => {
   const diff = (a, b) => Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // to, co trafiłoby do zapisanego pliku
   const saved = async () => Buffer.from(await page.evaluate(async () => { const u8 = new Uint8Array(await buildOutputBytes("xlsx")); let out = ""; for (let i = 0; i < u8.length; i += 8192) out += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(out); }), "base64");
+  // wolne wczytywanie, jak przy pliku 7 MB: `ms` przed każdym kolejnym odczytem pliku
+  const slow = (ms) => page.evaluate((n) => { window.__read = window.__read || readWorkbookFile; window.readWorkbookFile = async (...a) => { await new Promise((r) => setTimeout(r, n)); return window.__read(...a); }; }, ms);
   const two = () => book({ Dane: grid(20), Drugi: grid(8, 3) });
 
   // ── nieudane wczytanie ──
@@ -192,8 +194,6 @@ const peopleBook = async () => {
 
   // ── pisanie w trakcie wczytywania: nic nie znika po cichu i nic nie trafia do cudzej komórki ──
   if (part("pisanie")) {
-    // wolne wczytywanie, jak przy pliku 7 MB: `ms` przed każdym kolejnym odczytem pliku
-    const slow = (ms) => page.evaluate((n) => { window.__read = window.__read || readWorkbookFile; window.readWorkbookFile = async (...a) => { await new Promise((r) => setTimeout(r, n)); return window.__read(...a); }; }, ms);
     const busy = () => page.waitForFunction(() => swbSheetOpsUi.isBusy() && document.body.getAttribute("aria-busy") === "true" && !document.getElementById("loadingOverlay").classList.contains("hidden"));
     const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("fileBusyBlocked"))));
     await load("wolny.xlsx", two());
@@ -223,6 +223,56 @@ const peopleBook = async () => {
     await pick("B9"); await page.keyboard.type("drugi");
     await undo();
     ok("wpis zaczęty przed Cofnij: Cofnij cofa jego, a nie wiersze", await page.evaluate(() => [workbook.Sheets.Dane.B9.v, workbook.Sheets.Dane.B7.v, redoStack.length]), ["A", "zaczęty", 1]);
+  }
+
+  // ── inny plik otwarty w trakcie operacji albo Cofnij: dostaje swoją treść i pustą historię ──
+  if (part("inny-plik")) {
+    const other = book({ Obcy: grid(6, 7), Dane: grid(4, 8) });
+    const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const look = () => page.evaluate(() => ({ name: currentFileName, sheet: currentSheetName, cells: T.cells(), bytes: originalFileBytes.length, edits: Object.values(pendingEdits).flatMap((x) => Object.keys(x)), undo: undoStack.filter((s) => s.workbook === workbook).length, redo: redoStack.filter((s) => s.workbook === workbook).length, dirty: hasUnsavedChanges, id: swbFileId }));
+    const arrived = async (name) => { await page.waitForFunction((n) => currentFileName === n && currentSheetName === "Obcy", name); await idle(); await page.waitForTimeout(300); };
+    await load("wzór.xlsx", other);
+    const clean = await look();
+    const want = (name, id) => ({ ...clean, name, id });
+    const during = {
+      "wstawianie wiersza": () => page.evaluate(() => { T.pick("B4"); swbRowOpsUi.run("ins", "row", "before"); }),
+      "Cofnij": () => page.evaluate(() => { undoLast(); }),
+      "Ponów": () => page.evaluate(() => { redoLast(); }),
+      "Formatuj jako tabelę": () => page.evaluate(() => { swbSheetOpsUi.formatAsTable(); }),
+      "arkusz startowy": () => page.evaluate(() => { swbSheetOpsUi.setStartSheet("Drugi"); }),
+    };
+    let n = 0;
+    for (const [what, run] of Object.entries(during)) {
+      await slow(0);
+      await load("stary.xlsx", two());
+      await type("C6", "100");
+      if (what === "Cofnij" || what === "Ponów") await op("ins", "row", "B4");
+      if (what === "Ponów") await undo();
+      const id = await page.evaluate(() => swbFileId);
+      await slow(700);
+      const name = `nowy ${++n}.xlsx`;
+      await run();
+      await page.setInputFiles("#fileInput", { name, mimeType: mime, buffer: other });
+      await arrived(name);
+      ok(`inny plik w trakcie (${what}): sama jego treść i pusta historia`, diff(want(name, id + 1), await look()), []);
+      await undo();
+      ok(`inny plik w trakcie (${what}): Cofnij niczego w nim nie rusza`, diff(want(name, id + 1), await look()), []);
+    }
+    // odwrotnie: nowy plik już się wczytuje, a ktoś próbuje jeszcze działać na starym
+    for (const [what, run] of [["Cofnij", during.Cofnij], ["wstawianie wiersza", during["wstawianie wiersza"]], ["pisanie", async () => { await pick("B6"); await page.keyboard.type("777"); await page.keyboard.press("Enter"); }]]) {
+      await slow(0);
+      await load("stary.xlsx", two());
+      await op("ins", "row", "B4");
+      const id = await page.evaluate(() => swbFileId);
+      await page.evaluate(() => setDirtyState(false));
+      await slow(900);
+      const name = `nowy ${++n}.xlsx`;
+      await page.setInputFiles("#fileInput", { name, mimeType: mime, buffer: other });
+      await page.waitForTimeout(250);
+      await run();
+      await arrived(name);
+      ok(`${what} w trakcie otwierania innego pliku: nowy plik nietknięty`, diff(want(name, id + 1), await look()), []);
+    }
   }
 
   // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──

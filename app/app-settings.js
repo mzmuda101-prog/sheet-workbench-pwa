@@ -12,10 +12,12 @@ const SWB_WHATS_NEW = [
     "Cofnij działa dalej po wstawieniu albo usunięciu wiersza lub kolumny: cofasz najpierw tę zmianę, a potem wcześniejsze wpisy, każdy w swojej komórce. Wcześniej historia w tym miejscu się kończyła.",
     "Zaznaczanie z Shiftem przechodzi przez scalone komórki i nie znika. Zakres wpisany w polu nazwy, na przykład D10:D12, obejmuje całą scaloną komórkę, od której się zaczyna.",
     "Po przewinięciu w bok można od razu przeciągać myszą po zablokowanej kolumnie: zaznaczać zakres i wypełniać komórki.",
+    "Plik zapisany po anonimizacji nie ma już nazwisk także we właściwościach, nagłówku wydruku i notatkach, nawet gdy po niej wstawisz wiersz, dodasz arkusz albo użyjesz Cofnij i Ponów.",
   ], en: [
     "Undo keeps working after you insert or delete a row or column: it takes back that change first, then your earlier entries, each in its own cell. Before, the history ended there.",
     "Selecting with Shift goes through merged cells and no longer disappears. A range typed in the name box, such as D10:D12, covers the whole merged cell it starts on.",
     "After scrolling sideways you can drag the mouse over a frozen column straight away, to select a range or fill cells.",
+    "A file saved after anonymization no longer has names in its properties, print header and notes either, even if you then insert a row, add a sheet or use Undo and Redo.",
   ] },
   { v: "v1.16.40", pl: [
     "Okno „Szukaj w tabeli” na telefonie: pod znaczkami ≠ = a… .* są krótkie nazwy (Nie, Równe, Start, Wzór), a nad kaflami podpisy „Co zrobić z wynikami” i „Gdzie i jak szukać”.",

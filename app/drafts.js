@@ -355,8 +355,7 @@ const swbDrafts = (() => {
     };
     const origHandleFile = window.handleFile;
     window.handleFile = async function handleFileDrafts(...args) {
-      if (!suspended && !(await confirmDiscardChanges())) return;
-      const r = await origHandleFile.apply(this, args);
+      const r = await swbSheetOpsUi.openFile(async () => !!suspended || await confirmDiscardChanges(), () => origHandleFile.apply(this, args));
       // Stary szkic kasuje setDirtyState(false) z udanego otwarcia; uszkodzony plik nie może go zabrać.
       if (r && !suspended) sessionId = newDraftId();
       renderRecovery();
