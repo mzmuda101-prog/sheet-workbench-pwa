@@ -154,7 +154,7 @@ async function otherWays(page) {
   const vals = (...refs) => page.evaluate((list) => [...list.map((x) => T.v(x)), T.focus()], refs);
   const draw = () => page.evaluate(async () => { renderActiveTable(); rebuildCurrentSheetData(); await T.frames(2); });
 
-  await start("C60"); await press(page, "107"); await page.keyboard.press("ArrowLeft"); await draw(); await press(page, "3"); await page.keyboard.press("Enter");
+  await start("C60"); await press(page, "107"); await page.keyboard.press("F2"); await page.keyboard.press("ArrowLeft"); await draw(); await press(page, "3"); await page.keyboard.press("Enter");
   let got = await vals("C60", "C61");
   ok("kursor w środku wpisu zostaje na miejscu", same(got, [1037, 5, "C61"]), got);
 

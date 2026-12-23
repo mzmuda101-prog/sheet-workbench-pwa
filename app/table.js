@@ -421,6 +421,7 @@ function syncSelectedCellInDom(options = {}) {
 
 function setFocusedCell(rowKey, colIndex0, options = {}) {
   swbBlankHeader = null;
+  if (!options.keepLane) swbMergeLane = null;
   if (!rowKey || !Number.isFinite(colIndex0) || colIndex0 < 0) {
     focusedCellState = null;
     syncFocusedCellInDom({ clearMissing: false });
@@ -487,19 +488,52 @@ let swbMenuGuard = null; // { same, close } otwartego menu (swbKeepSelection w f
 // Seria Tab jak w Excelu: Enter po niej wraca do kolumny, w której seria się zaczęła, wiersz niżej.
 // Pamiętamy komórkę, na której seria stoi; wybór innej komórki (klik, strzałka) kończy serię (setFocusedCell).
 let swbTabRun = null; // { rowKey, start, at }
+// move.skip = ruch bez wpisu (Tab w serii, Enter na zaznaczonej komórce), move.arrow = strzałka po wpisie
 function swbMoveAfterEntry(rowKey, col, move) {
-  const run = swbTabRun && swbTabRun.rowKey === rowKey && swbTabRun.at === col ? swbTabRun : null;
+  // strzałka po wpisie idzie prosto, nie na początek serii Tab (to robi tylko Enter)
+  const run = !move.arrow && swbTabRun && swbTabRun.rowKey === rowKey && swbTabRun.at === col ? swbTabRun : null;
   const grow = (move.row || 0) === 1;
-  // Tab po wpisie w ostatniej kolumnie: następna kolumna, jak w Excelu (inaczej dalsze pisanie nadpisałoby świeży wpis)
-  if (move.tab && move.col === 1 && !move.skip && col === currentDisplayModel.headers.length - 1 && swbRowGrow.canAdd() && !swbDerivedAt(col)
-    && swbInSheet(0, col + 1)) {
-    swbRowGrow.growGrid(-1, col + 1);
+  const view = swbSelView();
+  const right = swbMergeAt(view, swbSelIndexOfKey(view, rowKey), col)?.right ?? col;
+  // Tab i strzałka po wpisie w ostatniej kolumnie: następna kolumna, jak w Excelu (inaczej dalsze pisanie nadpisałoby świeży wpis)
+  if ((move.tab || move.arrow) && move.col === 1 && !move.skip && right === currentDisplayModel.headers.length - 1 && swbRowGrow.canAdd() && !swbDerivedAt(col)
+    && swbInSheet(0, right + 1)) {
+    swbRowGrow.growGrid(-1, right + 1);
     renderActiveTable();
   }
-  setFocusedCell(rowKey, run && grow ? run.start : col, { scroll: false });
-  const moved = moveFocusedCell(move.row || 0, move.col || 0, { grow });
-  swbTabRun = move.tab && focusedCellState ? { rowKey, start: run ? run.start : col, at: focusedCellState.colIndex0 } : null;
+  if (run && grow) setFocusedCell(swbMergeLane?.rowKey || rowKey, run.start, { scroll: false });
+  else setFocusedCell(rowKey, col, { scroll: false, keepLane: true });
+  const moved = moveFocusedCell(move.row || 0, move.col || 0, { grow, entry: true });
+  // następna liczba zastąpiłaby tę świeżo wpisaną, więc mówimy, czemu kursor nie zszedł niżej
+  if (grow && !move.skip && focusedCellState?.rowKey === rowKey && swbRowGrow.canAdd() && swbRowGrow.filtered()) toast(t("addRowFiltered"), "info");
+  swbTabRun = move.tab && focusedCellState ? { rowKey: focusedCellState.rowKey, start: run ? run.start : col, at: focusedCellState.colIndex0 } : null;
   return moved;
+}
+
+// Skąd kursor wszedł w scalenie: { rowKey, col } komórki, na której by stał, gdyby scalenia nie było. Wyjście wraca do tego
+// wiersza i kolumny. Kasuje to każdy inny wybór komórki (setFocusedCell bez keepLane).
+let swbMergeLane = null;
+
+// Scalenie, w którym leży komórka widoku: { top, left, bottom, right, endRow } albo null. Zakres taki, jaki rysują
+// computeMergeLayout i appendPreHeaderRows (sortowanie albo filtr może je rozciąć), bo przykrytej komórki nie ma na ekranie
+// i nie da się w niej pisać. endRow = ostatni wiersz scalenia w arkuszu, także poza danymi.
+function swbMergeAt(view, rowIndex, col) {
+  const rows = view?.rows;
+  const r = rows?.[rowIndex]?.rowIndex0;
+  if (!Number.isFinite(r) || view.mode !== "wide" || !currentMerges?.length) return null;
+  const c = currentStartCol + col;
+  const m = currentMerges.find((x) => x?.s && x.e && r >= x.s.r && r <= x.e.r && c >= x.s.c && c <= x.e.c);
+  const preCount = view.preCount || 0;
+  const pre = rowIndex < preCount; // nad nagłówkiem puste wiersze są pominięte, a scalenie ucięte do tabeli
+  const lastCol = view.headers.length - 1;
+  if (!m || m.s.c < currentStartCol || (pre ? m.e.r > rows[preCount - 1].rowIndex0 : m.e.c - currentStartCol > lastCol)) return null;
+  const joined = (/** @type {number} */ a) => rows[a + 1]?.rowIndex0 <= m.e.r && (pre || rows[a + 1].rowIndex0 === rows[a].rowIndex0 + 1);
+  let top = rowIndex;
+  while (top > 0 && rows[top - 1].rowIndex0 >= m.s.r && rows[top - 1].rowIndex0 < rows[top].rowIndex0 && joined(top - 1)) top--;
+  if (rows[top].rowIndex0 !== m.s.r) return null;
+  let bottom = rowIndex;
+  while (joined(bottom)) bottom++;
+  return { top, left: m.s.c - currentStartCol, bottom, right: Math.min(m.e.c - currentStartCol, lastCol), endRow: m.e.r };
 }
 
 function moveFocusedCell(rowDelta, colDelta, opts = {}) {
@@ -510,14 +544,34 @@ function moveFocusedCell(rowDelta, colDelta, opts = {}) {
     focusedCellState = null;
     return false;
   }
-  // Enter po wpisie w OSTATNIM wierszu = nowy wiersz pod danymi (row-grow.js), jak w Excelu
-  if (opts.grow && rowDelta === 1 && rowIndex === view.rows.length - 1 && typeof swbRowGrow !== "undefined" && swbRowGrow.canAdd() && !swbRowGrow.filtered()) {
-    if (swbRowGrow.addDraft({ col: focusedCellState.colIndex0 })) return true;
+  // Zaznaczony cały wiersz idzie po jednym wierszu, bez względu na scalenia: to rekordy, nie komórki (nad nagłówkiem zawsze komórka).
+  const merged = (/** @type {number} */ r, /** @type {number} */ c) => (opts.entry || isCellSelectionMode() || r < (view.preCount || 0) ? swbMergeAt(view, r, c) : null);
+  // Ze scalonej komórki wychodzi się za całe scalenie, w wierszu albo kolumnie sprzed wejścia; wejście staje na jego lewym górnym rogu.
+  const from = merged(rowIndex, focusedCellState.colIndex0);
+  let row = rowIndex, col = focusedCellState.colIndex0;
+  if (from && swbMergeLane) {
+    const laneRow = swbSelIndexOfKey(view, swbMergeLane.rowKey);
+    if (laneRow >= from.top && laneRow <= from.bottom && swbMergeLane.col >= from.left && swbMergeLane.col <= from.right) { row = laneRow; col = swbMergeLane.col; }
   }
-  const nextRowIndex = Math.max(0, Math.min(view.rows.length - 1, rowIndex + rowDelta));
-  const nextColIndex = Math.max(0, Math.min(view.headers.length - 1, focusedCellState.colIndex0 + colDelta));
-  const nextRow = view.rows[nextRowIndex];
-  setFocusedCell(getRowSelectionKey(nextRow), nextColIndex, { scroll: true });
+  const bottom = from ? from.bottom : row;
+  // Enter albo strzałka po wpisie w OSTATNIM wierszu = nowy wiersz pod danymi (row-grow.js), jak w Excelu
+  if (opts.grow && rowDelta === 1 && bottom === view.rows.length - 1 && typeof swbRowGrow !== "undefined" && swbRowGrow.canAdd() && !swbRowGrow.filtered()) {
+    // Scalenie powyżej 500 wierszy tabela pokazuje tylko do końca danych (computeEffectiveSheetRange). Nowy wiersz byłby w nim
+    // przykryty, a wpis by przepadł, więc kursor zostaje na scaleniu.
+    const inside = from && from.endRow > view.rows[bottom].rowIndex0;
+    if (!inside && swbRowGrow.addDraft({ col })) return true;
+  }
+  const nextRow = Math.max(0, Math.min(view.rows.length - 1, (rowDelta > 0 ? bottom : rowDelta < 0 && from ? from.top : row) + rowDelta));
+  const nextCol = Math.max(0, Math.min(view.headers.length - 1, (colDelta > 0 && from ? from.right : colDelta < 0 && from ? from.left : col) + colDelta));
+  const into = merged(nextRow, nextCol);
+  const stays = into && from && into.top === from.top && into.left === from.left; // brzeg arkusza: dalej to samo scalenie
+  // w pionie pamięta się kolumnę, w bok wiersz; drugą współrzędną wyznacza róg scalenia
+  const lane = into && {
+    rowKey: getRowSelectionKey(view.rows[stays ? row : colDelta ? nextRow : into.top]),
+    col: stays ? col : rowDelta ? nextCol : into.left,
+  };
+  setFocusedCell(getRowSelectionKey(view.rows[into ? into.top : nextRow]), into ? into.left : nextCol, { scroll: true });
+  swbMergeLane = lane;
   return true;
 }
 

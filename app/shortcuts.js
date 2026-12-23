@@ -49,6 +49,7 @@ const SWB_SHORTCUTS = [
   { cat: "edit", keys: ["F2"], text: "editOpen" },
   { cat: "edit", keys: [["Enter"], ["shift", "Enter"]], text: "editCommitVertical" },
   { cat: "edit", keys: [["Tab"], ["shift", "Tab"]], text: "editCommitHorizontal" },
+  { cat: "edit", keys: ["@arrows"], text: "editArrowsCommit" },
   { cat: "edit", keys: ["shift", "@arrows"], text: "editMoveArrows" },
   { cat: "edit", keys: [["←"], ["→"]], text: "editCaret" },
   { cat: "edit", keys: ["Esc"], text: "editCancel" },
