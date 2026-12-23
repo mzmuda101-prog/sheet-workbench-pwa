@@ -403,7 +403,8 @@ function swbFormatPlShortDateFast(code, value) {
   if (code === "m/d/yy h:mm") return d + "." + SWB_PAD2[m] + "." + y + " " + SWB_PAD2[value.getHours()] + ":" + SWB_PAD2[value.getMinutes()];
   return null;
 }
-function swbSsfFormat(code, value) {
+// `wb` (system dat 1900 albo 1904) podaje się przy wczytywaniu, gdy `workbook` to jeszcze poprzedni plik.
+function swbSsfFormat(code, value, wb = workbook) {
   const ssf = typeof XLSX !== "undefined" && XLSX.SSF;
   if (!ssf || code == null) return null;
   if ((typeof currentLang !== "string" || currentLang !== "en") && SWB_PL_SHORT_DATE[code]) {
@@ -415,7 +416,7 @@ function swbSsfFormat(code, value) {
   // — do SSF idzie liczba seryjna z lokalnych składowych, jak przy zapisie (xlsx-patch).
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return null;
-    value = swbSerialFromDate(value) - fcDurationShift(code);
+    value = swbSerialFromDate(value) - fcDurationShift(code, wb);
   }
   try { return ssf.format(code, value); } catch { /* druga próba niżej */ }
   const fixed = swbEscapeFormatDots(String(code));
@@ -469,9 +470,9 @@ function swbDatesAsSerials(wb) {
 
 // Tekst komórki bez „w” (wpisana, przywrócona z wersji roboczej, po Cofnij): z jej formatu, a data bez formatu jak
 // w Excelu „1.12.2026”. Bez tego przebudowa tabeli pokazywała „01-12-26” i szukanie jej nie znajdowało.
-function swbMissingCellText(/** @type {any} */ cell) {
+function swbMissingCellText(/** @type {any} */ cell, wb = workbook) {
   if (!cell || cell.v == null || (cell.t !== "n" && cell.t !== "d")) return null;
-  if (typeof cell.z === "string" && cell.z !== "General") return swbSsfFormat(cell.z, cell.v);
+  if (typeof cell.z === "string" && cell.z !== "General") return swbSsfFormat(cell.z, cell.v, wb);
   return cell.v instanceof Date ? swbGeneralText(cell.v) : null;
 }
 
@@ -485,7 +486,7 @@ function swbFillMissingCellText(wb) {
     for (const ref in sheet) {
       if (ref.charCodeAt(0) === 33) continue; // „!ref”, „!merges”…
       const cell = sheet[ref];
-      const w = cell && cell.w === undefined ? swbMissingCellText(cell) : null;
+      const w = cell && cell.w === undefined ? swbMissingCellText(cell, wb) : null;
       if (w != null) { cell.w = w; filled += 1; }
     }
   }

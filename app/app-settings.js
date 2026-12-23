@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.30", pl: [
+    "Gdy plik jest uszkodzony albo wcale nie jest arkuszem, aplikacja mówi o tym wprost. Otwarty wcześniej plik i niezapisane zmiany zostają na miejscu.",
+    "ADR.POŚR i PRZESUNIĘCIE od razu pokazują nowy wynik, także gdy czytają komórkę z AGREGUJ. Ta sama liczba trafia do zapisanego pliku.",
+  ], en: [
+    "When a file is damaged or isn’t a spreadsheet at all, the app tells you so. The file you had open and your unsaved changes stay in place.",
+    "INDIRECT and OFFSET show the new result right away, also when they read a cell with AGGREGATE. The saved file gets the same number.",
+  ] },
   { v: "v1.16.29", pl: [
     "Suma kolumny w dolnym pasku zgadza się z tabelą po każdej zmianie: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij i Wpisywaniu. W dużym arkuszu stara suma przygasa na chwilę, dopóki nowa się nie policzy.",
   ], en: [

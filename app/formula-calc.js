@@ -158,6 +158,7 @@ function swbFormulaDispose() {
   fcForceAll = false;
   fcAllUnlessWasm = null;
   fcFileSpills = null;
+  fcFreshened = [];
   if (fcBackend) fcBackend.dispose();
 }
 
@@ -789,15 +790,15 @@ function fcSerialToDate(serial) {
   const u = new Date(Date.UTC(1899, 11, 30) + Math.round((serial < 60 ? serial + 1 : serial) * 86400000));
   return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds(), u.getUTCMilliseconds());
 }
-function fcIs1904() {
-  const p = workbook && workbook.Workbook && workbook.Workbook.WBProps;
+function fcIs1904(wb = workbook) {
+  const p = wb && wb.Workbook && wb.Workbook.WBProps;
   return !!(p && p.date1904);
 }
 // System 1904: Date stoi 1462 dni dalej niż liczba w pliku. Daty silnik liczy w systemie 1900, ale czas
 // trwania ([h]:mm) nie ma początku kalendarza — 48:00 to zawsze 2.
 // Date → liczba w systemie dat tego pliku (tak idzie do <v>).
 function fcFileSerial(/** @type {Date} */ d) { return FC.jsDateToSerial(d) - (fcIs1904() ? 1462 : 0); }
-function fcDurationShift(z) { return fcIs1904() && swbFillIsTimeFmt(z) ? 1462 : 0; }
+function fcDurationShift(z, wb = workbook) { return fcIs1904(wb) && swbFillIsTimeFmt(z) ? 1462 : 0; }
 function fcDateSerial(cell) { return FC.jsDateToSerial(cell.v) - fcDurationShift(cell.z); }
 function fcIsDateFormat(z) {
   return !!z && z !== "General" && typeof isDateFormatCode === "function" && isDateFormatCode(z);
@@ -1153,11 +1154,14 @@ function fcFormulaForBackend(sheet, r, c, cell, entry) {
 
 // Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE) idzie do Workera jako stała wartość, żeby zależne
 // komórki nie dostały #NAZWA?. AGGREGATE liczymy od nowa: po Cofnij komórka ma wynik sprzed cofnięcia, także z filtra.
+// Ekran odświeża dopiero fcApplyWasmResults, które samo tej zmiany już by nie zauważyło: stąd lista.
+/** @type {[string, number, number][]} */
+let fcFreshened = [];
 function fcFreshAggregate(sheet, r, c, cell, entry) {
   if (!entry || !entry.ok || !entry.hasAggregate || (entry.unresolved && fcHasSavedResult(cell, entry))) return;
   try {
     const v = FC.evaluate(entry.ast, fcContext(sheet, r, c));
-    if (v !== FC.UNSUPPORTED) fcStore(cell, v);
+    if (v !== FC.UNSUPPORTED && fcStore(cell, v)) fcFreshened.push([sheet, r, c]);
   } catch { /* zostaw zapisany wynik */ }
 }
 function fcCellToBackendSpec(sheet, r, c, cell, entry) {
@@ -1513,6 +1517,9 @@ function fcApplyWasmResults(wb, idx, results, t0) {
   changedCount += js.changedCount;
   renderNeeded = renderNeeded || js.renderNeeded;
   rebuildNeeded = rebuildNeeded || js.rebuildNeeded;
+  changedCount += fcFreshened.length;
+  fcFreshened.forEach(([sn, r, c]) => { if (fcRefreshRow(sn, r, c)) renderNeeded = true; });
+  fcFreshened = [];
 
   if (changedCount) {
     bumpSheetDataStamp();
@@ -1541,11 +1548,14 @@ function fcApplyWasmResults(wb, idx, results, t0) {
 // AGREGUJ (nie ma go w ironcalc_base 0.9.1) i polski TEKST() liczymy sami, już na świeżych wynikach Workera. Worker miał
 // w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
 // again = komórki z nowym wynikiem, z którego korzysta formuła znana tylko Workerowi: trzeba policzyć ponownie.
+const FC_PL_NUM_TEXT = /^-?[\d \u00a0]*,\d+%?$/;
 function fcFinishInJs(idx) {
   const isPl = typeof currentLang === "string" && currentLang === "pl";
   const seeds = [];
+  const loose = [];
   const textBefore = new Map();
   idx.entries.forEach((e, key) => {
+    if (e.inexact) loose.push(key);
     if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
     seeds.push(key);
     const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
@@ -1558,21 +1568,26 @@ function fcFinishInJs(idx) {
     if (cell && !cell.F && !e.hasAggregate && !e.viaJs) textBefore.set(key, cell.v);
   });
   if (!seeds.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: [] };
-  const keys = fcReaders(idx, seeds);
+  const direct = fcReaders(idx, seeds);
+  // ADR.POŚR, PRZESUNIĘCIE i nazwy z formułą nie mówią, co czytają, więc każda może czytać któryś z tych wyników
+  const keys = loose.length ? fcReaders(idx, [...direct, ...loose]) : direct;
   const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
   textBefore.forEach((v, key) => {
     const e = idx.entries.get(key);
     if (workbook.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker formatuje inaczej: od teraz dostaje gotowy tekst
   });
-  let onlyWorker = false;
-  const stale = [];
+  let onlyWorker = false, looseWorker = false;
+  let stale = [];
   keys.forEach((key) => {
     const e = idx.entries.get(key);
     const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
     if (!cell || !cell.f) return;
     if (e.ok) fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
-    if (!fcIsFrozenFormula(cell, e)) onlyWorker = onlyWorker || !e.ok || !!e.spill;
-    else if (e.ok && e.sent !== fcSpecKey(fcStaticValueSpec(cell))) stale.push([e.sheet, e.r, e.c]);
+    if (!fcIsFrozenFormula(cell, e)) {
+      if (e.ok && !e.spill) return;
+      if (direct.has(key)) onlyWorker = true;
+      else looseWorker = true;
+    } else if (e.ok && e.sent !== fcSpecKey(fcStaticValueSpec(cell))) stale.push([e.sheet, e.r, e.c]);
   });
   done.spillTouched.forEach(([sheet, r, c]) => {
     const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
@@ -1580,8 +1595,10 @@ function fcFinishInJs(idx) {
     stale.push([sheet, r, c]);
     onlyWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
   });
-  if (onlyWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
-  return { ...done, again: onlyWorker ? stale.map((x) => x.join("\u0000")) : [] };
+  // „354,625” z TEKST() Worker przeczytałby jako 354625. Dla samego ADR.POŚR zostaje więc jego własny tekst, z kropką.
+  if (!onlyWorker && looseWorker) stale = stale.filter(([sheet, r, c]) => !FC_PL_NUM_TEXT.test(String(workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })].v)));
+  if (onlyWorker || looseWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
+  return { ...done, again: onlyWorker || looseWorker ? stale.map((x) => x.join("\u0000")) : [] };
 }
 
 // Na przemian AGREGUJ i funkcje Workera: runda na ogniwo. Bez odwołań w kółko każda runda zmienia choć jedną nową komórkę

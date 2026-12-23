@@ -5,6 +5,9 @@
 
 use std::collections::HashMap;
 
+/// Początek opisu błędu, gdy plik jest uszkodzony (a nie: innego rodzaju niż zwykły .xlsx).
+pub const DAMAGED: &str = "Uszkodzony plik";
+
 #[derive(Debug, Clone, Copy)]
 pub struct ZipEntry {
     pub version_made_by: u16,
@@ -232,6 +235,21 @@ impl<'a> ZipArchive<'a> {
                 .map_err(|e| format!("Błąd dekompresji ZIP ({norm}): {e}")),
             m => Err(format!("Nieobsługiwana metoda kompresji ZIP ({m}) w {norm}")),
         }
+    }
+
+    /// Jak `read_bytes`, ale sprawdza też sumę CRC-32: uszkodzone dane potrafią się rozpakować bez
+    /// błędu i dać inne liczby. Błąd zaczyna się od `DAMAGED`, po czym poznaje go app/xlsx-wasm.js.
+    pub fn read_checked(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let bytes = match self.read_bytes(path) {
+            Ok(Some(b)) => b,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(format!("{DAMAGED}: {e}")),
+        };
+        let crc = self.canonical_name(path).map(|n| self.entries[n].crc32);
+        if crc != Some(crate::deflate::crc32(&bytes)) {
+            return Err(format!("{DAMAGED}: zła suma kontrolna {path}"));
+        }
+        Ok(Some(bytes))
     }
 
     pub fn file_names(&self) -> impl Iterator<Item = &str> {
