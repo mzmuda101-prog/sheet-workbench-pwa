@@ -2,11 +2,13 @@
 // (zwiad 2026-12: B9 stare sumy po zapisie, B10 puste wyniki po wstawieniu wiersza, B17 listy bez pozycji).
 //
 // Każdy scenariusz: zmiana → buildOutputBytes → odczyt zapisanego <v> prosto z XML pliku, bez liczenia w aplikacji.
-// Oba tory zapisu: Rust/WASM i zapasowy JS. Pliki są syntetyczne, składane w teście.
+// Oba tory zapisu: Rust/WASM i zapasowy JS (TOR=wasm|js puszcza tylko jeden). Pliki są syntetyczne, składane w teście.
 
 const pw = require("playwright");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
+const TORY = process.env.TOR ? [process.env.TOR] : ["wasm", "js"];
+let last = "start";
 
 const CALC_OK = '<calcPr calcId="191029"/>'; // zapisał Excel: wynikom z pliku wierzymy
 const CALC_FULL = '<calcPr calcId="191029" fullCalcOnLoad="1"/>'; // „przelicz przy otwarciu” — każdy zapis tej aplikacji
@@ -33,7 +35,7 @@ const LISTA = [
 ].join("");
 
 // zawieszona strona nie może trzymać całej bramki
-setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroczony czas`); process.exit(1); }, 90000).unref();
+setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroczony czas, ostatnie sprawdzenie: ${last}`); process.exit(1); }, 90000).unref();
 
 (async () => {
   const browser = await pw[ENGINE].launch();
@@ -112,11 +114,11 @@ setTimeout(() => { console.error(`❌ save-formula-results (${ENGINE}): przekroc
   });
 
   let path = "";
-  const ok = (name, cond, got) => { console.log(`${cond ? "ok  " : "BŁĄD"} [${path}] ${name}${cond ? "" : ` — ${JSON.stringify(got)}`}`); if (!cond) fails.push(`[${path}] ${name} — ${JSON.stringify(got)}`); };
+  const ok = (name, cond, got) => { last = `[${path}] ${name}`; console.log(`${cond ? "ok  " : "BŁĄD"} [${path}] ${name}${cond ? "" : ` — ${JSON.stringify(got)}`}`); if (!cond) fails.push(`[${path}] ${name} — ${JSON.stringify(got)}`); };
   const vals = (m, refs) => refs.map((r) => (m[r] ? m[r].v : undefined)).join("|");
   const run = (fn, arg) => page.evaluate(fn, arg);
 
-  for (path of ["wasm", "js"]) {
+  for (path of TORY) {
     await run((p) => window.__t.path(p), path);
 
     // 1. B9: zmiana kwoty → wszystkie zależne, także w innym arkuszu i na końcu łańcucha
