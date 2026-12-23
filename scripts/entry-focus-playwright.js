@@ -132,6 +132,12 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
     ok(`sortowanie ${dir}: Cofnij i Ponów nie zamieniają wierszy`, await page.evaluate(() => currentDisplayModel.rows.map((r) => r.rowIndex0 + 1).filter((r) => r === 14 || r === 15)), [14, 15]);
     await page.evaluate((d) => { setPrimarySort("Kat", d); sortRows(); renderActiveTable(); }, dir); await settled(page);
     ok(`sortowanie ${dir}: ponowne sortowanie układa także nowe wiersze`, await page.evaluate(() => currentDisplayModel.rows.map((r) => T.v(`B${r.rowIndex0 + 1}`)).filter((v) => v === "c" || v === "z")), dir === "desc" ? ["z", "c"] : ["c", "z"]);
+    await load("sort.xlsx", book({ Dane: grid(12) }));
+    await page.evaluate((d) => { sheetEditUi.setMode("edit"); setPrimarySort("Kat", d); sortRows(); renderActiveTable(); }, dir); await settled(page);
+    await start(`B${last}`); await page.evaluate(() => pasteClipboardToSelection({ text: "k\nc\nz" })); await settled(page);
+    await undo(); await redo();
+    await start("B15"); await keys("Enter", "m", "Enter", "a", "Enter", "y", "Enter");
+    ok(`sortowanie ${dir}: wklejenie, Cofnij i Ponów, potem nowe wiersze: kolejność dodania`, await page.evaluate(() => [currentDisplayModel.rows.map((r) => r.rowIndex0 + 1).filter((r) => r > 13 && r < 19), T.v("B16"), T.v("B17"), T.v("B18")]), [[14, 15, 16, 17, 18], "m", "a", "y"]);
   }
   // ── kliknięcie zaraz po filtrze i po blokadzie kolumn ──
   if (!MOBILE) {
