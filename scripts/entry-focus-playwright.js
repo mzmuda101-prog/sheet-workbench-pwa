@@ -166,6 +166,16 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
       await page.evaluate(() => __freezePane.stop());
     }
   }
+  // ── pasek formuły po Esc ──
+  await load("esc.xlsx", book({ Dane: grid(12, ["C5:D6"]), Drugi: grid(12) }));
+  await page.evaluate(() => sheetEditUi.setMode("edit"));
+  const bar = () => page.evaluate(() => new Promise((r) => { setTimeout(() => r(document.getElementById("formulaInput").value), 0); }));
+  for (const [name, ref, text, was] of [["liczba", "D8", "107", "5"], ["formuła", "D9", "=C9+", "5"], ["scalona komórka", "C5", "99", "5"]]) {
+    await start(ref); await keys(text, "Escape");
+    ok(`Esc, ${name}: pasek formuły pokazuje starą wartość`, [await bar(), await page.evaluate((r) => T.v(r), ref)], [was, 5]);
+  }
+  await start("D8"); await keys("41", "Enter"); await start("D8");
+  ok("po zapisie pasek pokazuje nową wartość", await bar(), "41");
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);

@@ -5675,6 +5675,7 @@ function openCellEditor(td, options = {}) {
     td.classList.remove("cell-editing");
     activeCellEditor = null;
     queueMicrotask(swbDrafts.entryClosed);
+    sheetEditUi.entryClosed();
     updateCellActionBar();
   };
   // Czy wartość spełnia regułę z listą (bez wielkości liter, jak w Excelu).

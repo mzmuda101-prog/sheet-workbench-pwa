@@ -57,7 +57,7 @@ var sheetEditUi = (() => {
   const clearBtn = document.getElementById("fmtClearBtn");
   const decLess = document.getElementById("fmtDecLess");
   const decMore = document.getElementById("fmtDecMore");
-  if (!barsEl || !ribbonEl) return { sync() {}, setMode() {}, get mode() { return swbEditMode; } };
+  if (!barsEl || !ribbonEl) return { sync() {}, entryClosed() {}, setMode() {}, get mode() { return swbEditMode; } };
 
   const readLS = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
   const writeLS = (k, v) => { try { localStorage.setItem(k, v); } catch { /* prywatne okno */ } };
@@ -575,10 +575,9 @@ var sheetEditUi = (() => {
     const el = e.target;
     if (fxInput && el && /** @type {HTMLElement} */ (el).classList && /** @type {HTMLElement} */ (el).classList.contains("cell-editor")) fxInput.value = /** @type {HTMLInputElement} */ (el).value;
   });
-  // Zamknięty edytor (Esc / zatwierdzenie) → pasek wraca do stanu komórki.
-  document.addEventListener("focusout", (e) => {
-    if (e.target && /** @type {HTMLElement} */ (e.target).classList && /** @type {HTMLElement} */ (e.target).classList.contains("cell-editor")) setTimeout(() => { fxCellKey = ""; sync(); }, 0);
-  });
+  // Zamknięty edytor (Esc / zatwierdzenie) → pasek wraca do stanu komórki. Woła to edytor (ui-controls.js), bo Safari
+  // przy usunięciu pola nie wysyła focusout i pasek trzymał porzucony tekst.
+  const entryClosed = () => setTimeout(() => { fxCellKey = ""; sync(); }, 0);
 
   // ── pole nazwy: skok do adresu ─────────────────────────────────────────────
   function goToRef(text) {
@@ -686,6 +685,7 @@ var sheetEditUi = (() => {
   // Zawartość komórki zmienia się też „z boku” (Cofnij, wklejenie) — po każdym renderze tabeli.
   return {
     sync,
+    entryClosed,
     setMode,
     stopPainter,
     goToRef,
