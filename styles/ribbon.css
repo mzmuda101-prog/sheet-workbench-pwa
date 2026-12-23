@@ -872,17 +872,36 @@ body.ph-on #appMenu > .rb-bs-link svg { flex: none; color: var(--ink-2); }
   :root.sidebar-open body.ph-on .sidebar { opacity: 1; }
 }
 
-/* telefon: sumy na dolnym pasku domyślnie schowane, karty arkuszy na cały rząd; Σ po prawej pokazuje sumy
-   (ribbon.js, Mateusz 2026-11-20). Na komputerze Σ nie ma — pasek jest szeroki. */
-.stats-toggle { display: none; }
-body.ph-on .table-foot > .stats-toggle {
-  display: inline-grid; place-items: center; flex: none; margin-inline-start: auto; inline-size: 40px; block-size: 40px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink-2);
-  font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1; touch-action: manipulation; -webkit-user-select: none; user-select: none;
+/* telefon, także poziomo: sumy na dolnym pasku domyślnie zamknięte. Σ po prawej oddaje im cały pasek, reszta paska
+   (karty arkuszy, powiększenie…) znika do zamknięcia, a ✕ stoi w tym samym miejscu (ribbon.js footMq — ten sam
+   warunek; Mateusz 2026-12-23). Na komputerze i iPadzie Σ nie ma — pasek jest szeroki. */
+.stats-toggle, .stats-empty { display: none; }
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+  body .table-foot > .stats-toggle {
+    display: inline-grid; place-items: center; flex: none; order: 1; margin-inline-start: auto; padding: 0; inline-size: 44px; block-size: 40px;
+    position: relative; z-index: 1;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink-2);
+    font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1; touch-action: manipulation; -webkit-user-select: none; user-select: none;
+    transition: transform 140ms var(--ease-out);
+  }
+  /* pasek ma jedną wysokość 40 px, a pole dotyku 44 px */
+  body .table-foot > .stats-toggle::after { content: ""; position: absolute; inset: -3px -1px; }
+  body .table-foot > .stats-toggle:active { transform: scale(0.97); }
+  /* powiększenie samo stoi przy prawej krawędzi — Σ tuż za nim */
+  body.rb-on .table-foot > .stats-toggle { margin-inline-start: 0; block-size: 44px; } /* poziomo panel ucina wystające pole dotyku */
+  .stats-toggle[aria-expanded="false"] > .stats-x, .stats-toggle[aria-expanded="true"] > .stats-sigma { display: none; }
+  body .table-foot > .stats-toggle[aria-expanded="true"] { background: var(--accent-light); border-color: var(--accent-border); color: var(--accent); }
+  body:not(.ph-stats-on) .table-foot > .cell-stats-bar { display: none !important; }
+  body.ph-on:not(.ph-stats-on) .table-foot > #sheetTabs { max-inline-size: none; flex: 1 1 auto; }
+  body.ph-stats-on .table-foot > :not(#cellStatsBar, #statsToggle, #statsEmpty) { display: none !important; }
+  body.ph-stats-on .table-foot > #cellStatsBar:not(.hidden) { flex: 1 1 0; box-sizing: border-box; block-size: 40px; margin-block: 0; padding-block: 0; font-size: 15px; }
+  body.rb-on.ph-stats-on .table-foot > #cellStatsBar:not(.hidden) { block-size: 44px; }
+  body.ph-stats-on .table-foot > .cell-stats-bar .cell-stat-label { font-size: 13px; }
+  body.ph-stats-on .table-foot > .cell-stats-bar.hidden ~ .stats-empty { display: block; flex: 1 1 auto; min-inline-size: 0; padding-inline: 12px; font-size: 14px; color: var(--muted-strong); }
 }
-body.ph-on .table-foot > .stats-toggle[aria-pressed="true"] { background: var(--accent-light); border-color: var(--accent-border); color: var(--accent); }
-body.ph-on:not(.ph-stats-on) .table-foot > .cell-stats-bar { display: none !important; }
-body.ph-on:not(.ph-stats-on) .table-foot > #sheetTabs { max-inline-size: none; flex: 1 1 auto; }
+@media (prefers-reduced-motion: reduce) {
+  body .table-foot > .stats-toggle:active { transform: none; }
+}
 
 /* ── bez pliku: ekran startowy jak w Documents Workbench (etap 8; ribbon.js body.swb-nofile) ─────────────
    Komputer: logo · Plik · nazwa aplikacji · ⋯ — bez kart, poleceń, szukania, trybu, szyny i dolnego paska.

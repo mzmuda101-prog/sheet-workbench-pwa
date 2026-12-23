@@ -180,26 +180,46 @@ const swbRibbon = (() => {
     rideKeyBar(phOn && !!kb && !/** @type {HTMLElement} */ (kb).hidden && !!a?.matches?.(EDIT_SEL) && (!phSheet || phSheet.hidden));
   }
 
-  // telefon: sumy na dolnym pasku domyślnie schowane — karty arkuszy dostają cały rząd; Σ pokazuje / chowa
-  // (Mateusz 2026-11-20), wybór zapamiętany na urządzeniu
+  // telefon (także poziomo): sumy na dolnym pasku domyślnie zamknięte; Σ oddaje im cały pasek, a karty arkuszy
+  // znikają do zamknięcia (Mateusz 2026-12-23). Wybór zapamiętany na urządzeniu.
+  // Układ: ribbon.css — ten sam warunek ekranu co footMq.
   const STATS_KEY = "swb-ph-stats-v1";
   const statsBtn = document.getElementById("statsToggle");
-  const statsOn = () => { try { return localStorage.getItem(STATS_KEY) === "1"; } catch (_) { return false; } };
+  const statsBarEl = document.getElementById("cellStatsBar");
+  const footMq = matchMedia("(max-width: 768px), (max-height: 500px) and (pointer: coarse)");
+  let statsOn = false;
+  try { statsOn = localStorage.getItem(STATS_KEY) === "1"; } catch (_) { /* tryb prywatny */ }
   function syncStats() {
-    const v = statsOn();
+    const v = statsOn;
     document.body.classList.toggle("ph-stats-on", v);
     if (statsBtn) {
-      statsBtn.setAttribute("aria-pressed", String(v));
+      statsBtn.setAttribute("aria-expanded", String(v));
       statsBtn.setAttribute("aria-label", tr(v ? "phStatsHide" : "phStatsShow"));
       statsBtn.dataset.hint = "";
       statsBtn.dataset.hintPl = statsBtn.dataset.hintEn = tr(v ? "phStatsHide" : "phStatsShow");
     }
+    const empty = document.getElementById("statsEmpty");
+    if (empty) empty.textContent = tr("phStatsEmpty");
+    // długie sumy przewijają się w bok — z klawiatury pasek musi dać się wybrać
+    if (statsBarEl && v && footMq.matches) {
+      statsBarEl.tabIndex = 0;
+      statsBarEl.setAttribute("role", "group");
+      statsBarEl.setAttribute("aria-label", tr("phStatsAria"));
+    } else if (statsBarEl) for (const a of ["tabindex", "role", "aria-label"]) statsBarEl.removeAttribute(a);
   }
+  // strzałki na wybranym pasku przewijają sumy, a nie przesuwają zaznaczenia w tabeli
+  statsBarEl?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation();
+    statsBarEl.scrollLeft += e.key === "ArrowRight" ? 80 : -80;
+  });
+  if (footMq.addEventListener) footMq.addEventListener("change", syncStats); else footMq.addListener(syncStats);
   statsBtn?.addEventListener("click", () => {
-    try { localStorage.setItem(STATS_KEY, statsOn() ? "0" : "1"); } catch (_) { /* tryb prywatny */ }
+    statsOn = !statsOn;
+    try { localStorage.setItem(STATS_KEY, statsOn ? "1" : "0"); } catch (_) { /* tryb prywatny */ }
     syncStats();
   });
-  syncStats();
 
   function syncDevice() {
     const desk = deskMq.matches;
@@ -503,6 +523,7 @@ const swbRibbon = (() => {
 
   // ── teksty (PL/EN) ────────────────────────────────────────────────────────
   function labels() {
+    syncStats();
     root.querySelectorAll("[data-rb-label]").forEach((el) => {
       const txt = tr(/** @type {HTMLElement} */ (el).dataset.rbLabel);
       if (el.matches("button")) {
