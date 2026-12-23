@@ -780,14 +780,16 @@ document.addEventListener("keydown", (e) => {
   const plainKey = /^Key[A-Z]$/.test(e.code || "") && e.key.toLowerCase() === e.code.slice(3).toLowerCase();
   const altLetter = e.key.length === 1 && !e.metaKey && !(e.ctrlKey && e.altKey && plainKey)
     && (e.getModifierState?.("AltGraph") || (e.altKey && !e.ctrlKey) || (e.altKey && e.ctrlKey && /\p{L}/u.test(e.key)));
+  if (e.key === "Tab" && !anyMod && !e.altKey) swbTabFromGrid();
   if (((!anyMod && !e.altKey) || altLetter) && focusedCellState && !shouldIgnoreTableArrowNavigation()) {
-    if (e.key === "Tab" && swbTabRun && (gridHasDomFocus() || document.activeElement === document.body)) {
-      // w środku serii Tab: pominięcie komórki bez wpisu; w ostatniej kolumnie Tab wychodzi z siatki jak zwykle
+    if (e.key === "Tab" && swbTabMoves()) {
+      // Tab na zaznaczonej komórce = komórka obok, jak w Excelu, także bez wpisu (Mateusz, 2026-12-23). Na brzegu wiersza kursor
+      // zostaje: fokus na przycisku obok przy podświetlonej komórce gubił dalsze pisanie. Wyjście z tabeli: Esc, potem Tab.
       const { rowKey, colIndex0 } = focusedCellState;
+      setSelectionKind("cell", { repaint: false });
       swbMoveAfterEntry(rowKey, colIndex0, { col: e.shiftKey ? -1 : 1, tab: true, skip: true });
-      if (focusedCellState && focusedCellState.colIndex0 !== colIndex0) { e.preventDefault(); return; }
-      swbTabRun = null;
-    } else if (e.key === "Escape") swbTabRun = null; // Tab znów wychodzi z siatki
+      if (focusedCellState) { e.preventDefault(); giveGridDomFocus(); return; }
+    } else if (e.key === "Escape") swbTabRun = null;
     else if (e.key === "Enter") {
       // Enter na zaznaczonej komórce = krok w dół, Shift+Enter w górę (jak w Excelu; edycja: F2, dwuklik
       // albo pisanie). Dawniej otwierał edytor — Enter + pisanie w ostatnim wierszu nadpisywało go

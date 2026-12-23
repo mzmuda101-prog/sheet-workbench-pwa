@@ -44,7 +44,9 @@ const SWB_SHORTCUTS = [
   { cat: "table", keys: ["mod", "alt", "K"], text: "columns" },
   { cat: "table", keys: ["mod", "alt", "1 2 3"], text: "regionJump" },
   { cat: "table", keys: ["F6"], text: "regionCycle" },
+  { cat: "table", keys: [["Tab"], ["shift", "Tab"]], text: "gridTabMove" },
   { cat: "table", keys: ["Tab"], text: "gridTabEnter" },
+  { cat: "table", keys: ["Esc"], text: "gridTabLeave" },
   // edycja
   { cat: "edit", keys: ["F2"], text: "editOpen" },
   { cat: "edit", keys: [["Enter"], ["shift", "Enter"]], text: "editCommitVertical" },

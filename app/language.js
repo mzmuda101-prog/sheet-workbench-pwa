@@ -4604,7 +4604,11 @@ const STATIC_TRANSLATIONS = {
     skipToTable: "Przejd\u017a do tabeli",
     regionJump: "Skok do panelu / paska szukania / tabeli",
     regionCycle: "To samo cyklicznie (Shift+F6 wstecz) \u2014 alias dla du\u017cych klawiatur",
-    gridTabEnter: "wchodzi do tabeli na aktywn\u0105 kom\u00f3rk\u0119 \u2014 dalej ruszasz strza\u0142kami, bez klikania",
+    gridTabMove: "zaznaczona komórka: przejdź do komórki obok, w prawo / w lewo",
+    gridTabEnter: "gdy nic nie jest zaznaczone: wchodzi do tabeli, bez klikania",
+    gridTabLeave: "a potem Tab: wyjście z tabeli klawiaturą",
+    gridAria: "Tabela arkusza",
+    gridKeysHelp: "Strzałki i Tab przechodzą po komórkach. Wyjście z tabeli: Esc, potem Tab.",
     theme: "Motyw",
     closeModalPanel: "Zamknij modal / panel",
     orStrong: "LUB",
@@ -4995,7 +4999,11 @@ const STATIC_TRANSLATIONS = {
     skipToTable: "Skip to table",
     regionJump: "Jump to the panel / search bar / table",
     regionCycle: "Same, cycling (Shift+F6 goes back) \u2014 alias for full-size keyboards",
-    gridTabEnter: "enters the table at the active cell \u2014 then move with arrows, no clicking",
+    gridTabMove: "with a cell selected: go to the next cell, right / left",
+    gridTabEnter: "with nothing selected: enters the table, no clicking",
+    gridTabLeave: "then Tab: leave the table with the keyboard",
+    gridAria: "Sheet table",
+    gridKeysHelp: "Arrows and Tab move between cells. To leave the table, press Esc, then Tab.",
     theme: "Theme",
     closeModalPanel: "Close modal / panel",
     orStrong: "OR",
@@ -5398,6 +5406,8 @@ function applyStaticTranslations() {
   setAttr("#heroGrip", "aria-label", t("heroGripAria"));
 
   setText("#skipToTable", copy.skipToTable);
+  setAttr("#dataTable", "aria-label", copy.gridAria);
+  setText("#gridKeysHelp", copy.gridKeysHelp);
   setText("#group-data-title", copy.groupData);
   setText("#group-filters-title", copy.groupFilters);
   setText("#group-view-title", copy.groupView);

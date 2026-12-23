@@ -236,7 +236,8 @@ function firstNavigableCell() {
 
 // Jedyny punkt wejścia Tabem: aktywna komórka, a gdy jej nie ma — pierwsza w widoku.
 function syncGridRovingTabindex(cell) {
-  const target = cell || findCellElement(focusedCellState) || firstNavigableCell();
+  // po Esc punktem wejścia zostaje ta sama komórka, inaczej Shift+Tab wpadałby z powrotem do pierwszej
+  const target = cell || findCellElement(focusedCellState) || tableEl.querySelector('tr[data-row-key] > td[tabindex="0"]') || firstNavigableCell();
   tableEl.querySelectorAll('tr[data-row-key] > td[tabindex="0"]').forEach((td) => {
     if (td !== target) td.removeAttribute("tabindex");
   });
@@ -273,6 +274,26 @@ function giveGridDomFocus() {
 function gridHasDomFocus() {
   const active = document.activeElement;
   return !!(active && (tbodyEl.contains(active) || !!active.closest?.("#dataTable tr.pre-row")));
+}
+
+// Esc zdjął zaznaczenie i fokus: następny Tab rusza stąd. Safari po blur() liczy od początku strony, więc oddajemy fokus komórce
+// (bez zaznaczania jej) tuż przed domyślnym ruchem przeglądarki.
+let swbGridLeft = false;
+document.addEventListener("focusin", () => { swbGridLeft = false; });
+document.addEventListener("pointerdown", () => { swbGridLeft = false; }, true);
+function swbTabFromGrid() {
+  if (!swbGridLeft || focusedCellState || document.activeElement !== document.body) return;
+  const cell = tableEl.querySelector('tr[data-row-key] > td[tabindex="0"]');
+  focusGridCell(cell);
+}
+
+// Czy Tab przechodzi po komórkach. Fokus na <body> (np. klik obok tabeli) też się liczy, bo pisanie trafia wtedy do zaznaczonej
+// komórki; nie liczy się pod oknem albo nakładką. Zaznaczony cały wiersz w Podglądzie to rekord, nie komórka: Tab wychodzi.
+function swbTabMoves() {
+  if (!focusedCellState || !(isCellSelectionMode() || swbIsEditMode() || isPreRowKey(focusedCellState.rowKey))) return false;
+  if (gridHasDomFocus()) return true;
+  return document.activeElement === document.body && !isQuickSearchPopupOpen() && tableEl.offsetParent !== null
+    && !tableEl.closest("[inert]") && !document.querySelector(".modal:not(.hidden)");
 }
 
 // Bieżący poziom zaznaczenia. Ustawiany przez gest (klik / Shift+klik / Shift+strzałka
@@ -428,6 +449,9 @@ function setFocusedCell(rowKey, colIndex0, options = {}) {
   if (!rowKey || !Number.isFinite(colIndex0) || colIndex0 < 0) {
     focusedCellState = null;
     syncFocusedCellInDom({ clearMissing: false });
+    // bez zaznaczenia nie ma gdzie pisać, więc ramka fokusu też znika; następny Tab rusza z tego miejsca strony
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (active?.matches("#dataTable tr[data-row-key] > td")) { active.blur(); swbGridLeft = true; }
     syncRangeHighlightInDom();
     updateCellStats();
     updateTableStatus(currentDisplayModel);
