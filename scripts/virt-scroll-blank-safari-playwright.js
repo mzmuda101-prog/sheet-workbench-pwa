@@ -14,6 +14,7 @@
 //      komórka używała wyłącznie funkcji JS (powodując przebudowę tabeli w trakcie przewijania).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

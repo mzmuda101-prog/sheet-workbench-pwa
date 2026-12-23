@@ -7,6 +7,7 @@
 // Pliki: z katalogu scripts/ + opcjonalnie wszystkie .xlsx z XLSX_DIR (np. własne arkusze).
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 

@@ -11,6 +11,7 @@
 //   6. przy filtrze zakres mówi „X z Y”.
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 const XLSX = require(path.join(__dirname, "..", "lib", "xlsx.full.min.js"));

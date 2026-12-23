@@ -8,6 +8,7 @@
 //   3. „Zakończ” zamyka Spisywanie.
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

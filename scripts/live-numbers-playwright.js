@@ -4,6 +4,7 @@
 // lata nie sumują się jak kwoty (także po filtrze), a „pokaż tylko” idzie za słownikiem.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

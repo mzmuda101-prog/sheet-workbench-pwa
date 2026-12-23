@@ -3,6 +3,7 @@
 // Każda część (A, B…) to osobny punkt raportu zwiadu z 2026-12-22 i dostaje świeżo wczytany plik.
 // ENGINE=chromium|webkit, MOBILE=1 (390 px, dotyk), ONLY=A,B — tylko wybrane części.
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

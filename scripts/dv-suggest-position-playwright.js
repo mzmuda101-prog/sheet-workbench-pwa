@@ -8,6 +8,7 @@
 //
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const ENGINE = process.env.ENGINE || "webkit";
 const engine = playwright[ENGINE];
 const path = require("path");

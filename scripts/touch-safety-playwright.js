@@ -6,6 +6,7 @@
 // „Zapisz jako” bez marginesów i z „_edited” dla nowego pliku; Shift+Spacja, a potem ⌘+ / ⌘− pytało o wiersz.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

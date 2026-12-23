@@ -30,6 +30,7 @@
  */
 
 import { chromium } from "playwright";
+import "./evaluate-reply.cjs";
 import { resolve, dirname } from "path";
 import { existsSync } from "fs";
 import { fileURLToPath } from "url";

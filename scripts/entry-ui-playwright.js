@@ -14,6 +14,7 @@
 // TOUCH=1 — kontekst dotykowy (hasTouch, isMobile).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const { makeEntryFixture } = require("./entry-fixture");
 const path = require("path");

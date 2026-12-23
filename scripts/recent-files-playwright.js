@@ -12,6 +12,7 @@
 //   6. zmiana języka przerysowuje nagłówek.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 

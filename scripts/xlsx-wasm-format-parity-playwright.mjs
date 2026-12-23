@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const JSZip = require(path.join(root, "lib", "jszip.min.js"));

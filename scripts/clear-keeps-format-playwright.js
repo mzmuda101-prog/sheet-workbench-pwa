@@ -13,6 +13,7 @@
 //      od v1.14.22 pusty wiersz w środku danych zostaje widoczny jak w Excelu — ale bez danych.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

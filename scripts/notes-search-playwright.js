@@ -13,6 +13,7 @@
 //   6. okno notatki: strzałki ‹ › przechodzą między notatkami, zmieniona treść zapisuje się po drodze.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 

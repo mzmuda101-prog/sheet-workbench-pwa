@@ -152,6 +152,7 @@ async function client(argv) {
 // ---------------------------------------------------------------- serwer testera
 async function serve(name, device, dir, theme, engineArg) {
   const pw = await import("playwright");
+  await import("../evaluate-reply.cjs");
   const spec = DEVICES[device];
   const { engine: defaultEngine, ...ctxOpts } = spec;
   const engine = engineArg || defaultEngine;

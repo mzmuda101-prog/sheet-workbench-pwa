@@ -1,6 +1,7 @@
 // transcribe-undo-playwright.js — Spisywanie: „Cofnij ostatni” cofa tylko ostatnie odhaczenie i wraca do tego wiersza.
 // ENGINE=chromium|webkit, MOBILE=1 (390 px, dotyk).
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const settled = require("./table-settled");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

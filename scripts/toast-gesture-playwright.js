@@ -2,6 +2,7 @@
 // ten plik też jest identyczny w obu repo).
 // Czeka na stan, nie na czas. ENGINE=webkit — Safari (tam dotyk jest udawany zdarzeniami, w Chromium prawdziwy z CDP).
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };

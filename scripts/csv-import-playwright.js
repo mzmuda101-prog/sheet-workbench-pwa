@@ -10,6 +10,7 @@
 //   6. CSV nie dostaje uchwytu do zapisu w miejscu (inaczej „Zapisz” wpisałoby xlsx do pliku .csv).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE === "webkit" ? webkit : chromium;

@@ -6,6 +6,7 @@
 // bierze za liczbę (wyrocznia 2026-12-22).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

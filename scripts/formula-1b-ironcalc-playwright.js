@@ -13,6 +13,7 @@
 //   6. Tryb offline PWA (gdy OFFLINE=1, Chromium): Service Worker serwuje sheet-formula.wasm bez sieci i bez błędów CSP.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");

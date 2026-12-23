@@ -8,6 +8,7 @@
 // Oba silniki tabeli (VIRT=0 stary, domyślnie nowy).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

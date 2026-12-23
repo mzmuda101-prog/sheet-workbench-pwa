@@ -13,6 +13,7 @@
 //      oraz brak obcinania i nakładania na telefonie 390×844.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

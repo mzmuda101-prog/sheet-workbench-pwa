@@ -5,6 +5,7 @@
 // 1. zdarzenie dokładnie w połowie wpisu, 2. pasek formuły, Wpisywanie i składanie znaków, 3. serie co 30, 60 i 90 ms.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

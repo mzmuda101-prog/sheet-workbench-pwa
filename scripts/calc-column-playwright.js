@@ -11,6 +11,7 @@
 //   7. „Nie uzupełniaj automatycznie” wyłącza przełącznik (zapamiętany): nowa kolumna i nowy wiersz bez automatu.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");

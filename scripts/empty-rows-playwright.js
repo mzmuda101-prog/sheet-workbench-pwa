@@ -10,6 +10,7 @@
 //   node scripts/empty-rows-playwright.js    ENGINE=webkit …    MOBILE=1 …
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";

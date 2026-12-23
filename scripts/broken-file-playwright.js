@@ -7,6 +7,7 @@
 // a przejście aplikacji w tło w trakcie otwierania nie psuje szkicu poprzedniej pracy.
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/). ENGINE=webkit, VIEW=phone (390 px).
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const JSZip = require("../lib/jszip.min.js");
 const XLSX = require("../lib/xlsx.full.min.js");

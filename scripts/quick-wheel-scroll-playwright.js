@@ -4,6 +4,7 @@
 // Przewijanie nie zamyka koła, nie zmienia wycinka i nie wybiera polecenia; strona pod kołem stoi.
 // ENGINE=chromium|webkit; REDUCED=1 — „ogranicz ruch” (przewijanie od razu). APP_URL jak w innych testach koła.
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const { hold, step } = require("./page-clock.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

@@ -4,6 +4,7 @@
 // i równej liczbie podanej z góry. Dopóki liczenie trwa, pasek jest oznaczony (aria-busy), nigdy stary „jak aktualny”.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

@@ -17,6 +17,7 @@
 //   5. reguły x14 z <extLst> (Excel 2010+) są czytane: zakres z <xm:sqref>, formuła z <xm:f>, styl z <x14:dxf>.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

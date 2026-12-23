@@ -19,6 +19,7 @@
 //  11. zero natywnych confirm()/prompt() w zwykłych przepływach (grep po app/).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 

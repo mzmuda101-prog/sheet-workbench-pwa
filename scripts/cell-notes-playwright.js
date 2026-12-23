@@ -15,6 +15,7 @@
 //   9. komentarz wątkowy (Excel 365): tylko do odczytu, polskie znaki (SheetJS gubi UTF-8).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");

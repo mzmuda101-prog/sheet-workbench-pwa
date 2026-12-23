@@ -12,6 +12,7 @@
 // ENGINE=webkit (Safari/iPad).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 

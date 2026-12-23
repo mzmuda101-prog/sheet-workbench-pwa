@@ -13,6 +13,7 @@
 //      odrzucony, po zaznaczeniu propozycja trafia do planu.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const fs = require("fs");
 const os = require("os");

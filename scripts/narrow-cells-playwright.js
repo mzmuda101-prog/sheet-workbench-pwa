@@ -7,6 +7,7 @@
 //   2. zwykła data z 4,5 px zapasu i więcej jest widoczna cała, nie ### (wyrocznia Excela 2026-12-22).
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";

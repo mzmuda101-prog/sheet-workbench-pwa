@@ -13,6 +13,7 @@
 // test-impact: bez śledzenia CSS (mierzy koszt stylów — śledzenie reguł by go zawyżało)
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 // SLEEP_SCALE (run-tests.mjs): skraca przerwy „odczekaj po kroku” w szybkim przebiegu;

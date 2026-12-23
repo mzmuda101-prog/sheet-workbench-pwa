@@ -1,6 +1,7 @@
 // wyglad-playwright.js — nierówności, które widać gołym okiem, zmierzone (przegląd wyglądu 2026-12-23).
 // Uruchom z serwerem na APP_URL; ENGINE=webkit — Safari.
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const settled = require("./table-settled.js");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";

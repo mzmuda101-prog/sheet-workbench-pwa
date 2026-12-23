@@ -13,6 +13,7 @@
 //   4. eksport CSV na iPadzie też idzie przez arkusz / pasek, nie przez martwe „pobierz”.
 
 const { webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));

@@ -4,6 +4,7 @@
 // (po chwili) dochodzą do liczb policzonych tu od nowa z komórek arkusza. Dopóki panel czeka, ma aria-busy.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

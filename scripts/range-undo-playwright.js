@@ -3,6 +3,7 @@
 //   node scripts/range-undo-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     PART=zakres | cofnij-1 | cofnij-2 (jedna część, bez tego wszystkie)
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

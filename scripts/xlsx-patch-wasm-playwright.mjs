@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const XLSX = require(path.join(root, "lib", "xlsx.full.min.js"));

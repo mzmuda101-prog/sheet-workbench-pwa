@@ -7,6 +7,7 @@
 //   5. po autorze notatki (remember po freezeKnown) znane oryginały dalej zamieniane.
 //   node scripts/anonymize-zip-fixes-playwright.js        ENGINE=webkit node scripts/anonymize-zip-fixes-playwright.js
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const JSZip = require(path.join(__dirname, "..", "lib", "jszip.min.js"));
 

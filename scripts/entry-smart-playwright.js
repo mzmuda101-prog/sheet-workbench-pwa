@@ -14,6 +14,7 @@
 //   H. telefon (MOBILE=1: WebKit, dotyk, 382 px): bez poziomego przewijania karty i kolejki,
 //   I. zapis pliku: openpyxl widzi daty w D3/H38 i osobę w F4, OOXML bez nowych błędów; EXCEL_DIR → kopia dla Excela.
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

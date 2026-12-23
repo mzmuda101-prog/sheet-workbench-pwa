@@ -13,6 +13,7 @@
 //   6. 2 duchy-kolumny z prawej (litery, „＋”): klik w puste pole za wierszem = nowa kolumna i pisanie w nim.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE_NAME = process.env.ENGINE === "webkit" ? "webkit" : "chromium";

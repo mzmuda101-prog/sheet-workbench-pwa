@@ -12,6 +12,7 @@
 //   7. formuła rozlewana wpisana w aplikacji: rozlewa się od razu, zapis jak Excel 365, Cofnij ją zdejmuje.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");
