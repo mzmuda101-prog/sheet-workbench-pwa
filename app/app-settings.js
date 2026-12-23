@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.33", pl: [
+    "Na telefonie sumy mają cały dolny pasek i większe cyfry. Otwiera je Σ, a zamyka krzyżyk w tym samym miejscu. Dopóki są otwarte, karty arkuszy ustępują im miejsca, a liczby idą za zaznaczeniem. Tak samo po obróceniu telefonu.",
+  ], en: [
+    "On a phone, totals get the whole bottom bar and larger digits. Σ opens them and the cross in the same spot closes them. While they are open, the sheet tabs make room and the numbers follow your selection. It works the same with the phone on its side.",
+  ] },
   { v: "v1.16.31", pl: [
     "Kolumny wyliczane zmieniają się od razu, gdy zmienisz dane: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij, wstawieniu wiersza i Wpisywaniu. Świeże wartości biorą też filtr, sortowanie i eksport.",
     "Agregacje, Podsumowanie miesięczne i pozostałe panele Analizy same przeliczają się po zmianie danych. Dopóki liczą, stare liczby są przygaszone. Twoje ustawienia, wpisywany tekst i miejsce przewinięcia zostają.",

@@ -1796,6 +1796,7 @@ function renderCellStats() {
       const modeChanged = cellStatsBarEl.classList.contains("view-totals");
       cellStatsBarEl.classList.remove("view-totals");
       renderCellStatsChips(parts, { animate: !modeChanged });
+      if (modeChanged) cellStatsBarEl.scrollLeft = 0; // inne liczby niż przed chwilą — czytamy od pierwszej
       return;
     }
   }
@@ -1814,6 +1815,7 @@ function renderCellStats() {
   const modeChanged = !cellStatsBarEl.classList.contains("view-totals");
   cellStatsBarEl.classList.add("view-totals");
   renderCellStatsChips(parts, { animate: !modeChanged });
+  if (modeChanged) cellStatsBarEl.scrollLeft = 0;
 }
 
 function shouldIgnoreTableArrowNavigation() {
