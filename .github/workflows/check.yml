@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # ubuntu-latest to już 26.04, a Playwright 1.60 go nie wspiera (nie zainstaluje przeglądarek)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -58,7 +58,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: scripts/check.sh
         env:
-          SHARD: ${{ matrix.shard }}/4
+          SHARD: ${{ matrix.shard }}/8
 
   # Jeden wymagany check dla wszystkich części. always(), bo pominięty job GitHub liczy jako zaliczony.
   check:
