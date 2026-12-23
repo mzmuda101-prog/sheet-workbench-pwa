@@ -87,6 +87,18 @@ const swbRowGrow = (() => {
     }
   }
 
+  // To samo do Cofnij operacji na całym pliku (sheet-ops-ui.js fileState): kopia i powrót.
+  const state = () => ({
+    maps: [origLast, liveLast, origLastCol, origTables].map((m) => new Map(m)),
+    drafts: new Set(drafts), newXf: new Map([...newXf].map(([sheet, m]) => [sheet, new Map(m)])), rowToastShown,
+  });
+  function restoreState(s) {
+    [origLast, liveLast, origLastCol, origTables].forEach((/** @type {Map<string, any>} */ m, i) => { m.clear(); s.maps[i].forEach((v, k) => m.set(k, v)); });
+    drafts.clear(); s.drafts.forEach((k) => drafts.add(k));
+    newXf.clear(); s.newXf.forEach((m, k) => newXf.set(k, m));
+    rowToastShown = s.rowToastShown;
+  }
+
   const styleMapOf = (sheet) => {
     if (typeof currentStyleIndexMap === "undefined" || !currentStyleIndexMap) return null;
     if (!currentStyleIndexMap.get(sheet)) currentStyleIndexMap.set(sheet, new Map());
@@ -960,7 +972,7 @@ const swbRowGrow = (() => {
   }
 
   return {
-    init, snapshot, canAdd, filtered, addDraft, growGrid, setRealCols, whilePasting, calcColumn, beforeWrite, withXf, growInfo, syncButton,
+    init, snapshot, state, restoreState, canAdd, filtered, addDraft, growGrid, setRealCols, whilePasting, calcColumn, beforeWrite, withXf, growInfo, syncButton,
     addColumn, writeColumn, reloadStructure, afterUndo, isQuietReload: () => quiet, syncGhosts,
     _state: () => ({ origLast: [...origLast], liveLast: [...liveLast], drafts: [...drafts], origLastCol: [...origLastCol] }),
   };

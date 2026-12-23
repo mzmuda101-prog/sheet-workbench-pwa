@@ -24,11 +24,13 @@ let swbGuardToastAt = 0;
 // Jedyna bramka dla wszystkich zmian w arkuszu. W Podglądzie — krótki komunikat
 // (najwyżej co 2,5 s, żeby pisanie po klawiaturze nie sypało toastami) i odmowa.
 function swbEditGuard() {
-  if (swbEditMode !== "view") return true;
+  // operacja albo Cofnij wczytuje plik od nowa: wpis przepadłby albo trafił w przesunięty wiersz
+  const busy = typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy();
+  if (swbEditMode !== "view" && !busy) return true;
   const now = Date.now();
   if (now - swbGuardToastAt > 2500) {
     swbGuardToastAt = now;
-    toast(t("viewModeBlocked"), "info");
+    toast(t(busy ? "fileBusyBlocked" : "viewModeBlocked"), "info");
   }
   return false;
 }
@@ -547,6 +549,7 @@ var sheetEditUi = (() => {
   }
 
   if (fxInput) {
+    fxInput.addEventListener("beforeinput", (e) => { if (swbSheetOpsUi.isBusy()) { e.preventDefault(); swbEditGuard(); } }); // wczytanie pliku podmieni tekst w polu
     fxInput.addEventListener("input", () => setFxDirty(fxInput.value !== fxBaseline));
     fxInput.addEventListener("focus", () => {
       if (!activeForCommit() && fxInput.readOnly) return;
@@ -597,12 +600,13 @@ var sheetEditUi = (() => {
     };
     const A = find(a);
     if (A.err) { toast(t(A.err, { ref: m[1] + m[2] }), "info"); return false; }
-    if (!b) { const view = swbSelView(); swbFocusWhole(view, swbSelIndexOfKey(view, A.key), A.col); }
-    else {
-      setFocusedCell(A.key, A.col, { scroll: true });
-      const B = find(b);
-      if (!B.err && typeof setSelectedCell === "function") setSelectedCell(B.key, B.col, { scroll: false });
-    }
+    // zakres liczy się od lewego górnego rogu; gdy leży tam scalenie, obejmuje je całe, jak w Excelu (wyrocznia: D10:D12 przy A10:F10 → A10:F12, aktywna A10)
+    const view = swbSelView();
+    const to = b ? find(b) : A;
+    const B = to.err ? A : to;
+    const [ra, rb] = [A, B].map((x) => swbSelIndexOfKey(view, x.key));
+    const into = swbFocusWhole(view, Math.min(ra, rb), Math.min(A.col, B.col));
+    if (b && !to.err) setSelectedCell(getRowSelectionKey(view.rows[Math.max(ra, rb, into ? into.bottom : 0)]), Math.max(A.col, B.col, into ? into.right : 0), { scroll: false });
     returnFocusToGrid();
     return true;
   }

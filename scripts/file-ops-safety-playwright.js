@@ -1,0 +1,315 @@
+// file-ops-safety-playwright.js — wstawianie wiersza, Cofnij i inne operacje wczytują plik od nowa. Nieudane wczytanie nic nie zmienia,
+// w trakcie nie da się pisać, inny plik czeka na swoją kolej, anonimizacja dalej czyści ślady, „niezapisane” mówi prawdę.
+//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | niezapisane
+
+const pw = require("playwright");
+const XLSX = require("../lib/xlsx.full.min.js");
+const JSZip = require("../lib/jszip.min.js");
+const { autoAnswerAppDialogs } = require("./app-dialog-auto");
+const settled = require("./table-settled.js");
+
+const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
+const ENGINE = process.env.ENGINE || "chromium";
+const PART = process.env.PART || "";
+const part = (name) => !PART || PART === name;
+const LABEL = `wczytywanie pliku od nowa (${ENGINE}${PART ? `, ${PART}` : ""})`;
+const fails = [];
+const ok = (name, got, want) => {
+  const good = JSON.stringify(got) === JSON.stringify(want);
+  console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${JSON.stringify(got).slice(0, 400)}, ma być: ${JSON.stringify(want).slice(0, 400)}`}`);
+  if (!good) fails.push(name);
+};
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 110000).unref();
+
+const book = (sheets, props) => {
+  const wb = XLSX.utils.book_new();
+  for (const [name, ws] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, ws, name);
+  if (props) wb.Props = props;
+  return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+};
+const grid = (rows, base = 5) => {
+  const ws = XLSX.utils.aoa_to_sheet([["Nr", "Kat", "Kwota", "Druga"], ...Array.from({ length: rows }, (_, i) => [i + 1, "ABC"[i % 3], base, base + i])]);
+  ws.F2 = { t: "n", f: "SUM(C2:C9)", v: base * 8 };
+  ws["!ref"] = `A1:F${rows + 1}`;
+  return ws;
+};
+const PEOPLE = ["Jan Kowalski", "Anna Nowak", "Piotr Zieliński"];
+const peopleBook = async () => {
+  const ws = XLSX.utils.aoa_to_sheet([["Nr", "Imię i nazwisko", "Kwota"], ...PEOPLE.map((p, i) => [i + 1, p, 100 * (i + 1)])]);
+  ws.C2.c = [{ a: "Jan Kowalski", t: "Zadzwonić: Anna Nowak" }];
+  const zip = await JSZip.loadAsync(book({ Klienci: ws, Inne: grid(5) }, { Author: "Jan Kowalski", LastAuthor: "Anna Nowak", Title: "Umowa Jan Kowalski" }));
+  const path = "xl/worksheets/sheet1.xml";
+  const xml = await zip.file(path).async("string");
+  zip.file(path, xml.replace(/(<\/sheetData>(?:<mergeCells[\s\S]*?<\/mergeCells>)?)/, "$1<headerFooter><oddHeader>&amp;CLista: Jan Kowalski</oddHeader></headerFooter>"));
+  return zip.generateAsync({ type: "nodebuffer" });
+};
+
+(async () => {
+  const browser = await pw[ENGINE].launch();
+  const page = await (await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: { width: 1280, height: 860 } })).newPage();
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  await autoAnswerAppDialogs(page);
+  await page.goto(APP_URL);
+  await page.evaluate(() => {
+    document.getElementById("heroSplash")?.remove();
+    window.fxText = () => /** @type {any} */ (document.getElementById("formulaInput")).value;
+    window.T = {
+      pick(ref) {
+        const { r, c } = XLSX.utils.decode_cell(ref);
+        setSelectionKind("cell", { repaint: false }); setFocusedCell(getRowSelectionKey(swbSelView().rows.find((x) => x.rowIndex0 === r)), c - currentStartCol, { scroll: true }); giveGridDomFocus();
+      },
+      file: (b64, name) => new File([Uint8Array.from(atob(b64), (x) => x.charCodeAt(0))], name),
+      cells: () => Object.fromEntries(workbook.SheetNames.map((n) => [n, Object.fromEntries(Object.entries(workbook.Sheets[n]).filter(([k, c]) => k[0] !== "!" && c.v != null && c.v !== "").map(([k, c]) => [k, c.f ? `=${c.f}|${c.v}` : String(c.v)]).sort())])),
+      // wszystko, co ma zostać nietknięte po nieudanym wczytaniu
+      all: () => ({
+        cells: T.cells(), shown: baseRows.map((r) => [r.rowIndex0, ...r.display]), edits: Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(pendingEdits))).filter(([, e]) => Object.keys(e).length)), layout: JSON.parse(JSON.stringify(pendingLayout)), size: originalFileBytes.length,
+        undo: undoStack.map((s) => [!!s.file, s.changes.map((c) => c.cellRef), s.workbook === workbook]), redo: redoStack.map((s) => [!!s.file, s.changes.map((c) => c.cellRef), s.workbook === workbook]),
+        name: currentFileName, sheet: currentSheetName, options: [...sheetSelect.options].map((o) => o.value), dirty: hasUnsavedChanges, headerRow: currentHeaderRow, query: searchQueryEl.value, view: viewRows.length,
+        cf: currentCFRules ? currentCFRules.size : 0, dv: dvRulesBySheet ? dvRulesBySheet.size : 0,
+      }),
+      // jedno nieudane wczytanie: przed podmianą skoroszytu, tuż po niej albo dopiero przy wczytywaniu arkusza
+      fired: 0,
+      fail(where) {
+        const once = (name) => { const f = window[name]; window[name] = (...a) => { window[name] = f; T.fired += 1; void a; throw new Error("Out of memory"); }; };
+        once({ odczyt: "readWorkbookFile", reguły: "buildDataValidations", podmiana: "collectWorkbookStats", poprawki: "swbChangedShift", arkusz: "buildRowsAsync" }[where]);
+      },
+    };
+  });
+  const idle = async () => { await page.waitForFunction(() => document.body.getAttribute("aria-busy") !== "true" && !swbSheetOpsUi.isBusy() && currentDisplayModel); await settled(page); };
+  const load = async (name, buffer) => {
+    await page.evaluate(() => { setDirtyState(false); window.__before = workbook; });
+    await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer });
+    await page.waitForFunction(() => workbook !== window.__before && currentDisplayModel && document.querySelector("#dataTable tr.header-row th"));
+    await idle();
+    await page.evaluate(() => sheetEditUi.setMode("edit"));
+  };
+  const pick = (ref) => page.evaluate((r) => T.pick(r), ref);
+  const type = async (ref, text) => { await pick(ref); await page.keyboard.type(text); await page.keyboard.press("Enter"); await idle(); };
+  const op = async (kind, axis, ref) => { await pick(ref); await page.evaluate(([k, a]) => swbRowOpsUi.run(k, a, "before"), [kind, axis]); await idle(); };
+  const undo = async () => { await page.evaluate(() => { undoLast(); }); await idle(); };
+  const redo = async () => { await page.evaluate(() => { redoLast(); }); await idle(); };
+  const fail = async (where, run) => { const n = await page.evaluate((w) => { T.fail(w); return T.fired; }, where); await run(); if (await page.evaluate(() => T.fired) !== n + 1) throw new Error(`błąd (${where}) nie wypadł`); };
+  const all = () => page.evaluate(() => T.all());
+  const diff = (a, b) => Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  // to, co trafiłoby do zapisanego pliku
+  const saved = async () => Buffer.from(await page.evaluate(async () => { const u8 = new Uint8Array(await buildOutputBytes("xlsx")); let out = ""; for (let i = 0; i < u8.length; i += 8192) out += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(out); }), "base64");
+  // wolne wczytywanie, jak przy pliku 7 MB: `ms` przed każdym kolejnym odczytem pliku
+  const slow = (ms) => page.evaluate((n) => { window.__read = window.__read || readWorkbookFile; window.readWorkbookFile = async (...a) => { await new Promise((r) => setTimeout(r, n)); return window.__read(...a); }; }, ms);
+  const two = () => book({ Dane: grid(20), Drugi: grid(8, 3) });
+
+  // ── nieudane wczytanie ──
+  if (part("blad")) {
+    for (const where of ["odczyt", "reguły", "podmiana", "poprawki", "arkusz"]) {
+      await load("awaria.xlsx", two());
+      const start = await page.evaluate(() => T.cells());
+      await type("C6", "100"); await type("C9", "200");
+      const before = await page.evaluate(() => T.cells());
+      await op("ins", "row", "B4"); await type("C4", "9");
+      await undo();
+      const inserted = await all();
+      await fail(where, () => undo());
+      ok(`Cofnij, błąd (${where}): nic się nie zmieniło`, diff(inserted, await all()), []);
+      await undo();
+      ok(`Cofnij, błąd (${where}): następne Cofnij cofa wstawienie`, await page.evaluate(() => T.cells()), before);
+      const undone = await all();
+      await fail(where, () => redo());
+      ok(`Ponów, błąd (${where}): nic się nie zmieniło`, diff(undone, await all()), []);
+      await redo();
+      ok(`Ponów, błąd (${where}): następne Ponów wstawia wiersz`, await page.evaluate(() => T.cells()), inserted.cells);
+      await fail(where, () => op("del", "row", "B7"));
+      ok(`usunięcie wiersza, błąd (${where}): nic się nie zmieniło`, diff(inserted, await all()), []);
+      for (let i = 0; i < 3; i++) await undo();
+      ok(`po błędach (${where}) Cofnij do początku oddaje plik`, [await page.evaluate(() => T.cells()), await page.evaluate(() => Object.values(pendingEdits).flatMap((x) => Object.keys(x)))], [start, []]);
+    }
+    // zapisany stan nie robi się „niezapisany” od nieudanego Cofnij, a filtr zostaje
+    await load("awaria.xlsx", two());
+    await op("ins", "row", "B4");
+    await page.evaluate(() => { searchQueryEl.value = "B"; document.getElementById("applyFilterBtn").click(); });
+    await page.waitForFunction(() => viewRows.length < baseRows.length); await idle();
+    await page.evaluate(() => { swbStructureDirty = false; setDirtyState(false); });
+    for (const where of ["odczyt", "arkusz"]) {
+      const s = await all();
+      await fail(where, () => undo());
+      ok(`błąd (${where}) po zapisie i przy filtrze: nic się nie zmieniło`, diff(s, await all()), []);
+    }
+  }
+
+  // ── anonimizacja „w otwartym pliku”, potem operacja, która wczytuje plik od nowa ──
+  if (part("anonim")) {
+    await page.evaluate(() => { window.__appDialogText = "Nowa nazwa"; });
+    // części zapisanego pliku, w których zostało imię lub nazwisko z oryginału
+    const leaks = async () => {
+      const zip = await JSZip.loadAsync(await saved());
+      const found = [];
+      for (const n of Object.keys(zip.files)) if (!zip.files[n].dir && /Kowalski|Nowak|Zieliński/.test(await zip.file(n).async("string"))) found.push(n);
+      return found;
+    };
+    const anonymize = async () => {
+      await page.evaluate(() => swbAnon.open({ scope: "file" }));
+      await page.click("#anonScanBtn");
+      await page.waitForFunction(() => swbAnon.state.plan && swbAnon.state.plan.changes.length > 0);
+      await page.evaluate(() => { /** @type {any} */ (document.querySelector('#anonModal input[name="anonOut"][value="inplace"]')).click(); });
+      await page.click("#anonRunBtn");
+      await page.waitForFunction(() => swbAnonPendingCleanup);
+      await page.evaluate(() => swbAnon.close());
+      await idle();
+    };
+    const run = (js) => async () => { await page.evaluate(`(async () => { await ${js}; })()`); await idle(); };
+    const people = await peopleBook();
+    await load("osoby.xlsx", people);
+    ok("plik testowy ma nazwiska w notatkach, właściwościach i nagłówku wydruku", (await leaks()).filter((n) => /comments|docProps\/core|worksheets\/sheet1/.test(n)).length, 3);
+    await anonymize();
+    ok("sama anonimizacja: zapis bez nazwisk", await leaks(), []);
+    const after = {
+      "wstawienie wiersza": () => op("ins", "row", "A3"), "usunięcie wiersza": () => op("del", "row", "A3"),
+      "wstawienie kolumny": () => op("ins", "col", "A3"), "usunięcie kolumny": () => op("del", "col", "A3"),
+      "nowy arkusz": run("swbSheetOpsUi.addSheet()"), "zmiana nazwy arkusza": run("swbSheetOpsUi.renameSheet('Inne')"),
+      "usunięcie arkusza": run("swbSheetOpsUi.deleteSheet('Inne')"), "arkusz startowy": run("swbSheetOpsUi.setStartSheet('Inne')"),
+      "Formatuj jako tabelę": run("swbSheetOpsUi.formatAsTable()"),
+    };
+    for (const [name, act] of Object.entries(after)) {
+      await load("osoby.xlsx", people);
+      await anonymize();
+      await page.evaluate(() => { window.__wb = workbook; });
+      await act();
+      ok(`anonimizacja + ${name}: plik wczytał się od nowa`, await page.evaluate(() => workbook !== window.__wb), true);
+      ok(`anonimizacja + ${name}: zapis bez nazwisk`, await leaks(), []);
+      ok(`anonimizacja + ${name}: szkic pamięta o czyszczeniu`, await page.evaluate(() => !!swbAnon.draftState()), true);
+      if (await page.evaluate(() => undoStack.length)) { await undo(); ok(`anonimizacja + ${name} + Cofnij: zapis bez nazwisk`, await leaks(), []); }
+    }
+    await load("osoby.xlsx", people);
+    await op("ins", "row", "A3"); await anonymize();
+    ok("wstawienie + anonimizacja: zapis bez nazwisk", await leaks(), []);
+    await undo(); await undo();
+    ok("Cofnij ×2: oryginał wraca", await page.evaluate(() => [workbook.Sheets.Klienci.B2.v, swbAnon.draftState()]), ["Jan Kowalski", null]);
+    await redo(); await redo();
+    ok("Ponów ×2: znów bez nazwisk", [await page.evaluate(() => /Kowalski/.test(workbook.Sheets.Klienci.B2.v)), await leaks()], [false, []]);
+    // inny plik: czyszczenie poprzedniego go nie dotyczy
+    await load("osoby 2.xlsx", people);
+    ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);
+  }
+
+  // ── pisanie w trakcie wczytywania: nic nie znika po cichu i nic nie trafia do cudzej komórki ──
+  if (part("pisanie")) {
+    const busy = () => page.waitForFunction(() => swbSheetOpsUi.isBusy() && document.body.getAttribute("aria-busy") === "true" && !document.getElementById("loadingOverlay").classList.contains("hidden"));
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("fileBusyBlocked"))));
+    await load("wolny.xlsx", two());
+    await type("C6", "100");
+    await slow(1500);
+    for (const [name, run] of [["wstawianie", () => page.evaluate(() => { swbRowOpsUi.run("ins", "row", "before"); })], ["Cofnij", () => page.evaluate(() => { undoLast(); })], ["Ponów", () => page.evaluate(() => { redoLast(); })]]) {
+      await pick("B4");
+      const before = await all();
+      await run();
+      await busy();
+      await page.keyboard.type("777"); await page.keyboard.press("Enter");
+      await page.keyboard.press("Delete");
+      await page.focus("#formulaInput"); await page.keyboard.type("888"); await page.keyboard.press("Enter");
+      ok(`${name}, pisanie w trakcie: komunikat, bez pola do pisania`, [await toasts(), await page.evaluate(() => !!activeCellEditor), await page.evaluate(() => swbSheetOpsUi.isBusy())], [true, false, true]);
+      ok(`${name}, pisanie w trakcie: stary arkusz bez zmian`, diff(before, await all()).filter((k) => !["undo", "redo", "dirty"].includes(k)), []);
+      await idle();
+      ok(`${name}, pisanie w trakcie: nic obcego w pliku`, await page.evaluate(() => /777|888/.test(JSON.stringify([T.cells(), pendingEdits, fxText()]))), false);
+    }
+    // schowek odpowiada dopiero wtedy, gdy ktoś zdążył już kliknąć Cofnij
+    await pick("B12");
+    await page.evaluate(() => { window.readClipboardTsv = () => new Promise((r) => setTimeout(() => r({ text: "555", source: "os" }), 400)); pasteClipboardToSelection(); undoLast(); });
+    await page.waitForTimeout(700);
+    ok("wklejenie w trakcie Cofnij: komunikat zamiast wklejenia, które zaraz by zniknęło", [await toasts(), await page.evaluate(() => [swbSheetOpsUi.isBusy(), /555/.test(JSON.stringify(T.cells()))])], [true, [true, false]]);
+    await idle();
+    ok("wklejenie w trakcie Cofnij: nic nie wpadło", await page.evaluate(() => /555/.test(JSON.stringify([T.cells(), pendingEdits]))), false);
+    await type("B5", "po wczytaniu");
+    ok("po wczytaniu można pisać od razu", await page.evaluate(() => workbook.Sheets.Dane.B5.v), "po wczytaniu");
+    // zaczęty wpis, a potem operacja: wpis zapisuje się przed nią i idzie za swoim wierszem
+    await slow(0);
+    await load("wolny.xlsx", two());
+    await pick("B6"); await page.keyboard.type("zaczęty");
+    await page.evaluate(() => { swbRowOpsUi.run("ins", "row", "before"); }); await idle();
+    ok("wpis zaczęty przed wstawieniem: jest w swoim wierszu", await page.evaluate(() => [workbook.Sheets.Dane.B6?.v ?? null, workbook.Sheets.Dane.B7.v, workbook.Sheets.Dane.A7.v]), [null, "zaczęty", 5]);
+    await pick("B9"); await page.keyboard.type("drugi");
+    await undo();
+    ok("wpis zaczęty przed Cofnij: Cofnij cofa jego, a nie wiersze", await page.evaluate(() => [workbook.Sheets.Dane.B9.v, workbook.Sheets.Dane.B7.v, redoStack.length]), ["A", "zaczęty", 1]);
+  }
+
+  // ── inny plik otwarty w trakcie operacji albo Cofnij: dostaje swoją treść i pustą historię ──
+  if (part("inny-plik")) {
+    const other = book({ Obcy: grid(6, 7), Dane: grid(4, 8) });
+    const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const look = () => page.evaluate(() => ({ name: currentFileName, sheet: currentSheetName, cells: T.cells(), bytes: originalFileBytes.length, edits: Object.values(pendingEdits).flatMap((x) => Object.keys(x)), undo: undoStack.filter((s) => s.workbook === workbook).length, redo: redoStack.filter((s) => s.workbook === workbook).length, dirty: hasUnsavedChanges, id: swbFileId }));
+    const arrived = async (name) => { await page.waitForFunction((n) => currentFileName === n && currentSheetName === "Obcy", name); await idle(); await page.waitForTimeout(300); };
+    await load("wzór.xlsx", other);
+    const clean = await look();
+    const want = (name, id) => ({ ...clean, name, id });
+    const during = {
+      "wstawianie wiersza": () => page.evaluate(() => { T.pick("B4"); swbRowOpsUi.run("ins", "row", "before"); }),
+      "Cofnij": () => page.evaluate(() => { undoLast(); }),
+      "Ponów": () => page.evaluate(() => { redoLast(); }),
+      "Formatuj jako tabelę": () => page.evaluate(() => { swbSheetOpsUi.formatAsTable(); }),
+      "arkusz startowy": () => page.evaluate(() => { swbSheetOpsUi.setStartSheet("Drugi"); }),
+    };
+    let n = 0;
+    for (const [what, run] of Object.entries(during)) {
+      await slow(0);
+      await load("stary.xlsx", two());
+      await type("C6", "100");
+      if (what === "Cofnij" || what === "Ponów") await op("ins", "row", "B4");
+      if (what === "Ponów") await undo();
+      const id = await page.evaluate(() => swbFileId);
+      await slow(700);
+      const name = `nowy ${++n}.xlsx`;
+      await run();
+      await page.setInputFiles("#fileInput", { name, mimeType: mime, buffer: other });
+      await arrived(name);
+      ok(`inny plik w trakcie (${what}): sama jego treść i pusta historia`, diff(want(name, id + 1), await look()), []);
+      await undo();
+      ok(`inny plik w trakcie (${what}): Cofnij niczego w nim nie rusza`, diff(want(name, id + 1), await look()), []);
+    }
+    // odwrotnie: nowy plik już się wczytuje, a ktoś próbuje jeszcze działać na starym
+    for (const [what, run] of [["Cofnij", during.Cofnij], ["wstawianie wiersza", during["wstawianie wiersza"]], ["pisanie", async () => { await pick("B6"); await page.keyboard.type("777"); await page.keyboard.press("Enter"); }]]) {
+      await slow(0);
+      await load("stary.xlsx", two());
+      await op("ins", "row", "B4");
+      const id = await page.evaluate(() => swbFileId);
+      await page.evaluate(() => setDirtyState(false));
+      await slow(900);
+      const name = `nowy ${++n}.xlsx`;
+      await page.setInputFiles("#fileInput", { name, mimeType: mime, buffer: other });
+      await page.waitForTimeout(250);
+      await run();
+      await arrived(name);
+      ok(`${what} w trakcie otwierania innego pliku: nowy plik nietknięty`, diff(want(name, id + 1), await look()), []);
+    }
+  }
+
+  // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──
+  if (part("niezapisane")) {
+    const save = () => page.evaluate(() => downloadWorkbook("zapis.xlsx", "xlsx"));
+    const sheet = async (name) => { await page.evaluate((n) => { sheetSelect.value = n; loadBtn.click(); }, name); await page.waitForFunction((n) => currentSheetName === n && currentDisplayModel, name); await idle(); };
+    // [niezapisane, przycisk Zapisz to pokazuje, szkic leży w przeglądarce]
+    const state = async () => { await page.waitForTimeout(1500); return page.evaluate(async () => { await swbDrafts._flush(); const all = await new Promise((res) => { const r = indexedDB.open("swb-drafts"); r.onsuccess = () => { const q = r.result.transaction([...r.result.objectStoreNames]).objectStore(DRAFT_STORE).getAll(); q.onsuccess = () => { r.result.close(); res(q.result); }; }; }); return [hasUnsavedChanges, statusEl.classList.contains("unsaved"), all.some((x) => x.id === swbDrafts._id())]; }); };
+    await load("stan.xlsx", two());
+    await type("C6", "100");
+    ok("wpis: niezapisane, jest szkic", await state(), [true, true, true]);
+    await sheet("Drugi");
+    ok("wpis, inny arkusz: dalej niezapisane", await state(), [true, true, true]);
+    await sheet("Dane"); await save();
+    ok("zapis: czysto", await state(), [false, false, false]);
+    await sheet("Drugi");
+    ok("zapis, inny arkusz: dalej czysto", await state(), [false, false, false]);
+    await sheet("Dane"); await undo();
+    ok("zapis i Cofnij: niezapisane, jest szkic", await state(), [true, true, true]);
+    await sheet("Drugi");
+    ok("zapis, Cofnij, inny arkusz: dalej niezapisane, szkic został", await state(), [true, true, true]);
+    await save(); await sheet("Dane");
+    ok("drugi zapis: czysto", await state(), [false, false, false]);
+    await load("inny.xlsx", two());
+    await type("C6", "100"); await undo();
+    ok("bez zapisu Cofnij do stanu z pliku: szkic niepotrzebny", (await state())[2], false);
+  }
+
+  ok("bez błędów strony", errors.filter((x) => !x.endsWith("Out of memory")), []);
+  await browser.close();
+  console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error(`✗ ${LABEL}: ${e.stack || e}`); process.exit(1); });

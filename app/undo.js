@@ -255,6 +255,8 @@ function undoRedo(direction) {
   if (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy()) { toast(t("undoWaitFile"), "info"); return false; }
   undoCloseStep(); // domknij krok z bieżącego zadania, jeśli jest
   undoDropStale(); // inny plik → stara historia nie ma sensu
+  // krok „cały plik” wczytuje plik od nowa: zaczęty wpis najpierw się zapisuje (i to jego cofnie Cofnij), inaczej by zniknął
+  if ((direction === "undo" ? undoStack : redoStack).at(-1)?.file) { flushCellEditor(); swbFlushHeaderEditor(); undoCloseStep(); }
   const from = direction === "undo" ? undoStack : redoStack;
   const to = direction === "undo" ? redoStack : undoStack;
   const step = from.pop();

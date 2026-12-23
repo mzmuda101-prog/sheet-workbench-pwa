@@ -104,6 +104,13 @@ function swbChangedCarry() {
   new Set([...Object.keys(pendingEdits || {}), ...swbChangedSaved.keys()]).forEach((sheet) => swbChangedCarried.set(sheet, swbUnsavedRows(sheet)));
   swbChangedSaved = new Map();
 }
+/** Kopia i powrót przy Cofnij operacji na całym pliku (sheet-ops-ui.js fileState). */
+function swbChangedState() { return { carried: new Map([...swbChangedCarried].map(([k, set]) => [k, new Set(set)])), saved: swbChangedSaved }; }
+function swbChangedRestore(/** @type {ReturnType<typeof swbChangedState>} */ s) {
+  swbChangedCarried.clear();
+  s.carried.forEach((set, k) => swbChangedCarried.set(k, set));
+  swbChangedSaved = s.saved;
+}
 function swbChangedRename(/** @type {string} */ from, /** @type {string} */ to) {
   [swbChangedSinceOpen, swbChangedCarried].forEach((m) => { const set = m.get(from); if (set) { m.delete(from); m.set(to, set); } });
 }

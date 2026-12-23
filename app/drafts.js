@@ -92,7 +92,7 @@ const swbDrafts = (() => {
     if (withEntry) entryInDraft = true;
     if (!hasUnsavedChanges && !withEntry) return;
     const count = editCount(withEntry || pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
-    if (!count && !swbStructureDirty) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
+    if (!count && !swbStructureDirty && !swbSavedOver) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
     const wb = workbook;
     const id = sessionId;
@@ -355,8 +355,7 @@ const swbDrafts = (() => {
     };
     const origHandleFile = window.handleFile;
     window.handleFile = async function handleFileDrafts(...args) {
-      if (!suspended && !(await confirmDiscardChanges())) return;
-      const r = await origHandleFile.apply(this, args);
+      const r = await swbSheetOpsUi.openFile(async () => !!suspended || await confirmDiscardChanges(), () => origHandleFile.apply(this, args));
       // Stary szkic kasuje setDirtyState(false) z udanego otwarcia; uszkodzony plik nie może go zabrać.
       if (r && !suspended) sessionId = newDraftId();
       renderRecovery();
@@ -368,7 +367,7 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
+  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
 })();
 
 // Inny plik przy niezapisanych zmianach: pytamy (dawniej Sheet podmieniał plik bez słowa —

@@ -908,7 +908,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.40";
+const APP_BUILD_VERSION = "v1.16.41";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1284,6 +1284,7 @@ function setDirtyState(isDirty) {
 
 // Po udanym zapisie: czysto tylko, jeśli od zbudowania pliku nic się nie zmieniło.
 function markSavedAfterBuild() {
+  swbSavedOver = true;
   if (dirtyEpoch === savedBuildEpoch) swbStructureDirty = false;
   setDirtyState(dirtyEpoch !== savedBuildEpoch);
   if (typeof swbChangedSavedNow === "function") swbChangedSavedNow();
@@ -1291,6 +1292,8 @@ function markSavedAfterBuild() {
 // Zmiana arkuszy (dodaj / zmień nazwę / usuń, sheet-ops-ui.js) jest już w pliku w pamięci, więc nie ma
 // jej w pendingEdits — ta flaga trzyma „niezapisane” do zapisu albo otwarcia innego pliku.
 let swbStructureDirty = false;
+// Od otwarcia pliku był zapis: po Cofnij do początku poprawek już nie ma, a plik na dysku ma tamte zmiany — szkic jest dalej potrzebny (drafts.js).
+let swbSavedOver = false;
 
 function updateExcelLayoutButtonLabel() {
   if (!excelLayoutToggleEl) return;
