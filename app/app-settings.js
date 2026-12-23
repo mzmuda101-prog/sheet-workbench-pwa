@@ -9,13 +9,17 @@
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
   { v: "v1.16.35", pl: [
-    "Strzałka zaraz po wpisaniu liczby lub tekstu zapisuje wpis i przechodzi do sąsiedniej komórki, jak w Excelu. Wcześniej „10”, strzałka w dół i „20” dawało 1020 w jednej komórce.",
+    "Strzałka zaraz po wpisaniu liczby lub tekstu zapisuje wpis i przechodzi do sąsiedniej komórki, jak w Excelu. Wcześniej „10”, strzałka w dół i „20” dawało 1020 w jednej komórce. Tak samo jest w nowym wierszu i nowej kolumnie.",
+    "W kolumnie z listą dozwolonych wartości z pliku strzałki w górę i w dół dalej wybierają pozycję z listy. Wpis zapisujesz tam Enterem albo Tabem.",
     "Gdy chcesz poprawić to, co właśnie piszesz, naciśnij F2: strzałki będą przesuwać kursor w tekście i wybierać podpowiedzi z kolumny. Po dwukliku i w pasku formuły działają tak jak dotąd.",
-    "Strzałki, Enter i Tab wychodzą ze scalonej komórki za całe scalenie, więc następny wpis już nie przepada.",
+    "Strzałki, Enter i Tab wychodzą ze scalonej komórki za całe scalenie, więc następny wpis już nie przepada, i wracają do wiersza albo kolumny, z której przyszły.",
+    "Gdy filtr ukrywa część wierszy, a po wpisie nie ma już niższego wiersza, aplikacja mówi o tym, zanim następna liczba zastąpi poprzednią.",
   ], en: [
-    "An arrow key right after typing a number or text saves the entry and moves to the next cell, as in Excel. Before, “10”, down arrow and “20” gave 1020 in one cell.",
+    "An arrow key right after typing a number or text saves the entry and moves to the next cell, as in Excel. Before, “10”, down arrow and “20” gave 1020 in one cell. It works the same in a new row and a new column.",
+    "In a column with a list of allowed values from the file, the up and down arrows still pick from the list. Save the entry there with Enter or Tab.",
     "To correct what you are typing, press F2: the arrows then move the caret in the text and pick suggestions from the column. After a double-click and in the formula bar they work as before.",
-    "Arrows, Enter and Tab leave a merged cell past the whole merge, so the next entry no longer gets lost.",
+    "Arrows, Enter and Tab leave a merged cell past the whole merge, so the next entry no longer gets lost, and they return to the row or column they came from.",
+    "When a filter hides some rows and there is no lower row after your entry, the app tells you before the next number replaces the previous one.",
   ] },
   { v: "v1.16.34", pl: [
     "Szybkie pisanie nie gubi już cyfr. W arkuszu z formułami, na przykład ADR.POŚR, z wpisanego 1037 potrafiło zostać 37. Teraz tabela czeka z odświeżeniem, aż skończysz wpis.",

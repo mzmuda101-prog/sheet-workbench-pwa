@@ -806,7 +806,7 @@ document.addEventListener("keydown", (e) => {
       // Enter na zaznaczonej komórce = krok w dół, Shift+Enter w górę (jak w Excelu; edycja: F2, dwuklik
       // albo pisanie). Dawniej otwierał edytor — Enter + pisanie w ostatnim wierszu nadpisywało go
       // zamiast zacząć nowy (2026-11-14). W ostatnim wierszu danych: nowy wiersz roboczy.
-      if (swbMoveAfterEntry(focusedCellState.rowKey, focusedCellState.colIndex0, { row: e.shiftKey ? -1 : 1 })) {
+      if (swbMoveAfterEntry(focusedCellState.rowKey, focusedCellState.colIndex0, { row: e.shiftKey ? -1 : 1, skip: true })) {
         e.preventDefault();
         return;
       }

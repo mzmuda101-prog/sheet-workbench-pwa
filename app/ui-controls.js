@@ -5545,7 +5545,7 @@ function openCellEditor(td, options = {}) {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
 
   swbLeftEntry = null;
-  setFocusedCell(rowKey, colIndex0, { scroll: false });
+  setFocusedCell(rowKey, colIndex0, { scroll: false, keepLane: true });
 
   const prevText = td.dataset.fullText != null ? td.dataset.fullText : td.textContent;
   const input = document.createElement("input");
@@ -5616,7 +5616,8 @@ function openCellEditor(td, options = {}) {
   if (dvSuggest) input.classList.add("cell-editor-has-list");
 
   // Tryby Excela: wpis zaczęty pisaniem kończy zwykła strzałka, a po F2, dwukliku albo kliknięciu w pole rusza ona kursorem.
-  let entering = initialChar != null;
+  // options.entry: puste pole otwarte przez aplikację do nowego wpisu (nowy wiersz, nowa kolumna), nie do poprawiania.
+  let entering = initialChar != null || (!!options.entry && input.value === "");
   input.addEventListener("mousedown", () => { entering = false; });
   let finished = false;
   let blurred = false;
@@ -5765,7 +5766,7 @@ function openCellEditor(td, options = {}) {
       // w zaznaczanie zakresu w siatce) i zawsze widać, która komórka jest aktywna.
       if (!activeCellEditor && focusedCellState) {
         const nextTd = findCellElement(focusedCellState);
-        if (nextTd) openCellEditor(nextTd);
+        if (nextTd) openCellEditor(nextTd, { entry: true });
       }
     } else if (e.key === "Escape") {
       e.preventDefault();

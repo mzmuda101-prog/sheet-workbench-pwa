@@ -12,7 +12,7 @@
 
 let swbFormulaPointingUntil = 0;
 // Czy strzałka ma zostać w pisanej formule, zamiast ją zatwierdzić (openCellEditor w ui-controls.js): otwarta lista funkcji,
-// adres wskazany przed chwilą albo miejsce, w którym formuła jest urwana.
+// adres wskazany przed chwilą, sama nazwa funkcji bez nawiasu albo miejsce, w którym formuła jest urwana.
 /** @type {(input: HTMLInputElement) => boolean} */
 let swbFormulaKeepsArrow = () => false;
 
@@ -98,8 +98,16 @@ let swbFormulaKeepsArrow = () => false;
     return String(a.value).trimStart().startsWith("=") ? a : null;
   }
   const insertable = (before) => /(^\s*=|[=(,;+\-*/^&<>:%])\s*$/.test(before);
+  const fnMatches = (entry, q, qa) => entry.en.startsWith(q) || entry.pl.startsWith(q) || entry.plAscii.startsWith(qa);
+  // „=SUM” albo „=ŚRED” bez nawiasu; adres (LOG10), PRAWDA / FAŁSZ i nazwa zdefiniowana w pliku to już gotowa treść
+  const endsWithFnName = (input) => {
+    const q = currentWord(input)?.word.toUpperCase();
+    if (!q || /^[A-Z]{1,3}\d+$/.test(q) || /^(TRUE|FALSE|PRAWDA|FAŁSZ)$/.test(q)) return false;
+    if ((workbook?.Workbook?.Names || []).some((/** @type {any} */ n) => String(n.Name).toUpperCase() === q)) return false;
+    return FN_INDEX.some((entry) => fnMatches(entry, q, foldAscii(q)));
+  };
   swbFormulaKeepsArrow = (input) => input === activeFormulaInput()
-    && ((items.length > 0 && boxInput === input) || point?.input === input || (insertable(input.value) && !/%\s*$/.test(input.value)));
+    && ((items.length > 0 && boxInput === input) || point?.input === input || endsWithFnName(input) || (insertable(input.value) && !/%\s*$/.test(input.value)));
   function setInput(input, value, caret) {
     input.value = value;
     input.setSelectionRange(caret, caret);
@@ -314,7 +322,7 @@ let swbFormulaKeepsArrow = () => false;
       const matched = [];
       for (let i = 0; i < FN_INDEX.length; i++) {
         const entry = FN_INDEX[i];
-        if (entry.en.startsWith(q) || entry.pl.startsWith(q) || entry.plAscii.startsWith(qa)) {
+        if (fnMatches(entry, q, qa)) {
           matched.push(entry);
         }
       }
