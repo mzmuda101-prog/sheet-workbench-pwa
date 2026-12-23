@@ -145,8 +145,20 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     await page.tap("#phSheetClose");
 
     await page.evaluate(() => openSheetPicker());
-    const bg = await page.evaluate(() => getComputedStyle(document.querySelector(".sheet-picker-sheet")).backgroundColor);
-    check(`${width}: lista arkuszy ma pełne tło`, /^rgb\(/.test(bg), bg);
+    for (const theme of ["light", "dark"]) {
+      const thin = await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+        // okna, które powstają dopiero przy otwarciu, sprawdzamy na pustym elemencie z tą samą klasą
+        return ["sheet-picker-sheet", "quick-search-popup-box", "modal-content", "modal-content app-dialog-box", "modal-content anon-content", "qwe-box", "cp-dialog", "vf-panel", "app-menu", "cell-menu", "toast", "loading-box", "file-ready", "empty-cell-paste", "cursor-hint-scaler"].map((c) => {
+          const real = document.querySelector(`.${c.replace(" ", ".")}`);
+          const el = real || document.body.appendChild(Object.assign(document.createElement("div"), { className: c }));
+          const bg = getComputedStyle(el).backgroundColor;
+          if (!real) el.remove();
+          return [c, bg];
+        }).filter(([, bg]) => !/^rgb\(/.test(bg));
+      }, theme);
+      check(`${width} ${theme}: okna na dotyku mają pełne tło`, !thin.length, thin);
+    }
     await context.close();
   }
 
