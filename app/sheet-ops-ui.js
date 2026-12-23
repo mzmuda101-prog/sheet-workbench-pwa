@@ -108,7 +108,7 @@ const swbSheetOpsUi = (() => {
     if (grown || Object.values(state.edits).some((cells) => Object.keys(cells).length)) swbDrafts.applyEdits(state.edits);
     swbLayoutEdit.restoreAll(state.layout);
     swbRowGrow.restoreState(state.grow);
-    swbChangedRestore(state.changed);
+    swbChangedStep(state.changed, state.edits);
   }
   // Każda operacja trzyma w pamięci plik sprzed siebie; najstarsze odpadają razem z historią pod nimi.
   const UNDO_FILE_BYTES = 120e6;
@@ -142,6 +142,7 @@ const swbSheetOpsUi = (() => {
     const [wb, sheet, headerRow, name, handle, stats, active] = [workbook, currentSheetName, currentHeaderRow, currentFileName, currentFileHandle, currentWorkbookStats, currentWorkbookActiveSheet];
     const [styles, dates, frozenRows, frozenCols, sheetViews] = [currentStyleIndexMap, currentVolatileDateSheets, currentFrozenRowsBySheet, currentFrozenColsBySheet, currentSheetViewBySheet];
     const [structure, dirty, notesOnly, auto, header, long] = [swbStructureDirty, hasUnsavedChanges, swbNotesOnly, autoHeaderRowEl?.checked, headerRowEl.value, tableViewMode];
+    const fileSpills = fcFileSpills;
     const sinceOpen = new Map([...swbChangedSinceOpen].map(([k, set]) => [k, new Set(set)]));
     const views = swbViews.hold(), kept = swbRowOpsUi.holdKept();
     return async () => {
@@ -157,6 +158,7 @@ const swbSheetOpsUi = (() => {
       kept();
       if (swapped) {
         swbFormulaDispose();
+        fcFileSpills = fileSpills;
         workbook = wb;
         originalFileBytes = state.bytes;
         pendingEdits = state.edits;

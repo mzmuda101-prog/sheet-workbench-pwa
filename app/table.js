@@ -514,6 +514,8 @@ function swbRangeRowKeys(focus, end) {
 function swbWidenToMerges(view, box) {
   if (!currentMerges?.length || view.mode !== "wide" || selectionKind === "row" || (box.r1 === box.r2 && box.c1 === box.c2)
     || (box.r1 === 0 && box.r2 === view.rows.length - 1) || (box.c1 === 0 && box.c2 >= view.headers.length - 1)) return box;
+  // stara tabela kończy się na limicie wierszy: dalszej części scalenia nie widać, więc Delete nie może tam sięgnąć
+  const last = Math.max(box.r2, (view.preCount || 0) + effectiveRowLimit() - 1);
   let at = null; // wiersz arkusza → miejsce w widoku; dopiero, gdy jakieś scalenie leży w tych kolumnach
   for (let grew = true; grew;) {
     grew = false;
@@ -525,6 +527,7 @@ function swbWidenToMerges(view, box) {
         if (i === undefined || i < box.r1 || i > box.r2) continue;
         const w = swbMergeAt(view, i, Math.max(m.s.c - currentStartCol, box.c1));
         if (!w) break;
+        w.bottom = Math.min(w.bottom, last);
         if (w.top >= box.r1 && w.bottom <= box.r2 && w.left >= box.c1 && w.right <= box.c2) break;
         box = { r1: Math.min(box.r1, w.top), r2: Math.max(box.r2, w.bottom), c1: Math.min(box.c1, w.left), c2: Math.max(box.c2, w.right) };
         grew = true;
@@ -1476,7 +1479,7 @@ async function pasteClipboardToSelection(opts = {}) {
         if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
-        if (swbMergeSkips(model, row, col, String(raw).trim() !== "", repeats)) continue;
+        if (swbMergeSkips(model, row, col, String(raw).trim() !== "", repeats && grid.length === 1 && grid[0].length === 1)) continue;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
           const text = clipFormulaText(own, src, row.rowIndex0, currentStartCol + col, cutElsewhere);
           if (text) { formulas.push({ row, col, src, text }); continue; }
@@ -4153,12 +4156,12 @@ if (theadEl && !theadEl.dataset.sortClickBound) {
 }
 
 // Wejście do siatki z klawiatury: Tab ląduje na komórce z tabindex="0" (roving),
-// a ten listener przekłada fokus DOM na model zaznaczania. Jeden listener na tbody
-// — przeżywa replaceChildren w renderTable, tak jak sort na thead.
+// a ten listener przekłada fokus DOM na model zaznaczania. Jeden listener na tabeli (komórki nad
+// nagłówkiem leżą w thead) — przeżywa replaceChildren w renderTable, tak jak sort na thead.
 // gridFocusSyncing odcina pętlę: nasz focusGridCell() → focusin → setFocusedCell() → …
-if (tbodyEl && !tbodyEl.dataset.gridFocusBound) {
-  tbodyEl.dataset.gridFocusBound = "1";
-  tbodyEl.addEventListener("focusin", (e) => {
+if (tableEl && !tableEl.dataset.gridFocusBound) {
+  tableEl.dataset.gridFocusBound = "1";
+  tableEl.addEventListener("focusin", (e) => {
     if (gridFocusSyncing) return;
     const td = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target)?.closest?.("td[data-col-index]"));
     if (!td) return; // m.in. fokus inputa edytora komórki — tam stan jest już ustawiony

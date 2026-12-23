@@ -274,12 +274,12 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
   if (dstCol < 0 || dstCol >= model.headers.length) return "skip";
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(dstCol)) return "skip";
   if (srcRow === dstRow && srcCol === dstCol) return "skip";
-  if (swbMergeSkips(model, dstRow, dstCol, !item.copy || (srcRow.values?.[srcCol] ?? "") !== "", true)) return "skip";
+  const srcRef = XLSX.utils.encode_cell({ r: srcRow.rowIndex0, c: currentStartCol + srcCol });
+  const srcCell = workbook.Sheets[currentSheetName]?.[srcRef];
+  if (swbMergeSkips(model, dstRow, dstCol, !item.copy || !!srcCell?.f || (srcRow.values?.[srcCol] ?? "") !== "", true)) return "skip";
   // format liczbowy NAJPIERW — zapis wartości zachowuje format komórki (i nie nadaje
   // automatycznego, gdy komórka już ma własny)
   if (typeof cfmtCopyNumFmt === "function") cfmtCopyNumFmt(srcRow, srcCol, dstRow, dstCol);
-  const srcRef = XLSX.utils.encode_cell({ r: srcRow.rowIndex0, c: currentStartCol + srcCol });
-  const srcCell = workbook.Sheets[currentSheetName]?.[srcRef];
   if (item.copy && srcCell && srcCell.f) {
     const text = typeof swbFormulaShifted === "function"
       ? swbFormulaShifted(currentSheetName, srcRef, dstRow.rowIndex0 - srcRow.rowIndex0, dstCol - srcCol) : null;

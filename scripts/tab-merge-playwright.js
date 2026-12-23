@@ -39,8 +39,7 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem("introPlayed", "true"));
-  await page.goto(APP_URL);
-  await page.evaluate(() => {
+  const boot = async (url) => { await page.goto(url); await page.evaluate(() => {
     document.getElementById("heroSplash")?.remove();
     const enc = (s) => s && XLSX.utils.encode_cell({ r: Number(s.rowKey.split(":")[1]), c: s.colIndex0 + currentStartCol });
     window.T = {
@@ -55,7 +54,8 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
       box: () => { const r = getSelectionRectangle(); return r && XLSX.utils.encode_range({ s: { r: r.model.rows[r.rowStart].rowIndex0, c: r.colMin }, e: { r: r.model.rows[r.rowEnd].rowIndex0, c: r.colMax } }); },
       cells: () => Object.fromEntries(Object.entries(workbook.Sheets[currentSheetName]).filter(([k, x]) => k[0] !== "!" && x.v != null && x.v !== "").map(([k, x]) => [k, x.v])),
     };
-  });
+  }); };
+  await boot(APP_URL);
   const load = async (name, sheets) => {
     await page.evaluate(() => { setDirtyState(false); window.__before = workbook; });
     await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: book(sheets) });
@@ -98,6 +98,13 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
       await press(key === "Tab" ? "Shift+Tab" : "Tab");
       ok(`powrót po Esc, ${key}: ta sama komórka`, await where(), ["C8", "C8"]);
     }
+    // komórka nad nagłówkiem tabeli: powrót też ją zaznacza
+    const titled = XLSX.utils.aoa_to_sheet([["Raport miesięczny"], [], ["Nr", "Kat", "Kwota"], ...Array.from({ length: 12 }, (_, i) => [i + 1, "ABC"[i % 3], 5])]);
+    await load("tytuł.xlsx", { Dane: titled });
+    ok("plik z tytułem nad nagłówkiem", await page.evaluate(() => swbSelView().preCount > 0), true);
+    await pick("A1"); await press("Escape", "Tab", "Shift+Tab");
+    ok("powrót po Esc do komórki nad nagłówkiem: zaznaczona", await where(), ["A1", "A1"]);
+    await load("tab.xlsx", { Dane: grid(29, MERGES) });
     await page.evaluate(() => { sheetEditUi.setMode("view"); }); await pick("C9", "row"); await press("Tab");
     ok("Podgląd, zaznaczony wiersz: Tab wychodzi z tabeli", (await where())[1], "poza");
     await page.evaluate(() => { sheetEditUi.setMode("edit"); });
@@ -154,6 +161,19 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     await page.waitForFunction(() => viewRows.length < baseRows.length); await settled(page);
     await range("B15", "C15");
     ok("początek scalenia ukryty filtrem: zakres nie rośnie", await box(), "B15:C15");
+    // stara tabela pokazuje tylko 200 wierszy: zakres i Delete kończą się tam, gdzie ona
+    await page.evaluate(() => setDirtyState(false));
+    await boot(`${APP_URL}?virt=0`);
+    await load("długi.xlsx", { Dane: grid(259, ["C150:D250"]) });
+    await page.evaluate(() => { maxRowsEl.value = "200"; renderActiveTable(); }); await settled(page);
+    await range("B149", "C150");
+    ok("stara tabela, scalenie za limitem wierszy: zakres do ostatniego widocznego", await box(), "B149:D201");
+    const long = await cells();
+    seen = await lit(); await press("Delete"); await settled(page);
+    const gone = changed(long, await cells());
+    ok("stara tabela: Delete czyści tylko podświetlone", [gone.length, gone.filter((x) => !seen.includes(x))], [56, []]);
+    await undo();
+    ok("stara tabela: Cofnij oddaje wszystko", changed(long, await cells()), []);
   }
 
   // ── filtr ukrył początek scalenia: wpis w przykrytej części nie znika po cichu ──
@@ -186,6 +206,11 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     await pick("C12"); await page.evaluate(() => { setSelectedCell("wide:14", 2, {}); }); await settled(page); await clear();
     await page.evaluate(() => fillSelection("down")); await settled(page);
     ok("wypełnianie w dół: przykryta pominięta, z komunikatem", [await v("C15"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 1 })))], [[null], true]);
+    await pick("C12"); await page.keyboard.type('=""'); await press("Enter"); await settled(page);
+    await pick("C12"); await page.evaluate(() => { setSelectedCell("wide:14", 2, {}); }); await settled(page); await clear();
+    await page.evaluate(() => fillSelection("down")); await settled(page);
+    ok("wypełnianie formułą z pustym wynikiem: pominięcie też z komunikatem", (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 1 }))), true);
+    await undo();
     // Wpisywanie
     ok("Wpisywanie: przykryta komórka blokuje kartkę z powodem", await page.evaluate(() => { const p = swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 2: "9" } }); return [p.ok, p.errors.map((e) => e.reason)]; }), [false, ["merged"]]);
     ok("Wpisywanie: zwykła komórka tego wiersza działa", await page.evaluate(() => swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 4: "9" } }).errors.map((e) => e.reason)), ["overwrite-not-allowed"]);
@@ -199,6 +224,10 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     await pick("C13"); await page.evaluate(() => { setSelectedCell("wide:17", 2, {}); }); await settled(page); await clear();
     await page.evaluate(() => fillSelection("down")); await settled(page);
     ok("wypełnianie przez scalenie: ono dostaje wartość, bez straszenia", [await v("C14", "C15", "C18"), (await toasts()).includes("pod scaloną")], [[1, null, 1], false]);
+    await pick("C13"); await page.evaluate(() => { setSelectedCell("wide:17", 3, {}); }); await settled(page); await clear();
+    await page.evaluate(() => pasteClipboardToSelection({ got: { text: "1\t2\n3\t4", source: "os" } })); await settled(page);
+    ok("wklejenie powtarzanego bloku 2×2 przez scalenie: różne wartości pod nim policzone", [await v("C13", "D13", "C14", "D14", "C18", "D18"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 7 })))], [[1, 2, 3, null, 3, 4], true]);
+    await undo();
     // przeniesienie bloku z wartościami pod scalenie
     const before = await cells(); await clear();
     ok("przeniesienie bloku pod scalenie: odmowa", [await page.evaluate(() => swbMoveBlock({ r1: 1, r2: 2, c1: 0, c2: 0 }, 13, 2)), changed(before, await cells()), (await toasts()).includes("C14")], [false, [], true]);
