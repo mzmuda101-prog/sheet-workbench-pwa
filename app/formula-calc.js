@@ -1817,6 +1817,7 @@ function fcResultPayload(cell) {
 // rozlanego wyniku (bez <f>). `edits` zostaje bez zmian. Wołać po swbFormulaWhenIdle.
 function swbFormulaSaveEdits(edits) { return swbFormulaForFile(() => fcSaveEdits(edits)); }
 function fcSaveEdits(edits) {
+  if (fcIndexBuild && fcIndexBuild.wb === workbook) fcEnsureIndex(); // zapis tuż po wczytaniu: indeks jeszcze się buduje
   if (!FC || !workbook || !fcIndex || fcIndex.wb !== workbook) return edits;
   const out = { ...edits };
   const own = new Set(); // arkusze już skopiowane

@@ -108,7 +108,9 @@ const swbAnon = (() => {
       toastLeakOnSave: "Zapisano, ale oryginalne dane zostały jeszcze w {n} miejscach pliku (poza zakresem anonimizacji).",
       toastDraftAnon: "Ten szkic był anonimizowany w otwartym pliku. Przy zapisie apka wyczyści metadane i nieużywane teksty, ale pamięć zamian przepadła — przed udostępnieniem uruchom anonimizację jeszcze raz.",
       toastCleanRestored: "Zapisano szkic po anonimizacji: ślady wyczyszczone bez pamięci zamian z poprzedniej sesji — sprawdź notatki albo uruchom anonimizację jeszcze raz.",
-      toastCleanFailed: "Zapisano BEZ czyszczenia śladów anonimizacji (notatki, wykresy, tabele przestawne) — szczegóły w Logu. Zapisz jeszcze raz albo użyj „Zapisz kopię”.",
+      cleanFailedTitle: "Zapisać ten plik?",
+      cleanFailedMsg: "Nie udało się wyczyścić śladów po anonimizacji. Zapisany plik może zawierać prawdziwe nazwiska.",
+      cleanFailedSave: "Zapisz mimo to",
       fileSuffix: " — zanonimizowany",
       conf_high: "pewne", conf_medium: "prawdopodobne",
       sheetsN: "{n} ark.",
@@ -209,7 +211,9 @@ const swbAnon = (() => {
       toastLeakOnSave: "Saved, but original data is still in {n} places of the file (outside the anonymized scope).",
       toastDraftAnon: "This draft was anonymized in the open file. Saving will clean metadata and unused text, but the replacement memory is gone — run anonymization again before sharing.",
       toastCleanRestored: "Saved a draft after anonymization: traces cleaned without the previous session's replacement memory — check notes or run anonymization again.",
-      toastCleanFailed: "Saved WITHOUT cleaning anonymization traces (notes, charts, pivot tables) — see the Log. Save again or use “Save copy”.",
+      cleanFailedTitle: "Save this file?",
+      cleanFailedMsg: "The traces left by anonymization could not be cleaned. The saved file may contain real names.",
+      cleanFailedSave: "Save anyway",
       fileSuffix: " — anonymized",
       conf_high: "certain", conf_medium: "likely",
       sheetsN: "{n} sheets",
@@ -751,24 +755,34 @@ const swbAnon = (() => {
   }
 
   // Wpięte w buildOutputBytes (ui-controls.js): czyszczenie śladów przy zapisie po anonimizacji „w miejscu”.
+  // Gdy się nie uda, pyta; „Nie zapisuj” rzuca AbortError, czyli zapis kończy się jak po anulowaniu wyboru miejsca.
   async function cleanOnSave(bytes) {
     const c = swbAnonPendingCleanup;
-    if (!c || c.file !== swbFileId || typeof swbAnonCleanZip !== "function") return bytes;
+    if (!c || c.file !== swbFileId) return bytes;
+    let out = null;
     try {
       const chain = [];
       for (let x = c; x && x.file === swbFileId && chain.length < 20; x = x.prev) chain.unshift(x);
-      let out = null;
       for (const x of chain) {
         out = await swbAnonCleanZip(out ? out.bytes : bytes, x.session, x.opts, { personMethod: x.session.methods.person, headerCells: x.headerCells, protectedCells: x.protectedCells });
       }
+      if (out.report.warnings.includes("unresolvedSheets")) throw new Error("unresolvedSheets"); // części arkuszy nie znalazł, więc ich nie wyczyścił
       if (out.report.leaks.length) setTimeout(() => toast(tx("toastLeakOnSave", { n: out.report.leaks.length }), "warning"), 400);
       else if (chain.some((x) => x.restored)) setTimeout(() => toast(tx("toastCleanRestored"), "warning"), 400);
       swbAnon.lastReport = out.report;
       return out.bytes;
     } catch (err) {
       log(`Anonimizacja: czyszczenie śladów przy zapisie nie powiodło się (${err && err.message})`, "warning");
-      setTimeout(() => toast(tx("toastCleanFailed"), "error"), 400);
-      return bytes;
+      const answer = await appDialog({
+        title: tx("cleanFailedTitle"),
+        message: tx("cleanFailedMsg"),
+        actions: [
+          { label: t("dlgDontSave"), value: null, kind: "primary" },
+          { label: tx("cleanFailedSave"), value: "save", kind: "danger" },
+        ],
+      });
+      if (answer !== "save") throw new DOMException("Zapis zatrzymany: ślady po anonimizacji", "AbortError");
+      return out ? out.bytes : bytes;
     }
   }
 

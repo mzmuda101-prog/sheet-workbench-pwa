@@ -267,6 +267,7 @@ function swbFillTypeOf(v) {
 // z datami i formułami „Długość” po cichu wyczyściło dane — w Excelu też, ale tam od razu
 // widać, a tu użytkownik dowiadywał się po fakcie. Teraz mówimy wprost i podpowiadamy Cofnij.
 let swbFillDamage = null; // { formulas, cleared }
+let swbFillInto = null; // (wiersz arkusza, kolumna widoku) → czy to komórka docelowa wypełniania
 
 // Jedna komórka celu. Zwraca "ok" | "formula" (formuły nie dało się wpisać) | "skip".
 function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
@@ -274,11 +275,13 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
   if (dstCol < 0 || dstCol >= model.headers.length) return "skip";
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(dstCol)) return "skip";
   if (srcRow === dstRow && srcCol === dstCol) return "skip";
+  const srcRef = XLSX.utils.encode_cell({ r: srcRow.rowIndex0, c: currentStartCol + srcCol });
+  const srcCell = workbook.Sheets[currentSheetName]?.[srcRef];
+  if (swbMergeSkips(dstRow, dstCol, !item.copy || !!srcCell?.f || (srcRow.values?.[srcCol] ?? "") !== "",
+    (r, c) => swbFillInto(r, c) || (r === srcRow.rowIndex0 && c === srcCol))) return "skip";
   // format liczbowy NAJPIERW — zapis wartości zachowuje format komórki (i nie nadaje
   // automatycznego, gdy komórka już ma własny)
   if (typeof cfmtCopyNumFmt === "function") cfmtCopyNumFmt(srcRow, srcCol, dstRow, dstCol);
-  const srcRef = XLSX.utils.encode_cell({ r: srcRow.rowIndex0, c: currentStartCol + srcCol });
-  const srcCell = workbook.Sheets[currentSheetName]?.[srcRef];
   if (item.copy && srcCell && srcCell.f) {
     const text = typeof swbFormulaShifted === "function"
       ? swbFormulaShifted(currentSheetName, srcRef, dstRow.rowIndex0 - srcRow.rowIndex0, dstCol - srcCol) : null;
@@ -309,6 +312,9 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
 // dir = "down" | "right", toEnd = ostatni wiersz / kolumna celu. mode: "series" | "copy".
 function swbFillRange(model, src, dir, toEnd, { mode = "series", invert = false, quiet = false } = {}) {
   swbFillDamage = { formulas: 0, cleared: 0 };
+  const down = dir === "down";
+  const into = new Set(model.rows.slice(down ? src.rowEnd + 1 : src.rowStart, (down ? toEnd : src.rowEnd) + 1).map((row) => row.rowIndex0));
+  swbFillInto = (r, c) => into.has(r) && c >= (down ? src.colMin : src.colMax + 1) && c <= (down ? src.colMax : toEnd);
   let changed = 0;
   let skippedFormula = 0;
   const bump = (res) => { if (res === "ok") changed += 1; else if (res === "formula") skippedFormula += 1; };
@@ -349,6 +355,7 @@ function swbFillRange(model, src, dir, toEnd, { mode = "series", invert = false,
   } else if (!quiet) {
     toast(t("editToolNoChange"), "info");
   }
+  swbMergeSkippedTell();
   if (skippedFormula > 0) toast(t("fillSkippedFormulas", { count: skippedFormula }), "warning");
   const damage = swbFillDamage;
   swbFillDamage = null;
@@ -441,9 +448,10 @@ const swbFillHandle = (() => {
   }
 
   function cornerTd(rect) {
-    const row = rect.model.rows[rect.rowEnd];
+    const m = swbMergeAt(rect.model, rect.rowEnd, rect.colMax); // róg pod scaleniem: komórka, która je rysuje
+    const row = rect.model.rows[m ? m.top : rect.rowEnd];
     if (!row) return null;
-    return findCellElement({ rowKey: getRowSelectionKey(row), colIndex0: rect.colMax });
+    return findCellElement({ rowKey: getRowSelectionKey(row), colIndex0: m ? m.left : rect.colMax });
   }
 
   // Kółko zaznaczania (palec) jest też w Podglądzie — zaznaczanie to nie edycja, a Excel na

@@ -19,6 +19,7 @@ const swbChangedCarried = new Map();
 let swbChangedSaved = new Map();
 /** @type {{ wb: any, edits: Map<string, Map<string, string>> } | null} plik zbudowany, zapis jeszcze trwa */
 let swbChangedBuild = null;
+let swbChangedSaves = 0; // ile razy zapisano plik
 const swbChangedOnlyEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("changedOnly"));
 
 /** Wiersz (od 0) z adresu komórki „C7” → 6. */
@@ -76,6 +77,7 @@ function swbChangedSavedNow() {
   // @ts-ignore — globalne z core.js
   if (!b || b.wb !== workbook) return; // w trakcie zapisu plik wczytano od nowa — numery wierszy są już inne
   swbChangedSaved = b.edits;
+  swbChangedSaves += 1;
   swbChangedCarried.clear();
   // @ts-ignore — cell-notes.js
   if (swbChangedOnly === "unsaved" && typeof swbRerunFilters === "function") swbRerunFilters();
@@ -105,11 +107,17 @@ function swbChangedCarry() {
   swbChangedSaved = new Map();
 }
 /** Kopia i powrót przy Cofnij operacji na całym pliku (sheet-ops-ui.js fileState). */
-function swbChangedState() { return { carried: new Map([...swbChangedCarried].map(([k, set]) => [k, new Set(set)])), saved: swbChangedSaved }; }
+function swbChangedState() { return { carried: new Map([...swbChangedCarried].map(([k, set]) => [k, new Set(set)])), saved: swbChangedSaved, saves: swbChangedSaves }; }
 function swbChangedRestore(/** @type {ReturnType<typeof swbChangedState>} */ s) {
   swbChangedCarried.clear();
   s.carried.forEach((set, k) => swbChangedCarried.set(k, set));
   swbChangedSaved = s.saved;
+}
+/** Cofnij i Ponów operacji. Po zapisie zrobionym już po niej dawny punkt odniesienia jest nieaktualny: niezapisane są wiersze
+ * niezapisane tuż przed Cofnij (swbChangedCarry i swbChangedShift już je przeniosły), a poprawki z `edits` leżą w pliku na dysku. */
+function swbChangedStep(/** @type {ReturnType<typeof swbChangedState>} */ s, /** @type {Record<string, any>} */ edits) {
+  if (s.saves === swbChangedSaves) { swbChangedRestore(s); return; }
+  swbChangedSaved = new Map(Object.entries(edits).map(([sheet, cells]) => [sheet, new Map(Object.entries(cells || {}).map(([ref, p]) => [ref, swbEditKey(p)]))]));
 }
 function swbChangedRename(/** @type {string} */ from, /** @type {string} */ to) {
   [swbChangedSinceOpen, swbChangedCarried].forEach((m) => { const set = m.get(from); if (set) { m.delete(from); m.set(to, set); } });

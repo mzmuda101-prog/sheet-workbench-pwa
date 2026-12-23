@@ -236,7 +236,8 @@ function firstNavigableCell() {
 
 // Jedyny punkt wejścia Tabem: aktywna komórka, a gdy jej nie ma — pierwsza w widoku.
 function syncGridRovingTabindex(cell) {
-  const target = cell || findCellElement(focusedCellState) || firstNavigableCell();
+  // po Esc punktem wejścia zostaje ta sama komórka, inaczej Shift+Tab wpadałby z powrotem do pierwszej
+  const target = cell || findCellElement(focusedCellState) || tableEl.querySelector('tr[data-row-key] > td[tabindex="0"]') || firstNavigableCell();
   tableEl.querySelectorAll('tr[data-row-key] > td[tabindex="0"]').forEach((td) => {
     if (td !== target) td.removeAttribute("tabindex");
   });
@@ -273,6 +274,26 @@ function giveGridDomFocus() {
 function gridHasDomFocus() {
   const active = document.activeElement;
   return !!(active && (tbodyEl.contains(active) || !!active.closest?.("#dataTable tr.pre-row")));
+}
+
+// Esc zdjął zaznaczenie i fokus: następny Tab rusza stąd. Safari po blur() liczy od początku strony, więc oddajemy fokus komórce
+// (bez zaznaczania jej) tuż przed domyślnym ruchem przeglądarki.
+let swbGridLeft = false;
+document.addEventListener("focusin", () => { swbGridLeft = false; });
+document.addEventListener("pointerdown", () => { swbGridLeft = false; }, true);
+function swbTabFromGrid() {
+  if (!swbGridLeft || focusedCellState || document.activeElement !== document.body) return;
+  const cell = tableEl.querySelector('tr[data-row-key] > td[tabindex="0"]');
+  focusGridCell(cell);
+}
+
+// Czy Tab przechodzi po komórkach. Fokus na <body> (np. klik obok tabeli) też się liczy, bo pisanie trafia wtedy do zaznaczonej
+// komórki; nie liczy się pod oknem albo nakładką. Zaznaczony cały wiersz w Podglądzie to rekord, nie komórka: Tab wychodzi.
+function swbTabMoves() {
+  if (!focusedCellState || !(isCellSelectionMode() || swbIsEditMode() || isPreRowKey(focusedCellState.rowKey))) return false;
+  if (gridHasDomFocus()) return true;
+  return document.activeElement === document.body && !isQuickSearchPopupOpen() && tableEl.offsetParent !== null
+    && !tableEl.closest("[inert]") && !document.querySelector(".modal:not(.hidden)");
 }
 
 // Bieżący poziom zaznaczenia. Ustawiany przez gest (klik / Shift+klik / Shift+strzałka
@@ -428,6 +449,9 @@ function setFocusedCell(rowKey, colIndex0, options = {}) {
   if (!rowKey || !Number.isFinite(colIndex0) || colIndex0 < 0) {
     focusedCellState = null;
     syncFocusedCellInDom({ clearMissing: false });
+    // bez zaznaczenia nie ma gdzie pisać, więc ramka fokusu też znika; następny Tab rusza z tego miejsca strony
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (active?.matches("#dataTable tr[data-row-key] > td")) { active.blur(); swbGridLeft = true; }
     syncRangeHighlightInDom();
     updateCellStats();
     updateTableStatus(currentDisplayModel);
@@ -480,7 +504,38 @@ function swbRangeRowKeys(focus, end) {
   const at = (key) => rows.findIndex((row) => getRowSelectionKey(row) === key);
   const a = focus ? at(focus.rowKey) : -1;
   const b = end ? at(end.rowKey) : a;
-  return a < 0 || b < 0 ? [] : rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(getRowSelectionKey);
+  if (a < 0 || b < 0) return [];
+  const box = swbWidenToMerges(swbSelView(), { r1: Math.min(a, b), r2: Math.max(a, b), c1: Math.min(focus.colIndex0, (end || focus).colIndex0), c2: Math.max(focus.colIndex0, (end || focus).colIndex0) });
+  return rows.slice(box.r1, box.r2 + 1).map(getRowSelectionKey);
+}
+// Zakres, który dotyka scalenia, obejmuje je całe, jak w Excelu; każde dołożone może dotknąć następnego. Jedna komórka oraz całe
+// wiersze i kolumny zostają, jakie są: tak samo robi Excel, a „Usuń wiersze” nie może wziąć więcej, niż ktoś zaznaczył.
+/** @param {any} view @param {{ r1: number, r2: number, c1: number, c2: number }} box */
+function swbWidenToMerges(view, box) {
+  if (!currentMerges?.length || view.mode !== "wide" || selectionKind === "row" || (box.r1 === box.r2 && box.c1 === box.c2)
+    || (box.r1 === 0 && box.r2 === view.rows.length - 1) || (box.c1 === 0 && box.c2 >= view.headers.length - 1)) return box;
+  // stara tabela kończy się na limicie wierszy: dalszej części scalenia nie widać, więc Delete nie może tam sięgnąć
+  const last = Math.max(box.r2, (view.preCount || 0) + effectiveRowLimit() - 1);
+  let at = null; // wiersz arkusza → miejsce w widoku; dopiero, gdy jakieś scalenie leży w tych kolumnach
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const m of currentMerges) {
+      if (!m?.s || !m.e || m.e.c - currentStartCol < box.c1 || m.s.c - currentStartCol > box.c2) continue;
+      at ||= new Map(view.rows.map((/** @type {any} */ row, /** @type {number} */ i) => [row.rowIndex0, i]));
+      for (let r = m.s.r; r <= m.e.r; r++) {
+        const i = at.get(r);
+        if (i === undefined || i < box.r1 || i > box.r2) continue;
+        const w = swbMergeAt(view, i, Math.max(m.s.c - currentStartCol, box.c1));
+        if (!w) break;
+        w.bottom = Math.min(w.bottom, last);
+        if (w.top >= box.r1 && w.bottom <= box.r2 && w.left >= box.c1 && w.right <= box.c2) break;
+        box = { r1: Math.min(box.r1, w.top), r2: Math.max(box.r2, w.bottom), c1: Math.min(box.c1, w.left), c2: Math.max(box.c2, w.right) };
+        grew = true;
+        break;
+      }
+    }
+  }
+  return box;
 }
 function swbDropWidenedRange() {
   const known = selectedCellState?.rows;
@@ -537,6 +592,31 @@ function swbMergeAt(view, rowIndex, col) {
   let bottom = rowIndex;
   while (joined(bottom)) bottom++;
   return { top, left: m.s.c - currentStartCol, bottom, right: Math.min(m.e.c - currentStartCol, lastCol), endRow: m.e.r };
+}
+
+// Scalenie, które przykrywa komórkę arkusza (r = wiersz pliku, col = kolumna widoku), także gdy filtr ukrył jego początek i komórka
+// wygląda na zwykłą, pustą. Po zdjęciu filtra i w Excelu widać tylko wartość z lewego górnego rogu, więc wpis tutaj by zniknął.
+function swbUnderMerge(r, col) {
+  const c = currentStartCol + col;
+  return currentMerges?.find((m) => m?.s && m.e && r >= m.s.r && r <= m.e.r && c >= m.s.c && c <= m.e.c && (r !== m.s.r || c !== m.s.c)) || null;
+}
+function swbUnderMergeRefuse(r, col) {
+  const m = swbUnderMerge(r, col);
+  // filtr do zdjęcia tylko wtedy, gdy to on ukrył początek scalenia (po sortowaniu i przy przenoszeniu widać go na ekranie)
+  if (m) toast(t(swbRowGrow.filtered() && !swbSelView().rows.some((/** @type {any} */ x) => x.rowIndex0 === m.s.r) ? "mergeCoveredFilter" : "mergeCovered", { ref: XLSX.utils.encode_cell(m.s) }), "warning");
+  return !!m;
+}
+// Wklejanie i wypełnianie omijają takie komórki; liczymy te, przy których coś przepadło. shown(wiersz arkusza, kolumna widoku): czy
+// lewy górny róg scalenia też dostaje wartość albo jest jej źródłem, więc na ekranie nic nie zginęło.
+let swbMergeSkipped = 0;
+function swbMergeSkips(row, col, filled, shown) {
+  const m = swbUnderMerge(row.rowIndex0, col);
+  if (m && filled && !shown(m.s.r, m.s.c - currentStartCol)) swbMergeSkipped += 1;
+  return !!m;
+}
+function swbMergeSkippedTell() {
+  if (swbMergeSkipped) toast(t("mergeSkipped", { count: swbMergeSkipped }), "warning");
+  swbMergeSkipped = 0;
 }
 
 // Skąd liczy się ruch: ze scalenia od wiersza i kolumny sprzed wejścia, poza nim od samej komórki.
@@ -609,10 +689,10 @@ function getSelectionRectangle() {
   const anchorRowIdx = swbSelIndexOfKey(model, focusedCellState.rowKey);
   const endRowIdx = swbSelIndexOfKey(model, selectedCellState.rowKey);
   if (anchorRowIdx < 0 || endRowIdx < 0) return null;
-  const rowStart = Math.min(anchorRowIdx, endRowIdx);
-  const rowEnd = Math.max(anchorRowIdx, endRowIdx);
-  const colMin = Math.min(focusedCellState.colIndex0, selectedCellState.colIndex0);
-  const colMax = Math.max(focusedCellState.colIndex0, selectedCellState.colIndex0);
+  const { r1: rowStart, r2: rowEnd, c1: colMin, c2: colMax } = swbWidenToMerges(model, {
+    r1: Math.min(anchorRowIdx, endRowIdx), r2: Math.max(anchorRowIdx, endRowIdx),
+    c1: Math.min(focusedCellState.colIndex0, selectedCellState.colIndex0), c2: Math.max(focusedCellState.colIndex0, selectedCellState.colIndex0),
+  });
   const rowKeys = new Set();
   for (let i = rowStart; i <= rowEnd; i++) rowKeys.add(getRowSelectionKey(model.rows[i]));
   return {
@@ -1099,6 +1179,10 @@ function swbMoveBlock(s, dr, dc) {
   if (!swbBlockVisible(s.r1 + dr, s.r2 + dr)) { toast(t("pasteCutHidden"), "warning"); return false; }
   const hdrR = currentHeaderRow - 1;
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
+  for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) {
+    const cell = workbook.Sheets[currentSheetName][XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
+    if (cell && (cell.f || (cell.v != null && cell.v !== "")) && swbUnderMergeRefuse(r + dr, c + dc)) return false;
+  }
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
   if (dr === 0 && swbWholeColumnData(s)) { // całe kolumny: filtry i sortowanie idą za nimi, także przy Cofnij (undo.js)
@@ -1387,6 +1471,8 @@ async function pasteClipboardToSelection(opts = {}) {
     if (missing) targets = targets.concat(baseRows.slice(-missing));
     if (targets.includes(header)) targets[targets.indexOf(header)] = swbHeaderRowObj(); // z dołożonymi kolumnami
     const model = swbSelView();
+    const one = repeats && grid.length === 1 && grid[0].length === 1; // jedna wartość na całe zaznaczenie
+    const rowsIn = new Set(targets.map((row) => row.rowIndex0));
     const formulas = []; // po wartościach: wynik liczy się od razu z wklejonych danych, a lista ma gdzie się rozlać
     targets.forEach((row, rOff) => {
       for (let cOff = 0; cOff < w; cOff++) {
@@ -1397,6 +1483,7 @@ async function pasteClipboardToSelection(opts = {}) {
         if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
+        if (swbMergeSkips(row, col, String(raw).trim() !== "", (r, c) => one && rowsIn.has(r) && c >= at.col && c < at.col + w)) continue;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
           const text = clipFormulaText(own, src, row.rowIndex0, currentStartCol + col, cutElsewhere);
           if (text) { formulas.push({ row, col, src, text }); continue; }
@@ -1426,6 +1513,7 @@ async function pasteClipboardToSelection(opts = {}) {
   if (opts.text != null || opts.got) {
     if (typeof giveGridDomFocus === "function") giveGridDomFocus();
   }
+  swbMergeSkippedTell();
   if (skippedFormula > 0) toast(t("pasteSkippedFormulas", { count: skippedFormula }), "warning");
   if (asValues > 0) toast(t(own.file === swbFileId ? "pasteFormulasUnread" : "pasteFormulasAsValues", { count: asValues }), "warning");
   if (swbRowGrow.filtered() && targets.some((row, i) => i && row.rowIndex0 !== targets[i - 1].rowIndex0 + 1)) toast(t("pasteVisibleOnly"), "info");
@@ -1532,12 +1620,12 @@ function syncRangeHighlightInDom() {
   for (const [r, tr] of targets) {
     for (let c = rect.colMin; c <= rect.colMax; c++) {
       const td = tr.querySelector(`td[data-col-index="${c}"]`);
-      if (!td) continue; // np. komórka pokryta przez scalenie — obwódka może mieć tam lukę
+      if (!td) continue; // komórka pokryta przez scalenie: jego obwódkę niesie komórka z lewego górnego rogu
       td.classList.add("cell-in-range");
       if (r === rect.rowStart) td.classList.add("range-edge-top");
-      if (r === rect.rowEnd) td.classList.add("range-edge-bottom");
+      if (r + td.rowSpan - 1 >= rect.rowEnd) td.classList.add("range-edge-bottom");
       if (c === rect.colMin) td.classList.add("range-edge-left");
-      if (c === rect.colMax) td.classList.add("range-edge-right");
+      if (c + td.colSpan - 1 >= rect.colMax) td.classList.add("range-edge-right");
       // komórka aktywna (kotwica) — w Excelu zostaje niezabarwiona wewnątrz zakresu
       if (c === focusedCellState.colIndex0 && tr.dataset.rowKey === focusedCellState.rowKey) td.classList.add("range-anchor");
     }
@@ -4072,12 +4160,12 @@ if (theadEl && !theadEl.dataset.sortClickBound) {
 }
 
 // Wejście do siatki z klawiatury: Tab ląduje na komórce z tabindex="0" (roving),
-// a ten listener przekłada fokus DOM na model zaznaczania. Jeden listener na tbody
-// — przeżywa replaceChildren w renderTable, tak jak sort na thead.
+// a ten listener przekłada fokus DOM na model zaznaczania. Jeden listener na tabeli (komórki nad
+// nagłówkiem leżą w thead) — przeżywa replaceChildren w renderTable, tak jak sort na thead.
 // gridFocusSyncing odcina pętlę: nasz focusGridCell() → focusin → setFocusedCell() → …
-if (tbodyEl && !tbodyEl.dataset.gridFocusBound) {
-  tbodyEl.dataset.gridFocusBound = "1";
-  tbodyEl.addEventListener("focusin", (e) => {
+if (tableEl && !tableEl.dataset.gridFocusBound) {
+  tableEl.dataset.gridFocusBound = "1";
+  tableEl.addEventListener("focusin", (e) => {
     if (gridFocusSyncing) return;
     const td = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target)?.closest?.("td[data-col-index]"));
     if (!td) return; // m.in. fokus inputa edytora komórki — tam stan jest już ustawiony

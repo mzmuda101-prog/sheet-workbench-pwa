@@ -6,7 +6,7 @@
 //  (3) zwinięty sidebar znika z kolejności Tab (inert),
 //  (4) Ctrl+Alt+1/2/3 i F6 skaczą między panelem / paskiem / tabelą,
 //  (5) globalny handler nie zjada strzałek <select>om trybu/akcji szukania,
-// plus regresje na tym, co działało wcześniej: wyjście Tabem z siatki, edytor
+// plus regresje na tym, co działało wcześniej: wyjście z siatki (Esc, potem Tab), edytor
 // komórki (Enter/Esc), utrzymanie fokusu w polu szukania przy przebudowie tabeli.
 //
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
@@ -89,14 +89,19 @@ async function run() {
   check("wiersz się zmienił po ArrowDown",
     afterArrows.state?.rowKey !== afterJump.state?.rowKey, `${afterJump.state?.rowKey} → ${afterArrows.state?.rowKey}`);
 
-  // ── 3. REGRESJA: Tab z siatki wychodzi jednym skokiem (nie przez tysiące komórek)
+  // ── 3. Tab na zaznaczonej komórce = komórka obok (jak w Excelu, Mateusz 2026-12-23); z siatki wychodzi Esc, potem Tab, jednym skokiem
+  await page.keyboard.press("Tab");
+  await sleep(150);
+  const afterTab = await page.evaluate(() => document.activeElement?.dataset?.colIndex);
+  check("Tab przechodzi do komórki obok (kolumna 1→2)", afterTab === "2", `${afterTab}`);
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Tab");
   await sleep(150);
   const afterTabOut = await page.evaluate(() => ({
     tag: document.activeElement?.tagName,
     inGrid: document.getElementById("dataTable")?.contains(document.activeElement),
   }));
-  check("Tab wychodzi z siatki (nie skacze po komórkach)", !afterTabOut.inGrid, JSON.stringify(afterTabOut));
+  check("Esc, potem Tab: wyjście z siatki jednym skokiem", !afterTabOut.inGrid, JSON.stringify(afterTabOut));
 
   // ── 4. inert: zwinięty sidebar znika z kolejności Tab ─────────────────────────
   const inertState = await page.evaluate(() => {

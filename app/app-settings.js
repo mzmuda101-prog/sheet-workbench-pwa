@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.42", pl: [
+    "Tab na zaznaczonej komórce przechodzi do komórki obok, a Shift+Tab wraca, także bez wpisywania. Z tabeli wychodzisz klawiaturą tak: Esc, potem Tab.",
+    "Zakres, który dotyka scalonej komórki, obejmuje ją całą. Delete czyści też taką komórkę, a nigdy niczego, co nie jest podświetlone.",
+    "Gdy filtr ukrywa początek scalonej komórki, aplikacja nie przyjmie wpisu w jej dalszej części, bo nie byłoby go widać. Powie, w którą komórkę wpisać. Przy wklejaniu i wypełnianiu poda, ile takich komórek pominęła.",
+    "Gdy po ukryciu danych osobowych nie uda się wyczyścić z pliku śladów po nazwiskach, aplikacja zatrzyma zapis i zapyta, co zrobić. Dotąd zapisywała taki plik od razu.",
+    "Przy pliku z makrami (.xlsm) „Zapisz jako…” pyta o makra przed wyborem miejsca, więc „Anuluj” nie zostawi pustego pliku.",
+  ], en: [
+    "Tab on a selected cell goes to the next cell and Shift+Tab goes back, even without typing. To leave the table with the keyboard, press Esc, then Tab.",
+    "A range that touches a merged cell covers all of it. Delete clears that cell too, and never anything that isn't highlighted.",
+    "When a filter hides the start of a merged cell, the app won't take an entry in the rest of it, because it would not be visible. It tells you which cell to type in. When you paste or fill, it says how many such cells it skipped.",
+    "If traces of names can't be cleaned from the file after you hide personal data, the app stops saving and asks what to do. Until now it saved such a file right away.",
+    "For a file with macros (.xlsm), “Save as…” asks about macros before you choose the location, so “Cancel” can't leave an empty file.",
+  ] },
   { v: "v1.16.41", pl: [
     "Cofnij działa dalej po wstawieniu albo usunięciu wiersza lub kolumny: cofasz najpierw tę zmianę, a potem wcześniejsze wpisy, każdy w swojej komórce. Wcześniej historia w tym miejscu się kończyła.",
     "Zaznaczanie z Shiftem przechodzi przez scalone komórki i nie znika. Zakres wpisany w polu nazwy, na przykład D10:D12, obejmuje całą scaloną komórkę, od której się zaczyna.",

@@ -497,6 +497,7 @@ var sheetEditUi = (() => {
     const text = fxInput.value;
     if (text === fxBaseline) { setFxDirty(false); afterCommitMove(move); return true; }
     if (!swbEditGuard()) { revertFx(); return false; }
+    if (text !== "" && swbUnderMergeRefuse(a.row.rowIndex0, a.col)) return false; // tekst zostaje w polu
     const parsed = typeof parseCellInput === "function" ? parseCellInput(text, a.row.rowIndex0, a.col) : null;
     if (parsed && parsed.type === "formula" && typeof swbFormulaCommit !== "function") {
       toast(t("formulaEditBlocked"), "warning");
