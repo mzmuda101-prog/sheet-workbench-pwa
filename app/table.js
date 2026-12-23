@@ -995,6 +995,15 @@ function swbDataEdge(view, rowIdx, col, dir) {
   while (!filled(r, c) && inside(next())) [r, c] = next();
   return { r, c };
 }
+// Przykrytej części scalenia nie ma na ekranie i wpis by w niej przepadł: skok i pole nazwy stają na całym scaleniu, jak zwykła strzałka.
+// Zaznaczony cały wiersz w Podglądzie to rekord: scalenia się nie liczą (moveFocusedCell), a pisać i tak się tam nie da.
+const swbWholeAt = (view, r, c) => (isCellSelectionMode() || swbIsEditMode() ? swbMergeAt(view, r, c) : null);
+function swbFocusWhole(view, r, c) {
+  const into = swbWholeAt(view, r, c);
+  setFocusedCell(getRowSelectionKey(view.rows[into ? into.top : r]), into ? into.left : c, { scroll: true });
+  swbMergeLane = into && { rowKey: getRowSelectionKey(view.rows[r]), col: c };
+  return into;
+}
 // Ruch fokusu (extend=false) albo końca zaznaczenia (extend=true) do krawędzi danych.
 function swbJumpToEdge(dir, extend) {
   if (!focusedCellState) return false;
@@ -1008,14 +1017,10 @@ function swbJumpToEdge(dir, extend) {
     setSelectionKind("cell", { repaint: false });
     setSelectedCell(getRowSelectionKey(view.rows[r]), c, { scroll: true });
   } else {
-    // Przykrytej części scalenia nie ma na ekranie i wpis by w niej przepadł: skok staje na całym scaleniu, jak zwykła strzałka.
-    // Zaznaczony cały wiersz w Podglądzie to rekord: scalenia się nie liczą (moveFocusedCell), a pisać i tak się tam nie da.
-    const merged = (/** @type {number} */ r, /** @type {number} */ c) => (isCellSelectionMode() || swbIsEditMode() ? swbMergeAt(view, r, c) : null);
-    const at = swbLaneStart(view, merged(idx, from.colIndex0), idx, from.colIndex0);
+    const at = swbLaneStart(view, swbWholeAt(view, idx, from.colIndex0), idx, from.colIndex0);
     const { r, c } = swbDataEdge(view, at.row, at.col, dir);
-    const into = merged(r, c);
+    const into = swbFocusWhole(view, r, c);
     const vertical = dir === "down" || dir === "up";
-    setFocusedCell(getRowSelectionKey(view.rows[into ? into.top : r]), into ? into.left : c, { scroll: true });
     swbMergeLane = into && { rowKey: getRowSelectionKey(view.rows[vertical ? into.top : r]), col: vertical ? c : into.left };
   }
   return true;

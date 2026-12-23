@@ -597,8 +597,9 @@ var sheetEditUi = (() => {
     };
     const A = find(a);
     if (A.err) { toast(t(A.err, { ref: m[1] + m[2] }), "info"); return false; }
-    setFocusedCell(A.key, A.col, { scroll: true });
-    if (b) {
+    if (!b) { const view = swbSelView(); swbFocusWhole(view, swbSelIndexOfKey(view, A.key), A.col); }
+    else {
+      setFocusedCell(A.key, A.col, { scroll: true });
       const B = find(b);
       if (!B.err && typeof setSelectedCell === "function") setSelectedCell(B.key, B.col, { scroll: false });
     }
