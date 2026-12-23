@@ -79,6 +79,18 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
       const names = { pl: ["Nie|Odwróć", "Równe|Dokładnie", "Start|Zaczyna się", "Wzór|Regex"], en: ["Not|Invert", "Equal|Exact", "Start|Starts with", "Regex|Regex"] }[lang];
       check(`${width} ${lang}: podpisy pod znaczkami mieszczą się, pole ma 44 px i miejsce na tekst`, caps.field === 44 && caps.room >= caps.need && caps.flags.every((f, i) => f.shown && f.w <= f.box && `${f.short}|${f.name}` === names[i]), caps);
     }
+    // podpisy grup: widoczne, bliżej swojej grupy niż poprzedniej, i są jej nazwą dla czytnika
+    for (const [role, name] of [["radiogroup", "Co zrobić z wynikami"], ["group", "Gdzie i jak szukać"]]) {
+      const g = page.locator(POP).getByRole(role, { name, exact: true });
+      const gap = await page.evaluate(([n]) => {
+        const cap = [...document.querySelectorAll("#quickSearchPopup .qs-cap")].find((c) => c.textContent === n), r = cap.getBoundingClientRect();
+        const tiles = [...document.querySelectorAll("#quickSearchPopup :is(.qs-field input, .seg-group button, .qs-where > :not(.qs-cap))")].map((e) => e.getBoundingClientRect());
+        return [r.height, r.top - Math.max(...tiles.filter((t) => t.bottom <= r.top + 1).map((t) => t.bottom)), Math.min(...tiles.filter((t) => t.top >= r.bottom - 1).map((t) => t.top)) - r.bottom];
+      }, [name]);
+      check(`${width}: podpis „${name}” należy do swojej grupy`, await g.count() === 1 && gap[0] >= 12 && gap[1] > gap[2] && gap[2] >= 3, gap);
+    }
+    const high = await page.evaluate(() => document.querySelector(".quick-search-popup-box").offsetHeight);
+    check(`${width}: okno szukania z podpisami urosło najwyżej o 28 px (było 398)`, high <= 426, high);
     // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
     const same = [];
     for (const sel of [...["negate", "equals", "starts_with", "regex"].map((f) => `[data-qs-flag=${f}]`), ...["highlight", "cells", "filter-cells", "filter"].map((v) => `[role=radio][data-value=${v}]`), "#qsAllSheetsPopup", ".qs-operators-toggle"]) {

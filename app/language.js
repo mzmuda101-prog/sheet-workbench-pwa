@@ -4679,6 +4679,8 @@ const STATIC_TRANSLATIONS = {
     apply: "Zastosuj",
     quickSearchDialogAria: "Szybkie szukanie",
     searchInTable: "Szukaj w tabeli",
+    qsActionCap: "Co zrobić z wynikami",
+    qsWhereCap: "Gdzie i jak szukać",
     quickSearchPopupPlaceholder: "np. faktura...",
     quickSearchActionAria: "Akcja szybkiego szukania",
     quickSearchPopupActionAria: "Akcja szybkiego szukania w oknie",
@@ -5068,6 +5070,8 @@ const STATIC_TRANSLATIONS = {
     apply: "Apply",
     quickSearchDialogAria: "Quick search",
     searchInTable: "Search in table",
+    qsActionCap: "What to do with results",
+    qsWhereCap: "Where and how to search",
     quickSearchPopupPlaceholder: "e.g. invoice...",
     quickSearchActionAria: "Quick search action",
     quickSearchPopupActionAria: "Quick search action in dialog",
@@ -5610,6 +5614,8 @@ function applyStaticTranslations() {
   setText("#clearAllBtn", copy.clear);
   setText("#applyPickBtn", copy.apply);
   setText(".quick-search-popup-label", copy.searchInTable);
+  setText("#qsActionCap", copy.qsActionCap);
+  setText("#qsWhereCap", copy.qsWhereCap);
   setAttr("#quickSearchPopupInput", "placeholder", copy.quickSearchPopupPlaceholder);
   if (typeof syncNlqPlaceholder === "function") syncNlqPlaceholder();
   setAttr("#nlqInput", "aria-label", copy.nlqAria);

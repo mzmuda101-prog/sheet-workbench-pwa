@@ -3072,6 +3072,8 @@ function buildSegmentedFor(select) {
     select.addEventListener("change", () => syncSegmentedFrom(select));
   }
   group.setAttribute("aria-label", select.getAttribute("aria-label") || "");
+  const cap = select.getAttribute("aria-labelledby");
+  if (cap) group.setAttribute("aria-labelledby", cap);
   const frag = document.createDocumentFragment();
   Array.from(select.options).forEach((opt) => {
     const btn = document.createElement("button");

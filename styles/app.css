@@ -5714,6 +5714,9 @@ html.low-power .loading-overlay.is-file {
   margin-bottom: 6px;
   flex-wrap: wrap;
 }
+/* podpisy grup widać tylko na telefonie (ribbon.css); wszędzie są nazwami grup dla czytnika */
+.qs-where { display: contents; }
+.qs-cap { display: none; }
 .quick-search-popup-row input:not([type="checkbox"]),
 .nlq-row input,
 .fx-write-input {
