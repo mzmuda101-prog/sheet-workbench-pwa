@@ -707,7 +707,7 @@ const swbAnon = (() => {
   }
 
   // traces/noClean — warianty do testów (szukanie, który krok czyszczenia psuje plik)
-  async function buildCopyBytes(plan, traces = st.traces, noClean = false) {
+  async function buildCopyBytes(plan, traces = st.traces, noClean = false, target = saveTarget()) {
     const merged = {};
     Object.entries(pendingEdits || {}).forEach(([sn, cells]) => { Object.assign(pendingSheetEdits(sn, merged), cells); });
     plan.changes.forEach((ch) => {
@@ -723,14 +723,14 @@ const swbAnon = (() => {
       merged[ch.sheet][ref] = payload;
     });
     if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
+    target.check(); // inaczej kopia „bez nazwisk” powstałaby z innego, nietkniętego pliku
     const patched = await buildPatchedXlsx(originalFileBytes, merged, buildSheetFormulaMaps(), { layout: pendingLayout });
     if (noClean) return { bytes: patched, report: null };
     return swbAnonCleanZip(patched, plan.session, traces, { personMethod: st.methods.person, headerCells: st.scan.headerCells, protectedCells: st.scan.protectedCells });
   }
 
-  async function saveCopy(bytes) {
-    const base = typeof workbookBaseName === "function" ? workbookBaseName() : "plik";
-    const ext = currentFileName && /\.xlsm$/i.test(currentFileName) ? "xlsm" : "xlsx";
+  async function saveCopy(bytes, { base, name }) {
+    const ext = /\.xlsm$/i.test(name || "") ? "xlsm" : "xlsx";
     return saveFile(bytes, `${base}${tx("fileSuffix")}.${ext}`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fsaSaveTypes(ext));
   }
   async function saveFile(bytes, name, mime, types) {
@@ -756,8 +756,8 @@ const swbAnon = (() => {
 
   // Wpięte w buildOutputBytes (ui-controls.js): czyszczenie śladów przy zapisie po anonimizacji „w miejscu”.
   // Gdy się nie uda, pyta; „Nie zapisuj” rzuca AbortError, czyli zapis kończy się jak po anulowaniu wyboru miejsca.
-  async function cleanOnSave(bytes) {
-    const c = swbAnonPendingCleanup;
+  // c: czyszczenie z chwili składania pliku (Cofnij w trakcie zapisu go nie zdejmie)
+  async function cleanOnSave(bytes, c = swbAnonPendingCleanup) {
     if (!c || c.file !== swbFileId) return bytes;
     let out = null;
     try {
@@ -772,6 +772,7 @@ const swbAnon = (() => {
       swbAnon.lastReport = out.report;
       return out.bytes;
     } catch (err) {
+      if (c.file !== swbFileId) return bytes; // otwarto inny plik: ten zapis i tak zaraz się zatrzyma (saveTarget), więc bez pytania
       log(`Anonimizacja: czyszczenie śladów przy zapisie nie powiodło się (${err && err.message})`, "warning");
       const answer = await appDialog({
         title: tx("cleanFailedTitle"),
@@ -1087,10 +1088,9 @@ const swbAnon = (() => {
     if (st.keyPass !== st.keyPass2) return "rkMismatch";
     return null;
   }
-  async function saveReverseKey(plan) {
+  async function saveReverseKey(plan, { base, name: file } = saveTarget()) {
     try {
-      const base = typeof workbookBaseName === "function" ? workbookBaseName() : "plik";
-      const text = await T().encryptReverseKey(plan.changes.map((ch) => ({ sheet: ch.sheet, r: ch.r, c: ch.c, before: ch.before, after: ch.after ? ch.after.value : null })), st.keyPass, { file: currentFileName || base });
+      const text = await T().encryptReverseKey(plan.changes.map((ch) => ({ sheet: ch.sheet, r: ch.r, c: ch.c, before: ch.before, after: ch.after ? ch.after.value : null })), st.keyPass, { file: file || base });
       const name = await saveFile(new TextEncoder().encode(text), `${base}${tx("rkSuffix")}.json`, "application/json", [{ description: "JSON", accept: { "application/json": [".json"] } }]);
       if (name) toast(tx("rkSaved", { name, n: fmtN(plan.changes.length) }), "success");
       return name;
@@ -1730,21 +1730,23 @@ const swbAnon = (() => {
     if (!originalFileBytes || typeof buildPatchedXlsx !== "function") { toast(tx("noBytes"), "warning"); return; }
     R.run.disabled = true;
     R.status.textContent = tx("working");
+    const target = saveTarget();
     try {
       if (typeof ensureXlsxLibs === "function") await ensureXlsxLibs(false);
-      const { bytes, report } = await buildCopyBytes(plan);
+      const { bytes, report } = await buildCopyBytes(plan, st.traces, false, target);
+      target.check();
       report.partsChecked = report.partsChecked || 0;
-      const savedName = await saveCopy(bytes);
+      const savedName = await saveCopy(bytes, target);
       swbAnon.lastBytes = bytes;
       swbAnon.lastReport = report;
       R.status.textContent = "";
       if (savedName === null) { R.run.disabled = false; return; }
       log(`Anonimizacja: zapisano kopie ${savedName} (${plan.changes.length} komorek)`, "success");
-      if (st.keyOn) await saveReverseKey(plan);
+      if (st.keyOn) await saveReverseKey(plan, target);
       renderReport({ changed: plan.changes.length, savedName, report, links });
     } catch (err) {
       R.status.textContent = "";
-      toast(`${tx("noBytes")} (${err && err.message})`, "error");
+      if (!err || err.name !== "AbortError") toast(`${tx("noBytes")} (${err && err.message})`, "error");
     } finally {
       R.run.disabled = !(st.plan && st.plan.changes.length);
     }

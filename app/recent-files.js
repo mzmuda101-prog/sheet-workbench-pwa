@@ -95,11 +95,12 @@ const swbRecent = (() => {
   // Zapis (saveWorkbook / „Zapisz jako…”): kopia na liście = zapisana wersja. Pobranie w
   // Safari to inny plik niż oryginał, więc stary uchwyt (Chrome) wtedy przestaje pasować.
   async function noteSaved(name, data, handle) {
-    if (!currentId || !data) return;
+    const id = currentId; // po czekaniu może tu być już inny plik
+    if (!id || !data) return;
     try {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
       const recs = await list();
-      const prev = recs.find((r) => r.id === currentId);
+      const prev = recs.find((r) => r.id === id);
       if (!prev) return;
       const now = Date.now();
       const copy = bytes.length <= RECENT_MAX_BYTES;

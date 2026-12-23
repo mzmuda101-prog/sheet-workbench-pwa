@@ -10,15 +10,17 @@
 const SWB_WHATS_NEW = [
   { v: "v1.16.43", pl: [
     "„Zapisz jako…” najpierw przygotowuje plik, a dopiero potem pyta o miejsce. Gdy przygotowanie się nie uda, wskazany plik na dysku zostaje nietknięty, zamiast zrobić się pusty.",
+    "Gdy w trakcie zapisu otworzysz inny plik, aplikacja przerwie zapis i powie o tym, więc nic nie trafi do złego pliku. Zmiana wpisana w trakcie zapisu dalej liczy się jako niezapisana.",
     "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",
-    "Na telefonie i tablecie zmiana wysokości jednego wiersza nie ściska już całego arkusza po powrocie z innej karty.",
+    "Na telefonie i tablecie zmiana wysokości jednego wiersza nie ściska już całego arkusza po powrocie z innej karty. Tak samo plik, w którym własne ustawienie ma tylko ukryty wiersz, ma teraz zwykłą wysokość wierszy.",
     "Wysokość wiersza ustawiona palcem albo myszką zostaje taka, jaką widzisz, także przy powiększeniu. Samo kliknięcie krawędzi wiersza niczego już nie zmienia w pliku.",
     "Po zmianie gęstości zaznaczony wiersz zostaje w tym samym miejscu ekranu także na górze tabeli. Przy przejściu na niższe wiersze może się przesunąć, gdy nad nim nie ma już czego przewinąć.",
     "Filtr „tylko niezapisane zmiany” nadąża za Cofnij i Ponów, a klawisz Tab po kliknięciu w tło listy filtra już jej nie zamyka.",
   ], en: [
     "“Save as…” now prepares the file first and only then asks for the location. If preparing it fails, the file you would have picked stays untouched instead of ending up empty.",
+    "If you open another file while saving, the app stops the save and tells you, so nothing ends up in the wrong file. A change you type while saving still counts as unsaved.",
     "While a large file is being saved you see “Saving file...”, so you know the app is working.",
-    "On a phone or tablet, changing the height of one row no longer squeezes the whole sheet when you come back from another tab.",
+    "On a phone or tablet, changing the height of one row no longer squeezes the whole sheet when you come back from another tab. A file where only a hidden row has its own setting now gets the usual row height too.",
     "A row height you set by finger or mouse stays as you see it, also when zoomed in. Just clicking a row edge no longer changes anything in the file.",
     "After you change the density, the selected row stays in the same place on the screen at the top of the table too. With shorter rows it may still move when there is nothing left to scroll above it.",
     "The “unsaved changes only” filter keeps up with Undo and Redo, and Tab no longer closes the filter list after you click its background.",
