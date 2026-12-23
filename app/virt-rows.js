@@ -88,22 +88,6 @@ const swbVirt = (() => {
   function isForcedByUrl() { return urlForced !== null; }
   function isActive() { return !!st; }
 
-  function fixedHeightOf(row, useExcelLayout) {
-    let h = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
-    // tylko WŁASNA wysokość wiersza z pliku — domyślną arkusza (excelFileRowHeight) wiersz po narysowaniu
-    // przekracza o 1–2 px (czcionka, obramowanie), więc tu jej nie zakładamy: takie wiersze są mierzone.
-    // Wysokość z Excela rośnie razem z powiększeniem (identycznie jak excelFileRowHeight w table.js) —
-    // bez mnożenia przez zoom przy 110% model rozjeżdżał się o ~10% (>1000 px na 563 wierszach).
-    if (!h && useExcelLayout) {
-      const own = toPixelHeight(currentSheetRowHeights[row.rowIndex0]);
-      if (own) {
-        const zoom = (typeof zoomLevelEl !== "undefined" && parseFloat(zoomLevelEl.value)) || 1;
-        h = Math.round(own * zoom);
-      }
-    }
-    return h || 0;
-  }
-
   // Układ scaleń dla WSZYSTKICH wierszy (render dostaje go tylko dla pierwszych „limit” wierszy).
   function mergeLayoutFor(rows, colCount, model) {
     if (model.mode !== "wide" || !Array.isArray(currentMerges) || !currentMerges.length) return null;
@@ -620,11 +604,14 @@ const swbVirt = (() => {
     const keys = new Array(n);
     const keyIndex = new Map();
     const fixed = new Float32Array(n);
+    const scale = swbRowScale();
     for (let i = 0; i < n; i++) {
       const k = getRowSelectionKey(rows[i]);
       keys[i] = k;
       keyIndex.set(k, i);
-      fixed[i] = fixedHeightOf(rows[i], ctx.useExcelLayout);
+      // tylko WŁASNA wysokość wiersza — domyślną arkusza (excelFileRowHeight) wiersz po narysowaniu
+      // przekracza o 1–2 px (czcionka, obramowanie), więc tu jej nie zakładamy: takie wiersze są mierzone
+      fixed[i] = swbFixedRowHeight(rows[i], ctx.useExcelLayout, scale);
     }
     // Wiersze dobudowywane w trakcie przewijania: w tym samym środowisku, więc zawsze
     // wolno użyć ponownie tych, które już raz narysowaliśmy (wracają przy przewinięciu w górę).

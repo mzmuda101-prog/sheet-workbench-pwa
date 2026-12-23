@@ -101,13 +101,18 @@ var frameCompact = (() => {
   const zoomText = document.getElementById("zoomNowText");
   const densitySel = /** @type {HTMLSelectElement} */ (document.getElementById("rowDensity"));
   // "auto" (domyślna, etap 6a): mysz = Standardowa (23 px, blisko Excela), sam dotyk albo wstążka
-  // w gęstości Dotyk = Wygodna (29 px, łatwiej trafić palcem). Ręczny wybór zawsze wygrywa.
+  // w gęstości Dotyk = Wygodna (31 px, łatwiej trafić palcem). Ręczny wybór zawsze wygrywa.
+  // Arkusz z własnymi wysokościami wierszy = Standardowa także na dotyku, czyli tak jak w pliku
+  // (tak było, zanim gęstość zaczęła działać na takie pliki; bez tego urosłyby same o 40%).
   // Wygodna to "" (tak była zapisywana od zawsze), brak zapisu = Automatyczna.
   const DENSITIES = ["auto", "", "standard", "compact"];
   const fineMq = matchMedia("(any-pointer: fine)");
   let densityPref = "auto";
-  const autoDensity = () => (document.body.classList.contains("rb-touch") || !fineMq.matches ? "" : "standard");
+  const autoDensity = () => ((document.body.classList.contains("rb-touch") || !fineMq.matches) && !(currentSheetHasRowHeights && isExcelLayoutEnabled()) ? "" : "standard");
+  const densityName = (d) => t(`density_${d || "comfortable"}`);
+  const autoNow = () => `${t("densityNow")} ${densityName(autoDensity())}`;
 
+  const zoomPct = () => `${Math.round(parseFloat((zoomSel && zoomSel.value) || "1") * 100)}%`;
   function zoomOptions() { return zoomSel ? Array.from(zoomSel.options).map((o) => o.value) : []; }
   function setZoom(value) {
     if (!zoomSel || zoomSel.value === value) return;
@@ -122,7 +127,8 @@ var frameCompact = (() => {
     if (next) setZoom(next);
   }
   function syncZoomText() {
-    if (zoomText && zoomSel) zoomText.textContent = `${Math.round(parseFloat(zoomSel.value || "1") * 100)}%`;
+    if (zoomText && zoomSel) zoomText.textContent = zoomPct();
+    if (openMenu && openMenu.el.id === "zoomMenu") buildZoomMenu(openMenu.el);
   }
   const zoomOut = /** @type {HTMLButtonElement} */ (document.getElementById("zoomOutBtn"));
   const zoomIn = /** @type {HTMLButtonElement} */ (document.getElementById("zoomInBtn"));
@@ -130,17 +136,65 @@ var frameCompact = (() => {
   if (zoomIn) zoomIn.addEventListener("click", () => stepZoom(1));
   if (zoomSel) zoomSel.addEventListener("change", syncZoomText);
 
-  function setDensity(value, { save = true } = {}) {
-    densityPref = DENSITIES.includes(value) ? value : "auto";
+  // Wiersz, przy którym jest człowiek (aktywny, a gdy go nie widać — pierwszy pod nagłówkiem), zostaje po
+  // zmianie wysokości w tym samym miejscu ekranu. Zwraca funkcję do wywołania po przebudowie tabeli.
+  function holdRow() {
+    const wrap = tableWrapEl;
+    if (!wrap || !tbodyEl || !theadEl) return null;
+    const top = () => Math.max(wrap.getBoundingClientRect().top,
+      ...Array.from(theadEl.querySelectorAll("tr.guide-row > th:first-child, tr.header-row > th:first-child"), (th) => th.getBoundingClientRect().bottom));
+    const bottom = () => wrap.getBoundingClientRect().top + wrap.clientTop + wrap.clientHeight;
+    const y0 = top();
+    const y1 = bottom();
+    const seen = /** @type {HTMLElement[]} */ (Array.from(tbodyEl.querySelectorAll("tr[data-row-key]"))).filter((tr) => {
+      const r = tr.getBoundingClientRect();
+      return r.bottom > y0 + 1 && r.top < y1 - 1;
+    });
+    const active = focusedCellState && seen.find((tr) => tr.dataset.rowKey === focusedCellState.rowKey);
+    const row = active || seen[0];
+    const atTop = wrap.scrollTop < 2;
+    if (!row || (atTop && !active)) return null;
+    const key = row.dataset.rowKey;
+    const r0 = row.getBoundingClientRect();
+    return () => {
+      const tr = (swbVirt.isActive() && swbVirt.ensureRowRendered(key)) || tbodyEl.querySelector(`tr[data-row-key="${CSS.escape(key)}"]`);
+      if (!tr) return;
+      let r = tr.getBoundingClientRect();
+      const off = r0.top - y0;
+      // wiersz schowany częściowo pod nagłówkiem: chowa się ta sama jego część
+      if (!atTop) wrap.scrollTop += r.top - top() - (off < 0 ? (off * r.height) / r0.height : off);
+      r = tr.getBoundingClientRect();
+      if (active && r.bottom > bottom()) wrap.scrollTop += r.bottom - bottom();
+    };
+  }
+
+  function applyDensity() {
     const v = densityPref === "auto" ? autoDensity() : densityPref;
     const changed = (root.dataset.density || "") !== v;
     if (v) root.dataset.density = v; else delete root.dataset.density;
+    syncAutoNow();
+    return changed;
+  }
+  // Napis „teraz …” przy Automatycznej: Plik → Opcje i lista w panelu Widok (dymek powiększenia ma własny)
+  function syncAutoNow() {
+    const el = document.getElementById("rowDensNow");
+    if (el) el.textContent = densityPref === "auto" ? `${densityName("auto")}: ${autoNow()}` : "";
+    if (densitySel) densitySel.options[0].textContent = `${densityName("auto")} (${autoNow()})`;
+  }
+  // z renderTable, przed narysowaniem wierszy: nowy arkusz może mieć własne wysokości
+  function syncAuto() { if (densityPref === "auto") applyDensity(); }
+
+  function setDensity(value, { save = true } = {}) {
+    densityPref = DENSITIES.includes(value) ? value : "auto";
+    const drawn = typeof currentHeaders !== "undefined" && currentHeaders.length > 0;
+    const back = drawn ? holdRow() : null;
+    const changed = applyDensity();
     if (densitySel && densitySel.value !== densityPref) densitySel.value = densityPref;
     /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#rowDensSeg [data-density]")).forEach((b) => b.setAttribute("aria-checked", String((b.dataset.density === "comfortable" ? "" : b.dataset.density) === densityPref)));
     if (save) writeLS(SWB_DENSITY_KEY, densityPref);
     if (typeof syncFrozenHeaderMetrics === "function") syncFrozenHeaderMetrics();
     if (typeof syncTableViewportHeight === "function") syncTableViewportHeight();
-    if (changed && typeof renderActiveTable === "function" && typeof currentHeaders !== "undefined" && currentHeaders.length) renderActiveTable();
+    if (changed && drawn) { renderActiveTable(); if (back) back(); }
     if (openMenu && openMenu.el.id === "zoomMenu") openMenu.build(openMenu.el);
   }
   if (densitySel) densitySel.addEventListener("change", () => setDensity(densitySel.value));
@@ -155,9 +209,14 @@ var frameCompact = (() => {
 
   function buildZoomMenu(el) {
     el.setAttribute("aria-label", t("zoomMenuAria"));
+    // przebudowa po kliknięciu nie może zabrać fokusu z klawiatury
+    const focusAt = Array.from(el.querySelectorAll("button")).indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     const head = document.createElement("div");
-    head.className = "app-menu-cap";
-    head.textContent = t("zoomMenuZoom");
+    head.className = "app-menu-cap zoom-cap";
+    const pct = document.createElement("span");
+    pct.className = "zoom-cap-now";
+    pct.textContent = zoomPct(); // także 110% i inne wartości spoza przycisków
+    head.append(t("zoomMenuZoom"), pct);
     const presets = document.createElement("div");
     presets.className = "zoom-presets";
     ["0.75", "0.9", "1", "1.25", "1.5"].forEach((v) => {
@@ -181,15 +240,22 @@ var frameCompact = (() => {
       b.setAttribute("aria-checked", String(d === cur));
       const name = document.createElement("span");
       name.className = "app-menu-item-text";
-      name.textContent = t(`density_${d || "comfortable"}`);
+      name.textContent = densityName(d);
+      if (d === "auto") {
+        const now = document.createElement("small");
+        now.textContent = autoNow();
+        name.appendChild(now);
+      }
       const lines = document.createElement("span");
       lines.className = `density-glyph density-glyph-${d || "comfortable"}`;
       lines.setAttribute("aria-hidden", "true");
       b.append(lines, name);
+      if (d === cur) b.insertAdjacentHTML("beforeend", '<svg class="density-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>');
       b.addEventListener("click", () => setDensity(d));
       return b;
     });
     el.replaceChildren(head, presets, cap2, ...opts);
+    if (focusAt >= 0) el.querySelectorAll("button")[focusAt]?.focus();
   }
 
   // ── pasek ikon panelu (≥1024 px) ───────────────────────────────────────────
@@ -399,7 +465,8 @@ var frameCompact = (() => {
     const mm = document.getElementById("moreMenu"); if (mm) mm.setAttribute("aria-label", t("moreMenuLabel"));
     if (rail) rail.setAttribute("aria-label", t("railAria"));
     const dl = document.getElementById("rowDensityLabel"); if (dl) dl.textContent = t("densityLabel");
-    if (densitySel) Array.from(densitySel.options).forEach((o) => { o.textContent = t(`density_${o.value || "comfortable"}`); });
+    if (densitySel) Array.from(densitySel.options).forEach((o) => { o.textContent = densityName(o.value); });
+    syncAutoNow();
     if (zoomOut) zoomOut.setAttribute("aria-label", t("zoomOutAria"));
     if (zoomIn) zoomIn.setAttribute("aria-label", t("zoomInAria"));
     if (sheetBtn) sheetBtn.setAttribute("aria-label", t("fmtSheetAria"));
@@ -436,5 +503,5 @@ var frameCompact = (() => {
   setDensity(savedDensity == null ? "auto" : savedDensity, { save: false });
   syncRailClasses();
   sync();
-  return { sync, setDensity, setPinned, openGroup, closeFlyout, closeMenu, get pinned() { return pinned; } };
+  return { sync, setDensity, syncAuto, setPinned, openGroup, closeFlyout, closeMenu, get pinned() { return pinned; } };
 })();

@@ -660,7 +660,7 @@ async function run() {
     await sleep(400);
     const touchBtn = await page.evaluate(() => Math.round(document.querySelector("#rbPanel-home .rb-btn").getBoundingClientRect().height));
     check("O6. Dotyk: przyciski poleceń 36 px", touchBtn === 36, touchBtn);
-    check("O6. Wygodna: wiersze 29 px", (await rowH()) === 29, await rowH());
+    check("O6. Wygodna: wiersze 31 px", (await rowH()) === 31, await rowH());
     {
       const cell = (r, c) => page.locator(`#dataTable tbody tr[data-row-key]:nth-child(${r}) td[data-col-index="${c}"]`).boundingBox();
       const a = await cell(8, 1), z = await cell(10, 2);
@@ -707,7 +707,7 @@ async function run() {
     const cls = await page.evaluate(() => document.body.className);
     check("O6. iPad pionowo: domyślnie Chowaj przy przewijaniu + Dotyk", /rb-show-auto/.test(cls) && /rb-touch/.test(cls), cls);
     const rh = await page.evaluate(() => Math.round(document.querySelector("#dataTable tbody tr[data-row-key]:nth-child(6)").getBoundingClientRect().height));
-    check("O6. iPad: wiersze automatycznie 29 px (Wygodna)", rh === 29, rh);
+    check("O6. iPad: wiersze automatycznie 31 px (Wygodna)", rh === 31, rh);
     await page.setViewportSize({ width: 1180, height: 820 });
     await sleep(400);
     const cls2 = await page.evaluate(() => document.body.className);

@@ -2192,19 +2192,42 @@ function toPixelWidth(meta) {
   return null;
 }
 
-// Wysokość wiersza z pliku (Wymiary z Excela): własna z <row ht>, a bez niej domyślna arkusza
+// Gęstość wierszy to skala ekranu, jak powiększenie: wysokości z pliku i przeciągnięte trzymamy w miarze
+// pliku, a na ekranie mnożymy. Dlatego wyższe wiersze zostają proporcjonalnie wyższe, a zapis nic o niej nie wie.
+// Wiersze bez ustalonej wysokości dostają to samo z odstępów w CSS (:root[data-density]).
+const DENSITY_SCALE = { standard: 1, compact: 0.82 };
+const DENSITY_SCALE_COMFORTABLE = 1.4; // Wygodna = brak data-density
+function swbRowScale() {
+  const zoom = (typeof zoomLevelEl !== "undefined" && zoomLevelEl && parseFloat(zoomLevelEl.value)) || 1;
+  const density = document.documentElement.dataset.density;
+  const factor = zoom * (DENSITY_SCALE[density] || DENSITY_SCALE_COMFORTABLE);
+  if (density !== "compact") return { factor, min: 0 };
+  // Kompaktowa: nie niżej niż linia tekstu (1 em, app.css) i ramka, inaczej model wysokości rozjeżdża się z ekranem
+  const font = (isExcelLayoutEnabled() && workbook && getWorkbookDefaultFontSize(workbook)) || 12.5;
+  return { factor, min: Math.ceil(font * zoom) + 1 };
+}
+const swbScaleRowPx = (px, scale) => Math.max(scale.min, Math.round(px * scale.factor));
+
+// Ustalona wysokość wiersza na ekranie (0 = brak): przeciągnięta > „Wysokość wierszy (px)” > własna z pliku.
+// Pole „Wysokość wierszy (px)” to wprost piksele ekranu, więc bez skali.
+function swbFixedRowHeight(row, useExcelLayout, scale = swbRowScale()) {
+  const manual = manualRowHeights[row.rowIndex0];
+  if (manual) return swbScaleRowPx(manual, scale);
+  if (manualRowHeightAll > 0) return manualRowHeightAll;
+  const own = useExcelLayout ? toPixelHeight(currentSheetRowHeights[row.rowIndex0]) : 0;
+  return own ? swbScaleRowPx(own, scale) : 0;
+}
+
+// Wysokość wiersza bez własnej w pliku (Wymiary z Excela): domyślna arkusza
 // (<sheetFormatPr defaultRowHeight>) — Excel tak rysuje wiersze bez „ht” („bazy” od wiersza 24:
 // 14 pt, a apka dawała ~31 px). Wiersz z tekstem w kilku liniach Excel by dopasował — tu też.
 function excelFileRowHeight(row) {
-  const zoom = (typeof zoomLevelEl !== "undefined" && parseFloat(zoomLevelEl.value)) || 1; // rośnie z powiększeniem, jak szerokości
-  const own = toPixelHeight(currentSheetRowHeights[row.rowIndex0]);
-  if (own) return Math.round(own * zoom);
   const pt = typeof currentSheetDefaultRowPt === "number" ? currentSheetDefaultRowPt : 0;
   if (!(pt > 0)) return 0;
   // Nowy silnik (przewijanie wirtualne) też dostaje tę wysokość (2026-11-02): traktuje ją jak szacunek
-  // i mierzy narysowane wiersze (virt-rows fixedHeightOf bierze tylko WŁASNE wysokości z pliku).
+  // i mierzy narysowane wiersze (swbFixedRowHeight bierze tylko WŁASNE wysokości z pliku).
   if (Array.isArray(row.display) && row.display.some((d) => typeof d === "string" && d.includes("\n"))) return 0;
-  return Math.max(18, Math.round(((pt * 96) / 72) * zoom));
+  return swbScaleRowPx(Math.max(18, (pt * 96) / 72), swbRowScale());
 }
 
 function toPixelHeight(meta) {
@@ -3098,8 +3121,7 @@ function refreshReusedRow(tr, row, rowPos, model, useExcelLayout, pulseMatches) 
     }
   }
 
-  let rowH = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
-  if (!rowH && useExcelLayout) rowH = excelFileRowHeight(row);
+  const rowH = swbFixedRowHeight(row, useExcelLayout) || (useExcelLayout ? excelFileRowHeight(row) : 0);
   setRowFixedHeight(tr, rowH);
   if (rowH) classes.push("row-fixed-height");
   tr.className = classes.join(" ");
@@ -3187,8 +3209,7 @@ function buildTableRow(ctx, row, rowPos) {
     tr.dataset.rowIndex = String(row.rowIndex0);
   }
   // Wysokość wiersza: ręczne przeciąganie > jednolita z pola > z pliku (Wymiary z Excela).
-  let rowH = manualRowHeights[row.rowIndex0] || (manualRowHeightAll > 0 ? manualRowHeightAll : 0);
-  if (!rowH && useExcelLayout) rowH = excelFileRowHeight(row);
+  const rowH = swbFixedRowHeight(row, useExcelLayout) || (useExcelLayout ? excelFileRowHeight(row) : 0);
   if (rowH) {
     setRowFixedHeight(tr, rowH);
     tr.classList.add("row-fixed-height");
@@ -3519,6 +3540,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   const keepScrollTop = sameSheet && tableWrapEl ? tableWrapEl.scrollTop : null;
   const keepView = sameSheet && typeof swbVirt !== "undefined" && swbVirt.isActive() ? swbVirt.viewAnchor() : null;
   _renderedSheet = { wb: workbook, name: currentSheetName };
+  if (typeof frameCompact !== "undefined") frameCompact.syncAuto(); // Automatyczna zależy też od arkusza
   theadEl.replaceChildren();
   tbodyEl.replaceChildren();
 

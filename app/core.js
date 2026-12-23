@@ -840,6 +840,7 @@ let currentMerges = [];
 let currentHeaderStyles = [];
 let currentSheetColWidths = [];
 let currentSheetRowHeights = {};
+let currentSheetHasRowHeights = false; // arkusz wczytany z własnymi wysokościami (przeciągnięcie wiersza tego nie zmienia)
 let currentWorkbookStats = null;
 let currentSheetStats = null;
 let currentKpiEntries = [];
@@ -864,7 +865,7 @@ let lastPickerTriggerEl = null;
 let sortState = { col: "", dir: "asc" };
 let multiSortState = [];
 let manualColumnWidths = {};
-let manualRowHeights = {};   // rowIndex0 -> px (ręczne przeciąganie pojedynczych wierszy)
+let manualRowHeights = {};   // rowIndex0 -> px w mierze pliku, czyli bez powiększenia i gęstości (przeciąganie; table.js swbFixedRowHeight)
 let manualRowHeightAll = 0;  // px > 0 = jednolita wysokość wszystkich wierszy (pole w „Widok")
 let manualColWidthAll = 0;   // px > 0 = jednolita szerokość wszystkich kolumn (pole w „Widok")
 let hasUnsavedChanges = false;
@@ -903,7 +904,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.36";
+const APP_BUILD_VERSION = "v1.16.37";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;

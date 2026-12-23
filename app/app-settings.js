@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.37", pl: [
+    "Gęstość wierszy działa teraz także w plikach, które mają własne wysokości wierszy. Standardowa pokazuje je tak jak w pliku, Wygodna jest wyraźnie wyższa, a Kompaktowa niższa. Wyższe wiersze zostają proporcjonalnie wyższe.",
+    "To zmiana tylko na ekranie: zapisany plik zachowuje swoje wysokości. Po zmianie gęstości zostajesz przy tym samym wierszu.",
+    "W menu powiększenia wybrana gęstość ma ptaszek, Automatyczna mówi, którą gęstość teraz stosuje, a na górze widać aktualne powiększenie, na przykład 110%.",
+  ], en: [
+    "Row density now also works in files that have their own row heights. Standard shows them as in the file, Comfortable is clearly taller and Compact is shorter. Taller rows stay taller in proportion.",
+    "This only changes the screen: the saved file keeps its row heights. After you change the density, you stay at the same row.",
+    "In the zoom menu the chosen density has a check mark, Automatic says which density it is using now, and the current zoom, such as 110%, is shown at the top.",
+  ] },
   { v: "v1.16.36", pl: [
     "Na telefonie górny pasek ma stałą wysokość. Wcześniej po Cofnij robiły się z niego dwie linie, tabela zjeżdżała w dół i liczba mogła trafić do innej komórki, niż chcesz.",
     "Wycofany wpis nie zostawia śladów: znika też format daty i wiersz na liście „Zmienione wiersze”. Po wypełnianiu uchwytem tabela pokazuje nowe liczby także wtedy, gdy w tle liczą się formuły.",
