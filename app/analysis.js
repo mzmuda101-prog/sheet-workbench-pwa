@@ -2350,16 +2350,19 @@ function formatColumnProfileRange(profile) {
   return "";
 }
 
-function collectColumnProfiles() {
+// Kolumna po kolumnie (yield po każdej), żeby liczenie po wpisie dało się podzielić na krótkie kawałki.
+function* columnProfileSteps() {
   // Profile liczymy po WIDOCZNYM (przefiltrowanym) zbiorze — żeby „% wypełnienia",
   // liczba unikatów, zakresy itp. odpowiadały temu, co user widzi po filtrze, a nie
   // całemu plikowi. (W trybie „zaznacz"/podgląd viewRows = wszystkie, więc bez filtra
   // wynik jest jak dawniej.)
-  if (!currentHeaders.length || !viewRows.length) return [];
-  const totalRows = viewRows.length;
+  const rows = viewRows;
+  if (!currentHeaders.length || !rows.length) return [];
+  const totalRows = rows.length;
   const realCols = swbRealHeaderCount();
   const totals = swbTotalCells();
-  const profiles = currentHeaders.map((header, colIdx) => {
+  yield;
+  const profileOf = (header, colIdx) => {
     const stats = {
       totals: 0, // komórki podsumowań („Razem”) — poza profilem: nie są danymi kolumny
       nonEmpty: 0,
@@ -2377,7 +2380,7 @@ function collectColumnProfiles() {
       unique: new Map(),
     };
 
-    viewRows.forEach((row) => {
+    rows.forEach((row) => {
       const value = row.values[colIdx];
       const displayValue = getDisplayValue(row, colIdx);
       const text = String(displayValue ?? "").trim();
@@ -2474,7 +2477,12 @@ function collectColumnProfiles() {
       flags,
       score,
     };
-  });
+  };
+  const profiles = [];
+  for (const [colIdx, header] of currentHeaders.entries()) {
+    profiles.push(profileOf(header, colIdx));
+    yield;
+  }
 
   return profiles.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
@@ -2483,15 +2491,70 @@ function collectColumnProfiles() {
   });
 }
 
-// Przelicz profile kolumn tylko gdy zmienił się widoczny zbiór (viewRows to świeża
-// tablica po każdym filtrze/sortowaniu), inaczej no-op. Memoizacja po referencji —
-// żeby wspólni konsumenci (profil + podsumowanie) nie liczyli dwa razy w tej samej turze.
+// Profile kolumn (Σ w dolnym pasku, „Układ arkusza”) są aktualne, gdy zgadza się i zestaw wierszy (viewRows to
+// świeża tablica po każdym filtrze/sortowaniu), i pokolenie danych (sheetDataStamp). Nowy zestaw wierszy liczymy od
+// razu, raz dla wszystkich. Sama zmiana danych (wpis, wklejenie, Cofnij, wynik z Workera…) liczy się chwilę później
+// i po kawałku: 15 tys. wierszy × 20 kolumn to ok. 115 ms, a pisanie nie może na to czekać. Do tego czasu pasek ma
+// aria-busy, a stare sumy są przygaszone (app.css).
 /** @type {any} */
 let lastProfiledViewRows = false;
-function ensureColumnProfilesFresh() {
-  if (viewRows === lastProfiledViewRows) return;
+let lastProfiledStamp = -1;
+let columnProfilesTimer = 0;
+/** @type {{ steps: Generator<void, any[], void>, stamp: number } | null} */
+let columnProfilesJob = null;
+const COLUMN_PROFILES_DELAY_MS = 120;
+
+function setColumnProfiles(profiles) {
   lastProfiledViewRows = viewRows;
-  currentColumnProfiles = collectColumnProfiles();
+  lastProfiledStamp = sheetDataStamp;
+  currentColumnProfiles = profiles;
+  columnProfilesSettled();
+}
+
+function columnProfilesSettled() {
+  columnProfilesJob = null;
+  clearTimeout(columnProfilesTimer);
+  columnProfilesTimer = 0;
+  if (cellStatsBarEl) cellStatsBarEl.removeAttribute("aria-busy");
+}
+
+function ensureColumnProfilesFresh() {
+  if (viewRows === lastProfiledViewRows) return; // zmienione same dane: policzy je scheduleColumnProfiles
+  const steps = columnProfileSteps();
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  setColumnProfiles(step.value);
+}
+
+// Wołane przez bumpSheetDataStamp, czyli przy każdej zmianie danych — także 500 razy w jednym wklejeniu.
+function scheduleColumnProfiles() {
+  if (columnProfilesTimer) return;
+  if (cellStatsBarEl) cellStatsBarEl.setAttribute("aria-busy", "true");
+  columnProfilesTimer = window.setTimeout(runColumnProfiles, COLUMN_PROFILES_DELAY_MS);
+}
+
+function runColumnProfiles() {
+  columnProfilesTimer = 0;
+  // inny zestaw wierszy: policzy go render tego widoku (ensureColumnProfilesFresh)
+  if (viewRows !== lastProfiledViewRows || lastProfiledStamp === sheetDataStamp) { columnProfilesSettled(); return; }
+  const scrolling = typeof swbVirt !== "undefined" && swbVirt.isScrolling && swbVirt.isScrolling();
+  if (scrolling || (columnProfilesJob && columnProfilesJob.stamp !== sheetDataStamp)) {
+    if (!scrolling) columnProfilesJob = null; // dane zmieniły się w trakcie — od nowa, po przerwie
+    scheduleColumnProfiles();
+    return;
+  }
+  if (!columnProfilesJob) columnProfilesJob = { steps: columnProfileSteps(), stamp: sheetDataStamp };
+  const end = performance.now() + 8;
+  let step = columnProfilesJob.steps.next();
+  while (!step.done && performance.now() < end) step = columnProfilesJob.steps.next();
+  if (!step.done) { columnProfilesTimer = window.setTimeout(runColumnProfiles, 0); return; }
+  setColumnProfiles(step.value);
+  renderCellStats();
+  for (const key of ["inspector", "columns"]) {
+    const meta = ANALYSIS_PANELS[key];
+    if (analysisPanelIsOpen(meta.panelId)) meta.fn();
+    else meta.dirty = true; // przerysuje się przy otwarciu
+  }
 }
 
 function renderColumnProfiles() {

@@ -170,8 +170,10 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
     same(`${sys}: oglądanie nie zmienia pliku`, await page.evaluate(() => hasUnsavedChanges), false);
     await run(page, () => { T.type("F2", "10:30"); T.type("F3", "7:05"); T.type("F4", "22:00"); T.type("F5", "9:00"); });
     same(`${sys}: pasek, godziny wpisane`, stats(await page.evaluate(() => T.pick("F2", "F5"))), ["48:35", "12:08:45", "7:05", "22:00"]);
+    // „Wpisane” też jest w pasku: wpisane przed chwilą 10:30 + 7:05 + 22:00 + 9:00 (do v1.16.27 pasek pokazywał je dopiero po sortowaniu)
+    await page.waitForFunction(() => !document.getElementById("cellStatsBar").hasAttribute("aria-busy"));
     same(`${sys}: sumy całego widoku bez godzin z zegara`, await page.evaluate(() => { setSelectedCell("", -1); setFocusedCell("", -1); return Object.fromEntries([...document.querySelectorAll("#cellStatsBar .cell-stat")].map((e) => [e.querySelector(".cell-stat-label").textContent, e.querySelector(".cell-stat-value").textContent])); }),
-      { "Σ Czas pracy": "53:30", "Σ Liczba": "14", "Σ Podwojnie": "107:00" });
+      { "Σ Czas pracy": "53:30", "Σ Liczba": "14", "Σ Podwojnie": "107:00", "Σ Wpisane": "48:35" });
     same(`${sys}: raport podaje sumę i średnią godzin`, await page.evaluate(() => {
       window.__report.open();
       const txt = document.getElementById("rpPage").innerText;

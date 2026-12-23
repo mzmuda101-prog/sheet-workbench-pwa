@@ -732,6 +732,7 @@ let currentVolatileDateSheets = null; // arkusze z TODAY()/NOW() (z WASM; null =
 function bumpSheetDataStamp() {
   sheetDataStamp += 1;
   currentVolatileDateSheets = null;
+  if (typeof scheduleColumnProfiles === "function") scheduleColumnProfiles(); // Σ w pasku i profile kolumn (analysis.js)
 }
 
 // <Relationship …/> → Map(Id → Target) BEZ względu na kolejność atrybutów. Excel pisze
@@ -899,7 +900,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.28";
+const APP_BUILD_VERSION = "v1.16.30";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
