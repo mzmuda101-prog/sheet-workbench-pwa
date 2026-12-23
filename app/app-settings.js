@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.40", pl: [
+    "Okno „Szukaj w tabeli” na telefonie: pod znaczkami ≠ = a… .* są krótkie nazwy (Nie, Równe, Start, Wzór), a nad kaflami podpisy „Co zrobić z wynikami” i „Gdzie i jak szukać”.",
+    "Przytrzymanie przycisku pokazuje, co on robi, i już go nie włącza po puszczeniu palca. Zwykłe stuknięcie działa jak dotąd.",
+    "Okna na telefonie i iPadzie, na przykład wybór kolumn, mają pełne tło, więc nic pod nimi nie przebija.",
+  ], en: [
+    "The “Search in table” window on the phone: the ≠ = a… .* buttons have short names (Not, Equal, Start, Regex), and the tiles have headings “What to do with results” and “Where and how to search”.",
+    "Holding a button shows what it does and no longer switches it on when you lift your finger. A normal tap works as before.",
+    "Windows on the phone and iPad, such as the column picker, have a solid background, so nothing shows through them.",
+  ] },
   { v: "v1.16.38", pl: [
     "Porządki w wyglądzie na telefonie: górny pasek i rząd poleceń sięgają krawędzi ekranu, tabela ma równe marginesy, a karty arkuszy nie stykają się już z tabelą. Lista arkuszy ma pełne tło, więc nic pod nią nie przebija.",
     "Gdy poprawiasz komórkę z długim tekstem, stary tekst nie nachodzi już na sąsiednią komórkę.",
