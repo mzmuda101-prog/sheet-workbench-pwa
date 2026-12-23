@@ -196,6 +196,11 @@ if (typeof window !== "undefined") {
 let fcIndex = null;
 const fcAstCache = new Map();
 
+const fcKids = (/** @type {any} */ n) => (n.args || []).concat(n.callee || [], n.a || [], n.b || [], n.rows ? n.rows.flat() : []);
+// „&” skleja tekst dla człowieka; warunek „">"&A2” to liczba dla LICZ.JEŻELI i zostaje, jak rozumie go silnik
+const fcIsJoin = (/** @type {any} */ n) => n.t === "bin" && n.op === "&" && !(n.a.t === "str" && /^[<>=]+$/.test(n.a.v));
+const fcJoinsText = (/** @type {any} */ n) => fcIsJoin(n) || fcKids(n).some(fcJoinsText);
+
 function fcParseFile(f, r, c) {
   let e = fcAstCache.get(f);
   if (e === undefined) {
@@ -209,7 +214,7 @@ function fcParseFile(f, r, c) {
         const wasm = !ok && fns.some((n) => !FC.isSupported(n) && isEng(n));
         const hasUnknown = fns.some((n) => !FC.isSupported(n) && !isEng(n));
         const dynamicRef = fns.some((n) => FC_DYNAMIC_REF_FNS.has(n));
-        const hasTextFn = fns.includes("TEXT");
+        const hasTextFn = fcJoinsText(ast) || fns.some((n) => FC.functionCategory(n) === "text"); // zależy od polskiego zapisu liczb
         const hasAggregate = fns.includes("AGGREGATE");
         const seesHidden = hasAggregate || fns.includes("SUBTOTAL");
         e = { ast, ok, wasm, hasUnknown, dynamicRef, hasTextFn, hasAggregate, seesHidden };
@@ -961,6 +966,43 @@ const FC_ARRAY_ACCEPTING_FNS = new Set([
   "IRR", "XIRR", "NPV", "XNPV", "CORREL", "SLOPE", "INTERCEPT", "FORECAST", "FORECAST.LINEAR", "PERCENTILE", "PERCENTILE.INC",
   "PERCENTILE.EXC", "QUARTILE", "QUARTILE.INC", "QUARTILE.EXC", "FREQUENCY", "LARGE", "SMALL", "RANK", "RANK.EQ", "RANK.AVG",
 ]);
+// Liczba w tekście po polsku w formułach, które umie tylko Worker (np. LET): przecinek i 15 cyfr, jak w Excelu.
+// Zapis sprawdzony na ironcalc_base 0.9.1. PL_NUM działa też na tablicach (n<"" = „to liczba”; ISNUMBER i ROUND nie umieją
+// tablic), PL_ARG nie rusza zakresów, bo ZŁĄCZ.TEKST i POŁĄCZ.TEKSTY nie przyjmują tam tablic.
+const FC_PL_NUM = 'LET(swb_n,swb_x,IF(swb_n<"",SUBSTITUTE(IF((ABS(swb_n)<1E-9)+(ABS(swb_n)>=1E15),TEXT(swb_n,"General"),LET(swb_t,TEXT(swb_n,"0.00000000000000E+00")*1,IF(swb_t=0,swb_n,swb_t))),".",","),swb_n))';
+const FC_PL_ARG = `LET(swb_r,swb_x,IF(ROWS(swb_r)*COLUMNS(swb_r)=1,${FC_PL_NUM.replace("swb_x", "swb_r")},swb_r))`;
+// TEKST(): tekst i PRAWDA/FAŁSZ (większe od "") przechodzą bez zmian; kropka i przecinek z cudzysłowów czekają jako \ue000 i \ue001
+const FC_PL_TEXT = 'LET(swb_n,swb_x,IF(swb_n>"",swb_n,SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(TEXT(swb_n,swb_f),",","\u00a0"),".",","),"\ue000","."),"\ue001",",")))';
+// Czy sklejony tekst wraca do liczenia (TEKST(x;"0,00")*2, WARTOŚĆ(a&b))? Worker czyta „1,125” jako 1125, więc taka formuła
+// zostaje cała przy kropce. W razie wątpliwości: tak.
+function fcTextFeedsNumber(ast) {
+  const names = new Set(); // zmienne LET i LAMBDA, w których jest taki tekst
+  const isText = (/** @type {any} */ n) => fcIsJoin(n) || (n.t === "call" && (/^(TEXT|CONCAT|CONCATENATE|TEXTJOIN)$/.test(n.name) || names.has(n.name)))
+    || (n.t === "name" && names.has(String(n.v).toUpperCase())) || fcKids(n).some(isText);
+  const add = (/** @type {any} */ n) => { if (n && n.t === "name") names.add(String(n.v).toUpperCase()); };
+  const safeCall = (/** @type {string} */ name) => !names.has(name) && !/VALUE$/.test(name) && ["text", "logic", "lookup"].includes(FC.functionCategory(name));
+  const walk = (/** @type {any} */ n) => {
+    const kids = fcKids(n);
+    if (n.t === "call" && n.name === "LET") n.args.forEach((x, i) => { if (i % 2 && i < n.args.length - 1 && isText(x)) add(n.args[i - 1]); });
+    else if (n.t === "call" && n.name !== "LAMBDA" && kids.some(isText)) kids.forEach((x) => { if (x.name === "LAMBDA") x.args.slice(0, -1).forEach(add); });
+    const counts = n.t === "un" || n.t === "pct" || n.t === "invoke" || (n.t === "bin" && /^[-+*/^]$/.test(n.op)) || (n.t === "call" && !safeCall(n.name));
+    return (counts && kids.some(isText)) || kids.some(walk);
+  };
+  return walk(ast);
+}
+const fcPlTemplates = new Map();
+function fcPlWrap(template, x, f = null) {
+  let ast = fcPlTemplates.get(template);
+  if (!ast) fcPlTemplates.set(template, ast = FC.parse(template, { lang: "en" }));
+  const fill = (n) => {
+    if (n.t === "name") return n.v === "swb_x" ? x : n.v === "swb_f" ? f : n;
+    if (n.t === "call") return { ...n, args: n.args.map(fill) };
+    if (n.t === "bin") return { ...n, a: fill(n.a), b: fill(n.b) };
+    return n.a ? { ...n, a: fill(n.a) } : n;
+  };
+  return fill(ast);
+}
+
 const FC_SCALAR_ARG0_FNS = new Set([
   "VLOOKUP", "HLOOKUP", "MATCH", "XMATCH", "XLOOKUP", "LOOKUP", "IF", "SWITCH", "CHOOSE",
   "LEFT", "RIGHT", "MID", "LEN", "TRIM", "UPPER", "LOWER", "PROPER", "TEXT", "VALUE",
@@ -1031,10 +1073,12 @@ function fcLookupDefinedNameDef(wb, name, sheetName) {
 // 1) rozwija Tabela[...] na A1,
 // 2) rozwija nazwy zdefiniowane (stałe Kurs/Vat, zakresy Lista, tabele Tabela1[Cena]) bez naruszania LET/LAMBDA,
 // 3) dla zwykłych (nie-tablicowych) formuł rozwiązuje przecięcie niejawne (np. =A:A*2, =VLOOKUP(A:A;...)),
-// 4) tłumaczy polskie kody formatu w TEKST() (rrrr->yyyy, gg->hh, przecinek->kropka).
-function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
+// 4) tłumaczy polskie kody formatu w TEKST() (rrrr->yyyy, gg->hh, przecinek->kropka),
+// 5) onlyWorker: liczby sklejane z tekstem zapisuje po polsku (formuły, których nie poprawi po Workerze fcFinishInJs).
+function fcRewriteForBackend(ast, wb, sheet, r, c, cell, onlyWorker = false) {
   const ctx = fcContext(sheet, r, c);
   const plMode = typeof currentLang === "string" && currentLang === "pl";
+  const plText = onlyWorker && plMode && !fcTextFeedsNumber(ast);
   const allowImplicit = !(cell && cell.F) && !FC.isSpillFormula(ast);
 
   const intersectRange = (n) => {
@@ -1113,7 +1157,15 @@ function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
         }
         return walk(a, bound, childInArray, idx === 0 && scalar0, depth + 1);
       });
-      return { ...n, args: newArgs };
+      if (plText && n.name === "TEXT" && newArgs.length === 2 && newArgs[1].t === "str") {
+        const f = newArgs[1].v;
+        if (!/[a-z@]/i.test(f.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ""))) { // format liczby, nie daty
+          const own = f.replace(/"[^"]*"|\\./g, (m) => m.replace(/\./g, "\ue000").replace(/,/g, "\ue001"));
+          return fcPlWrap(FC_PL_TEXT, newArgs[0], { ...newArgs[1], v: own });
+        }
+      }
+      const joined = n.name === "CONCAT" || n.name === "CONCATENATE" ? 0 : n.name === "TEXTJOIN" ? 2 : Infinity;
+      return { ...n, args: plText ? newArgs.map((a, i) => (i < joined || a.t === "str" || a.t === "missing" ? a : fcPlWrap(FC_PL_ARG, a))) : newArgs };
     }
     if (n.t === "invoke") {
       return {
@@ -1123,11 +1175,11 @@ function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
       };
     }
     if (n.t === "bin") {
-      return {
-        ...n,
-        a: walk(n.a, bound, inArrayFn, false, depth + 1),
-        b: walk(n.b, bound, inArrayFn, false, depth + 1),
+      const side = (/** @type {any} */ x) => {
+        const y = walk(x, bound, inArrayFn, false, depth + 1);
+        return plText && fcIsJoin(n) && y.t !== "str" && !(y.t === "bin" && y.op === "&") ? fcPlWrap(FC_PL_NUM, y) : y;
       };
+      return { ...n, a: side(n.a), b: side(n.b) };
     }
     if (n.t === "un" || n.t === "pct" || n.t === "paren" || n.t === "spill") {
       return { ...n, a: walk(n.a, bound, n.t === "spill" ? true : inArrayFn, false, depth + 1) };
@@ -1143,7 +1195,7 @@ function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
 function fcFormulaForBackend(sheet, r, c, cell, entry) {
   if (entry && entry.ast) {
     try {
-      const rewritten = fcRewriteForBackend(entry.ast, workbook, sheet, r, c, cell);
+      const rewritten = fcRewriteForBackend(entry.ast, workbook, sheet, r, c, cell, !entry.ok);
       return "=" + FC.serialize(rewritten, { lang: "en" });
     } catch { /* fallback do surowego tekstu formuły */ }
   }
@@ -1541,11 +1593,16 @@ function fcApplyWasmResults(wb, idx, results, t0) {
 // AGREGUJ (nie ma go w ironcalc_base 0.9.1) i polski TEKST() liczymy sami, już na świeżych wynikach Workera. Worker miał
 // w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
 // again = komórki z nowym wynikiem, z którego korzysta formuła znana tylko Workerowi: trzeba policzyć ponownie.
+const FC_PL_NUM_TEXT = /^-?[\d \u00a0]*,\d+%?$/;
 function fcFinishInJs(idx) {
   const isPl = typeof currentLang === "string" && currentLang === "pl";
   const seeds = [];
+  const loose = [];
+  const numTexts = [];
   const textBefore = new Map();
   idx.entries.forEach((e, key) => {
+    if (e.inexact) loose.push(key);
+    if (isPl && !e.ok && FC_PL_NUM_TEXT.test(String(workbook.Sheets[e.sheet]?.[e.ref]?.v))) numTexts.push(key);
     if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
     seeds.push(key);
     const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
@@ -1557,8 +1614,15 @@ function fcFinishInJs(idx) {
     }
     if (cell && !cell.F && !e.hasAggregate && !e.viaJs) textBefore.set(key, cell.v);
   });
-  if (!seeds.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: [] };
-  const keys = fcReaders(idx, seeds);
+  if (!seeds.length && !numTexts.length) return { changedCount: 0, renderNeeded: false, rebuildNeeded: false, again: [] };
+  // Tekst „1,125” z formuły Workera: kto liczy z niego dalej, liczy u nas, bo Worker przeczytałby 1125.
+  if (numTexts.length) fcReaders(idx, numTexts).forEach((key) => {
+    const e = idx.entries.get(key);
+    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    if (cell && e.ok && !cell.F && !e.hasAggregate && !e.viaJs) textBefore.set(key, cell.v);
+  });
+  // ADR.POŚR, PRZESUNIĘCIE i nazwy z formułą nie mówią, co czytają, więc każda może czytać któryś z tych wyników
+  const keys = fcReaders(idx, seeds.concat(numTexts, loose));
   const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
   textBefore.forEach((v, key) => {
     const e = idx.entries.get(key);
