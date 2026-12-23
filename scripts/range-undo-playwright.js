@@ -88,6 +88,31 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
       ok(`blokada, przewinięte ${name}: Cofnij wypełnienia`, await page.evaluate(() => ["A16", "A17", "A20"].map((r) => T.v(r))), [14, 15, 18]);
     }
   }
+  // ── zakres na przykrytej części scalenia ──
+  await load("scalenia.xlsx", { Dane: grid(29, MERGES) });
+  const press = async (...keys) => { for (const k of keys) await page.keyboard.press(k); };
+  for (const [from, keys, want] of [
+    ["D9", ["Shift+ArrowDown"], ["D9", "D10"]], ["D9", ["Shift+ArrowDown", "Shift+ArrowDown"], ["D9", "D11"]], ["D11", ["Shift+ArrowUp", "Shift+ArrowUp"], ["D11", "D9"]],
+    ["B15", ["Shift+ArrowRight", "Shift+ArrowRight"], ["B15", "E15"]], ["E15", ["Shift+ArrowLeft", "Shift+ArrowLeft"], ["E15", "B15"]], ["D13", ["Shift+ArrowDown", "Shift+ArrowDown"], ["D13", "D18"]],
+    ["D25", ["ControlOrMeta+Shift+ArrowDown", "ControlOrMeta+Shift+ArrowDown"], ["D25", "D30"]],
+  ]) {
+    await pick(from); await press(...keys);
+    ok(`${from} ${keys.join(", ")}: zakres zostaje`, await range(), want);
+    await page.evaluate(() => { renderActiveTable(); }); await settled(page);
+    ok(`${from} ${keys.join(", ")}: także po odświeżeniu tabeli`, await range(), want);
+  }
+  const goTo = (ref) => page.evaluate((r) => { const b = document.getElementById("nameBox"); b.focus(); b.value = r; b.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); }, ref);
+  for (const [ref, want] of [["D10:D12", ["A10", "F12"]], ["D12:D10", ["A10", "F12"]], ["D15:E16", ["C14", "E17"]], ["B4:D6", ["B4", "D6"]], ["D9:D10", ["D9", "D10"]]]) {
+    await pick("B3"); await goTo(ref);
+    ok(`pole nazwy ${ref}: zakres i fokus w tabeli`, [await range(), await page.evaluate(() => document.activeElement?.tagName)], [want, "TD"]);
+  }
+  await pick("B3"); await goTo("D10:D12"); await press("7", "7", "Enter");
+  ok("pole nazwy D10:D12: wpis trafia w scalenie", await page.evaluate(() => [T.v("A10"), T.v("D10"), document.getElementById("nameBox").value.includes("77")]), [77, null, false]);
+  // filtr dalej kasuje zakres, którego końca nie widać
+  await pick("D9"); await press("Shift+ArrowDown");
+  await page.evaluate(() => { searchQueryEl.value = "B"; document.getElementById("applyFilterBtn").click(); });
+  await page.waitForFunction(() => viewRows.length < baseRows.length); await settled(page);
+  ok("filtr ukrył koniec zakresu: zakresu nie ma", await page.evaluate(() => getSelectionRectangle()), null);
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);

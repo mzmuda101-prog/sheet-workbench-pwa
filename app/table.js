@@ -411,7 +411,10 @@ function syncSelectedCellInDom(options = {}) {
     cell = findCellElement(selectedCellState);
   }
   if (!cell) {
-    if (options.clearMissing !== false && !virtKeeps) selectedCellState = null;
+    // koniec zakresu na przykrytej części scalenia: komórki nie ma na ekranie, ale zakres dalej obowiązuje
+    const view = !virtKeeps && selectedCellState ? swbSelView() : null;
+    const covered = view && swbMergeAt(view, swbSelIndexOfKey(view, selectedCellState.rowKey), selectedCellState.colIndex0);
+    if (options.clearMissing !== false && !virtKeeps && !covered) selectedCellState = null;
     return null;
   }
   cell.classList.add("cell-selected");
@@ -586,8 +589,11 @@ function moveSelectedCell(rowDelta, colDelta) {
     selectedCellState = null;
     return false;
   }
-  const nextRowIndex = Math.max(0, Math.min(view.rows.length - 1, rowIndex + rowDelta));
-  const nextColIndex = Math.max(0, Math.min(view.headers.length - 1, selectedCellState.colIndex0 + colDelta));
+  // scalenie to jeden krok, jak przy zwykłej strzałce
+  const col = selectedCellState.colIndex0;
+  const m = swbMergeAt(view, rowIndex, col);
+  const nextRowIndex = Math.max(0, Math.min(view.rows.length - 1, (m && rowDelta ? (rowDelta > 0 ? m.bottom : m.top) : rowIndex) + rowDelta));
+  const nextColIndex = Math.max(0, Math.min(view.headers.length - 1, (m && colDelta ? (colDelta > 0 ? m.right : m.left) : col) + colDelta));
   const nextRow = view.rows[nextRowIndex];
   setSelectedCell(getRowSelectionKey(nextRow), nextColIndex, { scroll: true });
   return true;
