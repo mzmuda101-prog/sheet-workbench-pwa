@@ -450,7 +450,7 @@ const swbVirt = (() => {
     const ei = editorIndex();
     if (ei >= 0 && (ei < ns || ei > ne)) {
       if (Math.abs(ei < ns ? ns - ei : ei - ne) < 300) { ns = Math.min(ns, ei); ne = Math.max(ne, ei); }
-      else if (activeCellEditor.input) activeCellEditor.input.blur(); // za daleko — zatwierdź (blur = commit)
+      else if (activeCellEditor.input) swbLeaveEntryByScroll(); // za daleko — zatwierdź (ui-controls.js)
     }
     const syncAtBottom = atBottom && typeof tableEl !== "undefined" && tableEl && tableEl.classList.contains("wrap-cells");
     const shift = place(ns, ne, anchor, syncAtBottom);
@@ -501,7 +501,12 @@ const swbVirt = (() => {
 
   function settle() {
     if (!st) { flushIdleCallbacks(); return; }
-    if (inMotion()) return;
+    if (inMotion()) {
+      // Safari podaje czas z dokładnością do 1 ms, więc licznik bywa o włos za wcześnie: bez ponowienia wynik formuły
+      // czekający w onIdle nie wchodził na ekran aż do następnego przewinięcia. Palec na ekranie ponawia sam (touchend).
+      if (!touchActive) { clearTimeout(idleTimer); idleTimer = setTimeout(settle, 20); }
+      return;
+    }
     if (measureRaf) {
       cancelAnimationFrame(measureRaf);
       measureRaf = 0;

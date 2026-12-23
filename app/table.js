@@ -2055,6 +2055,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
 let swbViewLayout = { src: null, sig: "", resorted: false };
 
 function renderActiveTable() {
+  if (swbHoldRedraw("table")) return; // ktoś pisze w komórce: narysuje się po wpisie (ui-controls.js)
   dcRefresh(); // przebudowane wiersze nie mają jeszcze kolumn wyliczanych
   const before = currentDisplayModel?.rows;
   currentDisplayModel = getDisplayModel();
