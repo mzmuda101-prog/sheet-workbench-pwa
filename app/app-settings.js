@@ -8,6 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.43", pl: [
+    "„Zapisz jako…” najpierw przygotowuje plik, a dopiero potem pyta o miejsce. Gdy przygotowanie się nie uda, wskazany plik na dysku zostaje nietknięty, zamiast zrobić się pusty.",
+    "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",
+    "Na telefonie i tablecie zmiana wysokości jednego wiersza nie ściska już całego arkusza po powrocie z innej karty.",
+    "Wysokość wiersza ustawiona palcem albo myszką zostaje taka, jaką widzisz, także przy powiększeniu. Samo kliknięcie krawędzi wiersza niczego już nie zmienia w pliku.",
+    "Po zmianie gęstości zaznaczony wiersz zostaje w tym samym miejscu ekranu także na górze tabeli. Przy przejściu na niższe wiersze może się przesunąć, gdy nad nim nie ma już czego przewinąć.",
+    "Filtr „tylko niezapisane zmiany” nadąża za Cofnij i Ponów, a klawisz Tab po kliknięciu w tło listy filtra już jej nie zamyka.",
+  ], en: [
+    "“Save as…” now prepares the file first and only then asks for the location. If preparing it fails, the file you would have picked stays untouched instead of ending up empty.",
+    "While a large file is being saved you see “Saving file...”, so you know the app is working.",
+    "On a phone or tablet, changing the height of one row no longer squeezes the whole sheet when you come back from another tab.",
+    "A row height you set by finger or mouse stays as you see it, also when zoomed in. Just clicking a row edge no longer changes anything in the file.",
+    "After you change the density, the selected row stays in the same place on the screen at the top of the table too. With shorter rows it may still move when there is nothing left to scroll above it.",
+    "The “unsaved changes only” filter keeps up with Undo and Redo, and Tab no longer closes the filter list after you click its background.",
+  ] },
   { v: "v1.16.42", pl: [
     "Tab na zaznaczonej komórce przechodzi do komórki obok, a Shift+Tab wraca, także bez wpisywania. Z tabeli wychodzisz klawiaturą tak: Esc, potem Tab.",
     "Zakres, który dotyka scalonej komórki, obejmuje ją całą. Delete czyści też taką komórkę, a nigdy niczego, co nie jest podświetlone.",
