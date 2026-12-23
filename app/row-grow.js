@@ -795,7 +795,7 @@ const swbRowGrow = (() => {
     for (let g = 1; g <= ghosts; g++) {
       const tr = document.createElement("tr");
       tr.className = "ghost-row";
-      if (h) tr.style.height = `${h}px`;
+      if (h) { tr.style.height = `${h}px`; tr.classList.add("row-fixed-height"); } // odstępy jak w wierszu danych, inaczej duch byłby wyższy
       const head = document.createElement("td");
       head.className = "row-head ghost-head";
       head.textContent = String(last + 1 + g); // numer wiersza w Excelu (rowIndex0 + 1)

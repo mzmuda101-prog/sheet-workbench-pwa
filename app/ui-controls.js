@@ -864,7 +864,7 @@ function attachResizeHandlers() {
       if (col) col.style.width = `${manualColumnWidths[active.index]}px`;
     } else {
       const tr = /** @type {HTMLTableRowElement | null} */ (tbodyEl.querySelector(`tr[data-row-index="${active.index}"]`));
-      if (tr) { setRowFixedHeight(tr, manualRowHeights[active.index]); tr.classList.add("row-fixed-height"); }
+      if (tr) { setRowFixedHeight(tr, swbScaleRowPx(manualRowHeights[active.index], swbRowScale())); tr.classList.add("row-fixed-height"); }
     }
   };
 
@@ -892,7 +892,7 @@ function attachResizeHandlers() {
     if (active.kind === "col") {
       manualColumnWidths[active.index] = Math.max(60, Math.min(900, Math.round(active.startSize + (e.clientX - active.start))));
     } else {
-      manualRowHeights[active.index] = Math.max(16, Math.min(600, Math.round(active.startSize + (e.clientY - active.start))));
+      manualRowHeights[active.index] = Math.max(16, Math.min(600, (active.startSize + (e.clientY - active.start)) / swbRowScale().factor));
     }
     if (rafId) return;
     rafId = requestAnimationFrame(() => { rafId = null; liveApply(); });
@@ -907,7 +907,8 @@ function attachResizeHandlers() {
     try { finished.handle.releasePointerCapture(finished.pointerId); } catch {}
     // rozmiar naprawdę się zmienił → do pliku (layout-edit.js; w Podglądzie tylko widok)
     const size = finished.kind === "col" ? manualColumnWidths[finished.index] : manualRowHeights[finished.index];
-    if (size && Math.abs(size - finished.startSize) >= 1 && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.commit(finished.kind === "col" ? "cols" : "rows", finished.index, size, finished.prevManual);
+    const startSize = finished.kind === "col" ? finished.startSize : finished.startSize / swbRowScale().factor;
+    if (size && Math.abs(size - startSize) >= 0.5 && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.commit(finished.kind === "col" ? "cols" : "rows", finished.index, size, finished.prevManual);
     renderActiveTable(); // finalizacja: colgroup, pasek przewijania, itd.
   };
 
@@ -2894,7 +2895,8 @@ loadBtn.addEventListener("click", () => {
       // Domyślna wysokość z pliku tylko w arkuszu, który MA własne wysokości wierszy (część wierszy
       // 15 pt, reszta bez „ht” — „bazy”): wtedy całość jak w Excelu. Arkusz bez nich zostaje
       // w gęstości apki (inaczej każdy plik robił się nagle gęsty, a „Gęstość” przestawała działać).
-      currentSheetDefaultRowPt = Object.keys(currentSheetRowHeights).length
+      currentSheetHasRowHeights = Object.keys(currentSheetRowHeights).length > 0;
+      currentSheetDefaultRowPt = currentSheetHasRowHeights
         ? (currentSheetViewBySheet.get(sheetName) || {}).defaultRowPt || 0 : 0;
       currentSheetStats = data.stats || null;
       if (typeof cfmtOverlayRows === "function") cfmtOverlayRows(data.rows);

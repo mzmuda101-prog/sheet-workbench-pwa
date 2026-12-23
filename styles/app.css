@@ -4108,8 +4108,8 @@ thead .guide-row th {
 
 tbody tr.row-fixed-height td {
   overflow: hidden;
-  padding-top: calc(1px * var(--table-zoom));
-  padding-bottom: calc(1px * var(--table-zoom));
+  padding-top: calc(var(--fixed-pad-y, 1px) * var(--table-zoom));
+  padding-bottom: calc(var(--fixed-pad-y, 1px) * var(--table-zoom));
 }
 
 tbody .row-head {
@@ -8853,7 +8853,12 @@ body.rp-active { overflow: hidden; }
 :is(#dataTable, .fz-clone, .flip-ghost-table) tbody td.cell-wrap { white-space: normal; word-break: break-word; }
 /* wiersz o ustalonej wysokości (--row-h, table.js setRowFixedHeight) ma ją dokładnie: nadmiar zawiniętego
    tekstu się ucina jak w Excelu; bez --row-h blok rośnie (autodopasowanie). Odjęte: dopełnienie i ramka dołu. */
-.wrap-clip { max-height: calc(var(--row-h, 100000px) - 2px * var(--table-zoom) - 1px); overflow: hidden; }
+.wrap-clip { max-height: calc(var(--row-h, 100000px) - 2 * var(--fixed-pad-y, 1px) * var(--table-zoom) - 1px); overflow: hidden; }
+/* ogonki „g”, „j” ostatniej linii i znaki nad „Ż” wystają poza linię o włos: blok ma na nie zapas, żeby ich nie uciął */
+.row-fixed-height .wrap-clip {
+  padding-block: .15em; margin-block: -.15em; box-sizing: border-box;
+  max-height: calc(var(--row-h, 100000px) - 2 * var(--fixed-pad-y, 1px) * var(--table-zoom) - 1px + .3em);
+}
 /* za wąska liczba / data / PRAWDA → ### jak w Excelu (cell-spill.js); sam tekst komórki zostaje w DOM */
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash { font-size: 0 !important; text-overflow: clip; }
 :is(#dataTable, .fz-clone, .flip-ghost-table) td.cell-hash::before { content: attr(data-hash); font-size: var(--hash-fs); }
@@ -9097,9 +9102,16 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
    Pomiar przed: 1280×720 → 6 wierszy, iPad poziomo 8, telefon 11.
    ===================================================================== */
 
-/* ── gęstość wierszy (opcja; „Wygodna” = jak dotąd) ── */
+/* ── gęstość wierszy ── Tu tylko wiersze bez ustalonej wysokości (31 / 23 / 19 px). Wysokości z pliku
+   i przeciągnięte skaluje table.js (swbRowScale), w tych samych proporcjach. */
+:root { --cell-pad-y: 8px; }
 :root[data-density="standard"] { --cell-pad-y: 4px; --th-pad-y: 6px; }
-:root[data-density="compact"] { --cell-pad-y: 2px; --th-pad-y: 4px; }
+/* na dotyku nagłówek zostaje wyższy także w Standardowej: to w niego stuka się, żeby sortować */
+:root[data-density="standard"] body.rb-touch { --th-pad-y: 9px; }
+@media not all and (any-pointer: fine) { :root[data-density="standard"] { --th-pad-y: 9px; } }
+:root[data-density="compact"] { --cell-pad-y: 2px; --th-pad-y: 4px; --fixed-pad-y: 0px; }
+/* Kompaktowa: ciaśniejsze linie, żeby w niższym wierszu zmieściło się tyle samo linii co w pliku */
+:root[data-density="compact"] tbody tr.row-fixed-height td { line-height: 1; }
 
 /* ── rząd 1: szukanie + [tryb ↶↷ | − 100% + | Widok ▾ | Więcej ▾] ── */
 .table-toolbar { gap: 8px; padding-bottom: 8px; }
@@ -9157,7 +9169,13 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
 }
 .zoom-preset[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .density-opt { display: flex; align-items: center; gap: 10px; width: 100%; }
-.density-opt[aria-checked="true"] { background: var(--accent-light); color: var(--accent); }
+/* wybrana = ptaszek i grubszy napis; tło zostaje dla pozycji pod kursorem albo z fokusem */
+.density-opt[aria-checked="true"] { font-weight: 700; }
+.density-opt small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.density-check { flex: none; color: var(--accent); }
+.zoom-cap { display: flex; justify-content: space-between; }
+.zoom-cap-now { color: var(--ink); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .zoom-preset { height: 36px; } }
 .density-glyph { width: 18px; height: 14px; flex: none; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px var(--gl, 6px)); opacity: .7; }
 .density-glyph-standard { --gl: 5px; }
 .density-glyph-compact { --gl: 4px; }

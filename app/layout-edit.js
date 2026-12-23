@@ -38,7 +38,7 @@ const swbLayoutEdit = (() => {
     else if (currentSheetRowHeights) { if (meta[key]) currentSheetRowHeights[key] = meta[key]; else delete currentSheetRowHeights[key]; }
   }
 
-  // Koniec przeciągania. kind "cols": i = kolumna widoku, px = szerokość na ekranie; "rows": i = wiersz0.
+  // Koniec przeciągania. kind "cols": i = kolumna widoku, px = szerokość na ekranie; "rows": i = wiersz0, px w mierze pliku.
   // prevManual: ręczny rozmiar sprzed przeciągania (w trakcie mapa ma już nowy) — do Cofnij
   function commit(kind, i, px, prevManual) {
     if (typeof workbook === "undefined" || !workbook || !currentSheetName || !(px > 0)) return false;
@@ -48,7 +48,7 @@ const swbLayoutEdit = (() => {
     const key = kind === "cols" ? currentStartCol + i : i;
     const before = capture(sheet, kind, key);
     before.manual = prevManual;
-    const base = px / zoom();
+    const base = kind === "cols" ? px / zoom() : px;
     const ws = workbook.Sheets[sheet];
     if (!pendingLayout[sheet]) pendingLayout[sheet] = { cols: {}, rows: {} };
     if (kind === "cols") {
