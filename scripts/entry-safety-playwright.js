@@ -900,7 +900,9 @@ async function run() {
     // X. Dymki: starszy „Pokaż w tabeli” trafia w swój wpis, a dymek sprzed otwarcia nie zasłania dolnych przycisków.
     async X() {
       const show = async (i = 0) => { await page.evaluate((k) => [...document.querySelectorAll(".toast button")].filter((x) => x.textContent === t("entryDoneShow"))[k].click(), i); await page.waitForFunction(() => focusedCellState && currentSheetName === "Obieg"); await settled(page); return page.evaluate(() => ({ sheet: currentSheetName, row: Number(String(focusedCellState && focusedCellState.rowKey).split(":")[1]) + 1, open: window.__entry.state().open })); };
-      const save = async (q) => { await page.fill("#enTargetInput", q); await page.press("#enTargetInput", "Enter"); await step(2); await page.fill("#enSmartDate", "9.04.2026"); await page.press("#enSmartDate", "Enter"); await step(3); await page.click("#enCommitBtn"); await step(1); };
+      // dymek żyje kilka sekund, a operacje na pliku w tłoku trwają dłużej i znikał, zanim test go kliknął; czasu dymków pilnuje ux-contract
+      const hold = () => page.evaluate(() => liveToasts().forEach((el) => toastTouched(el, 60000)));
+      const save = async (q) => { await page.fill("#enTargetInput", q); await page.press("#enTargetInput", "Enter"); await step(2); await page.fill("#enSmartDate", "9.04.2026"); await page.press("#enSmartDate", "Enter"); await step(3); await page.click("#enCommitBtn"); await step(1); await hold(); };
       await load("Obieg"); await openEntry(); await save("009"); await closeEntry(); // wiersz 10
       await rowOps("ins", 3);
       const a = await show(); ok("X. wiersz wstawiony wyżej: ten sam wpis", a.row === 11 && a.sheet === "Obieg", a);

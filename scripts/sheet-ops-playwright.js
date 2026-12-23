@@ -23,6 +23,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const settled = require("./table-settled");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE_NAME = process.env.ENGINE === "webkit" ? "webkit" : "chromium";
@@ -54,7 +55,16 @@ async function run() {
   p.on("dialog", (d) => { errors.push(`natywne okno: ${d.message()}`); d.dismiss(); });
   await p.goto(APP_URL, { waitUntil: "load" });
   await p.evaluate(() => document.getElementById("heroSplash")?.remove());
-  const idle = () => p.waitForFunction(() => document.body.getAttribute("aria-busy") !== "true" && typeof workbook !== "undefined" && workbook && currentSheetName, null, { timeout: 20000 });
+  // wczytane i NARYSOWANE: aria-busy gaśnie przed przejściem widoku, a tabela i duchy pojawiają się dopiero po nim
+  const idle = async () => {
+    await p.waitForFunction(() => document.body.getAttribute("aria-busy") !== "true" && typeof workbook !== "undefined" && workbook && currentSheetName, null, { timeout: 20000 });
+    await settled(p);
+  };
+  // operacja na arkuszu buduje plik (zapis WASM) przed wczytaniem — idle() potrafił minąć, zanim się zaczęła
+  const sheetsAre = async (names, cur) => {
+    await p.waitForFunction(([n, c]) => workbook.SheetNames.join() === n && currentSheetName === c, [names, cur], { timeout: 15000 }).catch(() => {});
+    await idle();
+  };
   const tap = (sel) => (TOUCH ? p.tap(sel) : p.click(sel));
   const shot = (name) => (process.env.SHOTS ? p.screenshot({ path: path.join(process.env.SHOTS, `${tag}-${name}.png`) }) : null);
   const dropToasts = () => p.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
@@ -136,9 +146,7 @@ async function run() {
   // 3. nowy arkusz
   await dropToasts();
   await sheetOp("add");
-  // operacja buduje plik (zapis WASM) przed wczytaniem — idle() potrafił minąć, zanim się zaczęła
-  await p.waitForFunction(() => workbook.SheetNames.length === 2 && currentSheetName === "Arkusz2", null, { timeout: 15000 }).catch(() => {});
-  await idle();
+  await sheetsAre("Arkusz1,Arkusz2", "Arkusz2");
   await sleep(500);
   s = await state();
   check("3. Arkusz2 za bieżącym, na wierzchu", s.names.join() === "Arkusz1,Arkusz2" && s.cur === "Arkusz2", s);
@@ -173,7 +181,7 @@ async function run() {
   check("4. powtórzona nazwa odrzucona w oknie", /już jest/.test(err), err);
   await p.fill(".app-dialog-box input", "Moje dane");
   await p.keyboard.press("Enter");
-  await idle();
+  await sheetsAre("Moje dane,Arkusz2", "Moje dane");
   await sleep(500);
   s = await state();
   const f = await p.evaluate(() => workbook.Sheets.Arkusz2.A1 && workbook.Sheets.Arkusz2.A1.f);
@@ -201,7 +209,7 @@ print(json.dumps({"sheets":wb.sheetnames,"a1":wb["Moje dane"]["A1"].value,"a2":w
   await sheetOp("delete");
   await p.waitForSelector('.app-dialog-box [data-kind="danger"]', { timeout: 5000 });
   await tap('.app-dialog-box [data-kind="danger"]');
-  await idle();
+  await sheetsAre("Arkusz2", "Arkusz2");
   await sleep(500);
   s = await state();
   const f2 = await p.evaluate(() => workbook.Sheets.Arkusz2.A1 && workbook.Sheets.Arkusz2.A1.f);
@@ -259,7 +267,7 @@ print(json.dumps({"sheets":wb.sheetnames,"a1":wb["Moje dane"]["A1"].value,"a2":w
   await p.evaluate(() => sheetEditUi.setMode("edit"));
   await dropToasts();
   await sheetOp("add");
-  await idle();
+  await sheetsAre([sampleSheets[0], "Arkusz1", ...sampleSheets.slice(1)].join(), "Arkusz1");
   await sleep(500);
   s = await state();
   check("6. przykład: nowy arkusz za bieżącym", s.names.length === sampleSheets.length + 1 && s.names[1] === "Arkusz1", s.names);
