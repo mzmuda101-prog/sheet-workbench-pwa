@@ -194,6 +194,7 @@
   // zatrzymuje ruch. Kolejny tap — już w spoczynku — trafia w prawdziwą komórkę.
   let swallowGesture = false;
   let pressedCell = null; // zablokowana komórka wciśnięta myszą przez szybę
+  let pressedTool = false; // wciśnięty był uchwyt w tej komórce (wypełnianie, zmiana rozmiaru), nie sama komórka
   const cellAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest("td");
   const inPane = (e) => {
     if (!active || !pane) return false;
@@ -204,13 +205,21 @@
   };
   const onDown = (e) => {
     // Mysz nie ma rozpędu do zatrzymania, więc jej kliknięcie się liczy: szyba znika od razu. Przeglądarka trzyma jednak cel
-    // z chwili wciśnięcia; gdy pod szybą leżała inna kolumna, gest połykamy, a kliknięcie dostaje komórka spod kursora (onRest).
+    // z chwili wciśnięcia; gdy pod szybą leżała inna kolumna, wciśnięcie wysyłamy od nowa do tego, co jest pod kursorem
+    // (przeciąganie zakresu, uchwyt wypełniania), a kliknięcie dostaje komórka spod kursora (onRest).
     if (e.type === "pointerdown") pressedCell = null;
     if (e.type === "pointerdown" && e.pointerType === "mouse" && inPane(e)) {
       stop(true);
       const td = cellAt(e);
       swallowGesture = !!td && td !== e.target.closest("td");
-      if (swallowGesture) { pressedCell = td; e.stopPropagation(); }
+      if (swallowGesture) {
+        e.stopPropagation();
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        el.dispatchEvent(new PointerEvent("pointerdown", e)); // przechodzi też przez onDown, więc stan gestu ustawiamy po nim
+        swallowGesture = true;
+        pressedCell = td;
+        pressedTool = !!el.closest(".fill-handle, .row-resizer, .col-resizer");
+      }
       return;
     }
     if (e.type === "pointerdown" || e.type === "touchstart") swallowGesture = inPane(e);
@@ -219,7 +228,7 @@
   };
   const onRest = (e) => {
     if (!swallowGesture) return;
-    e.stopPropagation();
+    if (!pressedCell || !/^pointer|^mouseup/.test(e.type)) e.stopPropagation(); // ruch i puszczenie myszy należą do przeciągania
     if (e.type === "pointerup" || e.type === "pointercancel" || e.type === "touchend" || e.type === "touchcancel") {
       setTimeout(() => { swallowGesture = false; }, 350); // click przychodzi zaraz po pointerup
     }
@@ -228,7 +237,7 @@
       if (e.type === "click") setTimeout(() => { swallowGesture = false; }, 0);
       const td = pressedCell;
       pressedCell = null;
-      if (td && td === cellAt(e)) {
+      if (td && !pressedTool && td === cellAt(e)) {
         swallowGesture = false;
         td.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: e.detail, clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey }));
       }
