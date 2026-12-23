@@ -65,6 +65,20 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     check(`${width}: okno szukania — rzędy mają równe krawędzie, kafle równe szerokości i co najmniej 44 px`, out.rows.every((r) => near(r.l, out.rows[0].l) && near(r.r, out.rows[0].r) && r.h >= 43.5 && r.w.every((w) => near(w, r.w[0])) && r.t.every((t) => near(t, r.t[0]))), out.rows);
     check(`${width}: okno szukania — podpowiedź mieści się w polu`, out.hint[0] <= out.hint[1], out.hint);
     check(`${width}: znaczki ≠ = a… .* równo rozstawione, pole dotyku co najmniej 40 px`, out.flags.length === 4 && out.flags.every((f, i, a) => f.tall && (!i || near(f.x - a[i - 1].x, a[1].x - a[0].x))), out.flags);
+    // podpisy pod znaczkami: mieszczą się w swoich 36 px, pole nie rośnie, a na tekst zostaje miejsce; czytnik ma pełne nazwy
+    for (const lang of ["en", "pl"]) {
+      await page.evaluate((l) => applyLanguage(l), lang);
+      const caps = await page.evaluate(() => {
+        const input = document.getElementById("quickSearchPopupInput"), c = getComputedStyle(input), ctx = document.createElement("canvas").getContext("2d");
+        const text = (font, s) => { ctx.font = font; return ctx.measureText(s).width; };
+        return {
+          field: input.offsetHeight, room: input.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), need: text(c.font, input.placeholder),
+          flags: [...document.querySelectorAll("#qsFlagsPopup .qs-flag")].map((b) => { const a = getComputedStyle(b, "::after"); return { short: b.dataset.short, shown: a.content.includes(b.dataset.short), w: text(a.font, b.dataset.short), box: b.clientWidth, name: b.getAttribute("aria-label") }; }),
+        };
+      });
+      const names = { pl: ["Nie|Odwróć", "Równe|Dokładnie", "Start|Zaczyna się", "Wzór|Regex"], en: ["Not|Invert", "Equal|Exact", "Start|Starts with", "Regex|Regex"] }[lang];
+      check(`${width} ${lang}: podpisy pod znaczkami mieszczą się, pole ma 44 px i miejsce na tekst`, caps.field === 44 && caps.room >= caps.need && caps.flags.every((f, i) => f.shown && f.w <= f.box && `${f.short}|${f.name}` === names[i]), caps);
+    }
     // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
     const same = [];
     for (const sel of [...["negate", "equals", "starts_with", "regex"].map((f) => `[data-qs-flag=${f}]`), ...["highlight", "cells", "filter-cells", "filter"].map((v) => `[role=radio][data-value=${v}]`), "#qsAllSheetsPopup", ".qs-operators-toggle"]) {

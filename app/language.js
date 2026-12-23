@@ -4666,6 +4666,7 @@ const STATIC_TRANSLATIONS = {
     qsFlagEquals: "Dokładnie",
     qsFlagStartsWith: "Zaczyna się",
     qsFlagRegex: "Regex",
+    qsFlagsShort: { negate: "Nie", equals: "Równe", starts_with: "Start", regex: "Wzór" },
     quickSearchColumnsTitle: "Wybierz kolumny dla szybkiego szukania",
     resetSort: "Domyślne sortowanie",
     exportCsv: "Eksport…",
@@ -5054,6 +5055,7 @@ const STATIC_TRANSLATIONS = {
     qsFlagEquals: "Exact",
     qsFlagStartsWith: "Starts with",
     qsFlagRegex: "Regex",
+    qsFlagsShort: { negate: "Not", equals: "Equal", starts_with: "Start", regex: "Regex" },
     quickSearchColumnsTitle: "Choose columns for quick search",
     resetSort: "Default sort",
     exportCsv: "Export…",
@@ -5592,7 +5594,10 @@ function applyStaticTranslations() {
   setAttr("#quickSearchPopup", "aria-label", copy.quickSearchDialogAria);
   document.querySelectorAll(".qs-flags").forEach((g) => g.setAttribute("aria-label", copy.qsFlagsAria));
   const qsFlagLabels = { negate: copy.qsFlagNegate, equals: copy.qsFlagEquals, starts_with: copy.qsFlagStartsWith, regex: copy.qsFlagRegex };
-  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".qs-flag[data-qs-flag]")).forEach((b) => b.setAttribute("aria-label", qsFlagLabels[b.dataset.qsFlag] || ""));
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".qs-flag[data-qs-flag]")).forEach((b) => {
+    b.setAttribute("aria-label", qsFlagLabels[b.dataset.qsFlag] || "");
+    b.dataset.short = copy.qsFlagsShort[b.dataset.qsFlag] || ""; // telefon: podpis pod znaczkiem (ribbon.css)
+  });
   // Obie listy „Akcja" dostawały etykietę „Tryb" — czytnik ekranu ogłaszał je błędnie.
   setAttr("#quickSearchAction", "aria-label", copy.quickSearchActionAria);
   setAttr("#quickSearchPopupAction", "aria-label", copy.quickSearchPopupActionAria);
