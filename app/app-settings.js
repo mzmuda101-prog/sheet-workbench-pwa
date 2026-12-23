@@ -12,10 +12,12 @@ const SWB_WHATS_NEW = [
     "Tab na zaznaczonej komórce przechodzi do komórki obok, a Shift+Tab wraca, także bez wpisywania. Z tabeli wychodzisz klawiaturą tak: Esc, potem Tab.",
     "Zakres, który dotyka scalonej komórki, obejmuje ją całą. Delete czyści też taką komórkę, a nigdy niczego, co nie jest podświetlone.",
     "Gdy filtr ukrywa początek scalonej komórki, aplikacja nie przyjmie wpisu w jej dalszej części, bo nie byłoby go widać. Powie, w którą komórkę wpisać. Przy wklejaniu i wypełnianiu poda, ile takich komórek pominęła.",
+    "Gdy po ukryciu danych osobowych nie uda się wyczyścić z pliku śladów po nazwiskach, aplikacja zatrzyma zapis i zapyta, co zrobić. Dotąd zapisywała taki plik od razu.",
   ], en: [
     "Tab on a selected cell goes to the next cell and Shift+Tab goes back, even without typing. To leave the table with the keyboard, press Esc, then Tab.",
     "A range that touches a merged cell covers all of it. Delete clears that cell too, and never anything that isn't highlighted.",
     "When a filter hides the start of a merged cell, the app won't take an entry in the rest of it, because it would not be visible. It tells you which cell to type in. When you paste or fill, it says how many such cells it skipped.",
+    "If traces of names can't be cleaned from the file after you hide personal data, the app stops saving and asks what to do. Until now it saved such a file right away.",
   ] },
   { v: "v1.16.41", pl: [
     "Cofnij działa dalej po wstawieniu albo usunięciu wiersza lub kolumny: cofasz najpierw tę zmianę, a potem wcześniejsze wpisy, każdy w swojej komórce. Wcześniej historia w tym miejscu się kończyła.",

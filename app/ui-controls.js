@@ -2547,8 +2547,7 @@ async function buildOutputBytes(ext) {
 // Zapis wprost do uchwytu pliku (nadpisanie w miejscu) bez pobierania.
 // Dane owijamy w Blob — write(Blob) jest szerzej wspierane niż write(Uint8Array)
 // (niektóre implementacje FSA, np. Samsung Internet, zapisywały 0 B z surowego bufora).
-async function writeWorkbookToHandle(handle, ext) {
-  const data = await buildOutputBytes(ext);
+async function writeBytesToHandle(handle, data) {
   const writable = await handle.createWritable();
   await writable.write(new Blob([data]));
   await writable.close();
@@ -2557,9 +2556,9 @@ async function writeWorkbookToHandle(handle, ext) {
 
 // Pobranie pliku (fallback dla przeglądarek bez FSA, np. iOS Safari / Firefox).
 // opts.toastKey / opts.toastType pozwalają dać inny komunikat, gdy pobranie jest
-// ratunkiem po nieudanym zapisie w miejscu (a nie zwykłym "Zapisz jako…").
+// ratunkiem po nieudanym zapisie w miejscu (a nie zwykłym "Zapisz jako…"); opts.data = plik już złożony.
 async function downloadWorkbook(name, ext, opts = {}) {
-  const data = await buildOutputBytes(ext);
+  const data = opts.data || await buildOutputBytes(ext);
   const blob = new Blob([data], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
@@ -2587,14 +2586,17 @@ function workbookBaseName() {
 // na Samsung Internet dająca plik 0 B). Pobranie działa na każdej przeglądarce Chromium,
 // więc użytkownik dostaje działający plik zamiast błędu. Bez regresji na Chrome/iPad
 // (uruchamia się tylko w gałęzi błędu zapisu w miejscu).
-async function tryDownloadFallback(ext) {
+// data: plik złożony przed błędem — bez drugiego składania i drugiego pytania o ślady po anonimizacji.
+async function tryDownloadFallback(ext, data = null) {
   try {
     log("Zapis w miejscu nie powiódł się — pobieram kopię pliku.", "warning");
     await downloadWorkbook(`${workbookBaseName()}.${ext}`, ext, {
       toastKey: "saveFellBackToDownload",
       toastType: "warning",
+      data,
     });
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     toast(t("saveFailed"), "error", { details: err?.message });
     log("Blad przy zapisie pliku.", "error");
   }
@@ -2620,18 +2622,20 @@ async function saveWorkbook() {
       saveInPlaceConfirmedHandle = currentFileHandle;
     }
     if (ext === "xlsm" && !(await confirmXlsmSave())) return;
+    let data = null;
     try {
       if (!(await ensureWritePermission(currentFileHandle))) {
         toast(t("savePermissionDenied"), "warning");
         return;
       }
-      await writeWorkbookToHandle(currentFileHandle, ext);
+      data = await buildOutputBytes(ext);
+      await writeBytesToHandle(currentFileHandle, data);
       markSavedAfterBuild();
       toast(t("fileSaved"), "success");
       log(`Zapisano plik: ${handleName}`, "success");
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      await tryDownloadFallback(ext); // np. Samsung Internet: ratuj pobraniem kopii
+      await tryDownloadFallback(ext, data); // np. Samsung Internet: ratuj pobraniem kopii
     }
     return;
   }
@@ -2729,7 +2733,14 @@ async function saveWorkbookAs() {
   const defaultExt = currentFileName && currentFileName.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
 
   if (canFSA) {
+    let data = null;
     try {
+      // Chrome opróżnia wskazany plik już przy wyborze miejsca, a nieudane czyszczenie po anonimizacji może zatrzymać zapis:
+      // taki plik składamy przed wyborem. Okno wyboru wymaga świeżego kliknięcia, więc po długim składaniu prosimy o nie.
+      if (swbAnon.draftState()) {
+        data = await buildOutputBytes(defaultExt);
+        if (navigator.userActivation && !navigator.userActivation.isActive && !(await appConfirm(t("saveReadyMsg"), { title: t("saveReadyTitle"), okLabel: t("saveReadyOk") }))) return;
+      }
       const handle = await window.showSaveFilePicker({
         suggestedName: `${base}.${defaultExt}`,
         types: fsaSaveTypes(defaultExt),
@@ -2738,7 +2749,8 @@ async function saveWorkbookAs() {
       // Nie czytamy handle.name, bo mobilne pickery potrafią dolepić zły sufiks.
       const ext = defaultExt;
       if (ext === "xlsm" && !(await confirmXlsmSave())) return;
-      await writeWorkbookToHandle(handle, ext);
+      data = data || await buildOutputBytes(ext);
+      await writeBytesToHandle(handle, data);
       currentFileHandle = handle;
       saveInPlaceConfirmedHandle = handle; // user świadomie wybrał tę lokalizację — kolejny Ctrl/⌘+S nie pyta ponownie
       markSavedAfterBuild();
@@ -2747,7 +2759,7 @@ async function saveWorkbookAs() {
     } catch (err) {
       if (err && err.name === "AbortError") return;
       // używamy defaultExt (ext żyje tylko w try) — np. Samsung Internet: ratuj pobraniem
-      await tryDownloadFallback(defaultExt);
+      await tryDownloadFallback(defaultExt, data);
     }
     return;
   }
@@ -2762,7 +2774,11 @@ async function saveWorkbookAs() {
   }
   const ext = name.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
   if (ext === "xlsm" && !(await confirmXlsmSave())) return;
-  await downloadWorkbook(name, ext);
+  try {
+    await downloadWorkbook(name, ext);
+  } catch (err) {
+    if (!err || err.name !== "AbortError") throw err;
+  }
 }
 
 // Zapis .xlsm: makra mogą przepaść — pytanie z wyraźnym skutkiem (własne okno, nie confirm()).

@@ -1,6 +1,6 @@
 // file-ops-safety-playwright.js — wstawianie wiersza, Cofnij i inne operacje wczytują plik od nowa. Nieudane wczytanie nic nie zmienia,
 // w trakcie nie da się pisać, inny plik czeka na swoją kolej, anonimizacja dalej czyści ślady, „niezapisane” mówi prawdę.
-//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | niezapisane
+//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | czyszczenie | niezapisane
 
 const pw = require("playwright");
 const XLSX = require("../lib/xlsx.full.min.js");
@@ -124,6 +124,25 @@ const peopleBook = async () => {
       for (let i = 0; i < 3; i++) await undo();
       ok(`po błędach (${where}) Cofnij do początku oddaje plik`, [await page.evaluate(() => T.cells()), await page.evaluate(() => Object.values(pendingEdits).flatMap((x) => Object.keys(x)))], [start, []]);
     }
+    // zapis zaraz po nieudanej operacji: w pliku te same wyniki formuł (także rozlana lista z pliku) co przed nią
+    const sheets = book({ Dane: grid(20) });
+    const zip = await JSZip.loadAsync(sheets);
+    const s1 = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    zip.file("xl/worksheets/sheet1.xml", s1.replace(/(<row r="2"[\s\S]*?)<\/row>/, '$1<c r="H2" t="str"><f t="array" ref="H2:H4">_xlfn.UNIQUE(B2:B21)</f><v>A</v></c></row>').replace(/(<row r="3"[\s\S]*?)<\/row>/, '$1<c r="H3" t="str"><v>B</v></c></row>').replace(/(<row r="4"[\s\S]*?)<\/row>/, '$1<c r="H4" t="str"><v>C</v></c></row>').replace('ref="A1:F21"', 'ref="A1:H21"'));
+    const spilled = await zip.generateAsync({ type: "nodebuffer" });
+    const results = (js) => page.evaluate(async (code) => {
+      if (code) { T.pick("B12"); T.fail(code); const n = T.fired; await swbRowOpsUi.run("ins", "row", "before"); if (T.fired !== n + 1) throw new Error("błąd nie wypadł"); }
+      const z = await JSZip.loadAsync(await buildOutputBytes("xlsx"));
+      const ws = XLSX.read(await z.generateAsync({ type: "uint8array" })).Sheets.Dane;
+      return ["F2", "H2", "H3", "H4", "H5"].map((k) => ws[k]?.v ?? null);
+    }, js);
+    for (const where of ["podmiana", "arkusz"]) {
+      await load("wyniki.xlsx", spilled);
+      await type("C6", "100"); await type("B7", "D");
+      ok(`zapis przed błędem (${where}): wyniki z ekranu`, await results(""), [135, "A", "B", "C", "D"]);
+      ok(`zapis tuż po błędzie (${where}): te same wyniki`, await results(where), [135, "A", "B", "C", "D"]);
+      await idle();
+    }
     // zapisany stan nie robi się „niezapisany” od nieudanego Cofnij, a filtr zostaje
     await load("awaria.xlsx", two());
     await op("ins", "row", "B4");
@@ -137,6 +156,17 @@ const peopleBook = async () => {
     }
   }
 
+  const anonymize = async () => {
+    await page.evaluate(() => swbAnon.open({ scope: "file" }));
+    await page.click("#anonScanBtn");
+    await page.waitForFunction(() => swbAnon.state.plan && swbAnon.state.plan.changes.length > 0);
+    await page.evaluate(() => { /** @type {any} */ (document.querySelector('#anonModal input[name="anonOut"][value="inplace"]')).click(); });
+    await page.click("#anonRunBtn");
+    await page.waitForFunction(() => swbAnonPendingCleanup);
+    await page.evaluate(() => swbAnon.close());
+    await idle();
+  };
+
   // ── anonimizacja „w otwartym pliku”, potem operacja, która wczytuje plik od nowa ──
   if (part("anonim")) {
     await page.evaluate(() => { window.__appDialogText = "Nowa nazwa"; });
@@ -146,16 +176,6 @@ const peopleBook = async () => {
       const found = [];
       for (const n of Object.keys(zip.files)) if (!zip.files[n].dir && /Kowalski|Nowak|Zieliński/.test(await zip.file(n).async("string"))) found.push(n);
       return found;
-    };
-    const anonymize = async () => {
-      await page.evaluate(() => swbAnon.open({ scope: "file" }));
-      await page.click("#anonScanBtn");
-      await page.waitForFunction(() => swbAnon.state.plan && swbAnon.state.plan.changes.length > 0);
-      await page.evaluate(() => { /** @type {any} */ (document.querySelector('#anonModal input[name="anonOut"][value="inplace"]')).click(); });
-      await page.click("#anonRunBtn");
-      await page.waitForFunction(() => swbAnonPendingCleanup);
-      await page.evaluate(() => swbAnon.close());
-      await idle();
     };
     const run = (js) => async () => { await page.evaluate(`(async () => { await ${js}; })()`); await idle(); };
     const people = await peopleBook();
@@ -190,6 +210,96 @@ const peopleBook = async () => {
     // inny plik: czyszczenie poprzedniego go nie dotyczy
     await load("osoby 2.xlsx", people);
     ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);
+  }
+
+  // ── czyszczenie śladów po anonimizacji się nie udaje: zapis staje i pyta, a „nie” zostawia plik na dysku w spokoju ──
+  if (part("czyszczenie")) {
+    const people = await peopleBook();
+    const dlg = page.locator(".app-dialog", { hasText: "Nie udało się wyczyścić śladów po anonimizacji" });
+    const button = (name) => dlg.getByRole("button", { name, exact: true });
+    const setup = async () => { // udawany dysk: wybór miejsca opróżnia plik tak jak Chrome; odczyt „zepsute” włącza błąd czyszczenia
+      await page.evaluate(() => {
+        window.__appDialogMode = "off";
+        const clean = swbAnonCleanZip;
+        window.swbAnonCleanZip = async (...a) => { if (D.broken) throw new Error("czyszczenie"); return clean(...a); };
+        const text = async (u8) => { const z = await JSZip.loadAsync(u8); let s = ""; for (const n of Object.keys(z.files)) if (!z.files[n].dir) s += await z.file(n).async("string"); return s; };
+        window.D = {
+          broken: true, disk: "stara treść", picks: 0, down: [], failWrite: false,
+          handle: { name: "osoby.xlsx", queryPermission: async () => "granted", requestPermission: async () => "granted",
+            createWritable: async () => { if (D.failWrite) throw new Error("dysk"); let b; return { write: async (x) => { b = x; }, close: async () => { D.disk = new Uint8Array(await b.arrayBuffer()); } }; } },
+          // co leży na dysku: stara treść, pusto albo plik z nazwiskami / bez nich
+          look: async (x) => (typeof x === "string" ? x : /Kowalski|Nowak/.test(await text(x)) ? "z nazwiskami" : "bez nazwisk"),
+        };
+        if (canFSA) window.showSaveFilePicker = async () => { D.picks++; D.disk = ""; return D.handle; };
+        const url = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = (b) => { D.down.push(b); return url(b); };
+      });
+    };
+    const reset = (x = {}) => page.evaluate((o) => { Object.assign(D, { broken: true, disk: "stara treść", picks: 0, down: [], failWrite: false }, o); setDirtyState(true); }, x);
+    const state = async () => page.evaluate(async () => ({ disk: await D.look(D.disk), picks: D.picks, down: await Promise.all(D.down.map(async (b) => D.look(new Uint8Array(await b.arrayBuffer())))), dirty: hasUnsavedChanges, mark: statusEl.classList.contains("unsaved"), cleanup: !!swbAnon.draftState() }));
+    const untouched = { disk: "stara treść", picks: 0, down: [], dirty: true, mark: true, cleanup: true };
+    const start = (fn) => page.evaluate((f) => { window.__save = window[f](); }, fn);
+    const finish = () => page.evaluate(() => window.__save.then(() => "ok", (e) => `błąd: ${e}`));
+    const name = async () => { await page.locator("#saveAsModal:not(.hidden)").waitFor(); await page.press("#saveAsNameInput", "Enter"); };
+    const fsa = await page.evaluate(() => canFSA);
+    const inPlace = () => page.evaluate(() => { currentFileHandle = D.handle; saveInPlaceConfirmedHandle = D.handle; });
+
+    await load("osoby.xlsx", people);
+    await setup();
+    await anonymize();
+    // drogi zapisu: w miejscu (uchwyt pliku), Zapisz jako z wyborem miejsca (Chromium), pobranie (iPhone, iPad)
+    const ways = fsa ? { "Zapisz": ["saveWorkbook", inPlace], "Zapisz jako": ["saveWorkbookAs", async () => {}] } : { "Zapisz": ["saveWorkbook", inPlace], "Zapisz jako (pobranie)": ["saveWorkbookAs", async () => {}, name] };
+    const noes = { "Nie zapisuj": () => button("Nie zapisuj").click(), Enter: () => page.keyboard.press("Enter"), Esc: () => page.keyboard.press("Escape"), "krzyżyk": () => dlg.locator(".modal-close").click(), "kliknięcie obok": () => page.mouse.click(5, 5) };
+    for (const [way, [fn, before, after]] of Object.entries(ways)) {
+      for (const [no, act] of Object.entries(noes)) {
+        await reset(); await before();
+        await start(fn); if (after) await after();
+        await dlg.waitFor();
+        if (no === "Enter") await page.waitForFunction(() => document.activeElement?.closest(".app-dialog") && document.activeElement.textContent === "Nie zapisuj");
+        await act();
+        ok(`${way}, ${no}: plik nietknięty, dalej niezapisane`, [await finish(), await state(), await dlg.count()], ["ok", untouched, 0]);
+      }
+      await reset(); await before();
+      await start(fn); if (after) await after();
+      await button("Zapisz mimo to").click();
+      const out = [await finish(), await state()];
+      ok(`${way}, Zapisz mimo to: plik zapisany`, out, ["ok", { ...untouched, ...(after ? { down: ["z nazwiskami"] } : { disk: "z nazwiskami", picks: fn === "saveWorkbookAs" ? 1 : 0 }), dirty: false, mark: false }]);
+      await reset({ broken: false }); await before();
+      await start(fn); if (after) await after();
+      ok(`${way}, czyszczenie znów działa: bez pytania i bez nazwisk`, [await finish(), await state(), await dlg.count()], ["ok", { ...untouched, ...(after ? { down: ["bez nazwisk"] } : { disk: "bez nazwisk", picks: fn === "saveWorkbookAs" ? 1 : 0 }), dirty: false, mark: false }, 0]);
+      await page.evaluate(() => { currentFileHandle = null; });
+    }
+    // zapis w miejscu zawodzi po „Zapisz mimo to”: kopia do pobrania bez drugiego pytania
+    await reset({ failWrite: true }); await inPlace();
+    await start("saveWorkbook"); await button("Zapisz mimo to").click();
+    ok("błąd dysku po „Zapisz mimo to”: jedno pytanie, potem kopia", [await finish(), await state()], ["ok", { ...untouched, down: ["z nazwiskami"], dirty: false, mark: false }]);
+    if (fsa) { // długie składanie: przeglądarka otworzy wybór miejsca dopiero po świeżym kliknięciu
+      await page.evaluate(() => { currentFileHandle = null; Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } }); });
+      await reset({ broken: false }); await start("saveWorkbookAs");
+      await page.locator(".app-dialog", { hasText: "Plik jest gotowy" }).getByRole("button", { name: "Wybierz miejsce" }).click();
+      ok("Zapisz jako po długim składaniu: prosi o kliknięcie i zapisuje", [await finish(), (await state()).disk], ["ok", "bez nazwisk"]);
+    }
+    // szkic powstaje bez pytania, a po przywróceniu zapis dalej czyści (i dalej pyta, gdy się nie da)
+    await page.evaluate(() => { currentFileHandle = null; });
+    await type("C3", "555");
+    const id = await page.evaluate(async () => { await swbDrafts.saveImmediately(); await swbDrafts._flush(); return swbDrafts._id(); });
+    ok("szkic: bez pytania", await dlg.count(), 0);
+    await page.evaluate(() => { hasUnsavedChanges = false; });
+    await page.reload();
+    await page.evaluate(() => document.getElementById("heroSplash")?.remove());
+    await setup();
+    await page.evaluate((x) => swbDrafts.restore(x), id);
+    await page.waitForFunction(() => currentDisplayModel && swbAnon.draftState());
+    await page.waitForFunction(() => document.body.getAttribute("aria-busy") !== "true");
+    await reset(); await inPlace();
+    await start("saveWorkbook"); await button("Nie zapisuj").click();
+    ok("szkic przywrócony: dalej pyta, plik nietknięty", [await finish(), await state()], ["ok", untouched]);
+    // pliku bez anonimizacji to nie dotyczy
+    await page.evaluate(() => { setDirtyState(false); window.__before = workbook; });
+    await page.setInputFiles("#fileInput", { name: "zwykły.xlsx", mimeType: "application/octet-stream", buffer: people });
+    await page.waitForFunction(() => workbook !== window.__before && currentDisplayModel && document.body.getAttribute("aria-busy") !== "true");
+    await reset(); await inPlace(); await start("saveWorkbook");
+    ok("plik bez anonimizacji: zapis jak dotąd", [await finish(), await state(), await dlg.count()], ["ok", { ...untouched, disk: "z nazwiskami", dirty: false, mark: false, cleanup: false }, 0]);
   }
 
   // ── pisanie w trakcie wczytywania: nic nie znika po cichu i nic nie trafia do cudzej komórki ──
@@ -303,6 +413,19 @@ const peopleBook = async () => {
     ok("zapis, Cofnij, inny arkusz: dalej niezapisane, szkic został", await state(), [true, true, true]);
     await save(); await sheet("Dane");
     ok("drugi zapis: czysto", await state(), [false, false, false]);
+    // „Zmienione wiersze: niezapisane” mówi o pliku na dysku, także gdy Cofnij oddaje stan sprzed zapisu
+    const rows = () => page.evaluate(() => [...swbUnsavedRows("Dane")].map((r) => r + 1).sort((a, b) => a - b));
+    await load("wiersze.xlsx", two());
+    await type("C3", "100"); await op("ins", "row", "B6"); await type("C10", "7");
+    ok("zmienione wiersze przed zapisem", await rows(), [3, 10]);
+    await save();
+    ok("zmienione wiersze po zapisie: żadne", await rows(), []);
+    await undo(); await undo();
+    ok("zapis, Cofnij wpisu i wstawienia: niezapisany tylko wiersz cofniętego wpisu", await rows(), [9]);
+    await undo();
+    ok("zapis, Cofnij do początku: także wiersz, którego zapisana zmiana zniknęła", await rows(), [3, 9]);
+    await redo(); await redo(); await redo();
+    ok("Ponów wszystkiego: wiersz wpisu sprzed wstawienia znów zgodny z plikiem", (await rows()).includes(3), false);
     await load("inny.xlsx", two());
     await type("C6", "100"); await undo();
     ok("bez zapisu Cofnij do stanu z pliku: szkic niepotrzebny", (await state())[2], false);
