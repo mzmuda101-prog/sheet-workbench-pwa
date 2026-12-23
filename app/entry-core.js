@@ -67,7 +67,7 @@ const SwbEntryCore = (() => {
     const ne = (values || []).filter((v) => !isEmpty(v));
     const type = columnType(values);
     const seen = new Map();
-    ne.forEach((v) => { const f = fold(asText(v)); if (!seen.has(f)) seen.set(f, asText(v)); });
+    new Set(ne.map(asText)).forEach((v) => { const f = fold(v); if (!seen.has(f)) seen.set(f, v); });
     const dictionary = type === "text" && ne.length >= DICT_MIN && seen.size / ne.length < DICT_SHARE;
     return { type, dictionary, known: dictionary ? [...seen.values()] : [] };
   }
@@ -81,7 +81,7 @@ const SwbEntryCore = (() => {
   function pickKeyColumn(headers, columns) {
     let best = -1, bestShare = -1;
     (columns || []).forEach((col, i) => {
-      if (profileColumn(col).type !== "text") return;
+      if (columnType(col) !== "text") return;
       const share = uniqueShare(col);
       if (share > bestShare) { best = i; bestShare = share; }
     });
@@ -273,7 +273,7 @@ const SwbEntryCore = (() => {
   const validRoles = (r, span) => Array.isArray(r) && r.length === span && r.every((x) => ROLES.includes(x))
     && r.filter((x) => x === "start").length === 1 && r.filter((x) => x === "end").length === 1;
 
-  // headers + colInfo[i] = { type (profileColumn), formula } → { kind:"columns", first, span, count, roles, labels } | null
+  // colInfo = tablica albo funkcja (kolumna) => info; headers + colInfo[i] = { type (profileColumn), formula } → { kind:"columns", first, span, count, roles, labels } | null
   function detectCycleColumns(headers, colInfo, opts = {}) {
     const hs = (headers || []).map(splitHeader);
     let best = null;
@@ -292,7 +292,7 @@ const SwbEntryCore = (() => {
     if (!best) return null;
     const positions = Array.from({ length: best.span }, (_, p) => {
       const cols = Array.from({ length: best.count }, (_, k) => best.first + k * best.span + p);
-      const info = cols.map((c) => (colInfo && colInfo[c]) || {});
+      const info = cols.map((c) => (typeof colInfo === "function" ? colInfo(c) : colInfo && colInfo[c]) || {});
       return { label: hs[best.first + p].base, types: info.map((x) => x.type), formula: info.some((x) => x.formula) };
     });
     const roles = validRoles(opts.roles, best.span) ? opts.roles.slice() : guessRoles(positions);

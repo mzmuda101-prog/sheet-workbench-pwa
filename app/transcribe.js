@@ -128,7 +128,7 @@ let trHoldProgressTimer = 0;  // animacja paska „ładowania" przytrzymania
 let trTurboTimer = 0;         // pętla szybkiego odhaczania
 let trTurboCount = 0;
 let trTurboSource = "";       // "key" albo "pointer" — kto trzyma, ten puszcza
-let trBurstKeys = [];         // klucze odhaczone w ostatniej serii (do cofnięcia)
+let trBurstKeys = [];         // co cofnie „Cofnij”: ostatnie odhaczenie albo cała ostatnia seria (przez 12 s)
 let trUndoTimer = 0;
 
 // ── Trwałość ────────────────────────────────────────────────────────────────
@@ -1212,8 +1212,10 @@ function trToggleDone() {
   const row = trCurrentRow();
   if (!row) return;
   const key = trKeyOf(row);
-  if (trDone.has(key)) trDone.delete(key);
-  else { trDone.add(key); trMarkSig(key, row); trViewUsed(); }
+  if (trDone.has(key)) {
+    trDone.delete(key);
+    if (trBurstKeys.includes(key)) trShowUndo(trBurstKeys.filter((k) => k !== key)); // odznaczony ręcznie: nie ma go już w „Cofnij”
+  } else { trDone.add(key); trMarkSig(key, row); trViewUsed(); trShowUndo([key], key); }
   if (trHideDone) {
     const keep = trPos;
     trRebuildOrder(null);
@@ -1234,6 +1236,7 @@ function trMarkAndNext(options = {}) {
   trDone.add(key);
   trMarkSig(key, row);
   trViewUsed();
+  if (!wasDone && !options.quiet) trShowUndo([key], key);
   const before = trPos;
   const allDone = trDoneInView() >= trRows.length && trRows.length > 0;
   if (allDone && !trHideDone) {
@@ -1311,6 +1314,7 @@ function trTurboStart() {
   if (trHoldProgressTimer) { clearInterval(trHoldProgressTimer); trHoldProgressTimer = 0; }
   trSetHoldProgress(100);
   trTurboCount = 0;
+  if (trUndoTimer) { clearTimeout(trUndoTimer); trUndoTimer = 0; } // licznik poprzedniej serii podmieniłby bieżącą
   trBurstKeys = [];
   trBurstStartKey = trCurrentKey();
   // Zapis stanu to serializacja całego zbioru ✓ (do 20 tys. kluczy). Przy 20 wierszach
@@ -1348,20 +1352,24 @@ function trTurboStop() {
   trSetHoldProgress(0);
   if (trTurboCount > 0) {
     toast(t("trTurboDone", { n: trTurboCount }), "success");
-    trShowUndo(trBurstKeys.length);
+    trShowUndo(trBurstKeys);
   }
   trTurboCount = 0;
 }
 
-// Cofnięcie serii: zdejmujemy ✓ tylko z wierszy odhaczonych W TEJ serii (te, które
-// były odhaczone wcześniej, zostają) i wracamy kursorem na wiersz startowy.
-function trShowUndo(n) {
+// Jeden przycisk „Cofnij” (i ⌘Z / Backspace): po serii zdejmuje ✓ tylko z wierszy odhaczonych W TEJ serii,
+// poza tym z ostatniego odhaczonego wiersza — i wraca kursorem tam, gdzie się zaczęło.
+function trShowUndo(keys, start = trBurstStartKey) {
+  if (trUndoTimer) { clearTimeout(trUndoTimer); trUndoTimer = 0; }
+  if (!keys.length) { trHideUndo(); return; }
+  trBurstKeys = keys;
+  trBurstStartKey = start;
   if (!trUndoBtn) return;
-  if (!n) { trHideUndo(); return; }
-  trUndoBtn.textContent = t("trUndoBurst", { n });
+  trUndoBtn.textContent = keys.length > 1 ? t("trUndoBurst", { n: keys.length }) : t("trUndoLast");
+  trUndoBtn.dataset.hint = t("trUndoHint");
   trUndoBtn.classList.remove("hidden");
-  if (trUndoTimer) clearTimeout(trUndoTimer);
-  trUndoTimer = setTimeout(trHideUndo, 12000);
+  // cofnięcie całej serii to duża zmiana, więc po chwili zostaje samo ostatnie odhaczenie
+  if (keys.length > 1) trUndoTimer = setTimeout(() => { const last = keys[keys.length - 1]; trShowUndo([last], last); }, 12000);
 }
 
 function trHideUndo() {
@@ -1372,7 +1380,7 @@ function trHideUndo() {
 }
 
 function trUndoBurst() {
-  if (!trBurstKeys.length) { trHideUndo(); return; }
+  if (!trBurstKeys.length || trTurboSource) return;
   const n = trBurstKeys.length;
   const back = trBurstStartKey;
   trBurstKeys.forEach((key) => trDone.delete(key));
@@ -1380,7 +1388,8 @@ function trUndoBurst() {
   trRebuildOrder(back || null);
   trResetScroll();
   trRenderCard();
-  toast(t("trTurboUndone", { n }), "success");
+  if (n > 1) toast(t("trTurboUndone", { n }), "success");
+  if (trMarkBtn) trMarkBtn.focus(); // przycisk „Cofnij” właśnie zniknął
 }
 
 function trSetHideDone(on) {
@@ -1392,6 +1401,7 @@ function trSetHideDone(on) {
 
 function trResetProgress() {
   trDone.clear();
+  trHideUndo();
   trClearSigs();
   trUnmatched = [];
   trChangeInfo = null;   // czyścimy też powód ostrzeżenia — nie ma już czego ratować
@@ -1833,6 +1843,7 @@ function trImportFromScope(key) {
     return;
   }
   remap.keys.forEach((k) => trDone.add(k));
+  trHideUndo(); // „Cofnij” zdjęłoby odhaczenie, które potwierdził właśnie import
   trUnmatched = remap.unmatched;
   // Układ pól jedzie razem z ✓ — ale tylko gdy w TYM pliku nikt go jeszcze nie ustawił
   // (świeży plik = domyślne pola) i tylko z zapisu z nazwami kolumn (numery z innego
@@ -2098,6 +2109,7 @@ function trDeleteScope(key) {
     // inaczej najbliższy zapis wskrzesiłby go z powrotem.
     trWithoutPersist(() => {
       trDone.clear();
+      trHideUndo();
       trClearSigs();
       trUnmatched = [];
       trChangeInfo = null;
@@ -2119,6 +2131,7 @@ function trClearAllScopes() {
   } catch { /* prywatne okno — i tak nie było czego kasować */ }
   trWithoutPersist(() => {
     trDone.clear();
+    trHideUndo();
     trClearSigs();
     trUnmatched = [];
     trChangeInfo = null;
@@ -2518,10 +2531,20 @@ document.addEventListener("keydown", (e) => {
   if (trFieldsPanelEl && trFieldsPanelEl.contains(/** @type {Node} */ (e.target))) return;
   if (trProgressPanelEl && trProgressPanelEl.contains(/** @type {Node} */ (e.target))) return;
 
+  if (swbMod(e) && !e.shiftKey && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    trUndoBurst();
+    return;
+  }
+
   const tag = String(/** @type {HTMLElement | null} */ (e.target)?.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
 
   switch (e.key) {
+    case "Backspace":
+      e.preventDefault();
+      trUndoBurst();
+      break;
     case "ArrowRight":
     case "PageDown":
       e.preventDefault();

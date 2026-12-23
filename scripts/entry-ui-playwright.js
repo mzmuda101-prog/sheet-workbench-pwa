@@ -104,23 +104,17 @@ async function run() {
   ok("4. fokus w pierwszym polu", await page.evaluate(() => !!document.activeElement?.closest("[data-en-col]")), null);
   await page.fill(field(1), "12.03");
   await sleep(150);
-  // „12.03” to w tej aplikacji liczba (jak w edytorze komórki) — w kolumnie dat podgląd musi
-  // pokazać to, co pokaże komórka w jej formacie, ostrzec i zaproponować pełną datę
-  const prevNum = await page.$eval('#entryOverlay [data-en-col="1"] .en-will', (e) => e.textContent);
-  ok("4a. podgląd liczby w formacie daty (nie „12.03”)", prevNum === "Zapisze się jako: 12.01.1900", prevNum);
+  // „12.03” w kolumnie dat to 12 marca bieżącego roku (nie liczba, którą format pokazałby jako 12.01.1900)
   const year = new Date().getFullYear();
-  // podgląd zmian też ostrzega — kto przeoczy żółty tekst pod polem, nie zatwierdzi 12.01.1900 po cichu
+  const prevNum = await page.$eval('#entryOverlay [data-en-col="1"] .en-will', (e) => e.textContent);
+  ok("4a. pełna data z rokiem pod polem", prevNum === `Zapisze się jako: 12.03.${year}`, prevNum);
   await page.keyboard.press("ControlOrMeta+Enter"); await sleep(200);
   const w3 = await page.$$eval("#entryOverlay .en-change .en-warn", (els) => els.map((e) => e.textContent));
-  ok("4a. krok 3 ostrzega o typie", w3.some((x) => /daty/.test(x)), w3);
+  const after3 = await page.$$eval("#entryOverlay .en-change .en-after", (els) => els.map((e) => e.textContent));
+  ok("4a. krok 3 pokazuje pełną datę bez ostrzeżenia o typie", after3.includes(`12.03.${year}`) && !w3.some((x) => /daty/.test(x)), { after3, w3 });
   const struck = await page.$$eval("#entryOverlay .en-change .en-before", (els) => els.map((e) => ({ t: e.textContent, empty: e.classList.contains("is-empty") })));
   ok("4a. puste „było” nie jest przekreślane", struck.every((x) => x.t !== "(puste)" || x.empty), struck);
   await page.click("#enBackBtn"); await sleep(200);
-  const fixBtn = await page.$('#entryOverlay [data-en-col="1"] .en-date-fix');
-  ok("4a. propozycja pełnej daty", !!fixBtn && (await fixBtn.textContent()).includes(`12.03.${year}`), fixBtn && await fixBtn.textContent());
-  if (fixBtn) await fixBtn.click();
-  await sleep(150);
-  ok("4a. po poprawce pole = 12.03.rok", (await page.inputValue(field(1))) === `12.03.${year}`, await page.inputValue(field(1)));
   const preview = await page.$eval('#entryOverlay [data-en-col="1"] .en-will', (e) => e.textContent);
   ok("5. kolumna Razem tylko do odczytu", await page.$eval(field(4), (e) => e.readOnly), null);
   await page.fill(field(2), "zdana");
@@ -271,8 +265,11 @@ async function run() {
   await page.evaluate(() => { window.__appDialogLog = []; });
   await page.click("#enCandidates [data-en-new]"); await sleep(250);
   ok("12. strażnik wyłączony — bez okna, krok 2", (await page.evaluate(() => window.__appDialogLog.length)) === 0 && (await st()).step === 2, await st());
+  const under = () => page.$$eval('#entryOverlay [data-en-col="1"] .en-will, #entryOverlay [data-en-col="1"] .en-warn', (l) => l.map((e) => e.textContent).join());
+  await page.fill(field(1), `12.03.${year}`); await sleep(150);
+  ok("12. typeHints/typoHints wyłączone — brak podglądu i ostrzeżeń", (await under()) === "", await under());
   await page.fill(field(1), "12.03"); await sleep(150);
-  ok("12. typeHints/typoHints wyłączone — brak podglądu i ostrzeżeń", (await page.$$eval('#entryOverlay [data-en-col="1"] .en-will, #entryOverlay [data-en-col="1"] .en-warn', (e) => e.length)) === 0, null);
+  ok("12. dopisany rok widać także bez podpowiedzi", (await under()) === `Zapisze się jako: 12.03.${year}`, await under());
   await page.fill(field(1), "");
   await page.click("#enChangeTarget"); await sleep(150);
   await toggleSettings();

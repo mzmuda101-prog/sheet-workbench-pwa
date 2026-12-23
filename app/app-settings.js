@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.27", pl: [
+    "Wpisywanie działa dużo szybciej w dużych arkuszach: wiersz znajduje się od razu, a po zatwierdzeniu nie czekasz na następną kartę.",
+    "W Zdaj i Wydaj datę możesz zostawić na następne karty. Gdy zostawiona data nie jest dzisiejsza, widać to wyraźnie i jednym przyciskiem wracasz do dzisiejszej. Tak samo wraca zaczęta karta z poprzedniego dnia.",
+    "Data wpisana jako „5.12” sama dostaje bieżący rok, a pełną datę widzisz przed zatwierdzeniem. Gdy wypada daleko w przyszłości, na przykład „28.12” wpisane w styczniu, jednym przyciskiem wybierasz poprzedni rok.",
+    "Przy Wydaj aplikacja podpowiada, gdy nazwisko wygląda na literówkę. Po otwarciu zapisanej wersji pliku proponuje też przeniesienie ustawień Wpisywania.",
+    "Spisywanie ma przycisk „Cofnij ostatni” (także klawisz Backspace). Cofa ostatnie odhaczenie i wraca do tego wiersza.",
+  ], en: [
+    "Data entry is much faster in large sheets: the row is found right away, and after you confirm there is no waiting for the next card.",
+    "In return and issue you can keep the date for the next cards. When the kept date is not today, you can see it clearly and one button brings back today’s date. An unfinished card from a previous day works the same way.",
+    "A date typed as “5.12” gets the current year, and you see the full date before you confirm. When it falls far in the future, such as “28.12” typed in January, one button picks the previous year.",
+    "When you issue, the app points out a name that looks like a typo. After you open a saved version of a file, it also offers to bring over your data entry settings.",
+    "Transcribe has an “Undo last” button (Backspace works too). It takes back the last tick and returns to that row.",
+  ] },
   { v: "v1.16.26", pl: [
     "Wpisywanie pamięta, dla którego wpisu jest karta. Wstawisz lub usuniesz wiersz, posortujesz, cofniesz zmianę albo otworzysz nowszą wersję pliku, a karta i kolejka zostają przy tym samym wpisie. Gdy nie wiadomo na pewno, aplikacja pokazuje, co było wpisane, i prosi o wskazanie wiersza. Sama nic nie wpisuje.",
     "Data wpisana jako „5.12” dostaje ostrzeżenie i przycisk, który poprawia ją na pełną, także przy Zdaj, Wydaj i w kolejce. Ostrzeżenie zobaczysz też, gdy zdanie jest wcześniej niż wydanie albo rok wygląda na pomyłkę.",

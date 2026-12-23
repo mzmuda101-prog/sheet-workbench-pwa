@@ -278,10 +278,20 @@ const swbEntry = (() => {
     return failed;
   }
 
+  // Pod otwartą nakładką tabeli nie widać, a rysowanie jej po każdej kartce to większość czekania: narysuje ją
+  // wyjście z Wpisywania (close). true = odłożone. Cofnij i operacje na arkuszu rysują tabelę same.
+  let tableLate = false;
+  const tableLater = () => document.body.classList.contains("en-active") && (tableLate = true);
+  function showTable() {
+    if (!tableLate) return;
+    tableLate = false;
+    if (typeof renderActiveTable === "function") renderActiveTable();
+  }
+
   // Po zapisie: odśwież tabelę, policz kroki Cofnij (domykają się mikro-zadaniem) i zapamiętaj je.
   async function finishWrite(topBefore, depthBefore) {
     if (typeof setDirtyState === "function") setDirtyState(true);
-    if (typeof renderActiveTable === "function") renderActiveTable();
+    if (!tableLater() && typeof renderActiveTable === "function") renderActiveTable();
     await nextTask();
     const top = undoTop();
     let steps = 0;
@@ -382,10 +392,10 @@ const swbEntry = (() => {
     if (!m.cycles.has(key)) {
       const hs = currentDisplayModel.headers;
       const probe = m.rows.slice(0, 20);
-      const info = hs.map((_, c) => ({
+      const info = (c) => ({ // tylko dla kolumn cykli: liczenie typów wszystkich kolumn trwało przy każdym zapisie
         type: SwbEntryCore.columnType(m.rows.map((r) => r.values[c])),
         formula: probe.some((r) => { const x = sheetCell(r.rowIndex0, c); return !!(x && x.f); }),
-      }));
+      });
       m.cycles.set(key, SwbEntryCore.detectCycleColumns(hs, info, { roles }));
     }
     return m.cycles.get(key);
@@ -399,7 +409,7 @@ const swbEntry = (() => {
     return { ...SwbEntryCore.planCycleAction(cycles, action, opts), state: SwbEntryCore.cycleState(cycles), cycles };
   }
 
-  const api = { candidates, plan, commit, planMany, commitMany, undoCard, stepMoved, lastCard: () => lastCard, fill, sheetCell, rowAt, lastDataRow, ready, previewText, foldCache, expectOf, searchRows, cycleSource, smartPlan, rowId, locate, rowsWithKey, _filled: () => filled };
+  const api = { showTable, tableLater, candidates, plan, commit, planMany, commitMany, undoCard, stepMoved, lastCard: () => lastCard, fill, sheetCell, rowAt, lastDataRow, ready, previewText, foldCache, expectOf, searchRows, cycleSource, smartPlan, rowId, locate, rowsWithKey, _filled: () => filled };
   return api;
 })();
 
@@ -426,6 +436,10 @@ const swbEntry = (() => {
     live: new Map(), // arkusze zostawione w tej sesji: { queue, wb, ops, at } — Cofnij i zmiany wierszy docierają do nich dalej
     from: "", // z której kartki są pola przeniesione do ręcznie wybranego wiersza
     smartCfg: null, smart: null, smartLast: null,
+    fresh: /** @type {string | null} */ (null), // odcisk ustawień domyślnych pliku, w którym człowiek jeszcze nic nie ustawił ani nie odpowiedział na „Przenieść?”
+    keepDate: /** @type {string | null} */ (null), // data Zdaj/Wydaj zostawiona na następne karty
+    year: new Date().getFullYear(), // rok, który dostają daty bez roku na kartce, w kolejce i szkicach (freezeYears)
+    noteSeen: "", // uwaga o starej dacie, którą człowiek ma teraz przed oczami
   };
 
   // ── Pamięć (localStorage, tylko na tym urządzeniu) ──
@@ -461,6 +475,9 @@ const swbEntry = (() => {
     rec.drafts = ui.drafts; // czekające kartki zostają, dopóki człowiek ich nie wznowi albo nie odrzuci
     rec.queue = ui.queue || ui.queueDraft;
     rec.smart = { ...ui.smartCfg };
+    rec.fresh = ui.fresh;
+    rec.keepDate = filledVal(ui.keepDate) ? ui.keepDate : null;
+    rec.year = ui.year;
     store.scopes[ui.scope] = rec; // nie scopeKey(): w tle mógł się otworzyć inny plik
     saveStore(store);
   }
@@ -469,7 +486,7 @@ const swbEntry = (() => {
     const s = ui.smart;
     const derived = smartActive() && !!ui.smartLast; // pola wyliczone z Zdaj/Wydaj, nie wpisane
     return { fields: derived ? {} : cleanFields(ui.fields), notes: derived ? {} : cleanFields(ui.notes),
-      smart: s ? { off: s.off, action: s.action, date: s.date, data: { ...s.data }, note: s.note } : null };
+      smart: s ? { off: s.off, action: s.action, date: s.date, day: s.day, carried: s.carried, data: { ...s.data }, note: s.note } : null };
   }
   // Co wpisano na kartce, do pokazania przy zgubionym wierszu: „kolumna: wartość”
   const cardVals = (d) => Object.keys(d.fields || {}).filter((c) => !ui.pinned.has(Number(c))).map((c) => `${headers()[c]}: ${d.fields[c]}`)
@@ -521,6 +538,9 @@ const swbEntry = (() => {
     cols.forEach((c) => { if (rec && Array.isArray(rec.fieldOrder) && !rec.fieldOrder.includes(c)) ui.selected.add(c); }); // nowa kolumna = na karcie
     ui.keyColSaved = rec && valid(rec.keyCol) ? rec.keyCol : null;
     ui.smartCfg = { ...DEFAULT_SMART, ...((rec && rec.smart) || {}) };
+    ui.fresh = rec ? rec.fresh || null : ""; // "" = plik otwarty tu pierwszy raz: odcisk domyślnych ustawień liczy open()
+    ui.keepDate = rec && filledVal(rec.keepDate) ? String(rec.keepDate) : null;
+    ui.year = recYear(rec);
     if (!ui.smart) ui.smart = newSmart();
     ui.pinned = new Set();
     const pinnedVals = {};
@@ -528,9 +548,79 @@ const swbEntry = (() => {
     if (!ui.target) ui.fields = { ...pinnedVals };
     ui.drafts = rec ? [rec.draft, ...(Array.isArray(rec.drafts) ? rec.drafts : [])].filter((d) => d && d.target) : [];
     ui.queueDraft = rec && rec.queue && Array.isArray(rec.queue.items) && rec.queue.items.length ? (live && live.queue) || rec.queue : null;
+    // szkice sprzed zapamiętywania dnia: dzień ostatniego zapisu
+    const qs = ui.queueDraft && ui.queueDraft.smart;
+    if (qs && filledVal(qs.date) && !qs.day) qs.day = C.todayText(new Date(rec.at));
     ui.heads = rec && Array.isArray(rec.heads) ? rec.heads : null;
     ui.cyc = rec && rec.cyc && Array.isArray(rec.cyc.labels) && Array.isArray(rec.cyc.roles) ? rec.cyc : null;
     ui.oldCols = !!rec && !ui.heads && Array.isArray(rec.fieldOrder) && rec.fieldOrder.length !== cols.length;
+  }
+
+  // ── Ustawienia z poprzedniej wersji pliku („…_edited.xlsx” to dla pamięci inny plik) ──
+  // Tylko propozycja nad wyborem wiersza, jak w Spisywaniu: przenosi je człowiek, a odmowa niczego nie zmienia.
+  const recYear = (rec) => (rec && (rec.year || (rec.at && new Date(rec.at).getFullYear()))) || new Date().getFullYear();
+  const settingsNow = () => ({ keyCol: ui.keyCol, fieldOrder: ui.fieldOrder, selected: ui.selected, pinned: Object.fromEntries([...ui.pinned].map((c) => [c, String(ui.fields[c] ?? "")])), smart: cfg(), keepDate: ui.keepDate });
+  const settingsSig = (x) => JSON.stringify([x.keyCol, x.fieldOrder, [...x.selected].sort((a, b) => a - b), Object.entries(x.pinned).sort(), { ...DEFAULT_SMART, ...x.smart }, x.keepDate || null]);
+  const fileFamily = (name) => C.fold(name.replace(/\.[^.]+$/, "").replace(/ \(\d+\)$/, "").replace(/_edited.*$/i, ""));
+  // Ustawienia z rec przełożone na kolumny tego arkusza po nazwach; null = to nie jest ten sam układ
+  function settingsFrom(rec, minShare) {
+    const old = rec.heads, now = headers(), cols = realCols();
+    const once = (list, h) => list.indexOf(h) === list.lastIndexOf(h);
+    const to = (c) => { const h = old[c], i = h === undefined ? -1 : now.indexOf(h); return i >= 0 && once(now, h) && once(old, h) && cols.includes(i) ? i : -1; };
+    const map = old.map((_, c) => to(c)), same = map.filter((c) => c >= 0);
+    if (!same.length || same.length < Math.max(old.length, now.length) * minShare) return null;
+    const list = (a) => (Array.isArray(a) ? a : []).map((c) => map[c]).filter((c) => c >= 0);
+    const order = list(rec.fieldOrder);
+    const src = swbEntry.cycleSource(null), labels = rec.cyc && rec.cyc.labels;
+    return {
+      keyCol: map[rec.keyCol] >= 0 ? map[rec.keyCol] : ui.keyCol,
+      fieldOrder: order.concat(cols.filter((c) => !order.includes(c))),
+      selected: new Set(list(rec.selected).concat(cols.filter((c) => !same.includes(c)))),
+      pinned: withYears(Object.fromEntries(Object.entries(rec.pinned || {}).filter(([c]) => map[c] >= 0).map(([c, v]) => [map[c], String(v ?? "")])), null, recYear(rec)),
+      smart: { ...DEFAULT_SMART, ...(rec.smart || {}), ...(src && labels && labels.join("\t") === src.labels.join("\t") ? {} : { roles: null }) },
+      keepDate: filledVal(rec.keepDate) ? smartDateText(rec.keepDate, recYear(rec)) : null,
+    };
+  }
+  function findSettings() {
+    const now = settingsNow();
+    if (!ui.fresh || ui.fresh !== settingsSig(now)) return null;
+    const scopes = loadStore().scopes || {}, family = fileFamily(currentFileName || "");
+    return Object.keys(scopes).filter((k) => k !== ui.scope && k.split("\t")[1] === currentSheetName && scopes[k] && Array.isArray(scopes[k].heads))
+      .map((k) => ({ rec: scopes[k], name: k.split("\t")[0], kin: fileFamily(k.split("\t")[0]) === family }))
+      .sort((a, b) => Number(b.kin) - Number(a.kin) || (b.rec.at || 0) - (a.rec.at || 0))
+      .map((x) => ({ ...x, set: settingsFrom(x.rec, x.kin ? 0.6 : 0.9) }))
+      .find((x) => x.set && settingsSig(x.set) !== ui.fresh) || null;
+  }
+  function settingsNotice(found) {
+    const { set, name, rec } = found, now = settingsNow(), json = JSON.stringify;
+    const what = [
+      set.keyCol !== now.keyCol && t("entryMoveKey", { col: headers()[set.keyCol] }),
+      (json(set.fieldOrder) !== json(now.fieldOrder) || json([...set.selected].sort()) !== json([...now.selected].sort())) && t("entryMoveFields"),
+      Object.keys(set.pinned).length > 0 && t("entryMovePins"),
+      set.keepDate && t("entryMoveDate", { date: set.keepDate }),
+      json(set.smart) !== json({ ...DEFAULT_SMART, ...now.smart }) && t("entryMoveSmart"),
+    ].filter(Boolean).join(", ");
+    const left = rec.draft || (rec.drafts || []).length || rec.queue ? ` ${t("entryMoveLeft")}` : "";
+    const note = document.createElement("div");
+    note.className = "tr-notice en-draft";
+    note.id = "enMove";
+    note.setAttribute("role", "status");
+    note.innerHTML = `<div class="tr-notice-text">${esc(t("entryMoveAsk", { name, what }) + left)}</div>
+      <div class="tr-notice-actions"><button class="btn btn-xs" id="enMoveYes" type="button">${esc(t("trSuggestYes"))}</button>
+      <button class="btn btn-xs ghost" id="enMoveNo" type="button">${esc(t("trSuggestNo"))}</button></div>`;
+    note.querySelector("#enMoveYes").addEventListener("click", () => {
+      if (stale()) return;
+      ui.fresh = null;
+      ui.keyCol = ui.keyColSaved = set.keyCol;
+      ui.fieldOrder = set.fieldOrder; ui.selected = set.selected;
+      ui.pinned = new Set(Object.keys(set.pinned).map(Number));
+      ui.fields = Object.fromEntries(Object.entries(set.pinned).filter(([, v]) => v));
+      ui.smartCfg = set.smart; ui.keepDate = set.keepDate; ui.smart = newSmart();
+      drawPanel(); render(); persistNow();
+      toast(t("entryMoved", { name }), "success");
+    });
+    note.querySelector("#enMoveNo").addEventListener("click", () => { ui.fresh = null; persistNow(); render(); });
+    return note;
   }
 
   // ── Zgodność z arkuszem ──
@@ -568,7 +658,6 @@ const swbEntry = (() => {
     if (!tracked || ops.length) dropConsent(); // zgoda dotyczyła wierszy, które było widać
     syncCycles(tracked && !ops.length);
     const at = (r) => (ops.length ? swbShiftIndex(r, "row", ops) : r);
-    ui.sessionLog.forEach((x) => { x.rowIndex0 = at(x.rowIndex0); });
     const place = (id, r) => swbEntry.locate(id, at(r), tracked);
     let lost = false;
     [ui.queue, ui.queueDraft].forEach((q) => { if (q && syncQueue(q, place, at)) lost = true; });
@@ -585,6 +674,7 @@ const swbEntry = (() => {
       if (r !== null) ui.target = aimAt(r);
       else { dropTarget(); lost = true; }
     }
+    freezeYears();
     if (lost) toast(t("entryRowLost"), "warning");
     return lost;
   }
@@ -770,6 +860,7 @@ const swbEntry = (() => {
   }
   const suggests = [];
   let wakeLock = null;
+  let dayTimer = 0;
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const headers = () => currentDisplayModel.headers;
@@ -779,6 +870,20 @@ const swbEntry = (() => {
     if (!ui.profiles.has(col)) ui.profiles.set(col, C.profileColumn(columnValues(col)));
     return ui.profiles.get(col);
   };
+  // Kolumny opisujące kandydatów to tylko napisy obok klucza: liczone raz na otwarcie, z próbki wierszy
+  // rozłożonej po całym arkuszu. Liczenie z 10 000 wierszy przy każdym klawiszu zatrzymywało pisanie.
+  const TELLING_SAMPLE = 1000;
+  let telling = null; // { key, wb, cols: Map(n → kolumny) }
+  function tellingCols(n) {
+    const key = `${ui.scope}\t${ui.keyCol}\t${headers().join("\t")}`;
+    if (!telling || telling.key !== key || telling.wb !== workbook) telling = { key, wb: workbook, cols: new Map() };
+    if (!telling.cols.has(n)) {
+      const all = swbEntry.candidates(), step = Math.max(1, Math.ceil(all.length / TELLING_SAMPLE));
+      const rows = step === 1 ? all : all.filter((_, i) => i % step === 0);
+      telling.cols.set(n, C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, n));
+    }
+    return telling.cols.get(n);
+  }
   const isFormulaCol = (col) => {
     const ref = ui.target && !ui.target.newRow ? swbEntry.rowAt(ui.target.rowIndex0) : swbEntry.lastDataRow();
     const cell = ref ? swbEntry.sheetCell(ref.rowIndex0, col) : null;
@@ -801,8 +906,108 @@ const swbEntry = (() => {
   const smartSrc = () => (cfg().on && swbEntry.ready() ? swbEntry.cycleSource(cfg().roles) : null);
   const smartName = (a) => cfg()[a === "issue" ? "issueName" : "closeName"] || t(a === "issue" ? "entrySmartIssue" : "entrySmartClose");
   const itemWord = () => cfg().item || t("entrySmartItem");
-  const smartDefaultDate = () => (cfg().dateDefault === "empty" ? "" : C.todayText());
-  function newSmart(over = {}) { return { off: false, action: null, date: null, data: {}, resolve: null, note: "", ...over }; }
+  const smartDefaultDate = () => (filledVal(ui.keepDate) ? ui.keepDate : cfg().dateDefault === "empty" ? "" : C.todayText());
+  // day = dzień, w którym data stanęła na kartce (kartka z wczoraj wraca ze swoją datą i to widać),
+  // carried = data przeniesiona z poprzedniej karty: uwaga zostaje przy niej także po odpięciu „Zostaje”
+  function newSmart(over = {}) { return { off: false, action: null, date: null, day: null, carried: null, data: {}, resolve: null, note: "", ...over }; }
+  // ── Data zostawiona na następne karty („Zostaw”) i data z kartki sprzed dziś ──
+  // s = ui.smart (karta) albo ui.queue.smart (ekran kolejki). Zmiana zostawionej daty zmienia też to, co zostaje.
+  const dateKept = (s) => ui.keepDate !== null && s.date === ui.keepDate;
+  const inWalk = (s) => (ui.queue && s !== ui.queue.smart ? ui.queue : null);
+  function keepDateOf(s) {
+    ui.keepDate = s.date;
+    const q = inWalk(s);
+    if (q) q.keep = true; // następne pozycje kolejki biorą zostawioną datę zamiast wspólnej
+    if (ui.queue && s === ui.queue.smart) s.kept = true;
+  }
+  function setSmartDate(s, v) {
+    const kept = dateKept(s);
+    s.date = v; s.day = C.todayText();
+    if (kept) keepDateOf(s);
+  }
+  // po zapisie zostaje pełna data: „28.12” zostawione w grudniu nie zmieni w styczniu roku
+  function settleKeptDate() {
+    if (!filledVal(ui.keepDate)) return;
+    const full = smartDateText(ui.keepDate), sm = ui.queue && ui.queue.smart;
+    if (sm && dateKept(sm)) sm.date = full;
+    ui.keepDate = full;
+  }
+  function toggleKeepDate(s) {
+    if (!dateKept(s)) { keepDateOf(s); return; }
+    ui.keepDate = null;
+    const q = inWalk(s);
+    if (!q) { if (ui.queue) s.kept = false; return; }
+    q.keep = false;
+    if (q.smart && q.smart.kept) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), carried: null, kept: false });
+  }
+  function useToday(s) {
+    const q = inWalk(s), was = s.date;
+    ui.keepDate = null;
+    [s, q && q.smart && (q.smart.date === was || q.smart.kept) ? q.smart : null].forEach((x) => { if (x) Object.assign(x, { date: C.todayText(), day: C.todayText(), carried: null, kept: false }); });
+    if (q) q.keep = false;
+  }
+  function dateNoticeText(s) {
+    const date = smartDateText(s.date), today = C.todayText();
+    if (!date || date === today) return "";
+    if (dateKept(s)) return t("entryKeepDate", { date, today });
+    if (filledVal(s.carried) && smartDateText(s.carried) === date) return t("entryCarriedDate", { date, today });
+    return s.day && s.day !== today ? t("entryOldDate", { day: s.day, date, today }) : "";
+  }
+  const dateNoteHtml = () => `<div class="tr-notice en-date-note" id="enDateNote" hidden><div class="tr-notice-text"></div>
+        <div class="tr-notice-actions"><button class="btn btn-xs" id="enDateToday" type="button">${esc(t("entryDateToday"))}</button></div></div>`;
+  const dateFieldHtml = (s, label, id, attrs) => `<div class="tr-field en-field" id="enDateField">
+      <div class="en-field-head"><label class="tr-field-label" for="${id}">${esc(label)}</label>
+        <button class="btn btn-xs ghost en-pin" id="enKeepDate" type="button" aria-pressed="false">${ICON_PIN}<span></span></button></div>
+      ${dateNoteHtml()}
+      <input class="en-input" id="${id}" type="text" autocomplete="off" spellcheck="false" ${attrs} value="${esc(s.date)}">
+      <div class="en-preview" id="enSmartNotes"></div>
+    </div>`;
+  function drawDateNote(s) {
+    const pin = overlay.querySelector("#enKeepDate"), note = /** @type {HTMLElement | null} */ (overlay.querySelector("#enDateNote"));
+    if (!pin || !note) return;
+    const on = dateKept(s), text = dateNoticeText(s);
+    pin.setAttribute("aria-pressed", String(on));
+    /** @type {HTMLElement} */ (pin).dataset.hint = t(on ? "entryUnpin" : "entryKeepDateHint");
+    pin.querySelector("span").textContent = t(on ? "entryPinOn" : "entryPinOff");
+    showDateNote(note, text);
+  }
+  function showDateNote(note, text) {
+    note.querySelector(".tr-notice-text").textContent = ui.noteSeen = text;
+    note.hidden = !text;
+  }
+  // Podgląd ma tę samą uwagę o dacie co karta. Kartka mogła też stać na ekranie przez północ, więc nic nie idzie do
+  // arkusza, dopóki aktualna uwaga nie była pokazana.
+  const smartWrites = () => smartActive() && ui.smartLast && !ui.smartLast.note;
+  const reviewedDate = () => (ui.step === "queueReview" ? (qSmartOn() ? qSmart() : null) : smartWrites() ? ui.smart : null);
+  const unseenNote = (s) => !!s && !!dateNoticeText(s) && dateNoticeText(s) !== ui.noteSeen;
+  function wireReviewDate(stage, s, redo) {
+    const note = stage.querySelector("#enDateNote"), text = s ? dateNoticeText(s) : "";
+    showDateNote(note, text);
+    note.querySelector("#enDateToday").addEventListener("click", () => { useToday(s); redo(); render(); persistNow(); });
+    return text;
+  }
+  // Nowy dzień przy otwartym Wpisywaniu (także na Macu, który nie przechodzi w tło)
+  function dayTick() {
+    if (!ui.open || committing || !current()) return;
+    const turned = freezeYears(), review = ui.step === 3 || ui.step === "queueReview";
+    if (review) { if (turned || unseenNote(reviewedDate())) render(); return; }
+    const s = ui.step === 2 ? (smartActive() ? ui.smart : null) : ui.step === "queue" && qSmartOn() ? qSmart() : null;
+    if (!unseenNote(s)) return;
+    drawDateNote(s);
+    live(dateNoticeText(s));
+  }
+  function wireDateField(s, input) {
+    overlay.querySelector("#enKeepDate").addEventListener("click", () => { toggleKeepDate(s); drawDateNote(s); persistNow(); });
+    overlay.querySelector("#enDateToday").addEventListener("click", () => {
+      useToday(s);
+      input.value = s.date;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      persistNow();
+      (ui.step === 2 && s.action === "close" ? /** @type {HTMLElement} */ (overlay.querySelector("#enReviewBtn")) : input).focus();
+    });
+    drawDateNote(s);
+    if (dateNoticeText(s)) live(dateNoticeText(s));
+  }
   const smartActive = () => !!(ui.target && !ui.target.newRow && ui.smart && !ui.smart.off && smartSrc());
   const smartOpts = (s, resolve = s.resolve) => ({ date: s.date ?? smartDefaultDate(), data: s.data, resolve, roles: cfg().roles });
   const cellOf = (row, col) => String(getDisplayValue(row, col) ?? "");
@@ -930,7 +1135,7 @@ const swbEntry = (() => {
           <span class="en-log-key">${esc(x.key)} · ${esc(x.rowIndex0 < 0 ? t("entryRowGone") : t("entryRowN", { n: x.rowIndex0 + 1 }))} · ${esc(fmt(x.at))}</span>
           ${x.rowIndex0 < 0 ? "" : `<button class="btn btn-xs ghost" type="button" data-en-log-row="${x.rowIndex0}">${esc(t("entryDoneShow"))}</button>`}</li>`).join("")}</ul>` : `<p class="en-hint">${esc(t("entryLogEmpty"))}</p>`}
       </section>`;
-      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(Number(/** @type {HTMLElement} */ (b).dataset.enLogRow))));
+      slot.querySelectorAll("[data-en-log-row]").forEach((b) => b.addEventListener("click", () => showInTable(log.find((x) => String(x.rowIndex0) === /** @type {HTMLElement} */ (b).dataset.enLogRow))));
       slot.querySelector("#enLogUndo")?.addEventListener("click", () => {
         if (!swbEntry.undoCard(ui.logCards.get(top.g) || null)) { toast(t("entryUndoGone"), "info"); return; }
         toast(t("entryUndone"), "info");
@@ -986,9 +1191,35 @@ const swbEntry = (() => {
     }));
   }
 
-  function showInTable(rowIndex0) {
+  // ── Zapisane kartki: „Ostatnie wpisy” i „Pokaż w tabeli” w dymku ──
+  // Dymek może wisieć długo i przeżyć wyjście z Wpisywania, zmianę arkusza i wstawione wiersze, więc numery
+  // przesuwają się od razu przy operacji (moved), a nie dopiero przy następnym rysowaniu.
+  let written = { wb: null, list: [] };
+  function logWritten(rowIndex0, at = Date.now()) {
+    if (written.wb !== workbook) written = { wb: workbook, list: [] };
+    const x = { key: keyText(swbEntry.rowAt(rowIndex0)), rowIndex0, at, g: ui.logGroup, sheet: currentSheetName, col: ui.keyCol, id: swbEntry.rowId(rowIndex0, ui.keyCol) };
+    written.list.push(x);
+    ui.sessionLog.unshift(x);
+    return x;
+  }
+  async function showInTable(x) {
+    if (written.wb !== workbook || !written.list.includes(x)) { toast(t("entryShowOther"), "warning"); return; }
+    if (!workbook.Sheets[x.sheet]) { toast(t("entryShowGone"), "warning"); return; }
+    // po sortowaniu wiersz stoi gdzie indziej, a usunięty mógł wrócić przez Cofnij: najpierw szukamy go po treści
+    const find = () => swbEntry.locate(x.id, x.rowIndex0, x.rowIndex0 >= 0) ?? x.rowIndex0;
+    if (currentSheetName === x.sheet && swbEntry.ready() && find() < 0) { toast(t("entryShowGone"), "warning"); return; }
     close();
-    setFocusedCell(`wide:${rowIndex0}`, ui.keyCol, { scroll: true });
+    if (currentSheetName !== x.sheet || !swbEntry.ready()) {
+      const was = currentDisplayModel, end = Date.now() + 6000;
+      const there = () => currentSheetName === x.sheet && currentDisplayModel !== was && swbEntry.ready() && document.body.getAttribute("aria-busy") !== "true";
+      sheetSelect.value = x.sheet;
+      loadBtn.click();
+      while (!there() && Date.now() < end) await new Promise((res) => setTimeout(res, 60));
+      if (!there()) return;
+      if (written.wb !== workbook) { toast(t("entryShowOther"), "warning"); return; } // w tym czasie wczytał się inny plik
+      if (find() < 0) { toast(t("entryShowGone"), "warning"); return; }
+    }
+    setFocusedCell(`wide:${find()}`, x.col, { scroll: true });
   }
 
   const live = (msg) => { const el = overlay.querySelector("#enLive"); if (el) el.textContent = msg; };
@@ -1053,7 +1284,11 @@ const swbEntry = (() => {
         <div class="tr-notice-actions"><button class="btn btn-xs ghost" id="enQPickCancel" type="button">${esc(t("entryCancel"))}</button></div>`;
       note.querySelector("#enQPickCancel").addEventListener("click", () => { ui.rebind = null; ui.query = ""; ui.step = "queue"; render(); });
       stage.prepend(note);
-    } else [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
+    } else {
+      const found = findSettings();
+      if (found) stage.prepend(settingsNotice(found));
+      [...ui.drafts].reverse().forEach((d) => stage.prepend(draftNotice(d, d === ui.drafts[0])));
+    }
     const input = stage.querySelector("#enTargetInput");
     // ściągawka = pusty stan pola: znika, gdy pojawiają się wyniki
     input.addEventListener("input", () => { ui.query = input.value; ui.rebindAsk = false; stage.querySelector("#enHelp").hidden = !!input.value.trim() || !!forItem; search(); });
@@ -1101,7 +1336,7 @@ const swbEntry = (() => {
     ui.notes = { ...(d.notes || {}) };
     ui.overwrite = new Set();
     ui.overwriteNotes = new Set();
-    ui.smart = newSmart(d.smart || { off: true }); // szkice bez „smart” to wpisane pola — wraca zwykła karta
+    ui.smart = newSmart(d.smart ? { ...d.smart, day: d.smart.day || C.todayText(new Date(d.savedAt || Date.now())) } : { off: true }); // szkice bez „smart” to wpisane pola — wraca zwykła karta
     ui.smartLast = null;
     ui.step = 2;
     render(); persistNow();
@@ -1140,8 +1375,7 @@ const swbEntry = (() => {
     const box = overlay.querySelector("#enCandidates");
     const input = overlay.querySelector("#enTargetInput");
     if (!box || !input) return;
-    const rows = swbEntry.candidates();
-    const cols = C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, 2);
+    const cols = tellingCols(2);
     const q = C.trimQuery(ui.query);
     if (ui.list) {
       const dup = ui.list.dupes.length ? `<div class="en-hint">${esc(t("entryQueueDupes", { list: ui.list.dupes.join(", ") }))}</div>` : "";
@@ -1381,7 +1615,7 @@ const swbEntry = (() => {
     const src = smartSrc();
     const row = swbEntry.rowAt(ui.target.rowIndex0);
     const s = ui.smart;
-    if (s.date === null) s.date = smartDefaultDate();
+    if (s.date === null) { s.date = smartDefaultDate(); s.day = C.todayText(); s.carried = ui.keepDate; }
     const now = swbEntry.smartPlan(row.rowIndex0, "close", smartOpts(s, null));
     if (!s.action) s.action = now.state && now.state.open.length ? "close" : "issue";
     const walking = !!(ui.queue && ui.queue.mode === "walk");
@@ -1390,11 +1624,12 @@ const swbEntry = (() => {
       ? `<span class="en-field-tools"><button class="btn btn-xs ghost" id="enQBack" type="button">${esc(t("entryQBackBulk"))}</button>
          <button class="btn btn-xs ghost" id="enQSkip" type="button">${esc(t("entryQSkip"))}</button></span>`
       : `<button class="btn btn-xs ghost" id="enChangeTarget" type="button">${esc(t("entryChangeTarget"))}</button>`;
-    const dataPos = src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+    const dataPos = dataPositions(src);
     const dateLabel = src.labels[src.roles.indexOf(s.action === "close" ? "end" : "start")];
     const dataHtml = s.action !== "issue" ? "" : dataPos.map((p, i) => `<div class="tr-field en-field">
         <label class="tr-field-label" for="enSD${i}">${esc(src.labels[p])}</label>
-        <input class="en-input" id="enSD${i}" data-en-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(s.data[i] ?? "")}"></div>`).join("");
+        <input class="en-input" id="enSD${i}" data-en-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(s.data[i] ?? "")}">
+        <div class="en-preview"></div></div>`).join("");
     stage.innerHTML = `<div class="tr-card en-card" id="enSmart">
       ${walking ? queueProgressHtml() : ""}
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span>${targetTools}</div>
@@ -1403,11 +1638,7 @@ const swbEntry = (() => {
         ${["close", "issue"].map((a) => `<button class="en-seg-btn" type="button" data-en-action="${a}" aria-pressed="${s.action === a}">${esc(smartName(a))}</button>`).join("")}
       </div>
       ${dataHtml}
-      <div class="tr-field en-field">
-        <label class="tr-field-label" for="enSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
-        <input class="en-input" id="enSmartDate" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" value="${esc(s.date)}">
-        <div class="en-preview" id="enSmartNotes"></div>
-      </div>
+      ${dateFieldHtml(s, t("entrySmartDate", { col: dateLabel }), "enSmartDate", 'enterkeyhint="go"')}
       <p class="en-warn" id="enSmartMsg" role="status" hidden></p>
       <button class="btn btn-xs ghost en-smart-toggle" id="enSmartOff" type="button">${esc(t("entrySmartAllFields"))}</button>
     </div>`;
@@ -1424,8 +1655,10 @@ const swbEntry = (() => {
     inputs.forEach((input, i) => {
       const isDate = input.id === "enSmartDate";
       const k = isDate ? -1 : Number(input.dataset.enSmartData);
-      const set = (v) => { if (isDate) s.date = v; else s.data[k] = v; persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const set = (v) => { if (isDate) { setSmartDate(s, v); drawDateNote(s); } else { s.data[k] = v; dataNotes(); } persistSoon(); smartNotes(); const m = stage.querySelector("#enSmartMsg"); if (m) m.hidden = true; };
+      const dataNotes = () => drawNotes(input.nextElementSibling, input, dataFieldNotes(k, Number(input.dataset.col), input.value, ui.target.rowIndex0));
       if (!isDate) {
+        dataNotes();
         let sug = null;
         input.addEventListener("focus", () => {
           if (sug || !(ui.options.suggestions || fieldDv(Number(input.dataset.col)))) return;
@@ -1448,6 +1681,7 @@ const swbEntry = (() => {
         else focusField(inputs, i + 1);
       });
     });
+    wireDateField(s, stage.querySelector("#enSmartDate"));
     smartNotes();
     // Zdaj: data już jest (dziś) — fokus na przycisku, bez klawiatury na telefonie; Wydaj: pierwsze pole danych
     const first = s.action === "issue" ? inputs[0] : (s.date ? bar.querySelector("#enReviewBtn") : stage.querySelector("#enSmartDate"));
@@ -1480,7 +1714,7 @@ const swbEntry = (() => {
       return appDialog({
         title: t("entrySmartPrevTitle"), message: t("entrySmartPrevMsg", { key, state }),
         actions: [
-          { label: t("entrySmartCloseIssue", { date: ui.smart.date || "—", issue: issue.toLocaleLowerCase(currentLang === "en" ? "en" : "pl") }), value: "close-issue", kind: "primary" },
+          { label: t("entrySmartCloseIssue", { date: smartDateText(ui.smart.date) || "—", issue: issue.toLocaleLowerCase(currentLang === "en" ? "en" : "pl") }), value: "close-issue", kind: "primary" },
           { label: t("entrySmartIssueAnyway", { issue }), value: "issue-anyway", kind: "secondary" },
           { label: t("entrySmartNoteOnly"), value: "note", kind: "secondary" }, cancel],
       });
@@ -1569,11 +1803,12 @@ const swbEntry = (() => {
   }
 
   // Liczba w kolumnie liczb: ostrzeżenie, nie blokada — pod polem i w podglądzie (daty: dateNotes).
-  const numberWarn = (col, parsedType) => ui.options.typeHints && parsedType !== "formula" && parsedType !== "number" && profile(col).type === "number";
+  // Kolumna w formacie daty, w której siedzą już pomyłki typu 5.01.1900, to nadal kolumna dat.
+  const numberWarn = (col, parsedType, refIdx) => ui.options.typeHints && parsedType !== "formula" && parsedType !== "number" && profile(col).type === "number" && !isDateCell(col, refIdx);
 
   // ── Daty: pomyłki łatwe do przeoczenia ──
-  // „5.12” to dla Excela liczba, więc kolumna dat pokaże 5.01.1900. Ostrzegamy wszędzie tak samo
-  // (karta, Zdaj/Wydaj, kolejka, podgląd) i nigdy nie blokujemy zapisu.
+  // „5.12” to dla Excela liczba, więc kolumna dat pokazałaby 5.01.1900. W komórce na daty dopisujemy bieżący rok
+  // i pokazujemy pełną datę; resztę ostrzegamy wszędzie tak samo (karta, Zdaj/Wydaj, kolejka, podgląd), bez blokady.
   const cycleSrc = () => (swbEntry.ready() ? swbEntry.cycleSource(cfg().roles) : null);
   function dateRole(col) {
     const s = cycleSrc(), p = s ? col - s.first : -1;
@@ -1581,6 +1816,12 @@ const swbEntry = (() => {
     return role === "start" || role === "end" ? role : null;
   }
   const lastRef = () => (swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow;
+  // data Zdaj/Wydaj tak, jak się zapisze (z rokiem)
+  function smartDateText(v, year = ui.year) {
+    const s = cycleSrc(), raw = String(v ?? "").trim();
+    const d = s ? fullDate(s.first + s.roles.indexOf("end"), raw, lastRef(), year) : null;
+    return d ? C.todayText(d) : raw;
+  }
   // czy wpis tego typu nie pasuje do kolumny dat (kolumna bez dat, ale w formacie daty: tylko liczba)
   function notDate(col, type, refIdx) {
     if (type === "date" || type === "formula") return false;
@@ -1589,9 +1830,77 @@ const swbEntry = (() => {
     const code = typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(refIdx, col) : "";
     return byData || (fcIsDateFormat(code) && !swbFillIsTimeFmt(code));
   }
+  // Komórka na daty: ma format daty albo jest bez formatu w kolumnie dat. Format liczbowy, tekstowy i godzinowy zostaje w spokoju.
+  function isDateCell(col, refIdx) {
+    const code = typeof cfmtNumFmtAt === "function" ? cfmtNumFmtAt(refIdx, col) || "General" : "General";
+    if (code !== "General") return fcIsDateFormat(code) && !swbFillIsTimeFmt(code);
+    return profile(col).type === "date" || !!dateRole(col);
+  }
+  // Data bez roku („5.12”, „5 gru”) → data z rokiem kartki; null = to nie jest dzień i miesiąc
+  function fullDate(col, raw, refIdx, year = ui.year) {
+    const m = /^(\d{1,2})[.,/-](\d{1,2})\.?$/.exec(raw);
+    if (!m && !/^\d{1,2}[\s.-]*\p{L}+\.?$/u.test(raw)) return null;
+    if (!isDateCell(col, refIdx)) return null;
+    const p = parseCellInput(m ? `${m[1]}.${m[2]}.${year}` : raw, refIdx, col);
+    if (!p || p.type !== "date" || !(p.value instanceof Date)) return null;
+    return m || p.value.getFullYear() === year ? p.value : new Date(year, p.value.getMonth(), p.value.getDate()); // „5 gru” czyta się z dzisiejszym rokiem
+  }
+  // Pola tak, jak pójdą do arkusza: daty bez roku dostają rok (w polu zostaje to, co wpisano)
+  function withYears(fields, rowIndex0, year = ui.year) {
+    const refIdx = Number.isInteger(rowIndex0) ? rowIndex0 : lastRef();
+    return Object.fromEntries(Object.entries(fields || {}).map(([c, v]) => {
+      const d = fullDate(Number(c), String(v ?? "").trim(), refIdx, year);
+      return [c, d ? C.todayText(d) : v];
+    }));
+  }
+  // Nowy rok: to, co wpisano bez roku w starym, dostaje na stałe tamten rok, więc zapis daje to, co pokazał podgląd,
+  // a szkic z grudnia nie przeskakuje w styczniu o rok. Zapis i rysowanie idą przez sync(), pisanie w polu niżej.
+  function freezeYears() {
+    const from = ui.year, now = new Date().getFullYear();
+    if (from === now) return false;
+    const src = smartSrc(), pos = src ? dataPositions(src) : [];
+    const dataCol = (/** @type {string} */ k) => (src && pos[k] !== undefined ? src.first + pos[k] : -1);
+    const fix = (obj, /** @type {(k: string) => number} */ colOf = Number, row = null) => Object.keys(obj || {}).forEach((k) => {
+      const c = colOf(k), d = c >= 0 ? fullDate(c, String(obj[k] ?? "").trim(), Number.isInteger(row) ? row : lastRef(), from) : null;
+      if (d) obj[k] = C.todayText(d);
+    });
+    const fixSmart = (s) => {
+      if (!s) return;
+      ["date", "carried"].forEach((k) => { if (filledVal(s[k])) s[k] = smartDateText(s[k], from); });
+      fix(s.data, dataCol);
+    };
+    const fixCard = (d, row) => { fix(d.fields, Number, row); fixSmart(d.smart); };
+    const untouched = ui.cardStart && ui.cardStart === JSON.stringify(cardNow());
+    const at = ui.target ? ui.target.rowIndex0 : null;
+    if (filledVal(ui.keepDate)) ui.keepDate = smartDateText(ui.keepDate, from);
+    fixCard(ui, at);
+    if (ui.smartLast && !ui.smartLast.note) { fix(ui.smartLast.writes, Number, at); fixSmart(ui.smartLast.opts); }
+    ui.drafts.forEach((d) => fixCard(d, d.lost ? null : d.target.rowIndex0));
+    [ui.queue, ui.queueDraft].forEach((q) => {
+      if (!q) return;
+      fix(q.common); fix(q.walkCommon); fixSmart(q.smart);
+      q.items.forEach((it) => {
+        fix(it.vals, (k) => (k[0] === "f" ? Number(k.slice(1)) : dataCol(k.slice(1))), it.choice);
+        if (it.card) fixCard(it.card, it.choice);
+      });
+    });
+    Object.entries(ui.queueMeta || {}).forEach(([r, m]) => fix(m.writes, Number, Number(r)));
+    ui.year = now;
+    if (untouched) ui.cardStart = JSON.stringify(cardNow());
+    return true;
+  }
+  // Zdania i wydania są z ostatnich dni, więc tam „daleko” to już ponad miesiąc; terminy w innych kolumnach: pół roku.
+  const FAR_DAYS = 183, FAR_DAYS_CYCLE = 31;
+  function farNote(col, d) {
+    if ((d.getTime() - Date.now()) / 864e5 <= (dateRole(col) ? FAR_DAYS_CYCLE : FAR_DAYS)) return null;
+    const back = new Date(d.getFullYear() - 1, d.getMonth(), d.getDate());
+    return { kind: "future", text: t("entryWarnFuture"), fix: back.getMonth() === d.getMonth() ? C.todayText(back) : null };
+  }
+  // „Zapisze się jako” z rokiem, także gdy format komórki roku nie pokazuje
+  const withYear = (text, d) => (text.includes(String(d.getFullYear())) ? text : C.todayText(d));
   function dateFix(col, raw, refIdx) {
     const m = /^(\d{1,2})[.,](\d{1,2})$/.exec(raw);
-    const full = m ? `${m[1]}.${m[2]}.${new Date().getFullYear()}` : null;
+    const full = m ? `${m[1]}.${m[2]}.${ui.year}` : null;
     const p = full ? parseCellInput(full, refIdx, col) : null;
     return p && p.type === "date" ? full : null;
   }
@@ -1621,6 +1930,14 @@ const swbEntry = (() => {
     const add = (col, note) => out.set(col, [...(out.get(col) || []), note]);
     Object.keys(fields || {}).map(Number).forEach((col) => {
       const raw = String(fields[col] ?? "").trim();
+      const full = raw ? fullDate(col, raw, refIdx) : null;
+      if (full) {
+        typed.set(col, full);
+        add(col, { kind: "full", text: t("entryWillSave", { v: C.todayText(full) }), fix: null, year: String(full.getFullYear()) });
+        const far = farNote(col, full);
+        if (far) add(col, far);
+        return;
+      }
       const p = raw ? parseCellInput(raw, refIdx, col) : null;
       if (!p) return;
       typed.set(col, p.value);
@@ -1645,7 +1962,25 @@ const swbEntry = (() => {
   }
   const fixBtn = (v, attrs = "") => `<button class="btn btn-xs ghost en-date-fix" type="button" ${attrs} data-v="${esc(v)}">${esc(t("entryTypoFix", { v }))}</button>`;
   // opcja „ostrzegaj, gdy data nie wygląda na datę” wycisza to pod polem; podgląd przed zapisem ostrzega zawsze
-  const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
+  const notesHtml = (notes) => (notes || []).filter((n) => n.kind !== "type" || ui.options.typeHints).map((n) => `<span class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix)}` : ""}</span>`).join(" ");
+  // w podglądzie pełna data stoi już przy zmianie; osobno tylko, gdy format komórki nie pokazuje roku
+  const reviewNotes = (notes, after) => (notes || []).filter((n) => n.kind !== "full" || !after.includes(n.year));
+  // Osoba, miejsce itd. przy Wydaj: ta sama podpowiedź literówki co na zwykłej karcie, ze słownikiem ze wszystkich
+  // cykli naraz (kto brał dotąd tylko w cyklu 1, jest znany także w cyklu 3).
+  const dataPositions = (src) => src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+  function dataFieldNotes(k, col, raw, rowIndex0) {
+    const notes = dateNotes({ [col]: raw }, rowIndex0).get(col) || [];
+    const src = ui.options.typoHints && filledVal(raw) ? smartSrc() : null;
+    if (!src) return notes;
+    const id = `data${k}`;
+    if (!ui.profiles.has(id)) {
+      const p = dataPositions(src)[k];
+      ui.profiles.set(id, C.profileColumn(Array.from({ length: src.count }, (_, n) => columnValues(src.first + n * src.span + p)).flat()));
+    }
+    const { dictionary, known } = ui.profiles.get(id);
+    const v = dictionary ? C.typoSuggest(String(raw).trim(), known) : null;
+    return v ? [...notes, { kind: "typo", text: t("entryTypo", { v }), fix: v }] : notes;
+  }
   // Uwagi pod polem (kolejka, Zdaj/Wydaj); „Popraw” wpisuje pełną datę i wraca do pola
   function drawNotes(box, input, notes) {
     if (!box) return;
@@ -1665,14 +2000,16 @@ const swbEntry = (() => {
     if (!raw) { box.innerHTML = ""; return; }
     const row = ui.target && !ui.target.newRow ? swbEntry.rowAt(ui.target.rowIndex0) : null;
     const refIdx = row ? row.rowIndex0 : ((swbEntry.lastDataRow() || {}).rowIndex0 ?? currentHeaderRow);
-    const parsed = parseCellInput(raw, refIdx, col);
+    const full = fullDate(col, raw, refIdx);
+    const parsed = parseCellInput(full ? C.todayText(full) : raw, refIdx, col);
     const parts = [];
-    if (ui.options.typeHints && parsed && parsed.type !== "formula") {
-      parts.push(`<span class="en-will">${esc(t("entryWillSave", { v: swbEntry.previewText(parsed, refIdx, col, raw) }))}</span>`);
-      if (numberWarn(col, parsed.type)) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
+    if ((ui.options.typeHints || full) && parsed && parsed.type !== "formula") {
+      const will = swbEntry.previewText(parsed, refIdx, col, raw);
+      parts.push(`<span class="en-will">${esc(t("entryWillSave", { v: full ? withYear(will, full) : will }))}</span>`);
+      if (numberWarn(col, parsed.type, refIdx)) parts.push(`<span class="en-warn">${esc(t("entryTypeWarnNumber"))}</span>`);
     }
-    const notes = dateNotes(ui.fields, row ? row.rowIndex0 : null).get(col);
-    if (notes) parts.push(notesHtml(notes));
+    const notes = (dateNotes(ui.fields, row ? row.rowIndex0 : null).get(col) || []).filter((n) => n.kind !== "full");
+    if (notes.length) parts.push(notesHtml(notes));
     if (ui.options.typoHints) {
       const p = profile(col);
       const sug = p.dictionary ? C.typoSuggest(raw, p.known) : null;
@@ -1693,7 +2030,7 @@ const swbEntry = (() => {
   }
 
   function planInput() {
-    return { target: ui.target, fields: { ...ui.fields }, overwrite: [...ui.overwrite], notes: { ...ui.notes }, overwriteNotes: [...ui.overwriteNotes] };
+    return { target: ui.target, fields: withYears(ui.fields, ui.target.rowIndex0), overwrite: [...ui.overwrite], notes: { ...ui.notes }, overwriteNotes: [...ui.overwriteNotes] };
   }
 
   function toReview() {
@@ -1708,7 +2045,7 @@ const swbEntry = (() => {
     swbEntry.plan(planInput()).changes.forEach((c) => { if (agreed.get(`${c.kind}${c.col}`) !== c.raw) (c.kind === "note" ? ui.overwriteNotes : ui.overwrite).delete(c.col); });
     ui.lastPlan = swbEntry.plan(planInput());
     const notes = dateNotes(ui.fields, ui.target.rowIndex0);
-    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && notes.has(c.col))) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
+    const needsLook = ui.lastPlan.changes.some((c) => c.overwrite || (c.kind === "value" && (notes.get(c.col) || []).some((n) => n.kind !== "full"))) || unseenNote(smartWrites() ? ui.smart : null) || !ui.lastPlan.ok || !ui.lastPlan.changes.length;
     if (!ui.options.confirmStep && !needsLook) { doCommit(); return; }
     ui.step = 3;
     render();
@@ -1729,8 +2066,8 @@ const swbEntry = (() => {
       const isNote = c.kind === "note";
       const errs = errsOf(c).map((e) => `<div class="en-err" role="alert">${esc(t(ERR[e.reason] || "entryErrNotReal"))}</div>`).join("");
       const warns = isNote ? "" : p.warnings.filter((w) => w.col === c.col).map(() => `<div class="en-warn">${esc(t("entryWarnDv"))}</div>`).join("")
-        + (numberWarn(c.col, c.parsedType) ? `<div class="en-warn">${esc(t("entryTypeWarnNumber"))}</div>` : "")
-        + (notes.get(c.col) || []).map((n) => `<div class="en-warn">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix, `data-en-fix="${c.col}"`)}` : ""}</div>`).join("");
+        + (numberWarn(c.col, c.parsedType, ui.target.rowIndex0 ?? lastRef()) ? `<div class="en-warn">${esc(t("entryTypeWarnNumber"))}</div>` : "")
+        + reviewNotes(notes.get(c.col), c.after).map((n) => `<div class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(n.text)}${n.fix ? ` ${fixBtn(n.fix, `data-en-fix="${c.col}"`)}` : ""}</div>`).join("");
       const gateAttr = isNote ? "data-en-overwrite-note" : "data-en-overwrite";
       const gateOn = isNote ? ui.overwriteNotes.has(c.col) : ui.overwrite.has(c.col);
       const ow = c.overwrite ? `<label class="en-ow"><input type="checkbox" ${gateAttr}="${c.col}" ${gateOn ? "checked" : ""}> ${esc(t("entryOverwriteOk"))}</label>` : "";
@@ -1747,6 +2084,7 @@ const swbEntry = (() => {
     stage.innerHTML = `<div class="tr-card en-card">
       <div class="en-target-line"><span class="en-target-name">${esc(head)}</span></div>
       ${smartLine}
+      ${dateNoteHtml()}
       <h2 class="en-review-title">${esc(t("entryReviewTitle"))}</h2>
       ${p.changes.length || blocked.length ? `<ul class="en-changes">${items}${extra}</ul>` : `<p class="en-nothing">${esc(t("entryNothing"))}</p>`}
     </div>`;
@@ -1766,10 +2104,11 @@ const swbEntry = (() => {
       bar.querySelector("#enCommitBtn").disabled = !(q.ok && q.changes.length);
     }));
     stage.querySelectorAll("[data-en-fix]").forEach((b) => b.addEventListener("click", () => fixInReview(Number(b.dataset.enFix), b.dataset.v)));
+    const old = wireReviewDate(stage, reviewedDate(), () => { ui.overwrite = new Set(); redoSmart(); });
     // zła data: Enter poprawia ją jednym ruchem, dopiero następny zapisuje
     wireConsent(stage, bar);
     (stage.querySelector("[data-en-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
-    live(p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).map((n) => n.text).join(" "));
+    live([old, ...p.changes.flatMap((c) => (c.kind === "value" && notes.get(c.col)) || []).filter((n) => n.kind !== "full").map((n) => n.text)].join(" "));
   }
 
   function fixInReview(col, v) {
@@ -1778,16 +2117,20 @@ const swbEntry = (() => {
     if (!sl || sl.note) ui.fields[col] = v;
     else {
       const s = ui.smart;
-      if (dateRole(col)) s.date = v;
+      if (dateRole(col)) setSmartDate(s, v);
       else {
         const src = smartSrc(), pos = (col - src.first) % src.span;
         s.data[src.roles.slice(0, pos).filter((r) => r === "data").length] = v;
       }
-      sl.opts = { ...sl.opts, date: s.date, data: s.data };
-      sl.writes = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts).writes;
-      ui.fields = { ...sl.writes };
+      redoSmart();
     }
     render(); persistSoon();
+  }
+  function redoSmart() {
+    const s = ui.smart, sl = ui.smartLast;
+    sl.opts = { ...sl.opts, date: s.date, data: s.data };
+    sl.writes = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts).writes;
+    ui.fields = { ...sl.writes };
   }
 
   // Zgoda z klawiatury: fokus stoi na pierwszej potrzebnej zgodzie, spacja ją zaznacza, a Enter bez zgody
@@ -1819,6 +2162,7 @@ const swbEntry = (() => {
         const again = swbEntry.smartPlan(ui.target.rowIndex0, sl.action, sl.opts);
         if (again.status !== "ok" || JSON.stringify(again.writes) !== JSON.stringify(sl.writes)) { toast(t("entryStale"), "warning"); ui.step = 2; render(); return; }
       }
+      if (unseenNote(sl && !sl.note ? ui.smart : null)) { render(); return; }
       const input = planInput();
       if (ui.lastPlan) input.expect = swbEntry.expectOf(ui.lastPlan);
       const res = await swbEntry.commit(input);
@@ -1838,17 +2182,17 @@ const swbEntry = (() => {
   }
 
   function afterCommit(res) {
-    const row = swbEntry.rowAt(res.rowIndex0);
     ui.logGroup = (ui.logGroup || 0) + 1; // jeden zapis = jedna grupa (Cofnij w „Ostatnich wpisach” cofa całą)
-    ui.sessionLog.unshift({ key: keyText(row), rowIndex0: res.rowIndex0, at: Date.now(), g: ui.logGroup });
+    const logRow = logWritten(res.rowIndex0);
     ui.profiles.clear();
+    settleKeptDate();
     const card = swbEntry.lastCard();
     trackCard(card);
     toast(t("entryDone", { n: excelRow(res.rowIndex0) }), "success", {
       action: t("entryDoneUndo"),
       onAction: () => { if (swbEntry.undoCard(card)) toast(t("entryUndone"), "info"); else toast(t("entryUndoGone"), "info"); },
       action2: t("entryDoneShow"),
-      onAction2: () => { close(); setFocusedCell(`wide:${res.rowIndex0}`, ui.keyCol, { scroll: true }); },
+      onAction2: () => showInTable(logRow),
     });
     if (ui.queue && ui.queue.mode === "fix") { wrote([res.rowIndex0]); endQueueFix(); drawPanel(); return; }
     if (ui.queue && ui.queue.mode === "walk") {
@@ -1943,15 +2287,14 @@ const swbEntry = (() => {
 
   function rowLabel(rowIndex0) {
     const row = swbEntry.rowAt(rowIndex0);
-    const rows = swbEntry.candidates();
-    const cols = C.distinguishingCols(headers(), headers().map((_, i) => rows.map((r) => r.values[i])), ui.keyCol, 1);
+    const cols = tellingCols(1);
     const extra = row && cols.length ? ` · ${getDisplayValue(row, cols[0]) || "—"}` : "";
     return `${t("entryRowN", { n: excelRow(rowIndex0) })}${extra}`;
   }
 
   // ── Kolejka z akcją smart: każda pozycja dostaje decyzję dla SWOJEGO wiersza ──
   const qSmartOn = () => !!(ui.queue && ui.queue.action && ui.queue.action !== "fields" && smartSrc());
-  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) q.smart.date = smartDefaultDate(); return q.smart; }
+  function qSmart() { const q = ui.queue; q.smart = q.smart || { date: null, data: {}, note: "" }; if (q.smart.date === null) Object.assign(q.smart, { date: smartDefaultDate(), day: C.todayText(), carried: ui.keepDate, kept: filledVal(ui.keepDate) }); return q.smart; }
   // { p, base, needs } dla pozycji z wierszem; needs = wymaga wyboru (poprzedni otwarty / do sprawdzenia)
   function queueDecision(it) {
     const q = ui.queue, sm = qSmart();
@@ -2015,7 +2358,7 @@ const swbEntry = (() => {
     if (d.needs || d.optional) {
       const opts = (d.base.status === "open-prev" ? ["close-issue", "issue-anyway", "note", "fix", "skip"] : ["note", "fix", "skip"])
         .concat((d.base.cycles || []).map((c) => `c${c.n}`));
-      const label = (v) => (v === "close-issue" ? t("entrySmartCloseIssue", { date: qSmart().date || "—", issue: smartName("issue").toLocaleLowerCase(currentLang === "en" ? "en" : "pl") })
+      const label = (v) => (v === "close-issue" ? t("entrySmartCloseIssue", { date: smartDateText(qSmart().date) || "—", issue: smartName("issue").toLocaleLowerCase(currentLang === "en" ? "en" : "pl") })
         : v === "issue-anyway" ? t("entrySmartIssueAnyway", { issue: smartName("issue") }) : v === "note" ? t("entrySmartNoteOnly")
           : v === "fix" ? t("entrySmartFix") : v[0] === "c" ? t("entrySmartQToCycle", { n: v.slice(1) }) : t("entryQSkipOpt"));
       const why = d.optional ? ` · ${t(d.base.status === "not-out" ? "entrySmartQNotOutShort" : "entrySmartQFullShort")}` : "";
@@ -2033,7 +2376,7 @@ const swbEntry = (() => {
 
   const perRowLabel = (k) => {
     const src = smartSrc();
-    return k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))]] : k;
+    return k[0] === "f" ? headers()[Number(k.slice(1))] : src ? src.labels[dataPositions(src)[Number(k.slice(1))]] : k;
   };
   const itemVals = (it) => cardVals(it.card || {}).concat(Object.keys(it.vals || {}).filter((k) => filledVal(it.vals[k])).map((k) => `${perRowLabel(k)}: ${it.vals[k]}`));
   // lista pozycji (rysowana też po zmianie daty/akcji — bez przebudowy pól, fokus zostaje)
@@ -2067,7 +2410,7 @@ const swbEntry = (() => {
       return `<li class="en-q-item" data-en-q="${i}">${head}${ctl}${valsHtml(it, i)}</li>`;
     }).join("");
     const valInputs = [...ul.querySelectorAll("[data-en-q-val]")];
-    const dataCol = (k) => (k[0] === "f" ? Number(k.slice(1)) : src ? src.first + src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0)[Number(k.slice(1))] : -1);
+    const dataCol = (k) => (k[0] === "f" ? Number(k.slice(1)) : src ? src.first + dataPositions(src)[Number(k.slice(1))] : -1);
     valInputs.forEach((input) => {
       const el = /** @type {HTMLInputElement} */ (input);
       const set = (v) => {
@@ -2075,7 +2418,8 @@ const swbEntry = (() => {
         it.vals = { ...(it.vals || {}), [el.dataset.key]: v };
         notes(); updateQueueButtons(); persistSoon();
       };
-      const notes = () => drawNotes(el.closest("label")?.nextElementSibling, el, dateNotes({ [dataCol(el.dataset.key)]: el.value }, null).get(dataCol(el.dataset.key)));
+      const key = el.dataset.key, col = dataCol(key);
+      const notes = () => drawNotes(el.closest("label")?.nextElementSibling, el, key[0] === "d" ? dataFieldNotes(Number(key.slice(1)), col, el.value, null) : dateNotes({ [col]: el.value }, null).get(col));
       notes();
       // Enter = to samo pole w następnym wierszu (szybkie wpisywanie w dół listy)
       const go = (back) => {
@@ -2192,12 +2536,11 @@ const swbEntry = (() => {
     let commonHtml;
     if (smart) {
       const sm = qSmart();
-      const dataPos = src.roles.map((r, p) => (r === "data" ? p : -1)).filter((p) => p >= 0);
+      const dataPos = dataPositions(src);
       const dateLabel = src.labels[src.roles.indexOf(q.action === "close" ? "end" : "start")];
       commonHtml = (q.action === "issue" ? dataPos.map((p, i) => perRowField(`d${i}`, src.labels[p], `enQSD${i}`,
           `<input class="en-input" id="enQSD${i}" data-en-q-smart-data="${i}" data-col="${src.first + p}" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next" value="${esc(sm.data[i] ?? "")}">`)).join("") : "")
-        + `<div class="tr-field en-field"><label class="tr-field-label" for="enQSmartDate">${esc(t("entrySmartDate", { col: dateLabel }))}</label>
-          <input class="en-input" id="enQSmartDate" data-en-q-smart-date type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(sm.date)}"><div class="en-preview"></div></div>
+        + `${dateFieldHtml(sm, t("entrySmartDate", { col: dateLabel }), "enQSmartDate", 'data-en-q-smart-date enterkeyhint="done"')}
         <div class="tr-field en-field" id="enQNoteField" ${q.items.some((it) => it.resolve === "note") ? "" : "hidden"}><label class="tr-field-label" for="enQNote">${esc(t("entrySmartQNote"))}</label>
           <input class="en-input" id="enQNote" type="text" autocomplete="off" value="${esc(sm.note || "")}"></div>`;
     } else {
@@ -2246,21 +2589,23 @@ const swbEntry = (() => {
     }));
     stage.querySelectorAll("[data-en-q-smart-data]").forEach((input) => wireSuggest(input, Number(/** @type {HTMLElement} */ (input).dataset.col),
       () => /** @type {HTMLElement | null} */ (overlay.querySelector("#enQSmartDate"))?.focus(),
-      (v) => { qSmart().data[Number(/** @type {HTMLElement} */ (input).dataset.enQSmartData)] = v; updateQueueButtons(); persistSoon(); }));
+      () => input.dispatchEvent(new Event("input", { bubbles: true }))));
     stage.querySelectorAll("[data-en-q-smart-data], #enQSmartDate, #enQNote").forEach((input) => {
       input.addEventListener("input", () => {
         const sm = qSmart();
-        if (input.id === "enQSmartDate") sm.date = input.value;
+        if (input.id === "enQSmartDate") { setSmartDate(sm, input.value); drawDateNote(sm); }
         else if (input.id === "enQNote") sm.note = input.value;
         else sm.data[Number(input.dataset.enQSmartData)] = input.value;
         if (input.id !== "enQNote") drawQueueList();
         updateQueueButtons(); persistSoon();
       });
     });
+    if (smart) wireDateField(qSmart(), stage.querySelector("#enQSmartDate"));
     // uwagi do dat pod polami wspólnymi (kolejność „od”/„do” zależy od wiersza — jest przy wierszu i w podglądzie)
     stage.querySelectorAll("[data-en-qf], [data-en-q-smart-data], #enQSmartDate").forEach((input) => {
       const col = input.id === "enQSmartDate" ? src.first + src.roles.indexOf(q.action === "close" ? "end" : "start") : Number(input.dataset.enQf ?? input.dataset.col);
-      const draw = () => drawNotes(input.nextElementSibling, input, dateNotes({ [col]: input.value }, null).get(col));
+      const pos = input.dataset.enQSmartData;
+      const draw = () => drawNotes(input.nextElementSibling, input, pos !== undefined ? dataFieldNotes(Number(pos), col, input.value, null) : dateNotes({ [col]: input.value }, null).get(col));
       input.addEventListener("input", draw);
       draw();
     });
@@ -2366,7 +2711,7 @@ const swbEntry = (() => {
     if (it.choice === "new") ui.fields[ui.keyCol] = it.text;
     ui.notes = {}; ui.overwrite = new Set(); ui.overwriteNotes = new Set();
     const sm = q.smart || {};
-    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, date: sm.date ?? null, data: { ...(sm.data || {}) } }) : newSmart({ off: true });
+    ui.smart = q.action && q.action !== "fields" ? newSmart({ action: q.action, ...(q.keep && filledVal(ui.keepDate) ? { date: ui.keepDate, carried: ui.keepDate } : { date: sm.date ?? null, day: sm.day ?? null, carried: (sm.kept ? sm.date : sm.carried) ?? null }), data: { ...(sm.data || {}) } }) : newSmart({ off: true });
     ui.smartLast = null;
     ui.step = 2;
     openQueueCard(it);
@@ -2381,36 +2726,33 @@ const swbEntry = (() => {
     persist({ draft: false });
   }
 
-  function queueTargets() { return ui.queue.items.filter(picked).map((it) => it.choice); }
-
-  // wejście planMany/commitMany kolejki: przy akcji smart pola per wiersz, inaczej wspólne
+  // wejście planMany/commitMany kolejki: przy akcji smart pola per wiersz, inaczej wspólne.
+  // typed = pola tak, jak je wpisano (z nich liczą się uwagi i poprawki); do arkusza idą daty z rokiem.
   function queueInput() {
-    const q = ui.queue;
-    if (!qSmartOn()) {
-      if (!perRowKeys().length) return { input: { targets: queueTargets(), fields: q.common, overwriteAll: q.ow }, meta: null };
-      const common = Object.fromEntries(Object.entries(q.common || {}).filter(([, v]) => filledVal(v)));
-      return { input: { items: q.items.filter(picked).map((it) => ({ rowIndex0: it.choice, fields: { ...common, ...rowVals(it, "f") }, notes: {} })), overwriteAll: q.ow }, meta: null };
-    }
-    const si = queueSmartItems();
-    return { input: { items: si.items }, meta: si.meta };
+    const q = ui.queue, smart = qSmartOn();
+    const common = Object.fromEntries(Object.entries(q.common || {}).filter(([, v]) => filledVal(v)));
+    const { items, meta = null } = smart ? queueSmartItems()
+      : { items: q.items.filter(picked).map((it) => ({ rowIndex0: it.choice, fields: { ...common, ...rowVals(it, "f") }, notes: {} })) };
+    const input = { items: items.map((x) => ({ ...x, fields: withYears(x.fields, x.rowIndex0) })), overwriteAll: smart ? false : q.ow };
+    return { input, typed: new Map(items.map((x) => [x.rowIndex0, x.fields])), meta };
   }
   function renderQueueReview(stage, bar) {
     const q = ui.queue;
     const qi = queueInput();
-    const targets = qi.input.items ? qi.input.items.map((x) => x.rowIndex0) : qi.input.targets;
+    const targets = qi.input.items.map((x) => x.rowIndex0);
     const p = swbEntry.planMany(qi.input);
     ui.queuePlan = p;
     ui.queueMeta = qi.meta;
     const fixes = new Map(); // ta sama zła data w wielu wierszach = jeden przycisk na górze
-    const fieldsAt = new Map((qi.input.items || []).map((x) => [x.rowIndex0, x.fields]));
     const heard = new Set();
     const rowsHtml = p.rows.map((r) => {
       const row = swbEntry.rowAt(r.rowIndex0);
-      const notes = dateNotes(fieldsAt.get(r.rowIndex0) || qi.input.fields, r.rowIndex0);
-      const warns = r.plan.changes.filter((c) => c.kind === "value").flatMap((c) => (notes.get(c.col) || []).map((n) => {
-        if (n.fix) fixes.set(`${qSmartOn() && dateRole(c.col) ? "date" : c.col}\t${c.raw}`, { col: c.col, raw: c.raw, v: n.fix });
-        heard.add(n.text);
-        return `<div class="en-warn">${esc(headers()[c.col])}: ${esc(n.text)}</div>`;
+      const notes = dateNotes(qi.typed.get(r.rowIndex0), r.rowIndex0);
+      const warns = r.plan.changes.filter((c) => c.kind === "value").flatMap((c) => reviewNotes(notes.get(c.col), c.after).map((n) => {
+        const raw = String(qi.typed.get(r.rowIndex0)[c.col]).trim();
+        if (n.fix) fixes.set(`${qSmartOn() && dateRole(c.col) ? "date" : c.col}\t${raw}`, { col: c.col, raw, v: n.fix, text: n.text });
+        if (n.kind !== "full") heard.add(n.text);
+        return `<div class="${n.kind === "full" ? "en-will" : "en-warn"}">${esc(headers()[c.col])}: ${esc(n.text)}</div>`;
       })).join("");
       const changes = r.plan.changes.map((c) => `<div class="en-diff en-q-diff"><span class="tr-field-label">${esc(headers()[c.col])}</span>
         <span class="en-before${c.before ? "" : " is-empty"}">${esc(c.before || t("entryEmptyVal"))}</span><span aria-hidden="true">→</span><span class="en-after">${esc(c.after)}</span></div>`).join("");
@@ -2426,9 +2768,10 @@ const swbEntry = (() => {
     const owCount = p.overwriteCount;
     stage.innerHTML = `<div class="tr-card en-card">
       <h2 class="en-review-title">${esc(tn("entryQReviewTitle", targets.length))}</h2>
+      ${dateNoteHtml()}
       ${skipped.length ? `<p class="en-hint">${esc(t("entryQSkippedNote", { list: skipped.join(", ") }))}</p>` : ""}
       ${owCount ? `<label class="en-ow"><input type="checkbox" id="enQOverwrite" ${q.ow ? "checked" : ""}> ${esc(tn("entryQOverwrite", owCount))}</label>` : ""}
-      ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc(t("entryTypeWarnDate"))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
+      ${fixes.size ? `<p class="en-warn" id="enQFixes">${esc([...new Set([...fixes.values()].map((f) => f.text))].join(" "))} ${[...fixes.keys()].map((k) => fixBtn(fixes.get(k).v, `data-en-q-fix="${esc(k)}"`)).join(" ")}</p>` : ""}
       <ul class="en-changes">${rowsHtml}</ul>
     </div>`;
     bar.innerHTML = `<button class="btn ghost" id="enBackBtn" type="button">${esc(t("entryBack"))}</button><span class="en-keys"></span>
@@ -2447,13 +2790,14 @@ const swbEntry = (() => {
       if (qSmartOn()) {
         const pos = (f.col - smartSrc().first) % smartSrc().span;
         const k = smartSrc().roles.slice(0, pos).filter((r) => r === "data").length;
-        if (dateRole(f.col)) q.smart.date = f.v;
+        if (dateRole(f.col)) setSmartDate(q.smart, f.v);
         else { swap(q.smart.data, k); q.items.forEach((it) => swap(it.vals, `d${k}`)); }
       } else { swap(q.common, f.col); q.items.forEach((it) => swap(it.vals, `f${f.col}`)); }
       q.ow = false;
       render(); persistSoon();
     }));
-    live([...heard].join(" "));
+    const old = wireReviewDate(stage, reviewedDate(), () => { q.ow = false; });
+    live([old, ...heard].join(" "));
     wireConsent(stage, bar);
     (stage.querySelector("[data-en-q-fix]") || consentBox(stage) || bar.querySelector("#enCommitBtn:not([disabled])") || bar.querySelector("#enBackBtn")).focus();
   }
@@ -2491,6 +2835,7 @@ const swbEntry = (() => {
       const qi = queueInput();
       // decyzje smart liczone jeszcze raz na świeżych danych — inne niż w podglądzie = „stale”, nic nie piszemy
       if (qi.meta && JSON.stringify(qi.meta) !== JSON.stringify(ui.queueMeta)) { toast(t("entryStale"), "warning"); render(); return; }
+      if (unseenNote(reviewedDate())) { render(); return; }
       const res = await swbEntry.commitMany({ ...qi.input, overwriteAll: q.ow, expect: ui.queuePlan ? ui.queuePlan.expect : null });
       if (!res.ok && res.reason !== "write-failed") {
         if (res.reason === "stale") { toast(t("entryStale"), "warning"); dropConsent(); }
@@ -2501,11 +2846,11 @@ const swbEntry = (() => {
       }
       if (res.reason === "write-failed") toast(t("entryWriteFailed", { n: res.failed.map((f) => excelRow(f.rowIndex0)).join(", ") }), "error");
       ui.logGroup = (ui.logGroup || 0) + 1;
-      const g = ui.logGroup;
-      res.rows.forEach((r) => ui.sessionLog.unshift({ key: keyText(swbEntry.rowAt(r.rowIndex0)), rowIndex0: r.rowIndex0, at: Date.now(), g }));
+      res.rows.forEach((r) => logWritten(r.rowIndex0));
       ui.profiles.clear();
+      settleKeptDate();
       wrote(res.rows.map((r) => r.rowIndex0));
-      const same = (qi.input.items ? qi.input.items.length : queueTargets().length) - res.rows.length; // wiersze, które już miały te wartości
+      const same = qi.input.items.length - res.rows.length; // wiersze, które już miały te wartości
       const prevGot = q.items.map((it) => it.got), prevState = q.items.map((it) => it.state);
       let done = [];
       const card = swbEntry.lastCard();
@@ -2525,13 +2870,11 @@ const swbEntry = (() => {
       });
       // Kolejka zostaje: do wyboru „Zakończ” (jak dawniej) albo „po kolei” przez TE SAME wiersze, żeby dopisać
       // to, co różne — bez wpisywania listy od nowa. Wspólne już są w arkuszu, więc nie podsuwamy ich drugi raz.
-      const series = new Set(qi.input.items ? qi.input.items.map((x) => x.rowIndex0) : qi.input.targets);
+      const series = new Set(qi.input.items.map((x) => x.rowIndex0));
       // zaznaczone, a niewpisane (np. smart „pomiń”) — pominięte; niezaznaczone czekają na „po kolei”
       q.items.forEach((it) => { if (it.state === "pending" && picked(it) && !series.has(it.choice)) it.state = "skipped"; });
       const gotCols = (fields) => Object.keys(fields || {}).filter((c) => String(fields[c] ?? "").trim()).map((c) => headers()[Number(c)]);
-      const gotOf = new Map(qi.input.items
-        ? qi.input.items.map((x) => [x.rowIndex0, Object.keys(x.fields).length ? gotCols(x.fields) : [t("entryQGotNote")]])
-        : qi.input.targets.map((r) => [r, gotCols(q.common)]));
+      const gotOf = new Map(qi.input.items.map((x) => [x.rowIndex0, Object.keys(x.fields).length ? gotCols(x.fields) : [t("entryQGotNote")]]));
       q.items.forEach((it) => {
         const g = Number.isInteger(it.choice) ? gotOf.get(it.choice) : null;
         if (g) it.got = [...new Set([...(it.got || []), ...g])];
@@ -2576,6 +2919,7 @@ const swbEntry = (() => {
     if (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy()) { toast(t("undoWaitFile"), "info"); return false; }
     ui.returnFocus = document.activeElement;
     ui.profiles.clear();
+    telling = null;
     if (ui.wb !== workbook) { ui.sessionLog = []; ui.logCards.clear(); } // inny plik (albo inna jego wersja): tamtych wpisów tu nie ma
     if (ui.scope !== scopeKey()) {
       if (ui.scope) ui.live.set(ui.scope, { queue: ui.queue || ui.queueDraft, wb: ui.wb, ops: ui.ops, at: ui.at });
@@ -2583,6 +2927,7 @@ const swbEntry = (() => {
       ui.scope = scopeKey(); ui.sheet = currentSheetName;
       restore();
       ui.keyCol = Number.isInteger(ui.keyColSaved) ? ui.keyColSaved : defaultKeyCol();
+      if (ui.fresh === "") ui.fresh = settingsSig(settingsNow());
     }
     if (ui.rebind) { ui.rebind = null; ui.query = ""; } // „Wybierz wiersz” sprzed wyjścia: następny numer to może być już inna kartka
     dropConsent();
@@ -2595,9 +2940,11 @@ const swbEntry = (() => {
     document.body.classList.add("en-active");
     setInert(true);
     requestWake();
+    dayTimer = setInterval(dayTick, 20000); // nie jeden budzik na północ: uśpiony Mac by go przespał
     // dymki stoją nad dolnym paskiem, a ten w kolejce ma na telefonie kilka rzędów przycisków
     const bar = /** @type {HTMLElement} */ (overlay.querySelector("#enBar"));
-    new ResizeObserver(() => document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`)).observe(bar);
+    // dymek sprzed otwarcia stał na telefonie u góry i układał się w dół: tu miejsce jest nad paskiem, więc układamy stos od nowa
+    new ResizeObserver(() => { document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`); layoutToasts(); }).observe(bar);
     ui.panel = null;
     render();
     return true;
@@ -2606,9 +2953,12 @@ const swbEntry = (() => {
   function close() {
     if (!ui.open) return;
     destroySuggests();
+    clearInterval(dayTimer);
     ui.open = false;
     overlay.classList.add("hidden");
     document.body.classList.remove("en-active");
+    layoutToasts();
+    swbEntry.showTable();
     setInert(false);
     try { wakeLock?.release?.(); } catch { /* ignore */ }
     wakeLock = null;
@@ -2644,6 +2994,16 @@ const swbEntry = (() => {
       x.wb = workbook;
       if (scope === `${currentFileName}\t${sheet}`) x.ops.push(...(ops || []));
     });
+    if (written.wb === before) {
+      written.wb = workbook;
+      written.list.forEach((x) => {
+        if (x.sheet === renamed) x.sheet = sheet;
+        if (x.sheet !== sheet) return;
+        if (x.rowIndex0 >= 0) x.rowIndex0 = swbShiftIndex(x.rowIndex0, "row", ops || []);
+        const c = swbShiftIndex(currentStartCol + x.col, "col", ops || []); // przesunięcia liczą od kolumny A
+        x.col = c >= 0 ? c - currentStartCol : 0; // kolumny już nie ma: wiersz jest ten, więc pokazujemy jego początek
+      });
+    }
     if (!ui.scope || ui.wb !== before) return;
     ui.wb = workbook;
     if (ui.sheet === sheet) ui.ops.push(...(ops || []));
@@ -2677,8 +3037,10 @@ const swbEntry = (() => {
   document.addEventListener("visibilitychange", () => {
     if (!ui.open) return;
     if (document.visibilityState === "hidden") persistNow(); // iOS potrafi zamknąć aplikację w tle bez ostrzeżenia
-    else if (!wakeLock) requestWake();
+    else { dayTick(); if (!wakeLock) requestWake(); }
   });
+  // wpisane po północy w sylwestra ma już nowy rok, a to, co stało na kartce wcześniej, stary
+  overlay.addEventListener("input", () => { if (current()) freezeYears(); }, true);
   window.addEventListener("pagehide", () => { if (ui.open) persistNow(); });
   if (btn) btn.addEventListener("click", () => {
     open();
