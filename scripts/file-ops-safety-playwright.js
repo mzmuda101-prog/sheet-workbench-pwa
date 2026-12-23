@@ -279,6 +279,17 @@ const peopleBook = async () => {
       await page.locator(".app-dialog", { hasText: "Plik jest gotowy" }).getByRole("button", { name: "Wybierz miejsce" }).click();
       ok("Zapisz jako po długim składaniu: prosi o kliknięcie i zapisuje", [await finish(), (await state()).disk], ["ok", "bez nazwisk"]);
     }
+    if (fsa) { // makra: pytanie przed wyborem miejsca, bo sam wybór opróżnia istniejący plik
+      const macros = page.locator(".app-dialog", { hasText: "może utracić makra" });
+      await page.evaluate(() => { delete navigator.userActivation; currentFileHandle = null; currentFileName = "osoby.xlsm"; });
+      await reset({ broken: false }); await start("saveWorkbookAs"); await macros.getByRole("button", { name: "Anuluj" }).click();
+      ok(".xlsm, Zapisz jako, Anuluj: miejsca nikt nie wybierał, plik nietknięty", [await finish(), await state()], ["ok", untouched]);
+      await reset(); await start("saveWorkbookAs"); await macros.getByRole("button", { name: "Zapisz", exact: true }).click(); await button("Nie zapisuj").click();
+      ok(".xlsm po anonimizacji, Nie zapisuj: plik nietknięty", [await finish(), await state()], ["ok", untouched]);
+      await reset({ broken: false }); await start("saveWorkbookAs"); await macros.getByRole("button", { name: "Zapisz", exact: true }).click();
+      ok(".xlsm, Zapisz jako, Zapisz: jedno pytanie i zapis", [await finish(), (await state()).disk, (await state()).picks, await macros.count()], ["ok", "bez nazwisk", 1, 0]);
+      await page.evaluate(() => { currentFileName = "osoby.xlsx"; });
+    }
     // szkic powstaje bez pytania, a po przywróceniu zapis dalej czyści (i dalej pyta, gdy się nie da)
     await page.evaluate(() => { currentFileHandle = null; });
     await type("C3", "555");

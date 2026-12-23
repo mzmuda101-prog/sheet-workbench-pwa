@@ -98,6 +98,34 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
       await press(key === "Tab" ? "Shift+Tab" : "Tab");
       ok(`powrót po Esc, ${key}: ta sama komórka`, await where(), ["C8", "C8"]);
     }
+    await pick("B5"); await press("Shift+ArrowRight", "Shift+ArrowDown", "Escape", "Escape", "Tab");
+    ok("zaznaczony zakres: Esc dwa razy, potem Tab wychodzi", await where(), [null, "poza"]);
+    // otwarte menu działa na zaznaczeniu, z którym je otwarto: Tab je zamyka, a zaznaczenia nie rusza
+    if (!MOBILE) {
+      const menus = () => page.evaluate(() => [...document.querySelectorAll("#cellMenu, #rowOpsMenu, .vf-panel, [role=dialog]")].filter((x) => x.offsetParent || x.getClientRects().length).length);
+      const state = () => page.evaluate(() => [T.at(), T.box(), selectionKind]);
+      const right = (sel) => page.click(sel, { button: "right" });
+      for (const [name, open] of [
+        ["komórki na zakresie", () => right('#dataTable tr[data-row-key="wide:4"] > td[data-col-index="2"]')],
+        ["numeru wiersza", () => right('#dataTable tr[data-row-key="wide:4"] > td.row-head')],
+        ["nagłówka", () => right('#dataTable tr.header-row th[data-sort-header][data-col-index="2"]')],
+        ["komórki z klawiatury", () => press("Shift+F10")],
+        ["wiersza z klawiatury", () => page.evaluate(() => swbRowOpsUi.openMenu("ins", { x: 300, y: 300 }, { keyboard: true }))],
+      ]) {
+        await pick("B5"); await press("Shift+ArrowRight", "Shift+ArrowDown"); await settled(page);
+        await open(); await page.waitForTimeout(150);
+        const before = [await menus(), await state()];
+        await press("Tab"); await page.waitForTimeout(100);
+        ok(`menu ${name}, Tab: menu zamknięte, zaznaczenie bez zmian`, [before[0], await menus(), await state()], [1, 0, before[1]]);
+      }
+      // panel filtra kolumny: Tab krąży po jego polach, a bez fokusu w środku zamyka go
+      await pick("B5"); await press("Shift+ArrowRight"); await page.evaluate(() => swbOpenValueFilter("Kat")); await page.waitForTimeout(300);
+      const before = [await menus(), await state()];
+      await press("Tab", "Shift+Tab", "Tab");
+      ok("filtr kolumny, Tab: panel zostaje, zaznaczenie bez zmian", [before[0], await menus(), await state()], [1, 1, before[1]]);
+      await page.evaluate(() => /** @type {any} */ (document.activeElement).blur()); await press("Tab");
+      ok("filtr kolumny bez fokusu, Tab: zamknięty, zaznaczenie bez zmian", [await menus(), await state()], [0, before[1]]);
+    }
     // komórka nad nagłówkiem tabeli: powrót też ją zaznacza
     const titled = XLSX.utils.aoa_to_sheet([["Raport miesięczny"], [], ["Nr", "Kat", "Kwota"], ...Array.from({ length: 12 }, (_, i) => [i + 1, "ABC"[i % 3], 5])]);
     await load("tytuł.xlsx", { Dane: titled });
@@ -161,6 +189,37 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     await page.waitForFunction(() => viewRows.length < baseRows.length); await settled(page);
     await range("B15", "C15");
     ok("początek scalenia ukryty filtrem: zakres nie rośnie", await box(), "B15:C15");
+    // scalenie wyższe niż 300 wierszy włącza skróconą tabelę (200 wierszy) także przy zwykłych ustawieniach
+    const tall = async (...more) => { await load("wysokie.xlsx", { Dane: grid(339, ["D2:D321", ...more]) }); await page.evaluate(() => { maxRowsEl.value = "200"; renderActiveTable(); }); await settled(page); };
+    const seenRows = () => page.evaluate(() => Math.max(...[...document.querySelectorAll("#dataTable tbody tr[data-row-key]")].map((tr) => Number(tr.dataset.rowKey.split(":")[1]) + 1)));
+    const rowsOf = (list) => [...new Set(list.map((x) => Number(x.replace(/\D/g, ""))))];
+    await tall();
+    ok("wysokie scalenie: na ekranie wiersze do 201", await seenRows(), 201);
+    const full = await cells();
+    await pick("C5"); await press("Shift+ArrowRight"); await settled(page);
+    ok("wysokie scalenie: zakres kończy się z tabelą", await box(), "C2:D201");
+    seen = await lit(); await press("Delete"); await settled(page);
+    let hit = changed(full, await cells());
+    ok("wysokie scalenie, Delete: tylko podświetlone", [hit.length, hit.filter((x) => !seen.includes(x))], [201, []]);
+    await undo();
+    await pick("C2"); await page.keyboard.type("9"); await press("Enter"); await settled(page);
+    const nine = await cells();
+    await pick("C5"); await press("Shift+ArrowRight"); await settled(page);
+    await page.evaluate(() => fillSelection("down")); await settled(page);
+    hit = changed(nine, await cells());
+    ok("wysokie scalenie, wypełnianie: tylko podświetlone", [hit.length, hit.filter((x) => !seen.includes(x))], [199, []]);
+    await undo();
+    await tall("C199:C205");
+    const cutFrom = await cells();
+    const block = async () => { await pick("B198"); await press("Shift+ArrowDown", "Shift+ArrowRight"); await settled(page); return box(); };
+    ok("scalenie na granicy tabeli: zakres do ostatniego widocznego", await block(), "B198:C201");
+    await page.evaluate(async () => { await cutSelectionToClipboard(); }); await pick("E100");
+    await page.evaluate(() => pasteClipboardToSelection({ source: "app" })); await settled(page);
+    hit = rowsOf(changed(cutFrom, await cells()));
+    ok("wytnij i wklej: nic poza ekranem", hit.filter((r) => r > 201), []);
+    await tall("C199:C205");
+    await block(); await page.evaluate(() => swbRowOpsUi.run("del", "row")); await page.waitForFunction(() => !swbSheetOpsUi.isBusy() && currentDisplayModel); await settled(page);
+    ok("Usuń wiersze: tylko cztery podświetlone", await page.evaluate(() => { const nr = new Set(baseRows.map((r) => r.values[0])); return Array.from({ length: 339 }, (_, i) => i + 1).filter((n) => !nr.has(n)); }), [197, 198, 199, 200]);
     // stara tabela pokazuje tylko 200 wierszy: zakres i Delete kończą się tam, gdzie ona
     await page.evaluate(() => setDirtyState(false));
     await boot(`${APP_URL}?virt=0`);
@@ -186,7 +245,7 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     const same = async () => changed(start, await cells());
     await filter("B"); // z C14:D17 zostaje wiersz 15, z E20:F22 wiersz 21
     await pick("C15"); await clear(); await page.keyboard.type("77"); await press("Enter"); await settled(page);
-    ok("pisanie w przykrytej komórce: odmowa ze wskazaniem scalenia", [await same(), (await toasts()).includes("C14")], [[], true]);
+    ok("pisanie w przykrytej komórce: odmowa ze wskazaniem scalenia", [await same(), (await toasts()).includes("C14"), (await toasts()).includes("Wyczyść filtr")], [[], true, true]);
     await pick("D15"); await clear(); await press("F2");
     ok("F2: edytor się nie otwiera", [await page.evaluate(() => !!activeCellEditor), (await toasts()).includes("C14")], [false, true]);
     if (!MOBILE) { // telefon pokazuje pasek formuły dopiero w trakcie pisania w komórce, a tu się ono nie zaczyna
@@ -214,6 +273,19 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     // Wpisywanie
     ok("Wpisywanie: przykryta komórka blokuje kartkę z powodem", await page.evaluate(() => { const p = swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 2: "9" } }); return [p.ok, p.errors.map((e) => e.reason)]; }), [false, ["merged"]]);
     ok("Wpisywanie: zwykła komórka tego wiersza działa", await page.evaluate(() => swbEntry.plan({ target: { rowIndex0: 14 }, fields: { 4: "9" } }).errors.map((e) => e.reason)), ["overwrite-not-allowed"]);
+    // początek scalenia widać, ale leży poza zaznaczeniem: wartość i tak przepada, więc dymek o tym mówi
+    await filter("A"); // z C14:D17 zostają wiersze 14 i 17
+    const skips = async (n) => (await toasts()).includes(await page.evaluate((x) => t("mergeSkipped", { count: x }), n));
+    const span = async (from, r, c) => { await pick(from); await page.evaluate(([a, b]) => { setSelectedCell(`wide:${a}`, b, {}); }, [r, c]); await settled(page); await clear(); };
+    await span("C17", 16, 4);
+    await page.evaluate(() => pasteClipboardToSelection({ got: { text: "PP", source: "os" } })); await settled(page);
+    ok("jedna wartość na C17:E17, początek scalenia obok: pominięte policzone", [await v("C14", "C17", "D17", "E17"), await skips(2)], [[5, null, null, "PP"], true]);
+    await undo();
+    await span("B17", 16, 4); await page.evaluate(() => fillSelection("right")); await settled(page);
+    ok("wypełnianie w prawo, początek scalenia obok: pominięte policzone", [await v("C17", "D17", "E17"), await skips(2)], [[null, null, "A"], true]);
+    await undo();
+    await pick("C17"); await clear(); await page.keyboard.type("7"); await settled(page);
+    ok("początek scalenia widać mimo filtra: komunikat nie każe go zdejmować", [(await toasts()).includes("Wpisz w C14"), (await toasts()).includes("Wyczyść filtr")], [true, false]);
     await filter("");
     ok("po zdjęciu filtra: arkusz bez ukrytych wpisów", await same(), []);
     // bez filtra: wpis w scalenie i wklejenie na nie działają, a pod nie nic nie wpada
@@ -228,9 +300,11 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     await page.evaluate(() => pasteClipboardToSelection({ got: { text: "1\t2\n3\t4", source: "os" } })); await settled(page);
     ok("wklejenie powtarzanego bloku 2×2 przez scalenie: różne wartości pod nim policzone", [await v("C13", "D13", "C14", "D14", "C18", "D18"), (await toasts()).includes(await page.evaluate(() => t("mergeSkipped", { count: 7 })))], [[1, 2, 3, null, 3, 4], true]);
     await undo();
+    await span("C14", 17, 2); await page.evaluate(() => fillSelection("down")); await settled(page);
+    ok("wypełnianie od samego scalenia: jego wartość widać, bez straszenia", [await v("C14", "C15", "C18"), (await toasts()).includes("pod scaloną")], [[1, null, 1], false]);
     // przeniesienie bloku z wartościami pod scalenie
     const before = await cells(); await clear();
-    ok("przeniesienie bloku pod scalenie: odmowa", [await page.evaluate(() => swbMoveBlock({ r1: 1, r2: 2, c1: 0, c2: 0 }, 13, 2)), changed(before, await cells()), (await toasts()).includes("C14")], [false, [], true]);
+    ok("przeniesienie bloku pod scalenie: odmowa", [await page.evaluate(() => swbMoveBlock({ r1: 1, r2: 2, c1: 0, c2: 0 }, 13, 2)), changed(before, await cells()), (await toasts()).includes("Wpisz w C14"), (await toasts()).includes("Wyczyść filtr")], [false, [], true, false]);
   }
 
   ok("bez błędów strony", errors, []);

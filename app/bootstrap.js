@@ -645,6 +645,16 @@ if (skipToTableBtn) {
   });
 }
 
+// Tab pod otwartym menu komórki, wiersza albo nagłówka zamyka je i nic więcej: menu działa na zaznaczeniu, z którym je otwarto, więc
+// podświetlenie nie może odjechać. Panel z polami (filtr kolumny) ma własny obieg Tab, gdy fokus jest w nim.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || !swbMenuGuard || swbMod(e) || e.ctrlKey || e.altKey) return;
+  if (document.activeElement !== document.body && !gridHasDomFocus() && !document.activeElement?.closest('[role="menu"]')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  swbMenuGuard.close();
+}, true);
+
 document.addEventListener("keydown", (e) => {
   // Raport zakrywa tabelę (inert), ale fokus może spaść na <body> — wtedy litera,
   // strzałki czy Ctrl+V trafiały w niewidoczną komórkę pod nakładką.

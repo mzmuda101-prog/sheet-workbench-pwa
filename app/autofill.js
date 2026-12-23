@@ -267,6 +267,7 @@ function swbFillTypeOf(v) {
 // z datami i formułami „Długość” po cichu wyczyściło dane — w Excelu też, ale tam od razu
 // widać, a tu użytkownik dowiadywał się po fakcie. Teraz mówimy wprost i podpowiadamy Cofnij.
 let swbFillDamage = null; // { formulas, cleared }
+let swbFillInto = null; // (wiersz arkusza, kolumna widoku) → czy to komórka docelowa wypełniania
 
 // Jedna komórka celu. Zwraca "ok" | "formula" (formuły nie dało się wpisać) | "skip".
 function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
@@ -276,7 +277,8 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
   if (srcRow === dstRow && srcCol === dstCol) return "skip";
   const srcRef = XLSX.utils.encode_cell({ r: srcRow.rowIndex0, c: currentStartCol + srcCol });
   const srcCell = workbook.Sheets[currentSheetName]?.[srcRef];
-  if (swbMergeSkips(model, dstRow, dstCol, !item.copy || !!srcCell?.f || (srcRow.values?.[srcCol] ?? "") !== "", true)) return "skip";
+  if (swbMergeSkips(dstRow, dstCol, !item.copy || !!srcCell?.f || (srcRow.values?.[srcCol] ?? "") !== "",
+    (r, c) => swbFillInto(r, c) || (r === srcRow.rowIndex0 && c === srcCol))) return "skip";
   // format liczbowy NAJPIERW — zapis wartości zachowuje format komórki (i nie nadaje
   // automatycznego, gdy komórka już ma własny)
   if (typeof cfmtCopyNumFmt === "function") cfmtCopyNumFmt(srcRow, srcCol, dstRow, dstCol);
@@ -310,6 +312,9 @@ function swbFillWriteCell(model, srcRow, srcCol, dstRow, dstCol, item) {
 // dir = "down" | "right", toEnd = ostatni wiersz / kolumna celu. mode: "series" | "copy".
 function swbFillRange(model, src, dir, toEnd, { mode = "series", invert = false, quiet = false } = {}) {
   swbFillDamage = { formulas: 0, cleared: 0 };
+  const down = dir === "down";
+  const into = new Set(model.rows.slice(down ? src.rowEnd + 1 : src.rowStart, (down ? toEnd : src.rowEnd) + 1).map((row) => row.rowIndex0));
+  swbFillInto = (r, c) => into.has(r) && c >= (down ? src.colMin : src.colMax + 1) && c <= (down ? src.colMax : toEnd);
   let changed = 0;
   let skippedFormula = 0;
   const bump = (res) => { if (res === "ok") changed += 1; else if (res === "formula") skippedFormula += 1; };

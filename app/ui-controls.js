@@ -2733,9 +2733,11 @@ async function saveWorkbookAs() {
   const defaultExt = currentFileName && currentFileName.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
 
   if (canFSA) {
+    // pytanie o makra przed wyborem miejsca: Chrome opróżnia wskazany plik już przy wyborze, więc „Anuluj” po nim zostawiało pusty plik
+    if (defaultExt === "xlsm" && !(await confirmXlsmSave())) return;
     let data = null;
     try {
-      // Chrome opróżnia wskazany plik już przy wyborze miejsca, a nieudane czyszczenie po anonimizacji może zatrzymać zapis:
+      // Nieudane czyszczenie po anonimizacji też może zatrzymać zapis, więc
       // taki plik składamy przed wyborem. Okno wyboru wymaga świeżego kliknięcia, więc po długim składaniu prosimy o nie.
       if (swbAnon.draftState()) {
         data = await buildOutputBytes(defaultExt);
@@ -2748,7 +2750,6 @@ async function saveWorkbookAs() {
       // Format = ten, który podaliśmy pickerowi (zgodny z plikiem bazowym).
       // Nie czytamy handle.name, bo mobilne pickery potrafią dolepić zły sufiks.
       const ext = defaultExt;
-      if (ext === "xlsm" && !(await confirmXlsmSave())) return;
       data = data || await buildOutputBytes(ext);
       await writeBytesToHandle(handle, data);
       currentFileHandle = handle;

@@ -602,14 +602,16 @@ function swbUnderMerge(r, col) {
 }
 function swbUnderMergeRefuse(r, col) {
   const m = swbUnderMerge(r, col);
-  if (m) toast(t("mergeCovered", { ref: XLSX.utils.encode_cell(m.s) }), "warning");
+  // filtr do zdjęcia tylko wtedy, gdy to on ukrył początek scalenia (po sortowaniu i przy przenoszeniu widać go na ekranie)
+  if (m) toast(t(swbRowGrow.filtered() && !swbSelView().rows.some((/** @type {any} */ x) => x.rowIndex0 === m.s.r) ? "mergeCoveredFilter" : "mergeCovered", { ref: XLSX.utils.encode_cell(m.s) }), "warning");
   return !!m;
 }
-// Wklejanie i wypełnianie omijają takie komórki; liczymy te, przy których coś przepadło: wartość nie trafiła do scalenia na ekranie.
+// Wklejanie i wypełnianie omijają takie komórki; liczymy te, przy których coś przepadło. shown(wiersz arkusza, kolumna widoku): czy
+// lewy górny róg scalenia też dostaje wartość albo jest jej źródłem, więc na ekranie nic nie zginęło.
 let swbMergeSkipped = 0;
-function swbMergeSkips(model, row, col, filled, same) {
+function swbMergeSkips(row, col, filled, shown) {
   const m = swbUnderMerge(row.rowIndex0, col);
-  if (m && filled && !(same && model.rows.some((/** @type {any} */ x) => x.rowIndex0 === m.s.r))) swbMergeSkipped += 1;
+  if (m && filled && !shown(m.s.r, m.s.c - currentStartCol)) swbMergeSkipped += 1;
   return !!m;
 }
 function swbMergeSkippedTell() {
@@ -1469,6 +1471,8 @@ async function pasteClipboardToSelection(opts = {}) {
     if (missing) targets = targets.concat(baseRows.slice(-missing));
     if (targets.includes(header)) targets[targets.indexOf(header)] = swbHeaderRowObj(); // z dołożonymi kolumnami
     const model = swbSelView();
+    const one = repeats && grid.length === 1 && grid[0].length === 1; // jedna wartość na całe zaznaczenie
+    const rowsIn = new Set(targets.map((row) => row.rowIndex0));
     const formulas = []; // po wartościach: wynik liczy się od razu z wklejonych danych, a lista ma gdzie się rozlać
     targets.forEach((row, rOff) => {
       for (let cOff = 0; cOff < w; cOff++) {
@@ -1479,7 +1483,7 @@ async function pasteClipboardToSelection(opts = {}) {
         if (dotIsThousands[gc] && /^\d*\.\d+$/.test(swbCsvBody(raw))) raw = `'${raw.trim()}`;
         const col = at.col + cOff;
         const src = clip && clip[gr] ? clip[gr][gc] || null : null;
-        if (swbMergeSkips(model, row, col, String(raw).trim() !== "", repeats && grid.length === 1 && grid[0].length === 1)) continue;
+        if (swbMergeSkips(row, col, String(raw).trim() !== "", (r, c) => one && rowsIn.has(r) && c >= at.col && c < at.col + w)) continue;
         if (src && src.f && withFormat && Number.isFinite(row.rowIndex0) && !row.isLongViewRow) {
           const text = clipFormulaText(own, src, row.rowIndex0, currentStartCol + col, cutElsewhere);
           if (text) { formulas.push({ row, col, src, text }); continue; }
