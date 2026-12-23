@@ -668,15 +668,16 @@ function computeSelectionStats(rect) {
 
 function formatStatNumber(n, digits = 6) {
   const locale = (I18N[currentLang] && I18N[currentLang].locale) || "pl-PL";
-  const rounded = Math.round(n * 1e6) / 1e6;
+  const rounded = Math.round(n * 1e6) / 1e6 || 0; // bez „-0”
+  if (Math.abs(rounded) * 10 ** digits < 0.5) digits = 6; // 0,003 w formacie 0,00 to nie zero
   return rounded.toLocaleString(locale, { maximumFractionDigits: digits });
 }
 // Suma ma tyle miejsc po przecinku, ile widać w zsumowanych komórkach (co najmniej 2): 547,10, nie 547,10004.
 function swbShownDecimals(/** @type {any} */ shown) {
   const s = String(shown ?? "");
-  if (/\de[+-]?\d/i.test(s)) return 6;
-  const m = /[.,](\d+)\D*$/.exec(s);
-  return Math.min(6, Math.max(2, (m ? m[1].length : 0) + (s.includes("%") ? 2 : 0)));
+  if (/\de[+-]?\d|\d\/\d/i.test(s)) return 6; // zapis naukowy i ułamek „1/8”
+  const part = (s.match(/[.,]\d+/g) || []).pop() || "."; // ostatnia grupa; za nią może stać „m2” albo „zł/m3”
+  return Math.min(6, Math.max(2, part.length - 1 + (s.includes("%") ? 2 : 0)));
 }
 
 const RANGE_EDGE_CLASSES = [
@@ -1525,7 +1526,27 @@ function clearPreActiveCell() { return false; }
 // — pomijamy je w totalach widoku, bo „suma ID/lat" to szum, nie informacja.
 // Nagłówek kończący się na „rok” to lata („Rok”, „Data rok”) albo kwoty za rok („Sprzedaż rok”): rozstrzygają liczby.
 const SWB_YEAR_END_RE = /\b(rok|year)$/i;
-const swbLooksLikeYear = (/** @type {number} */ n) => Number.isInteger(n) && n >= 1900 && n <= 2100;
+// Lata to prawie same liczby 1900–2100. Jedna odstająca też może być rokiem: dawnym (1895) albo z literówką (20226).
+// Pytamy o wszystkie wiersze arkusza, nie o widoczne: filtr nie może zmieniać kwot w lata.
+const SWB_YEAR_TYPO_RE = /^(?:[12]\d{3}|(?:19|20)\d{3})$/;
+let swbYearMemo = { rows: /** @type {any} */ (null), stamp: -1, map: new Map() };
+function swbIsYearColumn(header, rows, col) {
+  if (!SWB_YEAR_END_RE.test(String(header || "").trim())) return false;
+  if (swbYearMemo.rows !== rows || swbYearMemo.stamp !== sheetDataStamp) swbYearMemo = { rows, stamp: sheetDataStamp, map: new Map() };
+  let res = swbYearMemo.map.get(col);
+  if (res !== undefined) return res;
+  const totals = rows === baseRows ? swbTotalCells() : new Set();
+  let years = 0;
+  const other = [];
+  for (const row of rows) {
+    const v = row.values?.[col];
+    if (typeof v !== "number" || totals.has(row.rowIndex0 * 16384 + currentStartCol + col)) continue;
+    if (Number.isInteger(v) && v >= 1900 && v <= 2100) years += 1; else other.push(v);
+  }
+  res = other.length <= (years + other.length) * 0.05 || (years > 1 && other.length === 1 && SWB_YEAR_TYPO_RE.test(String(other[0])));
+  swbYearMemo.map.set(col, res);
+  return res;
+}
 function isNonSummableHeader(header, years = true) {
   const h = String(header || "").trim().toLowerCase();
   if (!h) return false;
@@ -1553,7 +1574,7 @@ function computeViewTotals() {
         p.numericCount > 0 &&
         p.nonEmpty > 0 &&
         p.numericCount / p.nonEmpty >= 0.8 &&
-        !isNonSummableHeader(p.header, p.years) &&
+        !isNonSummableHeader(p.header, swbIsYearColumn(p.header, baseRows, p.colIdx)) &&
         !(p.timeCount && SWB_CLOCK_HEADER_RE.test(String(p.header).trim()))
     )
     .sort((a, b) => a.colIdx - b.colIdx)

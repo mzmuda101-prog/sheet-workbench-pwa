@@ -1169,6 +1169,8 @@ async function readWorkbookFile(bytes, name, isCsv) {
   const paths = missing.length && zip ? await resolveSheetPaths(zip) : {};
   if (missing.some((n) => paths[n])) throw fileLoadError("damaged", name);
   missing.forEach((n) => { wb.Sheets[n] = {}; });
+  // SheetJS trzyma błąd jako numer (7 = #DIV/0!), a w całej aplikacji v to kod; inaczej liczyłby się jako 7
+  Object.values(wb.Sheets).forEach((ws) => Object.values(ws).forEach((c) => { if (c && c.t === "e" && typeof c.v === "number") c.v = c.w || "#VALUE!"; }));
   return { wb, wasmParsed: null };
 }
 
@@ -2319,6 +2321,23 @@ function buildValidationAllowedSet(caseInsensitive, dictIdx = validationDictIdx(
   return set;
 }
 
+// Dozwolone wartości ze słownika według bieżących danych. true = zmieniły się od poprzedniego razu.
+function refreshValidationDict() {
+  const st = validationState;
+  if (!st.allowed || !((st.dictIdx ?? -1) >= 0)) return false;
+  const was = st.allowed;
+  st.allowed = buildValidationAllowedSet(st.caseInsensitive, st.dictIdx);
+  return was.size !== st.allowed.size || [...was].some((v) => !st.allowed?.has(v));
+}
+let validationRowsTimer = 0;
+function redrawValidationRows() {
+  window.clearTimeout(validationRowsTimer);
+  validationRowsTimer = window.setTimeout(() => {
+    if (activeCellEditor || swbGridPressed) redrawValidationRows(); // nie zabieraj komórki, w której ktoś pisze
+    else if (validationState.showOnly) refreshValidationView();
+  }, 250);
+}
+
 function refreshValidationView() {
   applyFilters();
   sortRows();
@@ -2389,7 +2408,8 @@ function renderValidation() {
   const st = validationState;
   if (!st.allowed) return;
   const { colIdx, ignoreEmpty, caseInsensitive } = st;
-  if (st.dictIdx >= 0) st.allowed = buildValidationAllowedSet(caseInsensitive, st.dictIdx);
+  // słownik się zmienił: „pokaż tylko” ma też inne wiersze, nie tylko inny wynik w panelu
+  if (refreshValidationDict() && st.showOnly) redrawValidationRows();
   const { allowed } = st;
 
   // Liczymy po CAŁYM arkuszu (baseRows) — to samo, co rowIsValidationViolation.

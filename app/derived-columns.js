@@ -140,8 +140,9 @@ function dcNum(v) {
 function dcInput(row, idx) {
   const first = currentHeaders.length - (dcPlan ? dcPlan.cols.length : 0);
   const v = (idx >= first && row._dc?.[idx - first]?.err) || row.values?.[idx];
-  return typeof v === "string" && FC.ERR[v] ? (v === "#N/A" ? DC_NA : CF_ERR) : v;
+  return dcErrCode(v);
 }
+const dcErrCode = (v) => (typeof v === "string" && FC.ERR[v] ? (v === "#N/A" ? DC_NA : CF_ERR) : v);
 
 function dcEval(node, ctx) {
   if (!node) return CF_ERR;
@@ -231,6 +232,12 @@ function dcGetSheetTable(sheetName, headerRow) {
       const ref = sheet["!ref"];
       const end = ref ? XLSX.utils.decode_range(ref).e : { r: 0, c: 0 };
       const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null, blankrows: true, range: { s: { r: 0, c: 0 }, e: end } });
+      // sheet_to_json gubi błędy, a WYSZUKAJ ma oddać błąd, nie pustą komórkę
+      for (const ref in sheet) {
+        if (sheet[ref]?.t !== "e") continue;
+        const { r, c } = XLSX.utils.decode_cell(ref);
+        if (aoa[r]) aoa[r][c] = sheet[ref].v;
+      }
       const hdr = aoa[headerRow - 1] || [];
       const headers = hdr.map((h, i) => (h == null || String(h).trim() === "") ? XLSX.utils.encode_col(i) : String(h).trim());
       const rows = aoa.slice(headerRow).filter((r) => r && r.some((v) => v != null && v !== ""));
@@ -301,8 +308,7 @@ function dcLookup(key, sheetName, keyCol, retCol, headerRow) {
   const map = dcGetKeyMap(sheetName, headerRow, keyIdx);
   const r = map.get(dcNormKey(key));
   if (r === undefined) return DC_NA; // nie znaleziono → #N/D
-  const val = (table.rows[r] || [])[retIdx];
-  return val == null ? null : val;
+  return dcErrCode((table.rows[r] || [])[retIdx] ?? null);
 }
 
 // Surowe wartości nagłówka i użytych kolumn — tylko do porównania „czy źródło się zmieniło” (bez budowania tabeli).

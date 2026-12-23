@@ -2084,6 +2084,7 @@ function rowIsValidationViolation(row) {
 // exceptValues — kolumna, której filtr wartości pomijamy (jej własna lista, value-filter.js).
 // preview — bez skutków ubocznych (nie startuje przebiegu trybów auto, nie zapamiętuje trafień).
 function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, exceptValues = "" } = {}) {
+  if (validationState.showOnly && !preview) refreshValidationDict(); // panel mógł być schowany, gdy zmienił się słownik
   const criteria = [
     {
       query: normalizeTermForMode(query1 != null ? query1 : searchQueryEl.value, getNormalizedSelectValue(filterModeEl)),

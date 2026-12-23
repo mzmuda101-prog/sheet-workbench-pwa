@@ -111,6 +111,20 @@ async function phoneBar(browser, width) {
   await page.context().close();
 }
 
+// „Ponów” i „Zapisz 12” naraz: najszerszy pasek
+async function phoneBarFull(browser, width, locale) {
+  const page = await open(browser, { viewport: { width, height: 568 }, hasTouch: true, isMobile: true, locale });
+  for (let r = 3; r <= 15; r++) await page.evaluate((ref) => { const { r: row, c } = XLSX.utils.decode_cell(ref); writeCellFromInput(currentDisplayModel, getRowByKey(`wide:${row}`), c - currentStartCol, "8"); setDirtyState(true); }, `B${r}`);
+  await page.evaluate(() => undoLast());
+  await settled(page);
+  const got = await page.evaluate(() => ({
+    out: [...document.querySelectorAll("#phTop button")].filter((b) => b.getClientRects().length).map((b) => [b.id, Math.round(b.getBoundingClientRect().right)]).filter(([, x]) => x > innerWidth),
+    redo: !!document.getElementById("redoBtn").getClientRects().length, changes: Number(document.getElementById("heroSaveCount").textContent), name: document.getElementById("phName").offsetWidth, page: document.documentElement.scrollWidth, wide: innerWidth, h: document.getElementById("phTop").offsetHeight }));
+  ok(`telefon ${width} px (${locale}), kilkanaście zmian i Ponów: menu na ekranie, strona nie jeździ w bok`, got.redo && got.changes >= 10 && !got.out.length && got.page <= width && got.wide === width && got.name > 0 && got.h === 45, got);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${ENGINE}-${width}-${locale}.png` });
+  await page.context().close();
+}
+
 async function fillWhileRebuilt(page) {
   await enter(page, "B5", "77");
   await page.evaluate(() => T.pick("B5"));
@@ -132,6 +146,27 @@ async function fillWhileRebuilt(page) {
   ok("wypełnianie uchwytem mimo przebudowy danych: ekran = arkusz", JSON.stringify(got) === JSON.stringify([[77, "77"], [77, "77"], [154, "154"]]), got);
   const same = await page.evaluate(() => currentDisplayModel.rows.every((r) => baseRows.includes(r)));
   ok("po wypełnieniu tabela stoi na bieżących wierszach", same);
+}
+
+// System nie przysłał puszczenia: następny ruch myszy bez przycisku kończy przeciąganie, nic się nie wypełnia, a tabela rysuje zaległe.
+async function fillReleaseLost(page) {
+  await page.evaluate(() => T.pick("B12"));
+  await settled(page);
+  const at = await page.evaluate(() => { const mid = (el) => { const b = el.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }; return { h: mid(document.querySelector(".fill-handle:not(.sel-start)")), t: mid(T.td("B14")) }; });
+  await page.evaluate(() => {
+    window.eat = (e) => e.stopImmediatePropagation();
+    for (const type of ["pointerup", "mouseup"]) window.addEventListener(type, window.eat, true);
+  });
+  await page.mouse.move(...at.h);
+  await page.mouse.down();
+  await page.mouse.move(...at.t, { steps: 3 });
+  const held = await page.evaluate(() => { const was = swbFillHandle.dragging; workbook.Sheets.Dane.B20.v = 321; delete workbook.Sheets.Dane.B20.w; bumpSheetDataStamp(); rebuildCurrentSheetData(); return was; });
+  await page.mouse.up();
+  await page.evaluate(() => { for (const type of ["pointerup", "mouseup"]) window.removeEventListener(type, window.eat, true); });
+  await page.mouse.move(at.t[0] + 5, at.t[1] + 5);
+  const drawn = await page.waitForFunction(() => T.td("B20").textContent === "321", null, { timeout: 4000 }).then(() => true, () => false);
+  const got = await page.evaluate(() => ({ dragging: swbFillHandle.dragging, b: ["B13", "B14"].map(T.v), shown: T.td("B20").textContent }));
+  ok("zgubione puszczenie uchwytu nie zatrzymuje rysowania i niczego nie wypełnia", held && drawn && !got.dragging && got.b.join() === "5,5", { held, ...got });
 }
 
 async function hiddenEntry(page) {
@@ -171,8 +206,10 @@ async function hiddenEntry(page) {
 (async () => {
   const browser = await pw[ENGINE].launch();
   for (const width of [390, 320]) await phoneBar(browser, width);
+  for (const [width, locale] of [[320, "pl-PL"], [320, "en-US"], [390, "pl-PL"]]) await phoneBarFull(browser, width, locale);
   const page = await open(browser, { viewport: { width: 1280, height: 860 } });
   await fillWhileRebuilt(page);
+  await fillReleaseLost(page);
   await hiddenEntry(page);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko dobrze`);

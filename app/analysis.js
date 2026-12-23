@@ -865,7 +865,7 @@ function collectAggregationProfiles(model) {
     let headerKind = classifyAggregationHeader(header);
     // „Sprzedaż rok” z kwotami to liczby, nie daty z 1902 roku
     if (headerKind === "time" && SWB_YEAR_END_RE.test(header) && !/^(rok|year)\b/i.test(header)
-      && model.rows.some((row) => typeof row.values?.[idx] === "number" && !swbLooksLikeYear(row.values[idx]))) headerKind = "other";
+      && !swbIsYearColumn(header, model.mode === "wide" && model.headers[idx] === currentHeaders[idx] ? baseRows : model.rows, idx)) headerKind = "other";
 
     model.rows.forEach((row) => {
       const raw = row.values?.[idx];
@@ -2598,7 +2598,6 @@ function* columnProfileSteps() {
       maxDate: null,
       sum: 0,
       digits: 2, // miejsca po przecinku widoczne w komórkach
-      yearCount: 0,
       unique: new Map(),
     };
 
@@ -2622,7 +2621,6 @@ function* columnProfileSteps() {
         stats.numericCount += 1;
         stats.sum += num;
         stats.digits = Math.max(stats.digits, time != null ? 6 : swbShownDecimals(text));
-        if (swbLooksLikeYear(num)) stats.yearCount += 1;
         stats.minValue = stats.minValue == null ? num : Math.min(stats.minValue, num);
         stats.maxValue = stats.maxValue == null ? num : Math.max(stats.maxValue, num);
       }
@@ -2689,7 +2687,6 @@ function* columnProfileSteps() {
       timeCount: stats.timeCount,
       sum: stats.sum,
       digits: stats.digits,
-      years: stats.yearCount === stats.numericCount,
       type,
       topValues,
       rangeLabel: formatColumnProfileRange({

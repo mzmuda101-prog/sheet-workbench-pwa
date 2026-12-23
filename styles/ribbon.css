@@ -706,6 +706,11 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
 .ph-top .rb-mode .rb-mode-txt { display: none; }
 .ph-top .hero-save { block-size: 36px; min-block-size: 36px; padding: 0 12px; margin-inline: 2px; box-shadow: none; touch-action: manipulation; }
 .ph-top .hero-save:not(.is-dirty) { display: none; }
+/* 320 px: z „Ponów” i „Zapisz 12” menu ⋯ wychodziło poza ekran; liczba zmian zostaje w opisie przycisku i na szerszych telefonach */
+@media (max-width: 359px) {
+  .ph-top .hero-save-count { display: none; }
+  .ph-top .hero-save { padding: 0 10px; }
+}
 /* menu trybu pod przyciskiem: ribbon.js liczy pozycję od okna (wstążka schowana), więc fixed */
 .ph-top #rbModeMenu { position: fixed; z-index: 60; }
 /* Szukaj: 16 px tekstu — mniej i iPhone powiększa stronę przy stuknięciu w pole */
