@@ -1341,7 +1341,8 @@ function readTableViewportHeight() {
   // „jechał” pod palcem, 2026-10-25).
   const appEl = tablePanelEl.closest(".app");
   const pad = appEl ? parseFloat(getComputedStyle(appEl).paddingBottom) || 0 : 0;
-  const bottomGap = Math.max(12, Math.ceil(pad));
+  // telefon z plikiem: rząd poleceń sięga dolnej krawędzi ekranu
+  const bottomGap = Math.max(document.body.classList.contains("ph-on") ? 0 : 12, Math.ceil(pad));
   const available = Math.floor(viewportHeight - rect.top - bottomGap);
   // minimum nie większe niż pół ekranu: telefon poziomo (390 px) inaczej wypychał pasek dolny i karty arkuszy
   const minHeight = Math.min(window.matchMedia("(max-width: 768px)").matches ? 320 : 420, Math.round(viewportHeight / 2));

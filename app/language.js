@@ -5627,7 +5627,7 @@ function applyStaticTranslations() {
   setText("#entryBtn", t("entryBtn"));
   setAttr("#entryBtn", "data-hint-pl", I18N.pl.entryBtnHint);
   setAttr("#entryBtn", "data-hint-en", I18N.en.entryBtnHint);
-  setText("#reportBtn", t("rpBtn"));
+  setText("#reportBtnText", t("rpBtn"));
   setText("#rpHeading", t("rpHeading"));
   setText('#rpPresets [data-preset="short"]', t("rpPresetShortBtn"));
   setText('#rpPresets [data-preset="normal"]', t("rpPresetNormalBtn"));

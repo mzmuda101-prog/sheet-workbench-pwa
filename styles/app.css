@@ -309,6 +309,7 @@ body.splashing {
 }
 
 .hero-logo { flex-shrink: 0; }
+.hero-logo svg { display: block; } /* w linii tekstu znak stał 2,5 px za wysoko */
 
 .hero-info { display: flex; flex-direction: column; gap: 2px; }
 

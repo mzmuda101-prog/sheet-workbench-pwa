@@ -329,6 +329,7 @@ body.rb-reading .rb-act .hero-save { display: none; }
 .rb-mi small { grid-column: 2 / 4; color: var(--muted); font-size: 12px; line-height: 1.35; }
 .rb-mi[aria-checked="true"] { background: var(--accent-light); }
 .rb-mi[aria-checked="true"] :is(svg, b) { color: var(--accent); }
+#viewMenuBtn > svg { order: -1; } /* w kodzie po napisie: frame-compact.js podmienia pierwszy węzeł tekstu */
 .rb-menu-sep { block-size: 1px; margin: 4px 2px; background: var(--rb-line); }
 .rb-menu .rb-slot > .btn { justify-content: flex-start; inline-size: 100%; block-size: 34px; border: 0; background: none; box-shadow: none; font-weight: 600; padding: 0 10px; border-radius: 8px; }
 
@@ -693,6 +694,11 @@ body.rb-classic .rb-cl .fmt-gcap[data-g="edit"] { grid-column: 14 / 17; }
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 body.ph-on .hero, body.ph-on #heroGrip { display: none !important; }
+/* Górny pasek i rząd poleceń sięgają krawędzi ekranu, a treść między nimi ma z obu stron ten sam margines */
+body.ph-on { --ph-l: max(8px, env(safe-area-inset-left, 0px)); --ph-r: max(8px, env(safe-area-inset-right, 0px)); }
+body.ph-on .app { padding: 0; }
+:root body.ph-on .table-panel.panel { padding: 6px var(--ph-r) 0 var(--ph-l); border-width: 0; }
+body.ph-on .table-panel > :is(.ph-bottom, .ph-sheet) { margin-inline: calc(-1 * var(--ph-l)) calc(-1 * var(--ph-r)); }
 .ph-slot { display: contents; }
 .ph-qb, .ph-top .undo-btn, .ph-top .app-menu-btn {
   inline-size: 40px; block-size: 40px; min-inline-size: 40px; min-block-size: 40px; padding: 0;
@@ -731,8 +737,12 @@ body.ph-on .table-toolbar { align-items: center; }
 /* tylko zwinięte pole: po „suwakach” (qs-expanded) opcje szukania schodzą do drugiego rzędu — stała wysokość je ucinała */
 body.ph-on .table-toolbar > #quickSearchWrap:not(.qs-expanded) { block-size: 40px; min-block-size: 40px; }
 body.ph-on .table-toolbar > #quickSearchWrap.qs-expanded { min-block-size: 40px; }
+body.ph-on .table-toolbar > #quickSearchWrap { padding: 1px 2px; }
 body.ph-on .table-toolbar > :is(#fmtSheetBtn, #panelToggle, #toolbarToggle) { block-size: 40px; min-block-size: 40px; inline-size: 40px; min-inline-size: 40px; padding: 0; margin-block: 0; }
-body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { block-size: 36px; min-block-size: 36px; min-inline-size: 36px; }
+/* ramka pola 1 px + odstęp 1 px: 36 px mieści się równo (przy odstępie 2 px wystawało na dolną ramkę); pole dotyku 42 px daje ::before */
+body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn) { position: relative; block-size: 36px; min-block-size: 36px; inline-size: 36px; min-inline-size: 36px; margin-block: 0; border-color: transparent; border-radius: 9px; }
+body.ph-on #quickSearchWrap :is(#nlqOpenBtn, #qsMoreBtn)::before { content: ""; position: absolute; inset: -3px; }
+body.ph-on .table-toolbar > #panelToggle { background: var(--surface); border-radius: var(--r); }
 /* pasek formuły tylko podczas edycji — wtedy w miejscu paska Szukaj */
 body.ph-on:not(.ph-editing) #editBars { display: none !important; }
 body.ph-on.ph-editing .table-toolbar { display: none !important; }
@@ -743,8 +753,8 @@ body.ph-on .table-foot > #sheetTabs { display: flex !important; flex: 0 1 auto; 
 body.ph-on .table-foot > #sheetTabs.hidden { display: none !important; }
 /* dolny pasek: jedna oś, 40 px (stary margines 8 px nad sumami spychał je w dół — jak na komputerze).
    Mateusz na iPhonie: przy 34 px palec trafiał w kreskę systemu — wyżej i z lekkim odstępem od niej: nie cała
-   strefa kreski (34 px wyglądało jak dziura), tylko ok. 14 px (bez kreski 6 px). */
-body.ph-on .table-foot { align-items: center; padding-block-end: max(6px, calc(env(safe-area-inset-bottom, 0px) - 20px)); }
+   strefa kreski (34 px wyglądało jak dziura), ok. 28 px (bez kreski 8 px). */
+body.ph-on .table-foot { align-items: center; margin-block-start: 4px; padding-block-end: max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)); }
 body.ph-on .table-foot > :is(#sheetTabs, .cell-stats-bar) { block-size: 40px; margin-block: 0; padding-block: 0; align-items: center; }
 body.ph-on .table-foot > #sheetTabs .sheet-tab { block-size: 40px; }
 body.ph-on .table-foot > :is(#heroSheetBtn, #sheetTabs) { order: -2; }
@@ -796,8 +806,8 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 
 /* arkusz kart „w miejscu klawiatury” */
 .ph-sheet {
-  display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: min(260px, 42dvh);
-  padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, calc(env(safe-area-inset-bottom, 0px) - 20px)) max(8px, env(safe-area-inset-left, 0px));
+  display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: calc(min(260px, 42dvh) + max(0px, env(safe-area-inset-bottom, 0px) - 14px));
+  padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)) max(8px, env(safe-area-inset-left, 0px));
   background: var(--surface); border-top: 1px solid var(--border);
 }
 .ph-sheet-head { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
@@ -805,23 +815,26 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
 .ph-sheet-tabs::-webkit-scrollbar { display: none; }
 .ph-sheet .rb-tabs { display: flex; gap: 4px; }
 .ph-sheet .rb-tab {
-  flex: none; block-size: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 18px;
+  flex: none; block-size: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 20px;
   background: var(--panel, var(--surface)); color: var(--ink); font: inherit; font-size: 13px; white-space: nowrap;
   touch-action: manipulation;
 }
 .ph-sheet .rb-tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .ph-sheet .rb-tab::after { display: none; }
 .ph-sheet-body { overflow-y: auto; overscroll-behavior: contain; padding-block-start: 8px; min-block-size: 0; }
-.ph-sheet #rbCmds { block-size: auto; padding: 0; border: 0; background: none; display: block; }
+/* rogi i overflow wstążki (.rb-r2) ścinały dół ostatniego paska w karcie */
+.ph-sheet #rbCmds { block-size: auto; padding: 0; border: 0; border-radius: 0; overflow: visible; background: none; display: block; }
 .ph-sheet #rbCmds :is(.rb-fixed, .rb-end, .rb-nudge, .rb-sep) { display: none !important; }
 .ph-sheet #rbCmds .rb-strip, .ph-sheet #rbCmds .rb-sc { display: block; block-size: auto; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 .ph-sheet #rbCmds .rb-panel { block-size: auto; }
 .ph-sheet #rbCmds .rb-panel:not([hidden]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: stretch; }
 .ph-sheet #rbCmds .rb-panel :is(.rb-btn, .rb-slot > .btn, #reportBtn, #resetSortBtn, #wideLongToggle, #aiMenuItem, .tb-menu-btn) {
-  display: grid; justify-items: center; align-content: center; gap: 4px; inline-size: auto; min-block-size: 60px; block-size: auto;
-  padding: 8px 2px; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
+  display: grid; justify-items: center; align-content: start; gap: 4px; inline-size: auto; min-block-size: 60px; block-size: auto;
+  padding: 8px 2px; border-color: transparent; background: none; border-radius: 10px; font-size: 11.5px; line-height: 1.2; text-align: center; white-space: normal;
 }
-.ph-sheet #rbCmds .rb-panel .rb-btn svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
+.ph-sheet #rbCmds .rb-panel :is(.rb-btn, #reportBtn, #viewMenuBtn) svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
+.ph-sheet #rbCmds .rb-panel :is(#reportBtn, #viewMenuBtn) { color: var(--ink); font-weight: 400; }
+.ph-sheet #rbCmds .rb-panel #aiMenuItem > [aria-hidden] { order: -1; font-size: 20px; line-height: 22px; color: var(--accent); }
 /* przyciski z samą ikoną: podpis z aria-label (polecenia w arkuszu zawsze z podpisem) */
 .ph-sheet #rbCmds .rb-panel .rb-btn.rb-ic::after { content: attr(aria-label); }
 .ph-sheet #rbCmds .rb-panel .rb-slot { display: contents; }
@@ -836,11 +849,11 @@ body.ph-on .ph-top #redoBtn { inline-size: 40px; block-size: 40px; padding: 0; b
   body.ph-on:not(.tr-active, .en-active) .toast-container { top: calc(env(safe-area-inset-top, 0px) + 52px); }
 }
 
-/* odstęp od kreski iPhone'a (ok. 14 px, bez kreski 6 px) ma ten element, który stoi najniżej:
+/* odstęp od kreski iPhone'a (ok. 28 px do krawędzi ekranu, bez kreski 8 px) ma ten element, który stoi najniżej:
    w Edycji rząd poleceń (dolny pasek z kartami już nie), w Podglądzie dolny pasek, przy otwartym arkuszu kart arkusz;
    w pasku cyfr nad klawiaturą odstępu nie trzeba */
-body.ph-on:not(.ph-reading) .table-foot { padding-block-end: 0; }
-.ph-bottom { padding-block-end: max(4px, calc(env(safe-area-inset-bottom, 0px) - 20px)); }
+body.ph-on:not(.ph-reading) .table-foot { padding-block-end: 4px; }
+.ph-bottom { padding-block-end: max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)); }
 body.ph-sheet-open .ph-bottom, .key-bar .ph-bottom { padding-block-end: 4px; }
 
 /* rząd Szukaj na telefonie: pole | Filtry. Rozwinięte opcje (suwaki) rosną w dół w kolumnie pola,
@@ -872,7 +885,7 @@ body.ph-on .rb-panel .rb-rail-btn {
   display: inline-grid; place-items: center; inline-size: 40px; block-size: 40px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--ink-2); touch-action: manipulation;
 }
-.ph-sheet #rbCmds .rb-panel .rb-rail-btn { display: grid; justify-items: center; align-content: center; gap: 4px; inline-size: auto; block-size: auto; min-block-size: 60px; padding: 8px 2px; font-size: 11.5px; line-height: 1.2; text-align: center; }
+.ph-sheet #rbCmds .rb-panel .rb-rail-btn { display: grid; justify-items: center; align-content: start; gap: 4px; inline-size: auto; block-size: auto; min-block-size: 60px; padding: 8px 2px; font-size: 11.5px; line-height: 1.2; text-align: center; }
 .ph-sheet #rbCmds .rb-panel .rb-rail-btn::after { content: attr(aria-label); color: var(--ink); }
 .ph-sheet #rbCmds .rb-panel .rb-rail-btn svg { inline-size: 22px; block-size: 22px; color: var(--accent); }
 /* linki z ekranu Plik w ⋯ — jak pozycje menu */
