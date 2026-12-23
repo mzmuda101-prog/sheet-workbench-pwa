@@ -176,7 +176,8 @@ fn parse_workbook_xml(
                         }
                     }
                     b"sheet" => {
-                        if let (Some(sname), Some(rid)) = (attr_val(attrs, b"name"), attr_val(attrs, b"id")) {
+                        if let Some(sname) = attr_val(attrs, b"name") {
+                            let rid = attr_val(attrs, b"id").unwrap_or_default();
                             let sheet_id = attr_val(attrs, b"sheetId").unwrap_or_default();
                             let hidden = match attr_val(attrs, b"state").as_deref() {
                                 Some("hidden") => 1,
@@ -1286,13 +1287,13 @@ fn handle_hyperlink(
 /// Czy XML ma znacznik zamykający korzeń (urwany plik czyta się bez błędu, tylko z częścią komórek).
 fn xml_is_complete(xml: &[u8]) -> bool {
     let mut scanner = XmlScanner::new(xml);
+    let mut root = None;
     while let Some(ev) = scanner.next_event() {
         match ev {
-            XmlEvent::Empty { .. } => return true,
-            XmlEvent::Start { name, .. } => {
-                let close = [b"</", name].concat();
-                return xml.windows(close.len()).rev().any(|w| w == close.as_slice());
-            }
+            XmlEvent::Start { name, .. } if root.is_none() => root = Some(name),
+            XmlEvent::Empty { .. } if root.is_none() => return xml.get(scanner.pos - 1) == Some(&b'>'),
+            // skaner oddaje też `</worksheet` ucięte przed „>”
+            XmlEvent::End { name } if Some(name) == root => return xml.get(scanner.pos - 1) == Some(&b'>'),
             _ => {}
         }
     }
@@ -1307,6 +1308,9 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
         .read_checked("xl/workbook.xml")?
         .ok_or_else(|| "Brak xl/workbook.xml (to nie jest poprawny plik .xlsx)".to_string())?;
     let rels_xml = zip.read_checked("xl/_rels/workbook.xml.rels")?.unwrap_or_default();
+    if !rels_xml.is_empty() && !xml_is_complete(&rels_xml) {
+        return Err(format!("{DAMAGED}: urwany xl/_rels/workbook.xml.rels"));
+    }
     let wb_rels = parse_rels(&rels_xml);
 
     let (sheets_meta, defined_names, active_tab, date1904, full_calc) = parse_workbook_xml(&wb_xml, &wb_rels);
@@ -1368,7 +1372,23 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
                 si.cf_dv_xml = extract_sheet_cf_dv_xml(&sxml);
                 si
             }
-            None => return Err(format!("{DAMAGED}: brak danych arkusza „{}”", sm.name)),
+            None if !sm.path.is_empty() => return Err(format!("{DAMAGED}: brak danych arkusza „{}”", sm.name)),
+            // bez r:id albo wpisu w rels (np. dawny arkusz makr „Module”): Excel otwiera, my pokazujemy pusty
+            None => {
+                push_u32(&mut cells_bin, 0);
+                ParsedSheetInfo {
+                    dim_ref: "A1".into(),
+                    merges: Vec::new(),
+                    cols: Vec::new(),
+                    rows: Vec::new(),
+                    autofilter: None,
+                    hyperlinks: Vec::new(),
+                    comments: Vec::new(),
+                    view: SheetViewInfo::default(),
+                    cf_dv_xml: None,
+                    has_volatile_date: false,
+                }
+            }
         };
 
         // Komentarze zwykłe/wątkowe i mapowanie tabel Excela powiązanych przez `_rels` arkusza
@@ -1646,6 +1666,15 @@ mod cf_dv_tests {
         assert!(super::xml_is_complete(b"<worksheet/>"));
         assert!(!super::xml_is_complete(b"<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><v>1"));
         assert!(!super::xml_is_complete(b""));
+        // zamknięcie w komentarzu albo CDATA się nie liczy, także gdy plik urywa się w ich środku
+        assert!(super::xml_is_complete(b"<worksheet><!-- </worksheet> --><c><![CDATA[<!-- ]]></c></worksheet ><!-- a -->"));
+        assert!(!super::xml_is_complete(b"<worksheet><!-- </worksheet> --><sheetData><row r=\"1\">"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/><!-- </worksheet>"));
+        assert!(!super::xml_is_complete(b"<worksheet><t><![CDATA[</worksheet>]]></t>"));
+        assert!(!super::xml_is_complete(b"<worksheet><t><![CDATA[</worksheet>"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/></worksheet"));
+        assert!(!super::xml_is_complete(b"<worksheet><sheetData/></worksheets>"));
+        assert!(!super::xml_is_complete(b"<worksheet/"));
     }
 
     #[test]

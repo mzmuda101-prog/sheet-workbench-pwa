@@ -25,7 +25,7 @@ pub enum XmlEvent<'a> {
 
 pub struct XmlScanner<'a> {
     data: &'a [u8],
-    pos: usize,
+    pub pos: usize,
 }
 
 impl<'a> XmlScanner<'a> {

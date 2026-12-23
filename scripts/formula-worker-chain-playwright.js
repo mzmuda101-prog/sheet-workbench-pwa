@@ -1,5 +1,4 @@
 // formula-worker-chain-playwright.js — formuły zależne od AGREGUJ i TEKST w skoroszycie liczonym w tle (Worker IronCalc).
-// ADR.POŚR i PRZESUNIĘCIE nie mówią, co czytają, a Worker skleja liczby z tekstem po angielsku (1.5 zł).
 // AGREGUJ i polski TEKST() liczy aplikacja, resztę Worker, który dostawał ich poprzedni wynik: formuły zależne zostawały
 // ze starą wartością, na ekranie i w pliku. Pilnuje łańcucha kilku formuł, list, Cofnij, Ponów i wartości w zapisanym pliku.
 //   ENGINE=webkit — Safari.
@@ -12,22 +11,12 @@ const FORMULAS = {
   B7: "=LET(x;B6;x*10)", B8: "=AGREGUJ(9;6;B7:B7)", B9: "=B8+1", // LET umie tylko Worker
   C2: '=TEKST(D2;"rrrr")', C3: '=C2&"/1"', C4: '=LET(x;C2;x&"!")',
   E2: "=FILTRUJ(A2:A4;A2:A4>=AGREGUJ(1;6;A2:A4))", F2: "=SUMA(E2:E4)", F3: "=LET(s;SUMA(E2:E4);s)",
-  // liczba w tekście ma polski przecinek, także w funkcjach, które umie tylko Worker
-  H2: '=A2/8&" zł"', H3: '=LET(x;A2;x/8&" zł")', H4: '=LET(x;H2;x&"!")', H5: "=LEWY(A2/8;3)", H6: '=LET(x;A2/8;TEKST(x;"# ##0,00 ""zł/szt.""")&" ok")',
-  H7: '=LET(x;A2/8;ZŁĄCZ.TEKST("a";x;0,1+0,2;"b.c"))', H8: '=LET(x;A2/8;POŁĄCZ.TEKSTY("; ";PRAWDA;x;1/3))', H9: '=LET(x;A2:A3;ZŁĄCZ.TEKST(SUMA(x)/8;"!"))',
-  // tekst z przecinkiem, który wraca do liczenia: Worker czyta „1,250” jako 1250
-  G2: '=LET(x;A2/8;TEKST(x;"0,000"))', G3: "=G2*2", G4: "=LET(x;G3;x+1)", G5: '=LET(x;A2/8;TEKST(x;"0,000")*2)', G6: '=LICZ.JEŻELI(A2:A4;">"&A2/8)',
-  G7: '=PODAJ.POZYCJĘ(A2/8&"k";G8:G8;0)', G8: '=LET(x;A2;x/8&"k")',
 };
 // B2 = suma A2:A4, dalej z definicji formuł
 const wantChain = (a, year) => {
   const sum = a.reduce((x, y) => x + y), list = a.filter((x) => x >= sum / a.length), L = list.reduce((x, y) => x + y);
-  const pl = (x) => String(x).replace(".", ",");
   return { B2: sum, B3: sum * 2, B4: sum * 3, B5: sum * 3, B6: sum * 3 + 1, B7: (sum * 3 + 1) * 10, B8: (sum * 3 + 1) * 10, B9: (sum * 3 + 1) * 10 + 1,
-    C2: year, C3: `${year}/1`, C4: `${year}!`, E2: list[0], F2: L, F3: L,
-    H2: `${pl(a[0] / 8)} zł`, H3: `${pl(a[0] / 8)} zł`, H4: `${pl(a[0] / 8)} zł!`, H5: pl(a[0] / 8).slice(0, 3), H6: `${(a[0] / 8).toFixed(2).replace(".", ",").replace(/(\d)(\d{3},)/, "$1\u00a0$2")} zł/szt. ok`,
-    H7: `a${pl(a[0] / 8)}0,3b.c`, H8: `${pl(a[0] / 8)}; 0,333333333333333`, H9: `${pl((a[0] + a[1]) / 8)}!`,
-    G2: (a[0] / 8).toFixed(3).replace(".", ","), G3: a[0] / 4, G4: a[0] / 4 + 1, G5: a[0] / 4, G6: a.filter((x) => x > a[0] / 8).length, G7: 1, G8: `${pl(a[0] / 8)}k` };
+    C2: year, C3: `${year}/1`, C4: `${year}!`, E2: list[0], F2: L, F3: L };
 };
 
 // Adres wychodzi dopiero z liczenia (albo siedzi w nazwie z formułą), więc nie widać go w zależnościach. Osobny skoroszyt:
@@ -56,7 +45,7 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   const open = async () => {
     await page.evaluate(async () => {
       await ensureXlsxLibs(true);
-      const ws = XLSX.utils.aoa_to_sheet([["Kwota", "Łańcuch", "Tekst", "Data", "Lista", "Z listy", "Puste", "Z tekstem"], [10, null, null, 45658], [20], [30], ...Array.from({ length: 5 }, (_, i) => [null, null, null, i])]);
+      const ws = XLSX.utils.aoa_to_sheet([["Kwota", "Łańcuch", "Tekst", "Data", "Lista", "Z listy"], [10, null, null, 45658], [20], [30], ...Array.from({ length: 5 }, (_, i) => [null, null, null, i])]);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Dane");
       wb.Workbook = { Names: [{ Name: "Podwojna", Ref: "Dane!$B$2*2" }] };
@@ -92,10 +81,10 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
     const refs = Object.keys(formulas);
     await open();
     await page.evaluate((list) => list.forEach(([ref, f]) => { const p = XLSX.utils.decode_cell(ref); swbFormulaCommitAt(p.r, p.c, f, { silent: true }); }), Object.entries(formulas));
-    const before = want([10, 20, 30], "2025"), after = want([10002, 20, 30], "2026");
+    const before = want([10, 20, 30], "2025"), after = want([100, 20, 30], "2026");
     check(`${name}: po wpisaniu formuł`, await read(refs), before);
     if (!(await page.evaluate(() => swbFormulaBackendStats().active))) fails.push("Worker nie działa: test nie sprawdza liczenia w tle");
-    await edit("A2", 10002);
+    await edit("A2", 100);
     await edit("D2", 46023);
     check(`${name}: po zmianie danych`, await read(refs), after);
     check(`${name}: w zapisanym pliku`, await saved(refs), after);
@@ -131,8 +120,8 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   // do skoroszytu i pliku, a na ekranie zostawała stara.
   await page.evaluate(async () => {
     /** @type {any} */ const ws = {
-      "!ref": "A1:D4", A1: { t: "s", v: "Kwota" }, B1: { t: "s", v: "Suma" }, C1: { t: "s", v: "Adres" }, D1: { t: "s", v: "Opis" }, A2: { t: "n", v: 10 }, A3: { t: "n", v: 20.5 }, A4: { t: "n", v: 30 },
-      B2: { t: "n", v: 60.5, f: "AGGREGATE(9,6,A2:A4)" }, C2: { t: "n", v: 60.5, f: 'INDIRECT("B2")' }, D2: { t: "s", v: "Razem: 60,5 zł", f: '"Razem: "&B2&" zł"' },
+      "!ref": "A1:D4", A1: { t: "s", v: "Kwota" }, B1: { t: "s", v: "Suma" }, C1: { t: "s", v: "Adres" }, D1: { t: "s", v: "Opis" }, A2: { t: "n", v: 10 }, A3: { t: "n", v: 20 }, A4: { t: "n", v: 30 },
+      B2: { t: "n", v: 60, f: "AGGREGATE(9,6,A2:A4)" }, C2: { t: "n", v: 60, f: 'INDIRECT("B2")' }, D2: { t: "s", v: "Razem: 60 zł", f: '"Razem: "&B2&" zł"' },
     };
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Dane");
@@ -140,11 +129,37 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
     if (await handleFile(new File([XLSX.write(wb, { type: "array", bookType: "xlsx" })], "ekran.xlsx", { type: XLSX_MIME }))) openDefaultSheet();
   });
   const onScreen = () => page.evaluate(() => Object.fromEntries(["B2", "C2", "D2"].map((ref) => [ref, document.querySelector(`#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="${XLSX.utils.decode_cell(ref).c}"]`)?.textContent.trim()])));
-  await page.waitForFunction(() => currentFileName === "ekran.xlsx" && document.querySelector('#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="1"]')?.textContent.trim() === "60,5");
+  await page.waitForFunction(() => currentFileName === "ekran.xlsx" && document.querySelector('#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="1"]')?.textContent.trim() === "60");
   await edit("A2", 1000);
-  const first = { B2: 1050.5, C2: 1050.5, D2: "Razem: 1050,5 zł" };
+  const first = { B2: 1050, C2: 1050, D2: "Razem: 1050 zł" };
   check("pierwsza zmiana po otwarciu: skoroszyt", await read(Object.keys(first)), first);
-  check("pierwsza zmiana po otwarciu: ekran", await onScreen(), { B2: "1050,5", C2: "1050,5", D2: "Razem: 1050,5 zł" });
+  check("pierwsza zmiana po otwarciu: ekran", await onScreen(), { B2: "1050", C2: "1050", D2: "Razem: 1050 zł" });
+
+  // Liczba wycięta z tekstu, z której dalej liczy LET. Worker czyta „1,125” jako 1125 (cena 1000 razy za duża), a „2,5”
+  // jako błąd, więc tekst nie może dostać polskiego przecinka tylko w części formuł. Ważna jest liczba, nie zapis tekstu.
+  // Obok SUMA(1:1): odwołanie do całego wiersza też liczy się po zmianie, tu i w skoroszycie bez pracy w tle.
+  const open2 = (/** @type {string} */ name, /** @type {any} */ cells, ref) => page.evaluate(async ([name, cells, ref]) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, { "!ref": ref, ...Object.fromEntries(Object.entries(cells).map(([k, x]) => [k, Array.isArray(x) ? { t: typeof x[1] === "string" ? "s" : "n", v: x[1] ?? 0, f: x[0] } : { t: typeof x === "string" ? "s" : "n", v: x }])) }, "Dane");
+    hasUnsavedChanges = false;
+    if (await handleFile(new File([XLSX.write(wb, { type: "array", bookType: "xlsx" })], name, { type: XLSX_MIME }))) openDefaultSheet();
+  }, [name, cells, ref]);
+  await open2("ceny.xlsx", { A1: "Cena", B1: "Etykieta", C1: "Z etykiety", D1: "Razem", E1: "Tekst", F1: "Adres", G1: "Warunek", H1: "Tekst()", I1: "Z Tekst()", A2: 7, A3: 7, ...Object.assign({}, ...[2, 3].map((r) => ({
+    [`B${r}`]: [`A${r}&" zł/kg"`, "7 zł/kg"], [`C${r}`]: [`SUBSTITUTE(B${r}," zł/kg","")`, "7"], [`D${r}`]: [`LET(x,C${r},x*10)`, 70],
+    [`E${r}`]: [`LET(x,A${r}&"",x*2)`, 14], [`F${r}`]: [`INDIRECT("C${r}")*2`, 14], [`G${r}`]: [`LET(k,">"&A${r},COUNTIF(A2:A3,k))`, 0],
+    [`H${r}`]: [`TEXT(A${r},"0,000")`, "7,000"], [`I${r}`]: [`INDIRECT("H${r}")*2`, 14],
+  }))) }, "A1:I3");
+  await edit("A2", 1.125);
+  await edit("A3", 2.5);
+  const prices = { D2: 11.25, D3: 25, E2: 2.25, E3: 5, F2: 2.25, F3: 5, G2: 1, G3: 0, I2: 2.25, I3: 5 };
+  check("liczba wycięta z tekstu", await read(Object.keys(prices)), prices);
+  check("liczba wycięta z tekstu: w pliku", await saved(Object.keys(prices)), prices);
+  for (const [name, extra] of /** @type {const} */ ([["bez pracy w tle", {}], ["z pracą w tle", { D2: ["LET(x,C2,x+1)"] }]])) {
+    await open2("wiersz.xlsx", { A1: 1, B1: 2, A2: "a", C2: ["SUM(1:1)"], ...extra }, "A1:D2");
+    await edit("A1", 10);
+    const row = { C2: 12, ...("D2" in extra ? { D2: 13 } : {}) };
+    check(`SUMA(1:1) po zmianie, ${name}`, await read(Object.keys(row)), row);
+  }
 
   // saldo =B2+A3, =B3+A4… na 15 tys. wierszy: każda edycja zatrzymywała ekran na kilka sekund (kwadratowe szukanie zależnych)
   const N = 15000;

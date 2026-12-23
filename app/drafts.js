@@ -89,9 +89,11 @@ const swbDrafts = (() => {
     const count = editCount(pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
     if (!count && !swbStructureDirty) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
+    const wb = workbook;
     const id = sessionId;
     if (!stamp && currentFileHandle) {
       try { const f = await currentFileHandle.getFile(); stamp = { size: f.size, lastModified: f.lastModified }; } catch (_) { /* brak zgody — bez odcisku */ }
+      if (workbook !== wb) return; // w tym czasie otwarto inny plik: jego danych nie wolno zapisać pod tym szkicem
     }
     // szukanie, filtry i sortowanie otwartego arkusza; błąd widoku nie może zabrać szkicu
     let view = null;
