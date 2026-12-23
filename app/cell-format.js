@@ -585,13 +585,15 @@ function cfmtCaptureFormatAt(row, col) {
 function cfmtClearContents() {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return 0;
   if (!currentDisplayModel || currentDisplayModel.mode !== "wide") return 0;
-  const { cells } = cfmtSelectionCells();
+  const { rect, cells } = cfmtSelectionCells();
   let changed = 0;
-  cells.forEach(({ row, col }) => {
+  cells.forEach(({ row, col, rPos }) => {
     const v = Array.isArray(row.values) ? row.values[col] : null;
     const ref = cfmtRef(row.rowIndex0, col);
     const has = (v != null && v !== "") || !!workbook.Sheets[currentSheetName]?.[ref]?.f;
     if (!has) return;
+    const m = swbMergeAt(rect.model, rPos, col); // przykryta scaleniem, które zaczyna się poza zaznaczeniem: nie widać jej, więc zostaje
+    if (m && (m.top < rect.rowStart || m.left < rect.colMin)) return;
     updateSheetCell(row.rowIndex0, col, null);
     if (Array.isArray(row.values)) row.values[col] = null;
     if (Array.isArray(row.rawValues) && row.rawValues !== row.values) row.rawValues[col] = null;

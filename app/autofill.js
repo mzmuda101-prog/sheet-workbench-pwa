@@ -441,9 +441,10 @@ const swbFillHandle = (() => {
   }
 
   function cornerTd(rect) {
-    const row = rect.model.rows[rect.rowEnd];
+    const m = swbMergeAt(rect.model, rect.rowEnd, rect.colMax); // róg pod scaleniem: komórka, która je rysuje
+    const row = rect.model.rows[m ? m.top : rect.rowEnd];
     if (!row) return null;
-    return findCellElement({ rowKey: getRowSelectionKey(row), colIndex0: rect.colMax });
+    return findCellElement({ rowKey: getRowSelectionKey(row), colIndex0: m ? m.left : rect.colMax });
   }
 
   // Kółko zaznaczania (palec) jest też w Podglądzie — zaznaczanie to nie edycja, a Excel na

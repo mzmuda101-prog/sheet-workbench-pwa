@@ -112,6 +112,50 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22"];
     ok("czytnik ekranu: tabela ma nazwę i opis klawiszy", await page.evaluate(() => { const g = document.getElementById("dataTable"); return [g.getAttribute("role"), !!g.getAttribute("aria-label"), document.getElementById(g.getAttribute("aria-describedby")).textContent.includes("Esc")]; }), ["grid", true, true]);
   }
 
+  // ── zakres, który dotyka scalenia, obejmuje je całe; Delete czyści to, co podświetlone ──
+  if (part("zakres")) {
+    const file = () => load("zakres.xlsx", { Dane: grid(29, [...MERGES, "D9:D10"].filter((x) => x !== "A10:F10")) });
+    const box = () => page.evaluate(() => T.box());
+    const lit = () => page.evaluate(() => [...document.querySelectorAll("#dataTable td.cell-in-range")].map((td) => XLSX.utils.encode_cell({ r: Number(td.parentElement.dataset.rowKey.split(":")[1]), c: Number(td.dataset.colIndex) })).sort());
+    const range = async (from, to) => { await pick(from); await page.evaluate((r) => { const { r: row, c } = XLSX.utils.decode_cell(r); setSelectedCell(`wide:${row}`, c, {}); giveGridDomFocus(); }, to); await settled(page); };
+    await file();
+    for (const [from, to, want] of [["D10", "D11", "D9:D11"], ["D11", "D10", "D9:D11"], ["B15", "C15", "B14:D17"], ["D13", "D14", "C13:D17"], ["B12", "E20", "B12:F22"], ["B4", "C5", "B4:C5"], ["B5", "B5", "B5"]]) {
+      await range(from, to);
+      ok(`zakres ${from}:${to}`, await box(), want);
+    }
+    await range("D15", "E20");
+    ok("scalenie dołożone do zakresu dotyka następnego: też wchodzi", await box(), "C14:F22");
+    // obwódka domknięta z każdej strony, także na scaleniu w rogu
+    await range("B13", "D14");
+    ok("obwódka na scaleniu w rogu zakresu", await page.evaluate(() => { const td = document.querySelector('#dataTable tr[data-row-key="wide:13"] > td[data-col-index="2"]'); return ["bottom", "right", "left"].map((x) => td.classList.contains(`range-edge-${x}`)); }), [true, true, false]);
+    if (!MOBILE) ok("uchwyt wypełniania stoi na scaleniu w rogu", await page.evaluate(() => document.querySelector("#dataTable .has-fill-handle")?.dataset.colIndex), "2");
+    // Delete
+    const start = await cells();
+    await range("D10", "D11"); let seen = await lit(); await press("Delete"); await settled(page);
+    ok("Delete na zakresie dotykającym scalenia czyści je", changed(start, await cells()), ["D11", "D9"]);
+    ok("Delete: wszystko, co zniknęło, było podświetlone", ["D11", "D9"].every((x) => seen.includes(x)), true);
+    await undo();
+    ok("Cofnij oddaje obie wartości", changed(start, await cells()), []);
+    // cały wiersz i cała kolumna nie rosną, a scalenie zaczynające się poza nimi zostaje
+    await page.evaluate(() => swbSelectWholeRows("wide:14", "wide:14")); await settled(page);
+    ok("cały wiersz nie rośnie o scalenie", await box(), "A15:F15");
+    await page.evaluate(() => { workbook.Sheets.Dane.D15 = { t: "n", v: 99 }; currentDisplayModel.rows.find((x) => x.rowIndex0 === 14).values[3] = 99; }); // wartość ukryta pod scaleniem, jak z obcego programu
+    const hidden = await cells();
+    seen = await lit(); await press("Delete"); await settled(page);
+    ok("Delete na wierszu w środku scalenia: tylko komórki, które widać", [changed(hidden, await cells()), seen.includes("D15")], [["A15", "B15", "E15", "F15"], false]);
+    await undo();
+    await page.evaluate(() => swbSelectWholeCols(3, 3)); await settled(page);
+    ok("cała kolumna nie rośnie o scalenie", (await box()).replace(/\d+/g, ""), "D:D");
+    await press("Delete"); await settled(page);
+    ok("Delete na kolumnie: scalenie zaczynające się w sąsiedniej zostaje", await v("C14", "D15", "D9", "D13"), [5, 99, null, null]);
+    // filtr ukrywa początek scalenia: reszta jego wierszy to zwykłe, osobne komórki
+    await file();
+    await page.evaluate(() => { searchQueryEl.value = "B"; document.getElementById("applyFilterBtn").click(); });
+    await page.waitForFunction(() => viewRows.length < baseRows.length); await settled(page);
+    await range("B15", "C15");
+    ok("początek scalenia ukryty filtrem: zakres nie rośnie", await box(), "B15:C15");
+  }
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `ok — ${LABEL}`);

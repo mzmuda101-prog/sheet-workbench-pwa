@@ -504,7 +504,35 @@ function swbRangeRowKeys(focus, end) {
   const at = (key) => rows.findIndex((row) => getRowSelectionKey(row) === key);
   const a = focus ? at(focus.rowKey) : -1;
   const b = end ? at(end.rowKey) : a;
-  return a < 0 || b < 0 ? [] : rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(getRowSelectionKey);
+  if (a < 0 || b < 0) return [];
+  const box = swbWidenToMerges(swbSelView(), { r1: Math.min(a, b), r2: Math.max(a, b), c1: Math.min(focus.colIndex0, (end || focus).colIndex0), c2: Math.max(focus.colIndex0, (end || focus).colIndex0) });
+  return rows.slice(box.r1, box.r2 + 1).map(getRowSelectionKey);
+}
+// Zakres, który dotyka scalenia, obejmuje je całe, jak w Excelu; każde dołożone może dotknąć następnego. Jedna komórka oraz całe
+// wiersze i kolumny zostają, jakie są: tak samo robi Excel, a „Usuń wiersze” nie może wziąć więcej, niż ktoś zaznaczył.
+/** @param {any} view @param {{ r1: number, r2: number, c1: number, c2: number }} box */
+function swbWidenToMerges(view, box) {
+  if (!currentMerges?.length || view.mode !== "wide" || selectionKind === "row" || (box.r1 === box.r2 && box.c1 === box.c2)
+    || (box.r1 === 0 && box.r2 === view.rows.length - 1) || (box.c1 === 0 && box.c2 >= view.headers.length - 1)) return box;
+  let at = null; // wiersz arkusza → miejsce w widoku; dopiero, gdy jakieś scalenie leży w tych kolumnach
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const m of currentMerges) {
+      if (!m?.s || !m.e || m.e.c - currentStartCol < box.c1 || m.s.c - currentStartCol > box.c2) continue;
+      at ||= new Map(view.rows.map((/** @type {any} */ row, /** @type {number} */ i) => [row.rowIndex0, i]));
+      for (let r = m.s.r; r <= m.e.r; r++) {
+        const i = at.get(r);
+        if (i === undefined || i < box.r1 || i > box.r2) continue;
+        const w = swbMergeAt(view, i, Math.max(m.s.c - currentStartCol, box.c1));
+        if (!w) break;
+        if (w.top >= box.r1 && w.bottom <= box.r2 && w.left >= box.c1 && w.right <= box.c2) break;
+        box = { r1: Math.min(box.r1, w.top), r2: Math.max(box.r2, w.bottom), c1: Math.min(box.c1, w.left), c2: Math.max(box.c2, w.right) };
+        grew = true;
+        break;
+      }
+    }
+  }
+  return box;
 }
 function swbDropWidenedRange() {
   const known = selectedCellState?.rows;
@@ -633,10 +661,10 @@ function getSelectionRectangle() {
   const anchorRowIdx = swbSelIndexOfKey(model, focusedCellState.rowKey);
   const endRowIdx = swbSelIndexOfKey(model, selectedCellState.rowKey);
   if (anchorRowIdx < 0 || endRowIdx < 0) return null;
-  const rowStart = Math.min(anchorRowIdx, endRowIdx);
-  const rowEnd = Math.max(anchorRowIdx, endRowIdx);
-  const colMin = Math.min(focusedCellState.colIndex0, selectedCellState.colIndex0);
-  const colMax = Math.max(focusedCellState.colIndex0, selectedCellState.colIndex0);
+  const { r1: rowStart, r2: rowEnd, c1: colMin, c2: colMax } = swbWidenToMerges(model, {
+    r1: Math.min(anchorRowIdx, endRowIdx), r2: Math.max(anchorRowIdx, endRowIdx),
+    c1: Math.min(focusedCellState.colIndex0, selectedCellState.colIndex0), c2: Math.max(focusedCellState.colIndex0, selectedCellState.colIndex0),
+  });
   const rowKeys = new Set();
   for (let i = rowStart; i <= rowEnd; i++) rowKeys.add(getRowSelectionKey(model.rows[i]));
   return {
@@ -1556,12 +1584,12 @@ function syncRangeHighlightInDom() {
   for (const [r, tr] of targets) {
     for (let c = rect.colMin; c <= rect.colMax; c++) {
       const td = tr.querySelector(`td[data-col-index="${c}"]`);
-      if (!td) continue; // np. komórka pokryta przez scalenie — obwódka może mieć tam lukę
+      if (!td) continue; // komórka pokryta przez scalenie: jego obwódkę niesie komórka z lewego górnego rogu
       td.classList.add("cell-in-range");
       if (r === rect.rowStart) td.classList.add("range-edge-top");
-      if (r === rect.rowEnd) td.classList.add("range-edge-bottom");
+      if (r + td.rowSpan - 1 >= rect.rowEnd) td.classList.add("range-edge-bottom");
       if (c === rect.colMin) td.classList.add("range-edge-left");
-      if (c === rect.colMax) td.classList.add("range-edge-right");
+      if (c + td.colSpan - 1 >= rect.colMax) td.classList.add("range-edge-right");
       // komórka aktywna (kotwica) — w Excelu zostaje niezabarwiona wewnątrz zakresu
       if (c === focusedCellState.colIndex0 && tr.dataset.rowKey === focusedCellState.rowKey) td.classList.add("range-anchor");
     }
