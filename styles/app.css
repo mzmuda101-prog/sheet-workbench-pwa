@@ -5037,6 +5037,12 @@ number-flow {
   font-variant-numeric: tabular-nums;
   --number-flow-mask-height: 0.28em;
 }
+/* Dane się zmieniły, a sumy jeszcze się liczą: stara liczba nie może wyglądać na aktualną.
+   Opóźnienie, żeby w zwykłym arkuszu (gotowe po ok. 0,1 s) nic nie mrugało. */
+.cell-stats-bar.view-totals[aria-busy="true"] .cell-stat-value {
+  opacity: 0.4;
+  transition: opacity 0.12s ease 0.15s;
+}
 .cell-stat-value number-flow::part(group),
 .fx-explain-result-val number-flow::part(group) {
   width: 0.24em;

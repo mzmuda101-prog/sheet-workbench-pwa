@@ -1525,7 +1525,7 @@ const SWB_CLOCK_HEADER_RE = /^(?:od|do|start|stop|koniec|początek|rozpoczęcie|
 
 // Totale CAŁEGO przefiltrowanego widoku (status bar w stylu ERP): liczba wierszy
 // + suma każdej kolumny liczbowej, bez wierszy podsumowań (swbIsTotalCell — „Razem” liczyłoby się drugi raz). Reużywa zmemoizowanych profili kolumn
-// (ensureColumnProfilesFresh liczy po viewRows raz na turę), więc jest niemal darmowe.
+// (analysis.js: raz na zestaw wierszy, po zmianie danych z krótkim opóźnieniem), więc jest niemal darmowe.
 function computeViewTotals() {
   if (!currentHeaders.length || !viewRows.length) return null;
   if (typeof ensureColumnProfilesFresh === "function") ensureColumnProfilesFresh();
@@ -1767,6 +1767,11 @@ function updateCellStats() {
   updateClearSelectionFab();
   if (typeof updateUndoButtons === "function") updateUndoButtons(); // nowy plik → chowa stare Cofnij
   updateCellActionBar();
+  renderCellStats();
+}
+
+// Sam pasek liczb — bez paska formuły i przycisków, więc bezpieczny także w trakcie pisania (analysis.js).
+function renderCellStats() {
   if (!cellStatsBarEl) return;
   const rect = getSelectionRectangle();
   const hasRange = rect && !(rect.rowCount === 1 && rect.colCount === 1);
