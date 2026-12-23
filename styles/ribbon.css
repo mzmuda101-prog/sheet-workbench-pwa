@@ -712,7 +712,10 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
   .ph-top .hero-save { padding: 0 10px; }
 }
 /* menu trybu pod przyciskiem: ribbon.js liczy pozycję od okna (wstążka schowana), więc fixed */
-.ph-top #rbModeMenu { position: fixed; z-index: 60; }
+.ph-top #rbModeMenu { position: fixed; z-index: 60; max-inline-size: calc(100vw - 16px); }
+/* Spisywanie i Wpisywanie: ta sama wielkość liter i ta sama linia co Edycja i Podgląd */
+.ph-top #rbModeMenu .rb-slot > .btn { font-size: 16px; }
+.ph-top #rbModeMenu .rb-slot > .btn::before { margin-inline-end: 2px; }
 /* Szukaj: 16 px tekstu — mniej i iPhone powiększa stronę przy stuknięciu w pole */
 body.ph-on #quickSearch { font-size: 16px; }
 /* lupa zbędna: szukanie uruchamia klawisz „Szukaj” na klawiaturze (enterkeyhint) — więcej miejsca na pole */
