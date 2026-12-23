@@ -5714,6 +5714,9 @@ html.low-power .loading-overlay.is-file {
   margin-bottom: 6px;
   flex-wrap: wrap;
 }
+/* podpisy grup widać tylko na telefonie (ribbon.css); wszędzie są nazwami grup dla czytnika */
+.qs-where { display: contents; }
+.qs-cap { display: none; }
 .quick-search-popup-row input:not([type="checkbox"]),
 .nlq-row input,
 .fx-write-input {
@@ -5831,7 +5834,7 @@ html.low-power .loading-overlay.is-file {
   padding: 0 12px;
   border-radius: var(--r-full);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
-  background: var(--panel);
+  background: linear-gradient(var(--panel), var(--panel)), var(--surface); /* pełne krycie, jak okna na dotyku */
   color: var(--accent);
   font-family: inherit;
   font-size: 12.5px;
@@ -5844,7 +5847,7 @@ html.low-power .loading-overlay.is-file {
 }
 .empty-cell-paste.hidden { display: none; }
 .empty-cell-paste.is-offscreen { visibility: hidden; pointer-events: none; }
-.empty-cell-paste:active { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.empty-cell-paste:active { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 
 /* TELEFON: toast na DOLE jest niewidoczny — dolny pasek Safari (i pasek gestu na
    Androidzie) leży dokładnie tam, gdzie `bottom: 20px`. Zmierzone na symulatorze
@@ -7102,6 +7105,8 @@ body.en-active .toast-container { bottom: calc(var(--en-bar, 87px) + 10px); }
   html:not(.force-glass) .sheet-picker-sheet,
   html:not(.force-glass) .cell-tooltip,
   html:not(.force-glass) .quick-search-popup-box,
+  html:not(.force-glass) .modal-content,
+  html:not(.force-glass) .qwe-box,
   html:not(.force-glass) .toast,
   html:not(.force-glass) .loading-box,
   html:not(.force-glass) .scroll-top-fab,
@@ -7119,6 +7124,9 @@ body.en-active .toast-container { bottom: calc(var(--en-bar, 87px) + 10px); }
   html:not(.force-glass) .clear-sel-fab,
   html:not(.force-glass) .sheet-picker-sheet,
   html:not(.force-glass) .quick-search-popup-box,
+  html:not(.force-glass) .modal-content,
+  html:not(.force-glass) .qwe-box,
+  html:not(.force-glass) .file-ready,
   html:not(.force-glass) .loading-box,
   html:not(.force-glass) .toast {
     /* Te elementy PŁYWAJĄ nad treścią, a samo --panel jest półprzezroczyste (62 % / 75 %) —
@@ -7131,6 +7139,8 @@ body.en-active .toast-container { bottom: calc(var(--en-bar, 87px) + 10px); }
   html:not(.force-glass) .clear-sel-fab.is-visible,
   html:not(.force-glass) .scroll-top-fab.is-visible { opacity: 1; }
   html:not(.force-glass) .cell-tooltip { background: var(--surface); }
+  /* dymek nazwy: ten sam gradient, pod nim pełny kolor (w jasnym motywie miał 68 % krycia) */
+  html:not(.force-glass) .cursor-hint-scaler { background-color: var(--surface); }
 }
 
 /* ===================================================

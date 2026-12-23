@@ -2608,6 +2608,7 @@ if (trMarkBtn) {
   });
   trMarkBtn.addEventListener("pointerdown", (e) => {
     if (e.button != null && e.button > 0) return; // tylko lewy / dotyk / pióro
+    trSuppressNextClick = false; // klik po poprzedniej serii mógł nie dojść (połyka go też cursor-hint.js)
     trHoldStart("pointer");
   });
   const endPointerHold = () => {

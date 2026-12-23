@@ -65,6 +65,55 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     check(`${width}: okno szukania — rzędy mają równe krawędzie, kafle równe szerokości i co najmniej 44 px`, out.rows.every((r) => near(r.l, out.rows[0].l) && near(r.r, out.rows[0].r) && r.h >= 43.5 && r.w.every((w) => near(w, r.w[0])) && r.t.every((t) => near(t, r.t[0]))), out.rows);
     check(`${width}: okno szukania — podpowiedź mieści się w polu`, out.hint[0] <= out.hint[1], out.hint);
     check(`${width}: znaczki ≠ = a… .* równo rozstawione, pole dotyku co najmniej 40 px`, out.flags.length === 4 && out.flags.every((f, i, a) => f.tall && (!i || near(f.x - a[i - 1].x, a[1].x - a[0].x))), out.flags);
+    // podpisy pod znaczkami: mieszczą się w swoich 36 px, pole nie rośnie, a na tekst zostaje miejsce; czytnik ma pełne nazwy
+    for (const lang of ["en", "pl"]) {
+      await page.evaluate((l) => applyLanguage(l), lang);
+      const caps = await page.evaluate(() => {
+        const input = document.getElementById("quickSearchPopupInput"), c = getComputedStyle(input), ctx = document.createElement("canvas").getContext("2d");
+        const text = (font, s) => { ctx.font = font; return ctx.measureText(s).width; };
+        return {
+          field: input.offsetHeight, room: input.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), need: text(c.font, input.placeholder),
+          flags: [...document.querySelectorAll("#qsFlagsPopup .qs-flag")].map((b) => { const a = getComputedStyle(b, "::after"); return { short: b.dataset.short, shown: a.content.includes(b.dataset.short), w: text(a.font, b.dataset.short), box: b.clientWidth, name: b.getAttribute("aria-label") }; }),
+        };
+      });
+      const names = { pl: ["Nie|Odwróć", "Równe|Dokładnie", "Start|Zaczyna się", "Wzór|Regex"], en: ["Not|Invert", "Equal|Exact", "Start|Starts with", "Regex|Regex"] }[lang];
+      check(`${width} ${lang}: podpisy pod znaczkami mieszczą się, pole ma 44 px i miejsce na tekst`, caps.field === 44 && caps.room >= caps.need && caps.flags.every((f, i) => f.shown && f.w <= f.box && `${f.short}|${f.name}` === names[i]), caps);
+    }
+    // podpisy grup: widoczne, bliżej swojej grupy niż poprzedniej, i są jej nazwą dla czytnika
+    for (const [role, name] of [["radiogroup", "Co zrobić z wynikami"], ["group", "Gdzie i jak szukać"]]) {
+      const g = page.locator(POP).getByRole(role, { name, exact: true });
+      const gap = await page.evaluate(([n]) => {
+        const cap = [...document.querySelectorAll("#quickSearchPopup .qs-cap")].find((c) => c.textContent === n), r = cap.getBoundingClientRect();
+        const tiles = [...document.querySelectorAll("#quickSearchPopup :is(.qs-field input, .seg-group button, .qs-where > :not(.qs-cap))")].map((e) => e.getBoundingClientRect());
+        return [r.height, r.top - Math.max(...tiles.filter((t) => t.bottom <= r.top + 1).map((t) => t.bottom)), Math.min(...tiles.filter((t) => t.top >= r.bottom - 1).map((t) => t.top)) - r.bottom];
+      }, [name]);
+      check(`${width}: podpis „${name}” należy do swojej grupy`, await g.count() === 1 && gap[0] >= 12 && gap[1] > gap[2] && gap[2] >= 3, gap);
+    }
+    const high = await page.evaluate(() => document.querySelector(".quick-search-popup-box").offsetHeight);
+    check(`${width}: okno szukania z podpisami urosło najwyżej o 28 px (było 398)`, high <= 426, high);
+    // przytrzymanie pokazuje nazwę i nic nie włącza; stuknięcie zaraz potem działa (przycisk, znaczek, przełącznik w etykiecie)
+    const hold = (sel, ms, real = 0) => page.evaluate(async ([s, wait, finger]) => {
+      const el = document.querySelector(s), r = el.getBoundingClientRect(), hint = document.getElementById("cursorHint");
+      const state = () => el.getAttribute("aria-pressed") ?? String(el.querySelector("input").checked);
+      const fire = (type, at) => {
+        const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, clientX: r.left + 9, clientY: r.top + 9 });
+        if (at) Object.defineProperty(e, "timeStamp", { value: at });
+        el.dispatchEvent(e);
+        return e.timeStamp;
+      };
+      const before = state();
+      const down = fire("pointerdown");
+      await new Promise((done) => setTimeout(done, wait));
+      const shown = hint.classList.contains("is-visible");
+      fire("pointerup", finger && down + finger); // finger: palec leżał krócej, niż strona była zacięta
+      el.click();
+      return { shown, changed: state() !== before, left: hint.classList.contains("is-visible") };
+    }, [sel, ms, real]);
+    for (const sel of [`${POP} [data-qs-flag=equals]`, "#qsAllSheetsPopup", `${POP} .qs-operators-toggle`]) {
+      const long = await hold(sel, 750), tap = await hold(sel, 60), back = await hold(sel, 60), jam = await hold(sel, 750, 80), undo = await hold(sel, 60);
+      check(`${width}: ${sel} — przytrzymanie tylko pokazuje nazwę, stuknięcie włącza`, long.shown && !long.changed && !long.left && !tap.shown && tap.changed && back.changed, { long, tap, back });
+      check(`${width}: ${sel} — krótkie stuknięcie działa, choć strona się zacięła`, jam.changed && undo.changed, { jam, undo });
+    }
     // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
     const same = [];
     for (const sel of [...["negate", "equals", "starts_with", "regex"].map((f) => `[data-qs-flag=${f}]`), ...["highlight", "cells", "filter-cells", "filter"].map((v) => `[role=radio][data-value=${v}]`), "#qsAllSheetsPopup", ".qs-operators-toggle"]) {
@@ -102,8 +151,20 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     await page.tap("#phSheetClose");
 
     await page.evaluate(() => openSheetPicker());
-    const bg = await page.evaluate(() => getComputedStyle(document.querySelector(".sheet-picker-sheet")).backgroundColor);
-    check(`${width}: lista arkuszy ma pełne tło`, /^rgb\(/.test(bg), bg);
+    for (const theme of ["light", "dark"]) {
+      const thin = await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+        // okna, które powstają dopiero przy otwarciu, sprawdzamy na pustym elemencie z tą samą klasą
+        return ["sheet-picker-sheet", "quick-search-popup-box", "modal-content", "modal-content app-dialog-box", "modal-content anon-content", "qwe-box", "cp-dialog", "vf-panel", "app-menu", "cell-menu", "toast", "loading-box", "file-ready", "empty-cell-paste", "cursor-hint-scaler"].map((c) => {
+          const real = document.querySelector(`.${c.replace(" ", ".")}`);
+          const el = real || document.body.appendChild(Object.assign(document.createElement("div"), { className: c }));
+          const bg = getComputedStyle(el).backgroundColor;
+          if (!real) el.remove();
+          return [c, bg];
+        }).filter(([, bg]) => !/^rgb\(/.test(bg));
+      }, theme);
+      check(`${width} ${theme}: okna na dotyku mają pełne tło`, !thin.length, thin);
+    }
     await context.close();
   }
 
