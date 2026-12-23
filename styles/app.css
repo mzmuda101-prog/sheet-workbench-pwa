@@ -4279,7 +4279,10 @@ tbody td.cell-has-fill:not([style*="background"]) {
 tbody td.cell-editing {
   position: relative;
   overflow: visible;
+  /* stary tekst zostaje w DOM pod polem, a dłuższy wystawał na sąsiednią komórkę; text-fill wygrywa też z kolorem z pliku */
+  -webkit-text-fill-color: transparent;
 }
+:is(tbody, thead) td.cell-editing, :is(tbody, thead) td.cell-editing > :not(.cell-editor) { text-decoration: none !important; }
 input.cell-editor {
   position: absolute;
   inset: 0;
@@ -4291,6 +4294,7 @@ input.cell-editor {
   border-radius: 6px;
   background: var(--surface, #fff);
   color: var(--ink);
+  -webkit-text-fill-color: currentcolor;
   font: inherit;
   font-size: calc(12.5px * var(--table-zoom));
   outline: none;
@@ -9460,7 +9464,7 @@ thead tr.header-row th .hdr-editor:focus-visible { outline: none; border-color: 
   line-height: 1.35;
   color: var(--muted);
 }
-thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; }
+thead tr.pre-row > td.cell-editing { position: relative; overflow: visible; -webkit-text-fill-color: transparent; }
 
 /* Pasek cyfr i operatorów nad klawiaturą telefonu (key-bar.js). Pozycję (transform)
    ustawia skrypt z visualViewport; jeden rząd przewijany w bok z wygaszeniem krawędzi. */
