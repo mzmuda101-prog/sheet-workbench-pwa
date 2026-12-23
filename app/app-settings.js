@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.29", pl: [
+    "Suma kolumny w dolnym pasku zgadza się z tabelą po każdej zmianie: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij i Wpisywaniu. W dużym arkuszu stara suma przygasa na chwilę, dopóki nowa się nie policzy.",
+  ], en: [
+    "The column total in the bottom bar matches the table after every change: typing, pasting, deleting, filling, replacing, Undo and data entry. In a large sheet the old total dims for a moment until the new one is ready.",
+  ] },
   { v: "v1.16.27", pl: [
     "Wpisywanie działa dużo szybciej w dużych arkuszach: wiersz znajduje się od razu, a po zatwierdzeniu nie czekasz na następną kartę.",
     "W Zdaj i Wydaj datę możesz zostawić na następne karty. Gdy zostawiona data nie jest dzisiejsza, widać to wyraźnie i jednym przyciskiem wracasz do dzisiejszej. Tak samo wraca zaczęta karta z poprzedniego dnia.",
