@@ -38,6 +38,8 @@ function fixture() {
   XLSX.utils.book_append_sheet(wb, ws, "Dane");
   const other = XLSX.utils.aoa_to_sheet([["Kat", "Stawka"], ["A", 3], ["B", 7]]);
   other.B3 = { t: "e", v: 7, w: "#DIV/0!", f: "1/0" };
+  other.C2 = { t: "e", v: 42, w: "#N/A" };
+  other["!ref"] = "A1:C3";
   XLSX.utils.book_append_sheet(wb, other, "Inny");
   const heads = Object.keys(SUMS);
   const sums = XLSX.utils.aoa_to_sheet([heads, ...[0, 1, 2].map((i) => heads.map((h) => SUMS[h][0][i]))]);
@@ -148,6 +150,19 @@ function fixture() {
   await page.waitForFunction(() => currentHeaders.includes("Cena") && currentDisplayModel?.rows.length === 4);
   await go("Inny");
   ok("plik .xls: błąd to nie liczba 7", await act(() => baseRows[1].values[1]) === "#DIV/0!", await act(() => baseRows.map((r) => r.values)));
+  await act(() => sheetEditUi.setMode("edit"));
+  await enter("B2", "5");
+  // #SPILL! i błąd z silnika formuł biblioteka zna tylko jako numer albo wcale
+  await act(() => { Object.assign(workbook.Sheets.Inny, { D2: { t: "e", v: "#SPILL!" }, D3: { t: "e", v: "#REF!", f: "1/0" }, "!ref": "A1:D3" }); });
+  for (const ext of ["xls", "xlsx"]) {
+    const got = await act(async (e) => {
+      const ws = XLSX.read(await buildOutputBytes(e), { type: "array" }).Sheets.Inny;
+      return ["B2", "B3", "C2", "D2", "D3"].map((r) => ws[r]?.w ?? String(ws[r]?.v)).join();
+    }, ext);
+    ok(`zapis .${ext}: błędy wracają takie same`, got === "5,#DIV/0!,#N/A,#VALUE!,#REF!", got);
+  }
+  const kept = await act(() => ["B3", "C2", "D2"].map((r) => workbook.Sheets.Inny[r].v).join());
+  ok("zapis nie zmienia danych w aplikacji", kept === "#DIV/0!,#N/A,#SPILL!", kept);
 
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko dobrze`);

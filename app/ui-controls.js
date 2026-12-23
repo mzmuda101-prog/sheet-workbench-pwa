@@ -2537,7 +2537,7 @@ async function buildOutputBytes(ext) {
       log("ZIP-patch nie powiódł się — zapis przez xlsx-js-style (możliwa utrata tabel/wykresów).", "warning");
     }
   }
-  if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbDatesAsSerials(workbook), { bookType: ext, type: "array", cellStyles: true }));
+  if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true }));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
   return bytes;
