@@ -92,21 +92,27 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
     const high = await page.evaluate(() => document.querySelector(".quick-search-popup-box").offsetHeight);
     check(`${width}: okno szukania z podpisami urosło najwyżej o 28 px (było 398)`, high <= 426, high);
     // przytrzymanie pokazuje nazwę i nic nie włącza; stuknięcie zaraz potem działa (przycisk, znaczek, przełącznik w etykiecie)
-    const hold = (sel, ms) => page.evaluate(async ([s, wait]) => {
+    const hold = (sel, ms, real = 0) => page.evaluate(async ([s, wait, finger]) => {
       const el = document.querySelector(s), r = el.getBoundingClientRect(), hint = document.getElementById("cursorHint");
       const state = () => el.getAttribute("aria-pressed") ?? String(el.querySelector("input").checked);
-      const fire = (type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, clientX: r.left + 9, clientY: r.top + 9 }));
+      const fire = (type, at) => {
+        const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, clientX: r.left + 9, clientY: r.top + 9 });
+        if (at) Object.defineProperty(e, "timeStamp", { value: at });
+        el.dispatchEvent(e);
+        return e.timeStamp;
+      };
       const before = state();
-      fire("pointerdown");
+      const down = fire("pointerdown");
       await new Promise((done) => setTimeout(done, wait));
       const shown = hint.classList.contains("is-visible");
-      fire("pointerup");
+      fire("pointerup", finger && down + finger); // finger: palec leżał krócej, niż strona była zacięta
       el.click();
       return { shown, changed: state() !== before, left: hint.classList.contains("is-visible") };
-    }, [sel, ms]);
+    }, [sel, ms, real]);
     for (const sel of [`${POP} [data-qs-flag=equals]`, "#qsAllSheetsPopup", `${POP} .qs-operators-toggle`]) {
-      const long = await hold(sel, 750), tap = await hold(sel, 60), back = await hold(sel, 60);
+      const long = await hold(sel, 750), tap = await hold(sel, 60), back = await hold(sel, 60), jam = await hold(sel, 750, 80), undo = await hold(sel, 60);
       check(`${width}: ${sel} — przytrzymanie tylko pokazuje nazwę, stuknięcie włącza`, long.shown && !long.changed && !long.left && !tap.shown && tap.changed && back.changed, { long, tap, back });
+      check(`${width}: ${sel} — krótkie stuknięcie działa, choć strona się zacięła`, jam.changed && undo.changed, { jam, undo });
     }
     // każdy znaczek i kafel po włączeniu wygląda inaczej niż wyłączony
     const same = [];

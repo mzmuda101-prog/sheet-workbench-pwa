@@ -166,7 +166,9 @@ window.MateuszCursorHint = (() => {
     // PRZYTRZYMANIE = pokazuj póki trzymasz (znika po puszczeniu). Bez data-hint-tap dotyk
     // działa po staremu (przytrzymaj-by-pokazać) — przyciski z akcją się nie zmieniają.
     let touchHoldTimer = null;     // timer wykrycia przytrzymania
-    let touchDownTime = 0;         // moment przyciśnięcia palca
+    // moment przyciśnięcia palca wg ZDARZENIA: zegar strony kłamie, gdy strona się zatnie, a krótkie
+    // stuknięcie wyglądałoby wtedy jak przytrzymanie i jego klik by zginął
+    let touchDownTime = 0;
     let touchHeldShown = false;    // czy hint pokazany w trybie przytrzymania
     let touchMoved = false;        // czy palec ruszył (scroll → anuluj)
     let touchStartX = 0;
@@ -180,7 +182,6 @@ window.MateuszCursorHint = (() => {
     let heldEl = null;
     let swallowClickIn = null;
     let swallowTimer = 0;
-    const nowMs = () => (window.performance && performance.now ? performance.now() : Date.now());
 
     // Sprawdza czy element jawnie zezwala na hint dotykowy przez data-hint-touch.
     // Akceptuje: brak wartości / "on" / "true" / "1" / "yes" / liczba dziesiętna (delay w sek.)
@@ -500,7 +501,7 @@ window.MateuszCursorHint = (() => {
       window.clearTimeout(swallowTimer);
       swallowTimer = window.setTimeout(endSwallow, 400); // klik przychodzi zaraz po pointerup albo wcale
     };
-    window.addEventListener("pointerdown", () => { heldEl = null; endSwallow(); }, true);
+    window.addEventListener("pointerdown", (event) => { heldEl = null; touchDownTime = event.timeStamp; endSwallow(); }, true);
     window.addEventListener("click", (event) => {
       if (!swallowClickIn || !(event.target instanceof Node) || !swallowClickIn.contains(event.target)) return;
       endSwallow();
@@ -586,7 +587,6 @@ window.MateuszCursorHint = (() => {
           if (touchHoldTimer) { window.clearTimeout(touchHoldTimer); touchHoldTimer = null; }
           activeHintEl = el;
           activePointerType = "touch";
-          touchDownTime = nowMs();
           touchHeldShown = false;
           touchMoved = false;
           touchStartX = event.clientX;
@@ -620,7 +620,7 @@ window.MateuszCursorHint = (() => {
           if (event && event.pointerType === "touch" && el.dataset.hintTap !== undefined) {
             if (touchHoldTimer) { window.clearTimeout(touchHoldTimer); touchHoldTimer = null; }
             if (touchMoved) { hideCursorHint(); return; }
-            if (nowMs() - touchDownTime < TOUCH_TAP_MAX) {
+            if (event.timeStamp - touchDownTime < TOUCH_TAP_MAX) {
               const dur = getHintDurationMs(el);
               showCursorHint(el, event.clientX, event.clientY, { autoHide: true, durationMs: dur > 0 ? dur : TOUCH_PEEK_MS });
             } else {
@@ -629,7 +629,7 @@ window.MateuszCursorHint = (() => {
             }
             return;
           }
-          if (heldEl === el) swallowNextClick(el);
+          if (heldEl === el && event.timeStamp - touchDownTime >= getHintDelayMs(el, "touch")) swallowNextClick(el);
           hideCursorHint();
         });
         el.addEventListener("pointercancel", () => {
