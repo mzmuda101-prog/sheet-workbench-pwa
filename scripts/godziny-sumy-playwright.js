@@ -19,12 +19,15 @@ const py = (code, ...args) => {
   return r.stdout;
 };
 const fails = [];
+const sec = () => `${Math.round(performance.now() / 1000)} s`;
+let last = "start";
 const same = (name, got, want) => {
   const ok = JSON.stringify(got) === JSON.stringify(want);
-  console.log(`${ok ? "ok  " : "BŁĄD"} ${name}`);
+  last = `${name} (${sec()})`;
+  console.log(`${ok ? "ok" : "✗ "} ${sec().padStart(5)}  ${name}`);
   if (!ok) fails.push(`${name}\n      jest:   ${JSON.stringify(got)}\n      ma być: ${JSON.stringify(want)}`);
 };
-setTimeout(() => { console.error(`BŁĄD godziny-sumy (${ENGINE}): przekroczony czas`); process.exit(1); }, 170000).unref();
+setTimeout(() => { console.error(`✗ godziny-sumy (${ENGINE}): przekroczony czas ${sec()}, ostatnie sprawdzenie: ${last}`); process.exit(1); }, 170000).unref();
 
 // godziny (1900 i 1904), sumy częściowe z wynikami zapisanymi jak przez Excela, długi arkusz
 py(`
@@ -351,4 +354,4 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(fails.length ? `\n✗ godziny-sumy (${ENGINE}):\n  ${fails.map((f) => `✗ ${f}`).join("\n  ")}` : `✅ godziny-sumy (${ENGINE})`);
   process.exit(fails.length ? 1 : 0);
-})().catch((e) => { console.error("BŁĄD", e); process.exit(1); });
+})().catch((e) => { console.error(`✗ godziny-sumy (${ENGINE}), po: ${last}:`, e); process.exit(1); });
