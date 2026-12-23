@@ -14,7 +14,9 @@
 // Wynik jest deterministyczny w obrębie okna (ziarno); „klucz spójności” (hasło) daje te same
 // zamiany także w innym pliku i innym dniu.
 
-let swbAnonPendingCleanup = null; // { session, opts, workbook } — czyszczenie śladów przy zapisie (tryb „w miejscu”)
+// { session, opts, file } — czyszczenie śladów przy zapisie (tryb „w miejscu”). file = swbFileId, a nie obiekt skoroszytu: wstawienie wiersza,
+// Cofnij i inne operacje wczytują plik od nowa, a czyścić trzeba dalej.
+let swbAnonPendingCleanup = null;
 
 const swbAnon = (() => {
   const PREF_KEY = "swb-anon-prefs-v1";
@@ -682,8 +684,8 @@ const swbAnon = (() => {
     if (typeof swbNotesInvalidate === "function") swbNotesInvalidate();
     // Drugi przebieg „w miejscu” przed zapisem: czyszczenie pierwszego zostaje w łańcuchu (prev) —
     // dawniej nowe nadpisywało stare i ślady 1. przebiegu (notatki, wykresy, pivot) zostawały w pliku.
-    const prevCleanup = swbAnonPendingCleanup && swbAnonPendingCleanup.workbook === workbook ? swbAnonPendingCleanup : null;
-    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, workbook, headerCells: st.scan && st.scan.headerCells, protectedCells: st.scan && st.scan.protectedCells, prev: prevCleanup };
+    const prevCleanup = swbAnonPendingCleanup && swbAnonPendingCleanup.file === swbFileId ? swbAnonPendingCleanup : null;
+    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, file: swbFileId, headerCells: st.scan && st.scan.headerCells, protectedCells: st.scan && st.scan.protectedCells, prev: prevCleanup };
     if (group.length && typeof undoStack !== "undefined") {
       const cur = group.find((s) => s.sheet === currentSheetName) || group[0];
       const all = [cur, ...group.filter((s) => s !== cur)];
@@ -751,10 +753,10 @@ const swbAnon = (() => {
   // Wpięte w buildOutputBytes (ui-controls.js): czyszczenie śladów przy zapisie po anonimizacji „w miejscu”.
   async function cleanOnSave(bytes) {
     const c = swbAnonPendingCleanup;
-    if (!c || c.workbook !== workbook || typeof swbAnonCleanZip !== "function") return bytes;
+    if (!c || c.file !== swbFileId || typeof swbAnonCleanZip !== "function") return bytes;
     try {
       const chain = [];
-      for (let x = c; x && x.workbook === workbook && chain.length < 20; x = x.prev) chain.unshift(x);
+      for (let x = c; x && x.file === swbFileId && chain.length < 20; x = x.prev) chain.unshift(x);
       let out = null;
       for (const x of chain) {
         out = await swbAnonCleanZip(out ? out.bytes : bytes, x.session, x.opts, { personMethod: x.session.methods.person, headerCells: x.headerCells, protectedCells: x.protectedCells });
@@ -1777,12 +1779,12 @@ const swbAnon = (() => {
   // czyści nowa sesja: metadane, nieużywane napisy, wykrywane dane — z ostrzeżeniem.
   function draftState() {
     const c = swbAnonPendingCleanup;
-    if (!c || c.workbook !== workbook) return null;
+    if (!c || c.file !== swbFileId) return null;
     return { opts: { ...c.opts }, methods: { ...c.session.methods } };
   }
   function restoreDraftState(saved) {
     if (!saved || !saved.opts || typeof SwbAnon === "undefined") return;
-    swbAnonPendingCleanup = { session: SwbAnon.createSession({ methods: saved.methods || {} }), opts: { ...saved.opts }, workbook, restored: true, prev: null };
+    swbAnonPendingCleanup = { session: SwbAnon.createSession({ methods: saved.methods || {} }), opts: { ...saved.opts }, file: swbFileId, restored: true, prev: null };
     setTimeout(() => toast(tx("toastDraftAnon"), "warning"), 600);
   }
 

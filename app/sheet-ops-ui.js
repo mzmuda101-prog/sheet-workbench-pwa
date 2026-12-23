@@ -239,7 +239,7 @@ const swbSheetOpsUi = (() => {
       const view = swbViews.get(opts.renamed || target);
       const ops = opts.shift || [];
       undoCloseStep();
-      const anon = swbAnonPendingCleanup?.workbook === workbook || undoStack.some((s) => s.workbook === workbook && "anonCleanup" in s);
+      const anon = swbAnonPendingCleanup?.file === swbFileId || undoStack.some((s) => s.workbook === workbook && "anonCleanup" in s);
       const history = opts.undo && !opts.before && !anon ? undoStack.filter((s) => s.workbook === workbook) : null;
       const state = history ? fileState() : { bytes: opts.before || base };
       await reopen(bytes, target, { keep: view && { view, ops, anchor: opts.anchor || null }, shift: ops, renamed: opts.renamed });

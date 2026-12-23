@@ -5,6 +5,7 @@
 const pw = require("playwright");
 const XLSX = require("../lib/xlsx.full.min.js");
 const JSZip = require("../lib/jszip.min.js");
+const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
@@ -18,7 +19,7 @@ const ok = (name, got, want) => {
   console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${JSON.stringify(got).slice(0, 400)}, ma być: ${JSON.stringify(want).slice(0, 400)}`}`);
   if (!good) fails.push(name);
 };
-setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000).unref();
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 110000).unref();
 
 const book = (sheets, props) => {
   const wb = XLSX.utils.book_new();
@@ -50,6 +51,7 @@ const peopleBook = async () => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  await autoAnswerAppDialogs(page);
   await page.goto(APP_URL);
   await page.evaluate(() => {
     document.getElementById("heroSplash")?.remove();
@@ -130,6 +132,61 @@ const peopleBook = async () => {
       await fail(where, () => undo());
       ok(`błąd (${where}) po zapisie i przy filtrze: nic się nie zmieniło`, diff(s, await all()), []);
     }
+  }
+
+  // ── anonimizacja „w otwartym pliku”, potem operacja, która wczytuje plik od nowa ──
+  if (part("anonim")) {
+    await page.evaluate(() => { window.__appDialogText = "Nowa nazwa"; });
+    // części zapisanego pliku, w których zostało imię lub nazwisko z oryginału
+    const leaks = async () => {
+      const zip = await JSZip.loadAsync(await saved());
+      const found = [];
+      for (const n of Object.keys(zip.files)) if (!zip.files[n].dir && /Kowalski|Nowak|Zieliński/.test(await zip.file(n).async("string"))) found.push(n);
+      return found;
+    };
+    const anonymize = async () => {
+      await page.evaluate(() => swbAnon.open({ scope: "file" }));
+      await page.click("#anonScanBtn");
+      await page.waitForFunction(() => swbAnon.state.plan && swbAnon.state.plan.changes.length > 0);
+      await page.evaluate(() => { /** @type {any} */ (document.querySelector('#anonModal input[name="anonOut"][value="inplace"]')).click(); });
+      await page.click("#anonRunBtn");
+      await page.waitForFunction(() => swbAnonPendingCleanup);
+      await page.evaluate(() => swbAnon.close());
+      await idle();
+    };
+    const run = (js) => async () => { await page.evaluate(`(async () => { await ${js}; })()`); await idle(); };
+    const people = await peopleBook();
+    await load("osoby.xlsx", people);
+    ok("plik testowy ma nazwiska w notatkach, właściwościach i nagłówku wydruku", (await leaks()).filter((n) => /comments|docProps\/core|worksheets\/sheet1/.test(n)).length, 3);
+    await anonymize();
+    ok("sama anonimizacja: zapis bez nazwisk", await leaks(), []);
+    const after = {
+      "wstawienie wiersza": () => op("ins", "row", "A3"), "usunięcie wiersza": () => op("del", "row", "A3"),
+      "wstawienie kolumny": () => op("ins", "col", "A3"), "usunięcie kolumny": () => op("del", "col", "A3"),
+      "nowy arkusz": run("swbSheetOpsUi.addSheet()"), "zmiana nazwy arkusza": run("swbSheetOpsUi.renameSheet('Inne')"),
+      "usunięcie arkusza": run("swbSheetOpsUi.deleteSheet('Inne')"), "arkusz startowy": run("swbSheetOpsUi.setStartSheet('Inne')"),
+      "Formatuj jako tabelę": run("swbSheetOpsUi.formatAsTable()"),
+    };
+    for (const [name, act] of Object.entries(after)) {
+      await load("osoby.xlsx", people);
+      await anonymize();
+      await page.evaluate(() => { window.__wb = workbook; });
+      await act();
+      ok(`anonimizacja + ${name}: plik wczytał się od nowa`, await page.evaluate(() => workbook !== window.__wb), true);
+      ok(`anonimizacja + ${name}: zapis bez nazwisk`, await leaks(), []);
+      ok(`anonimizacja + ${name}: szkic pamięta o czyszczeniu`, await page.evaluate(() => !!swbAnon.draftState()), true);
+      if (await page.evaluate(() => undoStack.length)) { await undo(); ok(`anonimizacja + ${name} + Cofnij: zapis bez nazwisk`, await leaks(), []); }
+    }
+    await load("osoby.xlsx", people);
+    await op("ins", "row", "A3"); await anonymize();
+    ok("wstawienie + anonimizacja: zapis bez nazwisk", await leaks(), []);
+    await undo(); await undo();
+    ok("Cofnij ×2: oryginał wraca", await page.evaluate(() => [workbook.Sheets.Klienci.B2.v, swbAnon.draftState()]), ["Jan Kowalski", null]);
+    await redo(); await redo();
+    ok("Ponów ×2: znów bez nazwisk", [await page.evaluate(() => /Kowalski/.test(workbook.Sheets.Klienci.B2.v)), await leaks()], [false, []]);
+    // inny plik: czyszczenie poprzedniego go nie dotyczy
+    await load("osoby 2.xlsx", people);
+    ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);
   }
 
   ok("bez błędów strony", errors.filter((x) => !x.endsWith("Out of memory")), []);

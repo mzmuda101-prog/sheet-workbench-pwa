@@ -64,12 +64,12 @@ async function run() {
     const wbBak = workbook;
     try {
       workbook = { Sheets: {}, SheetNames: [] };
-      swbAnonPendingCleanup = { session: session(), opts: { ...SWB_ANON_ZIP_DEFAULTS }, workbook, prev: null };
+      swbAnonPendingCleanup = { session: session(), opts: { ...SWB_ANON_ZIP_DEFAULTS }, file: swbFileId, prev: null };
       const saved = structuredClone(swbAnon.draftState());
       swbAnonPendingCleanup = null;
       workbook = { Sheets: {}, SheetNames: [] };
       swbAnon.restoreDraftState(saved);
-      res.restored = !!(swbAnonPendingCleanup && swbAnonPendingCleanup.restored && swbAnonPendingCleanup.workbook === workbook);
+      res.restored = !!(swbAnonPendingCleanup && swbAnonPendingCleanup.restored && swbAnonPendingCleanup.file === swbFileId);
       res.draftSst = await sstOf(await swbAnon.cleanOnSave(patched));
     } finally {
       swbAnonPendingCleanup = null;
