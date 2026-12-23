@@ -158,6 +158,7 @@ function swbFormulaDispose() {
   fcForceAll = false;
   fcAllUnlessWasm = null;
   fcFileSpills = null;
+  fcFreshened = [];
   if (fcBackend) fcBackend.dispose();
 }
 
@@ -1205,11 +1206,14 @@ function fcFormulaForBackend(sheet, r, c, cell, entry) {
 
 // Niekompatybilna formuła (CSE, 3D, link zewnętrzny, VBA, AGGREGATE) idzie do Workera jako stała wartość, żeby zależne
 // komórki nie dostały #NAZWA?. AGGREGATE liczymy od nowa: po Cofnij komórka ma wynik sprzed cofnięcia, także z filtra.
+// Ekran odświeża dopiero fcApplyWasmResults, które samo tej zmiany już by nie zauważyło: stąd lista.
+/** @type {[string, number, number][]} */
+let fcFreshened = [];
 function fcFreshAggregate(sheet, r, c, cell, entry) {
   if (!entry || !entry.ok || !entry.hasAggregate || (entry.unresolved && fcHasSavedResult(cell, entry))) return;
   try {
     const v = FC.evaluate(entry.ast, fcContext(sheet, r, c));
-    if (v !== FC.UNSUPPORTED) fcStore(cell, v);
+    if (v !== FC.UNSUPPORTED && fcStore(cell, v)) fcFreshened.push([sheet, r, c]);
   } catch { /* zostaw zapisany wynik */ }
 }
 function fcCellToBackendSpec(sheet, r, c, cell, entry) {
@@ -1565,6 +1569,9 @@ function fcApplyWasmResults(wb, idx, results, t0) {
   changedCount += js.changedCount;
   renderNeeded = renderNeeded || js.renderNeeded;
   rebuildNeeded = rebuildNeeded || js.rebuildNeeded;
+  changedCount += fcFreshened.length;
+  fcFreshened.forEach(([sn, r, c]) => { if (fcRefreshRow(sn, r, c)) renderNeeded = true; });
+  fcFreshened = [];
 
   if (changedCount) {
     bumpSheetDataStamp();

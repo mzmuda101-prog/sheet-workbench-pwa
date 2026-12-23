@@ -137,12 +137,13 @@ const swbDrafts = (() => {
     saving = writeNow().finally(() => { saving = null; });
   }
   async function dropOwn() {
+    const id = sessionId; // po otwarciu innego pliku sesja dostaje nowy numer, zanim skończy się czekanie
     clearTimeout(timer);
     timer = 0;
     if (saving) await saving.catch(() => {});
     storedBytes = null;
     stamp = null;
-    await delRec(sessionId);
+    await delRec(id);
   }
 
   // ── odzyskiwanie ───────────────────────────────────────────────────────────
@@ -236,8 +237,7 @@ const swbDrafts = (() => {
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     suspended++;
     try {
-      await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew });
-      if (!workbook) return false;
+      if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew }))) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);
       if (rec.data?.anon && typeof swbAnon !== "undefined") swbAnon.restoreDraftState(rec.data.anon);
@@ -340,15 +340,12 @@ const swbDrafts = (() => {
       else if (!suspended) dropOwn(); // zapisane / nowy plik
       return r;
     };
-    // nowy plik: aplikacja już zapytała o porzucenie zmian → szkic tej sesji precz
     const origHandleFile = window.handleFile;
     window.handleFile = async function handleFileDrafts(...args) {
-      if (!suspended) {
-        if (!(await confirmDiscardChanges())) return;
-        await dropOwn();
-        sessionId = newDraftId();
-      }
+      if (!suspended && !(await confirmDiscardChanges())) return;
       const r = await origHandleFile.apply(this, args);
+      // Stary szkic kasuje setDirtyState(false) z udanego otwarcia; uszkodzony plik nie może go zabrać.
+      if (r && !suspended) sessionId = newDraftId();
       renderRecovery();
       return r;
     };

@@ -24,10 +24,12 @@ async function run() {
     const F = FormulaEngine;
     const ev = (src, ctx = {}) => F.evaluate(F.parse(src, ctx.lang ? { lang: ctx.lang } : {}), ctx);
     const out = {};
-    // stała tablicowa: „;” = wiersze (EN/plik), „\” = wiersze (PL); zapis bez spłaszczenia
+    // stała tablicowa: wiersze rozdziela „;”, kolumny „,” w pliku i „\” po polsku; zapis bez spłaszczenia
+    // wyrocznia Excela (formula local, 2026-12-23): {1,"a";2,"b"} to po polsku {1\"a";2\"b"}, wynik „b”
     const arr = F.parse('VLOOKUP(2,{1,"a";2,"b"},2,FALSE)');
     out.arrayRows = ev('VLOOKUP(2,{1,"a";2,"b"},2,FALSE)') === "b" && F.serialize(arr, { file: true }) === 'VLOOKUP(2,{1,"a";2,"b"},2,FALSE)'
-      && ev('WYSZUKAJ.PIONOWO(2;{1;"a"\\2;"b"};2;FAŁSZ)', { lang: "pl" }) === "b" ? "" : F.serialize(arr, { file: true });
+      && ev('WYSZUKAJ.PIONOWO(2;{1\\"a";2\\"b"};2;FAŁSZ)', { lang: "pl" }) === "b"
+      && F.serialize(arr, { lang: "pl" }) === 'WYSZUKAJ.PIONOWO(2;{1\\"a";2\\"b"};2;FAŁSZ)' ? "" : F.serialize(arr, { file: true });
     // X.DOPASUJ tryb 0 bez symboli wieloznacznych, tryb 2 z nimi
     out.xmatch = ev('XMATCH("a*",{"abc","a*"})') === 2 && ev('XMATCH("a*",{"abc","a*"},2)') === 1 ? "" : "zle";
     // TEKST: kody PL tłumaczone poza cudzysłowem i [ ]

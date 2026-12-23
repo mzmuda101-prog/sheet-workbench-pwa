@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.28", pl: [
+    "Gdy plik jest uszkodzony albo wcale nie jest arkuszem, aplikacja mówi o tym wprost. Otwarty wcześniej plik i niezapisane zmiany zostają na miejscu.",
+    "ADR.POŚR i PRZESUNIĘCIE od razu pokazują nowy wynik, także gdy czytają komórkę z AGREGUJ. Ta sama liczba trafia do zapisanego pliku.",
+    "Liczba połączona z tekstem, na przykład „Razem: 12,5 zł”, ma polski przecinek także w plikach z ADR.POŚR, PRZESUNIĘCIE albo LET.",
+  ], en: [
+    "When a file is damaged or isn’t a spreadsheet at all, the app tells you so. The file you had open and your unsaved changes stay in place.",
+    "INDIRECT and OFFSET show the new result right away, also when they read a cell with AGGREGATE. The saved file gets the same number.",
+    "With the Polish version of the app, a number joined with text keeps the Polish decimal comma, also in files with INDIRECT, OFFSET or LET.",
+  ] },
   { v: "v1.16.27", pl: [
     "Wpisywanie działa dużo szybciej w dużych arkuszach: wiersz znajduje się od razu, a po zatwierdzeniu nie czekasz na następną kartę.",
     "W Zdaj i Wydaj datę możesz zostawić na następne karty. Gdy zostawiona data nie jest dzisiejsza, widać to wyraźnie i jednym przyciskiem wracasz do dzisiejszej. Tak samo wraca zaczęta karta z poprzedniego dnia.",

@@ -127,6 +127,25 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
     check(`${name}: mało rund (${rounds})`, { mało: rounds <= 10 }, { mało: true });
   }
 
+  // Pierwsza zmiana w świeżo otwartym pliku: AGREGUJ liczy się jeszcze przed pracą w tle i dobra liczba szła
+  // do skoroszytu i pliku, a na ekranie zostawała stara.
+  await page.evaluate(async () => {
+    /** @type {any} */ const ws = {
+      "!ref": "A1:D4", A1: { t: "s", v: "Kwota" }, B1: { t: "s", v: "Suma" }, C1: { t: "s", v: "Adres" }, D1: { t: "s", v: "Opis" }, A2: { t: "n", v: 10 }, A3: { t: "n", v: 20.5 }, A4: { t: "n", v: 30 },
+      B2: { t: "n", v: 60.5, f: "AGGREGATE(9,6,A2:A4)" }, C2: { t: "n", v: 60.5, f: 'INDIRECT("B2")' }, D2: { t: "s", v: "Razem: 60,5 zł", f: '"Razem: "&B2&" zł"' },
+    };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Dane");
+    hasUnsavedChanges = false;
+    if (await handleFile(new File([XLSX.write(wb, { type: "array", bookType: "xlsx" })], "ekran.xlsx", { type: XLSX_MIME }))) openDefaultSheet();
+  });
+  const onScreen = () => page.evaluate(() => Object.fromEntries(["B2", "C2", "D2"].map((ref) => [ref, document.querySelector(`#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="${XLSX.utils.decode_cell(ref).c}"]`)?.textContent.trim()])));
+  await page.waitForFunction(() => currentFileName === "ekran.xlsx" && document.querySelector('#dataTable tbody tr[data-row-key="wide:1"] td[data-col-index="1"]')?.textContent.trim() === "60,5");
+  await edit("A2", 1000);
+  const first = { B2: 1050.5, C2: 1050.5, D2: "Razem: 1050,5 zł" };
+  check("pierwsza zmiana po otwarciu: skoroszyt", await read(Object.keys(first)), first);
+  check("pierwsza zmiana po otwarciu: ekran", await onScreen(), { B2: "1050,5", C2: "1050,5", D2: "Razem: 1050,5 zł" });
+
   // saldo =B2+A3, =B3+A4… na 15 tys. wierszy: każda edycja zatrzymywała ekran na kilka sekund (kwadratowe szukanie zależnych)
   const N = 15000;
   const saldo = await page.evaluate(async (N) => {

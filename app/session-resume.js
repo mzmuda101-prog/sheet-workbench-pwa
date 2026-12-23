@@ -72,7 +72,7 @@ const swbSessionResume = (() => {
     window.handleFile = async function handleFileResume(file, ...rest) {
       saveNow(); // pozycja w poprzednim pliku, zanim go podmienimy
       const r = await orig.call(this, file, ...rest);
-      if (workbook && currentFileName === (file && file.name)) {
+      if (r && workbook && currentFileName === (file && file.name)) {
         const key = keyOf(file);
         fileKey = key;
         if (key) offer(key);
