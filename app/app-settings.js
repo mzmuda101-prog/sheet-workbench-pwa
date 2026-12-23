@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.39", pl: [
+    "Skok na koniec danych (⌘+strzałka na Macu, Ctrl+strzałka w Windows) staje na całej scalonej komórce. Wcześniej kursor potrafił wejść w jej przykrytą część i wpisana liczba przepadała.",
+    "W posortowanym arkuszu nowe wiersze na dole zostają w kolejności, w jakiej je dodajesz. Wcześniej dwa ostatnie mogły zamienić się miejscami.",
+    "Kliknięcie zaraz po filtrowaniu albo po przewinięciu tabeli z zablokowanymi kolumnami od razu zaznacza wskazaną komórkę.",
+    "Po Cofnij w scalonej komórce strzałka i Enter wracają do kolumny, w której był kursor, a w Safari pasek formuły po Esc pokazuje znów zawartość komórki, nie porzucony tekst.",
+  ], en: [
+    "Jumping to the edge of the data (⌘+arrow on a Mac, Ctrl+arrow on Windows) stops on the whole merged cell. Before, the cursor could enter its covered part and the number you typed was lost.",
+    "In a sorted sheet, new rows at the bottom stay in the order you add them. Before, the last two could swap places.",
+    "A click right after filtering, or after scrolling a table with frozen columns, selects the cell you point at straight away.",
+    "After Undo in a merged cell, the arrow keys and Enter go back to the column the cursor was in, and in Safari the formula bar shows the cell content again after Esc, not the abandoned text.",
+  ] },
   { v: "v1.16.37", pl: [
     "Gęstość wierszy działa teraz także w plikach, które mają własne wysokości wierszy. Standardowa pokazuje je tak jak w pliku, Wygodna jest wyraźnie wyższa, a Kompaktowa niższa. Wyższe wiersze zostają proporcjonalnie wyższe.",
     "To zmiana tylko na ekranie: zapisany plik zachowuje swoje wysokości. Po zmianie gęstości zostajesz przy tym samym wierszu.",
