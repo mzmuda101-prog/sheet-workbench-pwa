@@ -11,6 +11,10 @@
 // - fx = okno „Wstaw funkcję”: kategorie + szukajka, klik wstawia do paska formuły.
 
 let swbFormulaPointingUntil = 0;
+// Czy strzałka ma zostać w pisanej formule, zamiast ją zatwierdzić (openCellEditor w ui-controls.js): otwarta lista funkcji,
+// adres wskazany przed chwilą albo miejsce, w którym formuła jest urwana.
+/** @type {(input: HTMLInputElement) => boolean} */
+let swbFormulaKeepsArrow = () => false;
 
 (() => {
   if (typeof FormulaEngine === "undefined") return;
@@ -94,6 +98,8 @@ let swbFormulaPointingUntil = 0;
     return String(a.value).trimStart().startsWith("=") ? a : null;
   }
   const insertable = (before) => /(^\s*=|[=(,;+\-*/^&<>:%])\s*$/.test(before);
+  swbFormulaKeepsArrow = (input) => input === activeFormulaInput()
+    && ((items.length > 0 && boxInput === input) || point?.input === input || (insertable(input.value) && !/%\s*$/.test(input.value)));
   function setInput(input, value, caret) {
     input.value = value;
     input.setSelectionRange(caret, caret);
@@ -381,7 +387,8 @@ let swbFormulaPointingUntil = 0;
     dismissedState = "";
     if (!String(input.value).trimStart().startsWith("=")) { hide(); return; }
     syncCaretHint(input);
-    requestAnimationFrame(() => { if (document.activeElement === input) syncCaretHint(input); });
+    // w tej klatce ktoś mógł już zacząć pisać: otwarta lista funkcji zostaje, bo bez niej strzałka zatwierdza formułę
+    requestAnimationFrame(() => { if (document.activeElement === input) render(input, { suggest: items.length > 0 && boxInput === input }); });
   });
   const onPointerCaret = (e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);

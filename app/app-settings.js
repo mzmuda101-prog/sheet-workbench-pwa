@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.35", pl: [
+    "Strzałka zaraz po wpisaniu liczby lub tekstu zapisuje wpis i przechodzi do sąsiedniej komórki, jak w Excelu. Wcześniej „10”, strzałka w dół i „20” dawało 1020 w jednej komórce.",
+    "Gdy chcesz poprawić to, co właśnie piszesz, naciśnij F2: strzałki będą przesuwać kursor w tekście i wybierać podpowiedzi z kolumny. Po dwukliku i w pasku formuły działają tak jak dotąd.",
+    "Strzałki, Enter i Tab wychodzą ze scalonej komórki za całe scalenie, więc następny wpis już nie przepada.",
+  ], en: [
+    "An arrow key right after typing a number or text saves the entry and moves to the next cell, as in Excel. Before, “10”, down arrow and “20” gave 1020 in one cell.",
+    "To correct what you are typing, press F2: the arrows then move the caret in the text and pick suggestions from the column. After a double-click and in the formula bar they work as before.",
+    "Arrows, Enter and Tab leave a merged cell past the whole merge, so the next entry no longer gets lost.",
+  ] },
   { v: "v1.16.34", pl: [
     "Szybkie pisanie nie gubi już cyfr. W arkuszu z formułami, na przykład ADR.POŚR, z wpisanego 1037 potrafiło zostać 37. Teraz tabela czeka z odświeżeniem, aż skończysz wpis.",
     "Po wpisie możesz od razu kliknąć albo stuknąć inną komórkę i pisać dalej. Wcześniej w arkuszu z formułami to kliknięcie potrafiło przepaść, a nowa liczba zastępowała poprzednią.",
