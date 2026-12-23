@@ -2053,6 +2053,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
 let swbViewLayout = { src: null, sig: "", resorted: false };
 
 function renderActiveTable() {
+  dcRefresh(); // przebudowane wiersze nie mają jeszcze kolumn wyliczanych
   const before = currentDisplayModel?.rows;
   currentDisplayModel = getDisplayModel();
   const layoutSig = JSON.stringify(multiSortState);

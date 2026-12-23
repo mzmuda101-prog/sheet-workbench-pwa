@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.31", pl: [
+    "Kolumny wyliczane zmieniają się od razu, gdy zmienisz dane: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij, wstawieniu wiersza i Wpisywaniu. Świeże wartości biorą też filtr, sortowanie i eksport.",
+    "Agregacje, Podsumowanie miesięczne i pozostałe panele Analizy same przeliczają się po zmianie danych. Dopóki liczą, stare liczby są przygaszone. Twoje ustawienia, wpisywany tekst i miejsce przewinięcia zostają.",
+  ], en: [
+    "Calculated columns change as soon as your data does: after typing, pasting, deleting, filling, replacing, Undo, inserting a row and data entry. Filters, sorting and export use the fresh values too.",
+    "Aggregations, Monthly summary and the other Analysis panels recalculate on their own after a change. Old numbers are dimmed until the new ones are ready. Your settings, the text you are typing and the scroll position stay.",
+  ] },
   { v: "v1.16.29", pl: [
     "Suma kolumny w dolnym pasku zgadza się z tabelą po każdej zmianie: po wpisie, wklejeniu, usunięciu, wypełnianiu, zamianie, Cofnij i Wpisywaniu. W dużym arkuszu stara suma przygasa na chwilę, dopóki nowa się nie policzy.",
   ], en: [

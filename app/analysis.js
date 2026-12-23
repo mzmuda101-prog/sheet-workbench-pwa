@@ -22,7 +22,11 @@ const ANALYSIS_PANELS = {
   duration:    { panelId: "panel-sheet-inspector",      fn: () => renderDurationAnalysis(),      dirty: true, heavy: true },
   aggregation: { panelId: "panel-aggregation-workbench", fn: () => renderAggregationWorkbench(),  dirty: true, heavy: true },
   monthly:     { panelId: "panel-monthly-summary",      fn: () => renderMonthlySummary(),        dirty: true },
+  kpi:         { panelId: "panel-kpi-extractor",        fn: () => renderKpiExtractor(),          dirty: true, heavy: true },
+  formulas:    { panelId: "panel-formula-workbench",    fn: () => renderFormulaWorkbench(),      dirty: true, heavy: true },
 };
+// Pola dopisywane w trakcie: seen / rows = z jakich danych (sheetDataStamp) i wierszy (viewRows) jest treść panelu,
+// cost = ile ms trwało ostatnie rysowanie, kept = wybór człowieka, którego chwilowo nie da się pokazać.
 let forcingAnalysisRender = false; // true = renderuj mimo zwiniętego panelu (prewarm / rozwinięcie)
 let analysisPrewarmHandle = null;
 
@@ -37,6 +41,8 @@ function deferAnalysis(key) {
   if (!meta) return false;
   if (forcingAnalysisRender || analysisPanelIsOpen(meta.panelId)) {
     meta.dirty = false;
+    meta.seen = sheetDataStamp;
+    meta.rows = viewRows;
     return false;
   }
   meta.dirty = true;
@@ -62,8 +68,7 @@ function runAnalysisPrewarm(deadline) {
         scheduleAnalysisPrewarm();
         break;
       }
-      try { meta.fn(); } catch (_) { /* nie psuj prewarmu jednym panelem */ }
-      meta.dirty = false;
+      runAnalysis(key);
     }
   } finally {
     forcingAnalysisRender = false;
@@ -102,6 +107,7 @@ function panelHasDirtyAnalyses(panelId) {
 // który ma wyłącznie własną treść). Pokazujemy tylko gdy kontener jest pusty — nie
 // nadpisujemy istniejącego wyniku przy ponownym liczeniu po zmianie danych.
 function showHeavyComputingHint(panelId) {
+  document.getElementById(panelId)?.setAttribute("aria-busy", "true"); // treść sprzed zmiany danych — przygaszona do przeliczenia
   for (const key of Object.keys(ANALYSIS_PANELS)) {
     const meta = ANALYSIS_PANELS[key];
     if (meta.panelId !== panelId || !meta.heavy || !meta.dirty) continue;
@@ -115,17 +121,157 @@ function showHeavyComputingHint(panelId) {
 }
 
 function renderDirtyAnalysesForPanel(panelId) {
-  forcingAnalysisRender = true;
-  try {
-    for (const key of Object.keys(ANALYSIS_PANELS)) {
-      const meta = ANALYSIS_PANELS[key];
-      if (meta.panelId !== panelId || !meta.dirty) continue;
-      try { meta.fn(); } catch (_) {}
-      meta.dirty = false;
-    }
-  } finally {
-    forcingAnalysisRender = false;
+  for (const key of Object.keys(ANALYSIS_PANELS)) {
+    if (ANALYSIS_PANELS[key].panelId === panelId && ANALYSIS_PANELS[key].dirty) runAnalysis(key);
   }
+  document.getElementById(panelId)?.removeAttribute("aria-busy");
+}
+
+// ── Panele po zmianie danych ─────────────────────────────────────────────────
+// Ta sama zasada co przy sumach w pasku (scheduleColumnProfiles): wpis tylko oznacza otwarte panele jako nieaktualne
+// (aria-busy, stare liczby przygaszone), a liczenie rusza po przerwie w pracy, jeden panel na zadanie. Im droższy panel,
+// tym dłuższa przerwa, żeby pisanie wiersz za wierszem na nie nie czekało. Zwinięte policzą się przy otwarciu.
+const STALE_WAIT_MAX_MS = 2500;
+let staleTimer = 0;
+let staleSince = 0;  // ostatnia zmiana danych
+let handsAt = 0;     // ostatni klawisz albo dotyk
+for (const type of ["keydown", "input", "pointerdown"]) {
+  document.addEventListener(type, (e) => {
+    handsAt = performance.now();
+    if (type === "input" && e.target instanceof HTMLInputElement && e.target.closest(".panel")) typedInPanel.add(e.target);
+  }, { capture: true, passive: true });
+}
+/** @type {WeakSet<Element>} pola paneli z tekstem, którego panel może jeszcze nie znać (np. szukajka wyników przed Enterem) */
+const typedInPanel = new WeakSet();
+
+const analysisIsStale = (meta) => meta.seen !== undefined && meta.seen !== sheetDataStamp;
+
+function scheduleAnalyses() {
+  staleSince = performance.now();
+  if (staleTimer) return;
+  for (const meta of Object.values(ANALYSIS_PANELS)) {
+    if (!analysisIsStale(meta)) continue;
+    if (analysisPanelIsOpen(meta.panelId)) document.getElementById(meta.panelId)?.setAttribute("aria-busy", "true");
+    else meta.dirty = true;
+  }
+  staleTimer = window.setTimeout(runStaleAnalyses, COLUMN_PROFILES_DELAY_MS);
+}
+
+function runStaleAnalyses() {
+  staleTimer = 0;
+  const stale = [];
+  const busy = new Set();
+  for (const [key, meta] of Object.entries(ANALYSIS_PANELS)) {
+    if (!analysisIsStale(meta)) continue;
+    if (!analysisPanelIsOpen(meta.panelId)) { meta.dirty = true; continue; }
+    stale.push(key);
+    busy.add(meta.panelId);
+  }
+  for (const { panelId } of Object.values(ANALYSIS_PANELS)) if (!busy.has(panelId)) document.getElementById(panelId)?.removeAttribute("aria-busy");
+  if (!stale.length) return;
+  busy.forEach((id) => document.getElementById(id)?.setAttribute("aria-busy", "true")); // także otwarte przed chwilą
+  // profile kolumn liczą się osobno, po kawałku — te dwa rysunki tylko je pokazują
+  const ready = stale.filter((key) => !(columnProfilesTimer && (key === "inspector" || key === "columns")));
+  const key = ready.sort((a, b) => (ANALYSIS_PANELS[a].cost || 0) - (ANALYSIS_PANELS[b].cost || 0))[0];
+  let wait = 50;
+  if (key) {
+    const { panelId } = ANALYSIS_PANELS[key];
+    // ostatni koszt bywa zaniżony (panel narysowany z gotowych danych), więc duży arkusz zawsze czeka dłużej
+    const cost = Math.max(ANALYSIS_PANELS[key].cost || 0, baseRows.length * currentHeaders.length / 1000);
+    const calm = performance.now() - Math.max(staleSince, handsAt);
+    wait = Math.max(COLUMN_PROFILES_DELAY_MS, Math.min(STALE_WAIT_MAX_MS, cost * 3), panelInHand(panelId)) - calm;
+    if (wait <= 0 && !(typeof swbVirt !== "undefined" && swbVirt.isScrolling && swbVirt.isScrolling())) {
+      runAnalysis(key);
+      wait = 0;
+    } else wait = Math.min(300, Math.max(50, wait));
+  }
+  staleTimer = window.setTimeout(runStaleAnalyses, wait);
+}
+
+// Ile ms spokoju potrzebuje panel, w którym człowiek właśnie coś robi (przerysowanie zabrałoby mu to spod palca).
+function panelInHand(panelId) {
+  const panel = document.getElementById(panelId);
+  const el = document.activeElement;
+  if (panel?.matches(":active")) return Infinity;
+  if (!panel || !el || !panel.contains(el)) return 0;
+  if (el instanceof HTMLSelectElement) {
+    try { return el.matches(":open") ? Infinity : 0; } catch { return 8000; } // starsza przeglądarka nie mówi, czy lista jest rozwinięta
+  }
+  return el instanceof HTMLInputElement && !el.readOnly ? 1500 : 0;
+}
+
+// Odświeżenie całego widoku (filtr, sortowanie, język, wynik formuły): te same wiersze ze zmienionymi danymi idą kolejką wyżej.
+function refreshAnalysis(key) {
+  const meta = ANALYSIS_PANELS[key];
+  if (!analysisPanelIsOpen(meta.panelId)) meta.fn(); // sam oznaczy się jako brudny (deferAnalysis)
+  else if (analysisIsStale(meta) && meta.rows === viewRows) scheduleAnalyses();
+  else runAnalysis(key);
+}
+
+// Rysuje panel, nie zabierając człowiekowi tego, co w nim ustawił, wpisał i przewinął.
+function runAnalysis(key) {
+  const meta = ANALYSIS_PANELS[key];
+  const restore = rememberPanel(document.getElementById(meta.panelId));
+  const settings = rememberAnalysisSettings(key);
+  const was = forcingAnalysisRender;
+  const t0 = performance.now();
+  forcingAnalysisRender = true;
+  try { meta.fn(); } catch (err) { console.error(`Panel ${key}`, err); /* jeden panel nie psuje pozostałych */ } finally { forcingAnalysisRender = was; }
+  meta.cost = performance.now() - t0;
+  settings();
+  restore();
+}
+
+// Kolumna wybrana w panelu bywa na chwilę nie do użycia (wyczyszczone daty, filtr) i panel bierze wtedy domyślną.
+// Wybór człowieka czeka w meta.kept i wraca, gdy kolumna znów się nadaje — chyba że sam w tym czasie coś zmienił.
+const ANALYSIS_CHOICES = {
+  aggregation: { state: () => aggregationWorkbenchState, fields: ["groupBy", "groupBy2", "groupBy3", "measures", "aggregation", "sourceMode"] },
+  monthly: { state: () => monthlySummaryState, fields: ["dateCols", "measureCols"] },
+};
+function rememberAnalysisSettings(key) {
+  const choice = ANALYSIS_CHOICES[key];
+  if (!choice) return () => {};
+  const meta = ANALYSIS_PANELS[key];
+  const read = () => JSON.stringify(choice.fields.map((f) => choice.state()[f]));
+  const place = [currentSheetName, currentHeaderRow, ...currentHeaders].join("\u001f");
+  const { kept } = meta;
+  if (kept && kept.wb === workbook && kept.place === place && kept.got === read()) {
+    JSON.parse(kept.wanted).forEach((v, i) => { choice.state()[choice.fields[i]] = v; });
+  }
+  const wanted = read();
+  return () => { meta.kept = read() === wanted ? null : { wb: workbook, place, wanted, got: read() }; };
+}
+
+function rememberPanel(panel) {
+  if (!panel) return () => {};
+  const idOf = (el) => `${el.tagName}|${el.className}|${JSON.stringify({ ...el.dataset })}`;
+  const find = (id) => [...panel.querySelectorAll("input, select, button, summary")].find((el) => idOf(el) === id);
+  const scrolled = [document.querySelector(".sidebar-scroll") || document.querySelector(".sidebar"), ...panel.querySelectorAll(".panel-body, .panel-body > div")]
+    .filter((el) => el && el.scrollTop > 0).map((el) => /** @type {[Element, number]} */ ([/** @type {Element} */ (el), /** @type {Element} */ (el).scrollTop]));
+  const active = panel.contains(document.activeElement) ? /** @type {any} */ (document.activeElement) : null;
+  const activeId = active && idOf(active);
+  const caret = active instanceof HTMLInputElement && active.type === "text" ? [active.selectionStart, active.selectionEnd] : null;
+  const typed = [...panel.querySelectorAll("input")].filter((el) => typedInPanel.has(el)).map((el) => ({ el, id: idOf(el), value: el.value }));
+  const notes = panel.querySelector(".similar-names-note");
+  const notesOpen = notes instanceof HTMLDetailsElement ? notes.open : null;
+  return () => {
+    typed.forEach(({ el, id, value }) => {
+      const now = /** @type {HTMLInputElement | undefined} */ (el.isConnected ? undefined : find(id));
+      if (!now || now.value === value) return;
+      now.value = value;
+      typedInPanel.add(now);
+      // podmienione pole nie wyśle samo „change”, a bez niego wpisana liczba tylko by wyglądała na przyjętą
+      now.addEventListener("blur", () => now.dispatchEvent(new Event("change", { bubbles: true })), { once: true });
+    });
+    const again = panel.querySelector(".similar-names-note");
+    if (notesOpen !== null && again instanceof HTMLDetailsElement) again.open = notesOpen;
+    if (active && !active.isConnected) {
+      const now = /** @type {any} */ (find(activeId));
+      now?.focus({ preventScroll: true });
+      if (now && caret) now.setSelectionRange(caret[0], caret[1]);
+    }
+    scrolled.forEach(([el, top]) => { el.scrollTop = top; });
+  };
 }
 
 function makeHeadersUnique(headers) {
@@ -224,7 +370,15 @@ function addSection(sections, seen, entry) {
   sections.push(entry);
 }
 
+let sectionsStamp = -1; // sheetDataStamp, z którego są currentSections
+function ensureSectionsFresh() {
+  const sheet = workbook && workbook.Sheets[currentSheetName];
+  if (sectionsStamp === sheetDataStamp || !sheet || !currentHeaders.length) return;
+  currentSections = detectSections(sheet, currentHeaderRow, { headers: dcBaseHeaders(), merges: currentMerges, startCol: currentStartCol });
+}
+
 function detectSections(sheet, headerRow, data) {
+  sectionsStamp = sheetDataStamp;
   if (!sheet || !data || !data.headers || !data.headers.length) return [];
   const range = XLSX.utils.decode_range(sheet["!ref"]);
   const sections = [];
@@ -304,6 +458,7 @@ function detectSections(sheet, headerRow, data) {
 
 function renderSections() {
   if (deferAnalysis("sections")) return;
+  ensureSectionsFresh();
   if (!sectionNavigatorEl) return;
   sectionNavigatorEl.replaceChildren();
   if (!currentSections.length) {
@@ -353,6 +508,7 @@ function renderSections() {
 
 function renderSheetInspectorSummary() {
   if (deferAnalysis("inspector")) return;
+  ensureSectionsFresh();
   ensureColumnProfilesFresh(); // flaggedProfiles/topProfile mają odzwierciedlać filtr
   if (!sheetInspectorSummaryEl) return;
   sheetInspectorSummaryEl.replaceChildren();
@@ -550,7 +706,6 @@ function renderDurationAnalysis() {
 }
 
 function renderAggregationWorkbench() {
-  if (typeof renderMonthlySummary === "function") renderMonthlySummary();
   if (deferAnalysis("aggregation")) return;
   if (!window.__analysisHeavyLoaded) {
     ensureAnalysisHeavy().then(() => renderAggregationWorkbench()).catch(() => {});
@@ -996,12 +1151,12 @@ function getPrimaryAggregationValueKind(measures, aggregation) {
 // wiersze) dla ~8 kandydatów — i robił to przy KAŻDYM przerysowaniu panelu, czyli po
 // każdym filtrowaniu i sortowaniu. Wynik zależy od struktury arkusza, a nie od filtra,
 // więc wystarczy zapamiętać, KTÓRY wiersz wygrał, i dalej liczyć już tylko jego.
-let _aggHeaderVerdict = null; // { key, headerRow }
+// Wpis w danych też go nie zmienia: skan po każdym wpisie trwałby ok. 2 s przy 15 tys. wierszy.
+let _aggHeaderVerdict = null; // { key, wb, headerRow }
 
 function aggHeaderVerdictKey() {
   const lang = typeof currentLang === "string" ? currentLang : "";
-  const stamp = typeof sheetDataStamp === "number" ? sheetDataStamp : 0;
-  return [currentSheetName || "", currentHeaderRow || 0, stamp, lang, aggregationWorkbenchState.sourceMode].join("\u001f");
+  return [currentSheetName || "", currentHeaderRow || 0, lang, aggregationWorkbenchState.sourceMode, ...currentHeaders].join("\u001f");
 }
 
 function getNormalizedAggregationWorkbenchContext() {
@@ -1010,7 +1165,7 @@ function getNormalizedAggregationWorkbenchContext() {
 
   if (aggregationWorkbenchState.headerRowChoice === "auto") {
     const verdictKey = aggHeaderVerdictKey();
-    if (_aggHeaderVerdict && _aggHeaderVerdict.key === verdictKey) {
+    if (_aggHeaderVerdict && _aggHeaderVerdict.key === verdictKey && _aggHeaderVerdict.wb === workbook) {
       resolvedHeaderRow = _aggHeaderVerdict.headerRow;
       context = collectAggregationContextForHeaderRow(
         resolvedHeaderRow,
@@ -1031,7 +1186,7 @@ function getNormalizedAggregationWorkbenchContext() {
           resolvedHeaderRow = candidateRow;
         }
       });
-      if (context) _aggHeaderVerdict = { key: verdictKey, headerRow: resolvedHeaderRow };
+      if (context) _aggHeaderVerdict = { key: verdictKey, wb: workbook, headerRow: resolvedHeaderRow };
     }
   } else {
     const explicitRow = Number.isFinite(aggregationWorkbenchState.customHeaderRow)
@@ -1889,9 +2044,30 @@ function getSheetInsightsBaseStats() {
     if (totalRows && nonEmpty / totalRows <= 0.4) sparseColumns += 1;
   });
 
+  if (currentSheetStats) Object.assign(currentSheetStats, countSheetExtras());
   const data = { duplicateRows, numericColumns, dateColumns, longTextColumns, sparseColumns };
   _sheetInsightsStatsCache = { rowsRef: baseRows, stamp, headersKey, mode, data };
   return data;
+}
+
+// To, co buildRows liczy przy wczytaniu (build-rows-core.js), z bieżących komórek arkusza.
+function countSheetExtras() {
+  const out = { formulaCount: 0, formulaMissingResultCount: 0, commentCount: 0, hyperlinkCount: 0 };
+  const sheet = workbook && workbook.Sheets[currentSheetName];
+  const lastCol = currentStartCol + dcBaseHeaders().length - 1;
+  for (const ref in sheet) {
+    const cell = sheet[ref];
+    if (ref[0] === "!" || !cell || !(cell.f || cell.c || cell.l)) continue;
+    const { r, c } = XLSX.utils.decode_cell(ref);
+    if (r < currentHeaderRow || c < currentStartCol || c > lastCol) continue;
+    if (cell.f) {
+      out.formulaCount += 1;
+      if (cell.v == null && cell.w == null) out.formulaMissingResultCount += 1;
+    }
+    if (Array.isArray(cell.c) && cell.c.length) out.commentCount += 1;
+    if (cell.l && (cell.l.Target || cell.l.target)) out.hyperlinkCount += 1;
+  }
+  return out;
 }
 
 function collectSheetInsights() {
@@ -2210,7 +2386,9 @@ function scanKpiZone(sheet, entries, seen, rowStart, rowEnd, colStart, colEnd) {
   }
 }
 
+let kpiStamp = -1; // sheetDataStamp, z którego są currentKpiEntries
 function collectKpiEntries(sheet, headerRow) {
+  kpiStamp = sheetDataStamp;
   if (!sheet) return { entries: [], anchorRow: headerRow || 1 };
   const inferredAnchorRow = Math.max(1, detectHeaderRowSimple(sheet));
   const anchorRow = Math.max(1, headerRow || 1, inferredAnchorRow);
@@ -2240,7 +2418,13 @@ function collectKpiEntries(sheet, headerRow) {
 }
 
 function renderKpiExtractor() {
+  if (deferAnalysis("kpi")) return;
   if (!kpiSummaryEl || !kpiListEl) return;
+  if (kpiStamp !== sheetDataStamp && workbook && workbook.Sheets[currentSheetName]) {
+    const found = collectKpiEntries(workbook.Sheets[currentSheetName], currentHeaderRow);
+    currentKpiEntries = found.entries;
+    currentKpiAnchorRow = found.anchorRow;
+  }
   kpiSummaryEl.replaceChildren();
   kpiListEl.replaceChildren();
 
@@ -2550,11 +2734,9 @@ function runColumnProfiles() {
   if (!step.done) { columnProfilesTimer = window.setTimeout(runColumnProfiles, 0); return; }
   setColumnProfiles(step.value);
   renderCellStats();
-  for (const key of ["inspector", "columns"]) {
-    const meta = ANALYSIS_PANELS[key];
-    if (analysisPanelIsOpen(meta.panelId)) meta.fn();
-    else meta.dirty = true; // przerysuje się przy otwarciu
-  }
+  // panel mógł się w tym czasie narysować ze starymi profilami
+  for (const key of ["inspector", "columns"]) if (ANALYSIS_PANELS[key].seen !== undefined) ANALYSIS_PANELS[key].seen = -1;
+  scheduleAnalyses();
 }
 
 function renderColumnProfiles() {

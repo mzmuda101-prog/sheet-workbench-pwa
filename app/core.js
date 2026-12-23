@@ -732,7 +732,9 @@ let currentVolatileDateSheets = null; // arkusze z TODAY()/NOW() (z WASM; null =
 function bumpSheetDataStamp() {
   sheetDataStamp += 1;
   currentVolatileDateSheets = null;
+  if (typeof dcDataChanged === "function") dcDataChanged(); // kolumny wyliczane (derived-columns.js)
   if (typeof scheduleColumnProfiles === "function") scheduleColumnProfiles(); // Σ w pasku i profile kolumn (analysis.js)
+  if (typeof scheduleAnalyses === "function") scheduleAnalyses(); // otwarte panele analiz (analysis.js)
 }
 
 // <Relationship …/> → Map(Id → Target) BEZ względu na kolejność atrybutów. Excel pisze
@@ -900,7 +902,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.29";
+const APP_BUILD_VERSION = "v1.16.31";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -911,17 +913,10 @@ function flushViewRefresh() {
   Object.keys(_viewRefreshPending).forEach((k) => { _viewRefreshPending[k] = false; });
   if (p.table && typeof renderActiveTable === "function") renderActiveTable();
   if (p.analyses) {
-    if (typeof renderInsights === "function") renderInsights();
-    if (typeof renderKpiExtractor === "function") renderKpiExtractor();
-    if (typeof renderSheetInspectorSummary === "function") renderSheetInspectorSummary();
-    if (typeof renderColumnProfiles === "function") renderColumnProfiles();
-    if (typeof renderSections === "function") renderSections();
-    if (typeof renderRepeatingBlocks === "function") renderRepeatingBlocks();
+    for (const key of Object.keys(ANALYSIS_PANELS)) if (key !== "formulas") refreshAnalysis(key);
     if (typeof renderSmartFilterUi === "function") renderSmartFilterUi();
-    if (typeof renderDurationAnalysis === "function") renderDurationAnalysis();
-    if (typeof renderAggregationWorkbench === "function") renderAggregationWorkbench();
   }
-  if (p.formula && typeof renderFormulaWorkbench === "function") renderFormulaWorkbench();
+  if (p.formula) refreshAnalysis("formulas");
   if (p.filterBadge && typeof updateFilterBadge === "function") updateFilterBadge();
 }
 

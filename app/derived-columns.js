@@ -13,6 +13,10 @@
 // filtry, picker kolumn, walidacja, szybkie szukanie i eksport widzą je jak zwykłe
 // kolumny — zero dublowania logiki. Kolumny są WIRTUALNE: nie trafiają do pliku xlsx.
 //
+// Świeżość: po każdej zmianie danych bumpSheetDataStamp (core.js) woła dcDataChanged, a rysowanie
+// tabeli i filtrowanie wołają dcRefresh. Liczą się tylko wiersze, w których zmieniła się kolumna
+// użyta w wyrażeniu, więc wpis w 15 tys. wierszy nie przelicza całej kolumny.
+//
 // Bezpieczeństwo wyrównania: żadna inna funkcja nie zmienia liczby kolumn po
 // wczytaniu (edit-tools edytuje tylko wartości), więc usuwanie sprowadza się do
 // odcięcia ostatnich N kolumn (dcAppliedCount).
@@ -28,8 +32,14 @@ let dcIdSeq = 1;
 let dcSheetTableCache = new Map(); // (sheet\0headerRow) -> { headers, rows } innego arkusza
 let dcKeyMapCache = new Map();     // (sheet\0headerRow\0keyIdx) -> Map(normKey -> rowIndex)
 
+// Co jest teraz dopisane do tabeli: { wb, sheet, cols: [{ def, ast, colMap, deps, lookup }] }
+/** @type {{ wb: any, sheet: string, cols: any[] } | null} */
+let dcPlan = null;
+let dcSourceStamp = -1;            // pokolenie danych (sheetDataStamp), przy którym sprawdzono źródła wyszukiwania
+let dcLookupReads = new Map();     // (sheet\0headerRow) -> { sheetName, headerRow, cols: Set, seen: wartości przy ostatnim liczeniu }
+
 function dcNextId() { return dcIdSeq++; }
-function dcClearCaches() { dcSheetTableCache.clear(); dcKeyMapCache.clear(); }
+function dcClearCaches() { dcSheetTableCache.clear(); dcKeyMapCache.clear(); dcLookupReads.clear(); }
 
 /* ============================ tokenizer / parser ============================ */
 // Jak cfTokenize, ale rozpoznaje `[Nagłówek]` jako referencję kolumny, akceptuje
@@ -271,10 +281,15 @@ function dcGetKeyMap(sheetName, headerRow, keyIdx) {
 }
 
 function dcLookup(key, sheetName, keyCol, retCol, headerRow) {
+  const readKey = sheetName + " " + headerRow;
+  let read = dcLookupReads.get(readKey);
+  if (!read) dcLookupReads.set(readKey, read = { sheetName, headerRow, cols: new Set(), seen: null });
   const table = dcGetSheetTable(sheetName, headerRow);
   if (!table) return CF_ERR; // brak arkusza
   const keyIdx = dcResolveColIndex(table.headers, keyCol);
   const retIdx = dcResolveColIndex(table.headers, retCol);
+  if (keyIdx >= 0) read.cols.add(keyIdx);
+  if (retIdx >= 0) read.cols.add(retIdx);
   if (keyIdx < 0 || retIdx < 0) return CF_ERR; // zła nazwa kolumny
   const map = dcGetKeyMap(sheetName, headerRow, keyIdx);
   const r = map.get(dcNormKey(key));
@@ -283,11 +298,37 @@ function dcLookup(key, sheetName, keyCol, retCol, headerRow) {
   return val == null ? null : val;
 }
 
+// Surowe wartości nagłówka i użytych kolumn — tylko do porównania „czy źródło się zmieniło” (bez budowania tabeli).
+function dcReadSource({ sheetName, headerRow, cols }) {
+  const sheet = workbook && workbook.Sheets ? workbook.Sheets[sheetName] : null;
+  if (!sheet || !sheet["!ref"]) return [];
+  const { e } = XLSX.utils.decode_range(sheet["!ref"]);
+  const out = [];
+  for (let c = 0; c <= e.c; c++) out.push(sheet[XLSX.utils.encode_col(c) + headerRow]?.v);
+  cols.forEach((c) => {
+    const letter = XLSX.utils.encode_col(c);
+    for (let r = headerRow + 1; r <= e.r + 1; r++) out.push(sheet[letter + r]?.v);
+  });
+  return out;
+}
+
+function dcLookupSourcesChanged() {
+  for (const read of dcLookupReads.values()) {
+    const now = dcReadSource(read);
+    if (!read.seen || read.seen.length !== now.length || now.some((v, i) => v !== read.seen[i])) return true;
+  }
+  return false;
+}
+
 /* ============================ wartość → komórka ============================ */
 
+let dcNumFmt = { loc: "", fmt: /** @type {Intl.NumberFormat | null} */ (null) }; // budowa formatera kosztuje więcej niż całe wyrażenie
 function dcFormatNumber(n) {
   const loc = (typeof I18N !== "undefined" && I18N[currentLang] && I18N[currentLang].locale) || "pl-PL";
-  try { return new Intl.NumberFormat(loc, { maximumFractionDigits: 6 }).format(n); } catch { return String(n); }
+  try {
+    if (!dcNumFmt.fmt || dcNumFmt.loc !== loc) dcNumFmt = { loc, fmt: new Intl.NumberFormat(loc, { maximumFractionDigits: 6 }) };
+    return dcNumFmt.fmt.format(n);
+  } catch { return String(n); }
 }
 function dcDisplayValue(v) {
   if (v && v.__na) return t("derivedNa");
@@ -352,8 +393,8 @@ function applyDerivedColumns(opts = {}) {
   if (typeof currentHeaders === "undefined" || !Array.isArray(currentHeaders)) return;
   removeDerivedColumns();
   dcClearCaches();
+  dcPlan = { wb: workbook, sheet: currentSheetName, cols: [] };
   const hasSheet = currentHeaders.length > 0 && Array.isArray(baseRows);
-  let applied = 0;
   if (hasSheet) {
     derivedColumns.forEach((def) => {
       if (!def || !def.expr || !String(def.expr).trim()) { def._error = "empty"; return; }
@@ -366,23 +407,123 @@ function applyDerivedColumns(opts = {}) {
       if (typeof currentHeaderStyles !== "undefined" && Array.isArray(currentHeaderStyles)) currentHeaderStyles.push(null);
       if (typeof currentSheetColWidths !== "undefined" && Array.isArray(currentSheetColWidths)) currentSheetColWidths.push(null);
       const colMap = dcBuildColMap(currentHeaders); // zawiera kolumny bazowe + wcześniejsze wyliczane
-      let errRows = 0;
-      baseRows.forEach((row) => {
-        let val = parseErr ? CF_ERR : CF_ERR;
-        if (!parseErr) { try { val = dcEval(ast, { row, colMap }); } catch { val = CF_ERR; } }
-        if (val && val.__cfError) errRows++;
-        if (Array.isArray(row.values)) row.values.push(dcStorableValue(val));
-        if (Array.isArray(row.display)) row.display.push(dcDisplayValue(val));
-        if (Array.isArray(row.cellStyles)) row.cellStyles.push(null);
-      });
-      def._errRows = errRows;
-      applied++;
+      const uses = dcColumnUses(ast);
+      const deps = [...new Set(uses.names.map((n) => colMap.get(n)))].filter((i) => i !== undefined && i !== currentHeaders.length - 1);
+      dcPlan?.cols.push({ def, ast, colMap, deps, lookup: uses.lookup });
     });
+    dcAppliedCount = dcPlan.cols.length;
+    dcFillRows(true);
   }
-  dcAppliedCount = applied;
   dcPersist();
   if (!opts.silent) dcRefreshDependents();
   dcRenderPanel();
+}
+
+// Które kolumny czyta wyrażenie i czy zagląda do innego arkusza.
+function dcColumnUses(ast) {
+  const out = { names: /** @type {string[]} */ ([]), lookup: false };
+  const walk = (node) => {
+    if (!node) return;
+    if (node.k === "col") out.names.push(node.v.trim().toLowerCase());
+    if (node.k === "call" && /^(LOOKUP|WYSZUKAJ|VLOOKUP|WYSZUKAJ\.PIONOWO)$/.test(node.name)) out.lookup = true;
+    [node.a, node.b, ...(node.args || [])].forEach(walk);
+  };
+  walk(ast);
+  return out;
+}
+
+// Liczy komórki kolumn wyliczanych w wierszach, których dane wejściowe się zmieniły (all = we wszystkich).
+// row._dc = z czego policzono ten wiersz; świeżo zbudowany wiersz (przebudowa, wstawienie) go nie ma.
+function dcFillRows(all, checkSource = false) {
+  const changed = new Set();
+  const { cols } = /** @type {{ cols: any[] }} */ (dcPlan);
+  const first = currentHeaders.length - cols.length;
+  const staleSource = all || (checkSource && dcSourceStamp !== sheetDataStamp && dcLookupSourcesChanged());
+  if (all || checkSource) dcSourceStamp = sheetDataStamp;
+  if (staleSource && !all) dcClearCaches();
+  const errRows = cols.map(() => 0);
+  baseRows.forEach((row) => {
+    const { values, rawValues, display, cellStyles } = row;
+    if (!Array.isArray(values)) return;
+    const memo = row._dc || (row._dc = []);
+    // pusty wiersz roboczy zostaje pusty: po tym row-grow.js poznaje, że można go sprzątnąć
+    const blank = row.isDraftRow && values.slice(0, first).every((v) => v === null || v === undefined || v === "");
+    cols.forEach(({ ast, colMap, deps, lookup }, k) => {
+      const at = first + k;
+      const was = memo[k];
+      if (was && !all && !(lookup && staleSource) && was.blank === blank && values[at] === was.out && deps.every((d, i) => values[d] === was.in[i])) {
+        if (was.err) errRows[k]++;
+        return;
+      }
+      values[at] = null; // kolumna odwołująca się do samej siebie nie może brać poprzedniego wyniku
+      let val = blank ? null : CF_ERR;
+      if (ast && !blank) { try { val = dcEval(ast, { row, colMap }); } catch { val = CF_ERR; } }
+      const err = !!(val && val.__cfError);
+      if (err) errRows[k]++;
+      const out = dcStorableValue(val);
+      values[at] = out;
+      if (Array.isArray(rawValues) && rawValues !== values) rawValues[at] = out;
+      if (Array.isArray(display)) display[at] = dcDisplayValue(val);
+      if (Array.isArray(cellStyles) && !was) cellStyles[at] = null;
+      memo[k] = { in: deps.map((d) => values[d]), out, err, blank };
+      changed.add(row);
+    });
+  });
+  if (staleSource) dcLookupReads.forEach((read) => { read.seen = dcReadSource(read); });
+  const badges = cols.some(({ def }, k) => def._errRows !== errRows[k]);
+  cols.forEach(({ def }, k) => { def._errRows = errRows[k]; });
+  if (badges && !all) dcRenderList();
+  // sumy i panele mogły się już policzyć ze starym wynikiem wyszukiwania
+  if (staleSource && !all && changed.size) { bumpSheetDataStamp(); dcSourceStamp = sheetDataStamp; }
+  return changed;
+}
+
+// Dopasuj kolumny wyliczane do bieżących danych. Zwraca wiersze, w których coś się zmieniło.
+function dcRefresh(checkSource = true) {
+  if (!dcPlan || !dcAppliedCount || dcPlan.wb !== workbook || dcPlan.sheet !== currentSheetName) return null;
+  const first = currentHeaders.length - dcAppliedCount;
+  if (dcPlan.cols.some(({ def }, k) => currentHeaders[first + k] !== def._appliedName)) return null; // trwa wymiana kolumn
+  return dcFillRows(false, checkSource);
+}
+
+// Wołane przez bumpSheetDataStamp: raz na koniec bieżącego zadania, czyli gdy zmiana jest już w wierszach.
+// Źródła wyszukiwania (całe kolumny, często innego arkusza) sprawdza chwilę później, żeby pisanie na to nie czekało.
+let dcRefreshQueued = false;
+let dcSourceTimer = 0;
+function dcDataChanged() {
+  if (!dcAppliedCount) return;
+  if (dcLookupReads.size && !dcSourceTimer) dcSourceTimer = window.setTimeout(dcCheckSources, COLUMN_PROFILES_DELAY_MS);
+  if (dcRefreshQueued) return;
+  dcRefreshQueued = true;
+  queueMicrotask(() => {
+    dcRefreshQueued = false;
+    const changed = dcRefresh(false);
+    if (changed && changed.size) dcPatchTable(changed);
+  });
+}
+function dcCheckSources() {
+  const rest = COLUMN_PROFILES_DELAY_MS - (performance.now() - handsAt);
+  dcSourceTimer = rest > 0 ? window.setTimeout(dcCheckSources, rest) : 0;
+  if (dcSourceTimer) return;
+  const changed = dcRefresh();
+  if (changed && changed.size) dcPatchTable(changed);
+}
+
+// Zwykły wpis nie rysuje tabeli od nowa (zamknąłby otwarty edytor), więc podmieniamy same teksty —
+// także w wierszach odłączonych przy przewijaniu, bo te wracają bez przebudowy.
+function dcPatchTable(changed) {
+  if (currentDisplayModel?.mode !== "wide") return; // widok „long” nie pokazuje kolumn wyliczanych
+  const first = currentHeaders.length - dcAppliedCount;
+  let patched = false;
+  _rowNodeCache.forEach((tr) => {
+    const row = tr._swbRow;
+    if (!changed.has(row)) return;
+    for (let td = tr.lastElementChild; td && Number(td.dataset.colIndex) >= first; td = td.previousElementSibling) {
+      const text = getDisplayValue(row, Number(td.dataset.colIndex));
+      if (td.textContent !== text) { td.textContent = text; patched = true; }
+    }
+  });
+  if (patched && typeof swbSpill !== "undefined") swbSpill.schedule();
 }
 
 // Po zmianie zbioru kolumn: odśwież selecty kolumn i przerysuj tabelę/analizy.
@@ -401,6 +542,7 @@ function dcRefreshDependents() {
 // wyczyść cache lookupów. Wołane PRZED applyDerivedColumns({silent:true}) w load path.
 function dcResetForNewSheet() {
   dcAppliedCount = 0;
+  dcPlan = null;
   dcClearCaches();
 }
 
@@ -521,8 +663,14 @@ function dcRenderPanel() {
   // selecty kreatora join opierają się na kolumnach BAZOWYCH (nie wyliczanych)
   dcFillSelect(dcJoinKeyColEl, dcBaseHeaders());
   dcPopulateJoinSheets();
+  dcRenderList();
+  if (dcClearAllBtn) dcClearAllBtn.classList.toggle("hidden", !derivedColumns.length);
+  if (dcRecalcBtn) dcRecalcBtn.classList.toggle("hidden", !derivedColumns.length);
+}
 
+function dcRenderList() {
   if (dcListEl) {
+    const focusAt = [...dcListEl.querySelectorAll("button")].indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     dcListEl.replaceChildren();
     if (!derivedColumns.length) {
       const empty = document.createElement("div");
@@ -568,9 +716,8 @@ function dcRenderPanel() {
         dcListEl.appendChild(item);
       });
     }
+    if (focusAt >= 0) dcListEl.querySelectorAll("button")[focusAt]?.focus({ preventScroll: true });
   }
-  if (dcClearAllBtn) dcClearAllBtn.classList.toggle("hidden", !derivedColumns.length);
-  if (dcRecalcBtn) dcRecalcBtn.classList.toggle("hidden", !derivedColumns.length);
 }
 
 function dcStartEdit(id) {

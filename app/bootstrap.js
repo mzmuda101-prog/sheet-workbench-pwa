@@ -23,11 +23,6 @@ document.querySelectorAll("details.panel").forEach((/** @type {HTMLDetailsElemen
         if (det.open) renderDirtyAnalysesForPanel(det.id);
       }));
     }
-    // Formula Workbench nie jest w ANALYSIS_PANELS — pierwszy raz pokaż pusty stan po otwarciu.
-    if (det.open && det.id === "panel-formula-workbench" && typeof renderFormulaWorkbench === "function"
-        && formulaWorkbenchSummaryEl && !formulaWorkbenchSummaryEl.childElementCount) {
-      renderFormulaWorkbench();
-    }
     if (!isSidebarOpen()) return;
     requestAnimationFrame(() => syncSidebarHandle()); // [EN] :has() width changes — no resize event; keep handle aligned
     window.setTimeout(() => syncSidebarHandle(), 260);
