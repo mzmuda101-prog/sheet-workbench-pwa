@@ -37,7 +37,7 @@ fingerprint() (
 FP="$(fingerprint)"
 if [ -n "$FP" ] && [ "$FP" = "$(cat "$PASSED" 2>/dev/null)" ]; then rm -f "$COUNTER"; exit 0; fi
 
-# Dwa przypadki bez ponownych testów, oba tylko dla wypchniętego kodu bez niezapisanych zmian
+# Trzy przypadki bez ponownych testów, wszystkie tylko dla wypchniętego kodu bez niezapisanych zmian
 # (nowe pliki .md to notatki i raporty, nie idą do wydania). Każda wątpliwość = testy.
 SHA="$(git rev-parse HEAD 2>/dev/null)"
 if ST="$(git status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$(printf '%s' "$ST" | grep -vE '^\?\? .*\.md"?$')" ] && [ -n "$(git branch -r --contains HEAD 2>/dev/null)" ]; then
@@ -46,7 +46,15 @@ if ST="$(git status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$(p
   MOVES="$(git log -g --format='[%gs]' HEAD 2>/dev/null)"
   if [ -n "$MOVES" ] && ! printf '%s\n' "$MOVES" | grep -qvE '^\[((reset|checkout|clone|branch): .*)?\]$'; then rm -f "$COUNTER"; exit 0; fi
   # 2. CI (ten sam check.sh) jest już zielone dla tego commita.
-  if [ "$(timeout 20 gh run list --workflow check.yml --commit "$SHA" --status success --limit 1 --json headSha --jq '.[].headSha' 2>/dev/null)" = "$SHA" ]; then rm -f "$COUNTER"; exit 0; fi
+  # 3. CI właśnie go sprawdza: bez zielonego CI i tak nic nie wejdzie do main. Porażkę CI odsyła ten, kto pilnuje PR.
+  # Awaria GitHuba, brak przebiegu, porażka, przerwanie i przebieg starszy niż 30 min = testy tutaj.
+  # Tuż po pushu przebieg pojawia się po chwili, stąd trzy próby.
+  for TRY in 1 2 3; do
+    CI="$(timeout 20 gh run list --workflow check.yml --commit "$SHA" --limit 1 --json headSha,status,conclusion,createdAt --jq '.[] | .headSha + " " + (if .conclusion == "success" or ((.status == "queued" or .status == "pending" or .status == "in_progress") and now - (.createdAt | fromdate) < 1800) then "ok" else "nie" end)' 2>/dev/null)" || break
+    if [ "$CI" = "$SHA ok" ]; then rm -f "$COUNTER"; exit 0; fi
+    [ -z "$CI" ] && [ "$TRY" -lt 3 ] || break
+    sleep 5
+  done
 fi
 
 FAILS=$(cat "$COUNTER" 2>/dev/null || echo 0)
