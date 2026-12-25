@@ -280,8 +280,9 @@ function rpIsVersion(cols, col) {
     && [...x.counts.keys()].every((v) => !RP_DOTTED_RE.test(v) || /^[1-9]\d?\.[1-9]/.test(v)));
 }
 
+// Krótszy cykl (ostatni bez „do”) wskazuje kolumnę poza tabelą: nie ma jej, więc nie ma dat.
 function rpHasDates(col) {
-  return col.dates.length + col.serials.length > 0;
+  return !!col && col.dates.length + col.serials.length > 0;
 }
 
 function rpValueKey(shown) {

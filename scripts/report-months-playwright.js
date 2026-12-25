@@ -598,6 +598,15 @@ async function roundThree(page) {
   // To samo w środku tabeli: druga grupa bez do2, za nią „Data wpisu”.
   r = await get(["Nr.", "Typ", ...G(""), "Osoba2", "od2", "Data wpisu", ...G("3")], N(6, (i) => { const x = row(i, []); return [...x.slice(0, 5), "Ola", i < 2 ? [2026, 5, 1] : null, [2026, 12, 1], ...x.slice(5, 8)]; }));
   ten("„Data wpisu” w środku, po grupie bez do2", r);
+  // Trzeci cykl nie ma jeszcze „do”, a po pierwszym stoi „Uwagi”: blok cyklu sięga poza tabelę, a Raport i tak się otwiera.
+  for (const [name, of] of [["od2", (h, g) => h + (g || "")], ["od 1", (h, g) => `${h} ${g + 1}`], ["C1_od", (h, g) => `C${g + 1}_${h}`]]) {
+    const first = name === "od2" ? (g) => (g ? g + 1 : 0) : (g) => g;
+    const H = (g, n = 3) => ["Osoba", "od", "do"].slice(0, n).map((h) => of(h, first(g)));
+    r = await get(["Lp.", ...H(0), "Uwagi", ...H(1), ...H(2, 2)], N(10, (i) => [i + 1, "Ala", [2026, 1, 1 + i], [2026, 1, 11 + i], "x", "Jan", [2026, 2, 1 + i], [2026, 2, 11 + i], "Ola", [2026, 3, 1 + i]]))
+      .catch((e) => ({ error: e.message.split("\n")[0] }));
+    check(`ucięty trzeci cykl i Uwagi, nagłówki ${name}: Raport się otwiera`, !r.error, r.error);
+    if (!r.error) same(`ucięty trzeci cykl i Uwagi, nagłówki ${name}: 30 dat`, r, { "2026-01": 10, "2026-02": 10, "2026-03": 10 });
+  }
   // Obca kwota z numerem grupy nie jest brakującą długością: 6 × 10 + 6 × 20 = 180, zaliczki 3000 osobno.
   r = await get(["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2", "Osoba3", "od3", "Zaliczka3"], N(6, (i) => [i + 1, "Ala", [2026, 1, 1 + i], 10, "Jan", [2026, 2, 1 + i], 20, "Ola", [2026, 3, 1 + i], 500]));
   check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
