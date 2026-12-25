@@ -494,6 +494,115 @@ async function formats(page) {
   same("prawdziwy plik", await read(page), { ...eight, "2026-05": 8 });
 }
 
+// Runda 3 recenzji: suma obok części, numery wersji, kwoty z „do” i „od” w nazwie, data całego wiersza obok uciętej grupy.
+async function roundThree(page) {
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const get = async (head, rows, extra = {}) => { await load(page, [{ head, rows, ...extra }]); return read(page); };
+  const has = (name, got, want) => check(name, Object.entries(want).every(([k, v]) => sorted({ x: got[k] }) === sorted({ x: v })), Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])));
+  const region = (i) => (i % 2 ? "A" : "B");
+  const list = (o) => sorted(o || {});
+  let r;
+
+  // 1. „Netto” to pierwsza grupa tylko wtedy, gdy dalsze numery są jej ciągiem dalszym (2, 3…). 8 i 23, lata i 1, 2 to części sumy.
+  // Netto 8: 100, 110, 120, 130 = 460; Netto 23: 4 × 50 = 200; razem 660. VAT: 4 × 8 + 4 × 12 = 80.
+  const parts = (i) => [100 + 10 * i, 8, 50, 12];
+  r = await get(["Faktura", "Region", "Netto", "VAT", "Netto 8", "VAT 8", "Netto 23", "VAT 23"], N(4, (i) => { const p = parts(i); return [`F${i}`, region(i), p[0] + p[2], p[1] + p[3], ...p]; }));
+  check("rejestr VAT: suma nie dodaje się do części", list(r.nums) === list({ Netto: 660, "Netto (2 kol.)": 660, VAT: 80, "VAT (2 kol.)": 80 }), r.nums);
+  check("rejestr VAT: netto wg regionu", list(r.byGroup) === list({ A: 340, B: 320 }), r.byGroup);
+  for (const [name, order] of [["na początku", (t, p) => [...t, ...p]], ["na końcu", (t, p) => [...p, ...t]]]) {
+    r = await get(["Produkt", "Region", ...order(["Sprzedaż", "Koszt"], ["Sprzedaż 2025", "Koszt 2025", "Sprzedaż 2026", "Koszt 2026"])],
+      N(4, (i) => { const p = parts(i); return [`P${i}`, region(i), ...order([p[0] + p[2], p[1] + p[3]], p)]; }));
+    check(`tabela roczna, razem ${name}`, list(r.nums) === list({ "Sprzedaż": 660, "Sprzedaż (2 kol.)": 660, Koszt: 80, "Koszt (2 kol.)": 80 }), r.nums);
+  }
+  // Obok stoi inna powtórzona kolumna z numerem 2: nie robi z „Netto” pierwszej grupy.
+  r = await get(["Region", "Kw2_Plan", "Netto", "VAT", "Netto 8", "VAT 8", "Netto 23", "VAT 23", "Kw2_Plan"], N(4, (i) => { const p = parts(i); return [region(i), 1000 + 7 * i, p[0] + p[2], p[1] + p[3], ...p, 2000 + 9 * i]; }));
+  check("rejestr VAT obok Kw2_Plan: suma liczona raz", r.nums.Netto === 660 && r.nums["Netto (2 kol.)"] === 660 && r.nums.VAT === 80, r.nums);
+  // „Kwota1” i „Kwota” obok planu z lat nie robią z „Plan” pierwszej części, a „Data 2” z „Plan 2” nie łączy „Plan” z „Plan 1”.
+  r = await get(["Region", "Plan", "Koszt", "Plan2025", "Koszt2025", "Plan2026", "Koszt2026", "Kwota1", "Uwagi", "Kwota"], N(4, (i) => { const p = parts(i); return [region(i), p[0] + p[2], p[1] + p[3], ...p, 1000 + 7 * i, "x", 5000 + 11 * i]; }));
+  check("plan z lat obok Kwota1 i Kwota", r.nums.Plan === 660 && r.nums["Plan (2 kol.)"] === 660 && r.nums.Kwota1 === 4042 && r.nums.Kwota === 20066, r.nums);
+  r = await get(["Typ", "Data", "Plan", "Koszt", "Plan1", "Koszt1", "Plan2", "Koszt2", "Data 2"], N(4, (i) => { const p = parts(i); return [region(i), [2026, 3, 1 + i], p[0] + p[2], p[1] + p[3], ...p, [2026, 5, 1 + i]]; }));
+  check("Plan obok Plan1 i Plan2, a dalej Data 2", r.nums.Plan === 660 && r.nums["Plan (2 kol.)"] === 660, r.nums);
+  check("Data i Data 2 obok sum to dwie osobne daty", list(r.all) === list({ "2026-03": 4 }), r.all);
+  // Części planu są grupami, ale nie robią grup z dwóch dat „Koniec”, które stoją z dala od siebie.
+  r = await get(["Typ", "Koniec", "Status", "Kwota1", "Plan", "Koszt", "Plan8", "Koszt8", "Plan23", "Koszt23", "Koniec", "Kwota1"], N(4, (i) => { const p = parts(i); return [region(i), [2026, 3, 1 + i], "x", 1000 + 7 * i, p[0] + p[2], p[1] + p[3], ...p, [2026, 5, 1 + i], 5000 + 11 * i]; }));
+  check("dwie daty Koniec obok planu z części to nie grupy", r.nums.Kwota1 === 4042 && r.nums.Plan === 660 && list(r.all) === list({ "2026-03": 4 }), { nums: r.nums, all: r.all });
+  r = await get(["Klient", "Region", "Kwota"], N(4, (i) => [`K${i}`, region(i), [100, 1905, 250, 400][i]]));
+  check("kwota 1905 to nie data z 1905 roku", r.nums.Kwota === 2655, r.nums);
+  // Cały projekt 100 dni, etap 1: 10 dni, etap 2: 20 dni. Czas trwania to 100 dni; miesiące jak w panelu z main (wszystkie starty).
+  r = await get(["Projekt", "Region", "Start", "Koniec", "Start 1", "Koniec 1", "Start 2", "Koniec 2"],
+    N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]));
+  same("projekt i jego etapy", r, { "2026-01": 12, "2026-02": 6 });
+  check("projekt i jego etapy: czas projektu, bez etapów", JSON.stringify((r.compare || []).map(([, d]) => d && [d.n, d.avg])) === "[[3,100],[3,100]]", r.compare);
+  // Osoba przy częściach zostaje swoja: „Osoba 1” ma Długość 1, a nie „Osoba” z całości.
+  r = await get(["Nr.", "Osoba", "Długość", "Osoba 1", "Długość 1", "Osoba 2", "Długość 2"], N(4, (i) => [i + 1, "Szef", 30 + 5 * i, "Ala", 10 + 5 * i, "Jan", 20]));
+  check("części z osobami: długość razem i w częściach", list(r.nums) === list({ "Długość": 150, "Długość (2 kol.)": 150 }), r.nums);
+  // Brakująca grupa w środku: od, od2, od4 (i od, od3, od4) to nadal jedno pole.
+  for (const nos of [["", "2", "4"], ["", "3", "4"], ["", "3"]]) {
+    const { sheet, want } = groupSheet(nos.map((no) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + no])));
+    r = await get(sheet.head, sheet.rows);
+    same(`grupy ${nos.map((x) => x || "1").join(", ")}`, r, want.months);
+    check(`grupy ${nos.map((x) => x || "1").join(", ")}: suma, czas i osoby`, Object.values(r.nums)[0] === want.total && list(r.byGroup) === list(want.sum) && list(r.duration?.e) === list(want.days), [r.nums, r.byGroup, r.duration]);
+  }
+
+  // 2. Numery wersji nie są datą nigdzie w Raporcie.
+  const T = (t) => ({ t });
+  r = await get(["Typ", "Wersja", "Data"], [["A", "1.2.24", [2026, 1, 5]], ["A", "1.2.25", [2026, 2, 5]], ["A", "1.3.25", [2026, 3, 5]], ["B", "2.1.24", [2026, 1, 10]], ["B", "2.2.25", [2026, 2, 10]], ["B", "2.3.25", null]]);
+  same("Wersja obok Daty", r, { "2026-01": 2, "2026-02": 2, "2026-03": 1 });
+  check("Wersja obok Daty: stan wg Daty, bez czasu trwania", r.state?.mode === "activity" && !(r.compare || []).some(([, d]) => d) && !r.duration, [r.state, r.compare, r.duration]);
+  for (const [name, h, v] of [["Wersja", "Wersja", ["1.2.24", "1.2.25", "2.1.26"]], ["Wersja z zerem", "Wersja", ["1.02.24", "1.2.25", "2.1.26"]], ["Kod", "Kod", ["10.01.12", "10.02.12", "11.01.13"]], ["Program", "Program", ["1.2.24", "1.2.25", "2.1.26"]]]) {
+    r = await get(["Produkt", h, "Kwota"], N(3, (i) => [`P${i}`, v[i], 10 + 5 * i]));
+    has(`${name}: tabela bez dat nie ma miesięcy ani stanu`, r, { all: {}, bars: [], state: null, periods: null });
+  }
+  r = await get(["Klient", "Program", "Wersja", "Program2", "Wersja2"], N(6, (i) => [`K${i}`, "X", `1.${i + 1}.24`, "Y", `2.${i + 1}.25`]));
+  has("Wersja w grupach: brak miesięcy i stanu", r, { all: {}, state: null, periods: null });
+  // Wersja stoi dopiero w drugim bloku kolumn: nie robi z niego cyklu.
+  r = await get(["od", "Osoba", "Sprzedaż", "Koszt", "Sprzedaż 8", "Wersja", "Koszt 8", "Sprzedaż 23", "Koszt 23", "Typ"], N(8, (i) => { const p = parts(i); return [[2026, 1 + i, 3], `Osoba ${i % 3}`, p[0] + p[2], p[1] + p[3], p[0], `${1 + (i % 9)}.${1 + i}.24`, p[1], p[2], p[3], region(i)]; }));
+  check("Wersja w drugim bloku: okresy tylko z kolumny od", list(r.periods?.sources) === list(["„od”"]) && r.state?.mode !== "records", [r.periods, r.state]);
+  for (const h of ["Termin", "Zwrot"]) {
+    same(`${h} „05.05.26” i „12.11.26”`, await get(["Klient", "Region", h], ["05.05.26", "12.11.26", "06.05.26", "13.11.26"].map((v, i) => [`K${i}`, region(i), T(v)])), { "2026-05": 2, "2026-11": 2 });
+  }
+  same("Montaż „05.05.26” i „12.11.26”", await get(["Klient", "Region", "Montaż"], ["05.05.26", "12.11.26", "06.05.26", "13.11.26"].map((v, i) => [`K${i}`, region(i), T(v)])), { "2026-05": 2, "2026-11": 2 });
+
+  // 3. Kwoty 30000–45000 w kolumnach z „do” i „od” w nazwie to pieniądze: 30000 + 35000 + 40000 + 45000 = 150000.
+  for (const h of ["Kwota do zapłaty", "Do zapłaty", "Dopłata od klienta", "Zaliczka od firmy", "Cena od", "Przebieg do", "Termin (zł)", "Zwrot", "Paid to date"]) {
+    r = await get(["Klient", h, "Ilość"], N(4, (i) => [`K${i}`, 30000 + 5000 * i, 2]));
+    has(`„${h}”: kwoty, nie oś czasu`, r, { all: {}, bars: [], state: null, periods: null });
+    check(`„${h}”: suma 150000`, r.nums[h] === 150000, r.nums);
+  }
+  r = await get(["Klient", "Rata", "Do zapłaty", "Rata2", "Do zapłaty2"], N(4, (i) => [`K${i}`, 5, 30000 + 5000 * i, 7, 31000 + 5000 * i]));
+  has("„Do zapłaty” w grupach: kwoty, nie oś czasu", r, { all: {}, periods: null });
+  check("„Do zapłaty” w grupach: suma 304000", r.nums["Do zapłaty (2 kol.)"] === 304000, r.nums);
+  r = await get(["Klient", "Region", "Dopłata od klienta", "Do zapłaty"], N(6, (i) => [`K${i}`, region(i), 30000 + 1000 * i, 40000 + 1000 * i]));
+  has("„Dopłata od klienta” i „Do zapłaty” to nie początek i koniec", r, { all: {}, duration: null, state: null });
+  r = await get(["Klient", "Region", "Data", "Do zapłaty"], N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], 40000 + 1000 * i]));
+  // Gołe numery Excela w dalszej grupie: 46023 = 1 sty 2026, 46054 = 1 lut 2026; każda para trwa 10 dni.
+  const serials = await get(["Nr.", "Typ", "od", "do", "C2_od", "C2_do", "od2", "do2"], N(4, (i) => [i + 1, region(i), [2026, 1, 1 + i], [2026, 1, 11 + i], null, null, 46054 + i, 46064 + i]));
+  same("gołe numery w od2", serials, { "2026-01": 4, "2026-02": 4 });
+  check("gołe numery w od2 i do2: czas 10 dni", list(serials.duration?.e) === list({ A: [4, 10], B: [4, 10] }), serials.duration);
+  same("„Do zapłaty” obok Daty", r, Object.fromEntries(N(6, (i) => [`2026-0${1 + i}`, 1])));
+  check("„Do zapłaty” obok Daty: bez stanu i czasu z kwot", r.state?.mode === "activity" && !(r.compare || []).some(([, d]) => d), [r.state, r.compare]);
+
+  // 4. Data całego wiersza obok grupy bez „do” nie jest jej końcem. Grupy 1 i 2: po 10 dni, w ostatniej 2 otwarte.
+  const row = (i, tail) => [i + 1, i < 3 ? "A" : "B", "Ala", [2026, 1, 1 + i], [2026, 1, 11 + i], "Jan", [2026, 2, 1 + i], [2026, 2, 11 + i], ...(i < 2 ? ["Ola", [2026, 5, 1]] : [null, null]), ...tail];
+  const cut = { "2026-01": 6, "2026-02": 6, "2026-05": 2 };
+  const ten = (name, d) => {
+    same(name, d, cut);
+    check(`${name}: czas 10 dni`, list(d.duration?.e) === list({ A: [6, 10], B: [6, 10] }), d.duration);
+    check(`${name}: porównanie 10 dni`, JSON.stringify((d.compare || []).map(([, x]) => x && [x.n, x.avg])) === "[[6,10],[6,10]]", d.compare);
+  };
+  const G = (n) => ["Osoba", "od", "do"].map((h) => h + n);
+  for (const h of ["Data wpisu", "Data aktualizacji", "Do kiedy", "Do zapłaty3"]) {
+    ten(`„${h}” za uciętą grupą`, await get(["Nr.", "Typ", ...G(""), ...G("2"), "Osoba3", "od3", h], N(6, (i) => row(i, [h === "Do zapłaty3" ? 47000 : [2026, 12, 1]]))));
+  }
+  ten("te same nagłówki, „Data wpisu” za uciętą grupą", await get(["Nr.", "Typ", ...G(""), ...G(""), "Osoba", "od", "Data wpisu"], N(6, (i) => row(i, [[2026, 12, 1]]))));
+  // To samo w środku tabeli: druga grupa bez do2, za nią „Data wpisu”.
+  r = await get(["Nr.", "Typ", ...G(""), "Osoba2", "od2", "Data wpisu", ...G("3")], N(6, (i) => { const x = row(i, []); return [...x.slice(0, 5), "Ola", i < 2 ? [2026, 5, 1] : null, [2026, 12, 1], ...x.slice(5, 8)]; }));
+  ten("„Data wpisu” w środku, po grupie bez do2", r);
+  // Obca kwota z numerem grupy nie jest brakującą długością: 6 × 10 + 6 × 20 = 180, zaliczki 3000 osobno.
+  r = await get(["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2", "Osoba3", "od3", "Zaliczka3"], N(6, (i) => [i + 1, "Ala", [2026, 1, 1 + i], 10, "Jan", [2026, 2, 1 + i], 20, "Ola", [2026, 3, 1 + i], 500]));
+  check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
+}
+
 async function random(page) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     let x = seed * 48271;
@@ -525,7 +634,7 @@ async function random(page) {
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   // Niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, random].map(async (part) => {
+  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, random].map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
