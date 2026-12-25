@@ -8224,6 +8224,7 @@ body.rp-active { overflow: hidden; }
   .rp-look > .rp-accents { order: 1; grid-column: 1 / -1; }
   .rp-look > .btn { justify-self: start; min-width: 44px; min-height: 40px; }
 }
+.rp-overlay .btn[inert], .rp-look[inert] > *, .rp-scope-bar[inert], .rp-content-panel[inert] { opacity: 0.45; } /* trwa zapis PDF */
 .rp-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted-strong); }
 /* Selecty z kolorami motywu — natywny select w ciemnym motywie miał białe tło i jasny tekst. */
 .rp-field select,

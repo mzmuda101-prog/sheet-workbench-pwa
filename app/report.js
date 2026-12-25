@@ -70,6 +70,7 @@ let rpTableOrient = "auto";  // orientacja w trybie tabeli (na tę sesję, nie z
 let rpTableLayout = "split";  // układ szerokiej tabeli w trybie tabeli (też na jedno otwarcie)
 let rpPageCount = 1;
 let rpBusy = false;
+let rpRenderNo = 0;          // rośnie przy każdej przebudowie i zamknięciu podglądu
 // Wybór użytkownika („auto” też) i orientacja, która z niego wychodzi.
 function rpOrientChoice() {
   return rpMode === "table" ? rpTableOrient : rpPrefs.orient;
@@ -1973,6 +1974,7 @@ function rpDefaultTitle() {
 
 function rpRender() {
   if (!rpPageEl || !rpData) return;
+  rpRenderNo++;
   const d = rpData;
   rpPageEl.dataset.style = rpPrefs.style;
   rpPageEl.dataset.size = rpPrefs.size;
@@ -2156,12 +2158,15 @@ function rpRepeatingGroup() {
 function rpGroupLabels(group) {
   const ws = workbook && workbook.Sheets[currentSheetName];
   const top = (currentHeaderRow || 1) - 1;
+  const kept = new Set(SwbReportLayout.separateBlocks(group.blocks));
   for (let r = top - 1; ws && r >= Math.max(0, top - 4); r--) {
-    const labels = group.blocks.map((b) => {
+    const labels = group.blocks.map((b, i) => {
+      if (!kept.has(i)) return "";
       const m = currentMerges.find((x) => x.s.r <= r && x.e.r >= r && x.s.c <= b.startAbs && x.e.c >= b.startAbs);
-      if (m) return m.s.c === b.startAbs && m.e.c <= b.endAbs ? getCellDisplayText(ws, m.s.r, m.s.c) : "";
-      for (let c = b.startAbs + 1; c <= b.endAbs; c++) if (getCellDisplayText(ws, r, c)) return "";
-      return getCellDisplayText(ws, r, b.startAbs);
+      if (m && (m.s.c !== b.startAbs || m.e.c > b.endAbs)) return "";
+      // Reszta wiersza nad blokiem musi być pusta, inaczej to podtytuł części bloku, a nie jego nazwa.
+      for (let c = (m ? m.e.c : b.startAbs) + 1; c <= b.endAbs; c++) if (getCellDisplayText(ws, r, c)) return "";
+      return m ? getCellDisplayText(ws, m.s.r, m.s.c) : getCellDisplayText(ws, r, b.startAbs);
     });
     const real = labels.filter(Boolean);
     if (real.length >= 2 && new Set(real).size === real.length) return labels;
@@ -2190,7 +2195,8 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
   const names = need.map((c) => (typeof exportColLabel === "function" ? exportColLabel(headers[c], c) : String(headers[c] ?? "")));
   const short = names.slice(); // nazwa pod etykietą grupy: „od”, a nie „od3”
   const groups = plan ? plan.groups.map((g) => ({ ...g, cols: map(g.cols) })) : null;
-  if (groups) groups.forEach((g) => g.cols.forEach((c, i) => { if (c >= 0 && plan.fields[i]) short[c] = plan.fields[i]; }));
+  // Tylko przy powtarzającym się bloku: grupy z różnymi kolumnami („Osoba” / „Adres”) mają własne nazwy.
+  if (groups && plan.repeating) groups.forEach((g) => g.cols.forEach((c, i) => { if (c >= 0 && plan.fields[i]) short[c] = plan.fields[i]; }));
   // Podsumowania („Razem”) to pojedyncze wiersze; gdy „jest nimi” spora część tabeli, to są zwykłe dane.
   let totals = plan && typeof swbIsTotalRow === "function" ? rows.map((row) => swbIsTotalRow(row)) : [];
   if (totals.filter(Boolean).length > Math.max(3, rows.length / 10)) totals = [];
@@ -3450,6 +3456,7 @@ function closeReport() {
   rpToggleContentPanel(false);
   rpOpenedForPrint = false;
   rpIsOpen = false;
+  rpRenderNo++;
   document.getElementById("rpPrintPage")?.remove();
   rpOverlayEl.classList.add("hidden");
   document.body.classList.remove("rp-active");
@@ -3713,7 +3720,11 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   rpBusy = true;
   const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });
-  const noteBefore = rpFitNoteEl ? rpFitNoteEl.textContent : "";
+  // Strony powstają po kolei z podglądu, więc do końca zapisu nie wolno go przebudować. Zostaje tylko
+  // „Zamknij” (i Esc): przerywa zapis.
+  const locked = [rpContentBtn, document.getElementById("rpLook"), rpScopeBarEl, rpContentPanelEl].filter(Boolean);
+  locked.forEach((el) => { el.inert = true; });
+  const render = rpRenderNo;
   const transformBefore = rpPageEl.style.transform;
   // Kartki z „Podziel na strony”: przy obrazie jednej strony treść pozostałych pomijamy (stała wysokość
   // trzyma układ). Bez tego każda strona kopiowała całą tabelę i czas rósł z kwadratem liczby stron.
@@ -3737,6 +3748,7 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     for (let k = 0; k < rpPageCount; k++) {
       if (rpFitNoteEl) rpFitNoteEl.textContent = t("rpPdfProgress", { n: k + 1, all: rpPageCount });
       await new Promise((r) => setTimeout(r, 0)); // oddaj wątek — pasek postępu ma się odświeżyć
+      if (!rpIsOpen || render !== rpRenderNo) return null;
       const from = k * (P + G);
       const away = new Set(sheets.filter((s) => s.top + s.h <= from || s.top >= from + P).map((s) => s.el));
       const canvas = await window.html2canvas(rpPageEl, {
@@ -3753,6 +3765,7 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
       canvas.width = 0; // zwolnij pamięć od razu (iPad)
       canvas.height = 0;
     }
+    if (!rpIsOpen || render !== rpRenderNo) return null;
     const mmToPt = (mm) => (mm / 25.4) * 72;
     const blob = rpBuildPdf(images, mmToPt(w), mmToPt(h));
     const name = rpSafeFileName(rpTitle || rpDefaultTitle(), "pdf");
@@ -3762,15 +3775,17 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     }
     return { blob, name, pages: images.length };
   } catch (e) {
+    if (!rpIsOpen || render !== rpRenderNo) return null; // zamknięty w trakcie: to nie jest błąd
     console.warn("PDF", e);
     toast(t("rpPdfFailed"), "error", { details: e?.message });
     return null;
   } finally {
-    rpPageEl.style.transform = transformBefore;
+    rpPageEl.style.transform = transformBefore; // zgodnie z rpMeasureScale, także gdy podgląd już zamknięto
     sheets.forEach((s) => { s.el.style.height = ""; });
-    if (rpFitNoteEl) rpFitNoteEl.textContent = noteBefore;
+    locked.forEach((el) => { el.inert = false; });
     buttons.forEach((b) => { b.disabled = false; });
     rpBusy = false;
+    rpFit(); // skala i liczba stron od nowa, bo w trakcie mógł zmienić się rozmiar okna
   }
 }
 
@@ -3823,7 +3838,7 @@ if (rpOverlayEl) {
     closeReport();
   }, true);
 }
-window.addEventListener("resize", () => { if (rpIsOpen) rpFit(); });
+window.addEventListener("resize", () => { if (rpIsOpen && !rpBusy) rpFit(); });
 
 // Hook testowy.
 window.__report = {

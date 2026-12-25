@@ -53,6 +53,25 @@ function sheetData(kind) {
     for (let r = 1; r <= 20; r++) aoa.push([`ZL-2026-${r}`, ...Array.from({ length: 6 }, (_, i) => ["Aleksandra Nowak", "Bielsko-Biała 12", "Gotowe do wydania"][i % 3])]);
     return { aoa, merges, headerRow: 2 };
   }
+  if (kind === "dwa-wiersze" || kind === "podtytuly") {
+    // Scalenia w dwóch wierszach nad nagłówkiem: tej samej szerokości albo podtytuły węższe od grup.
+    const sub = kind === "podtytuly";
+    const width = sub ? 4 : 2;
+    const n = sub ? 2 : 6;
+    const aoa = [["Nr"], [""], [""]].map((x) => x.slice());
+    aoa[0][0] = ""; aoa[2][0] = "Nr";
+    for (let i = 0; i < n; i++) {
+      aoa[0].push(`Rok ${2021 + i}`, ...Array(width - 1).fill(""));
+      group(i, 1, width);
+      for (let j = 0; j < width / 2; j++) {
+        aoa[1].push(`Q${i * (width / 2) + j + 1}`, "");
+        aoa[2].push(...(sub ? [`Plan ${"AB"[j]}`, `Wynik ${"AB"[j]}`] : [`Plan ${i}x`, `Wynik ${i}x`]));
+        merges.push({ s: { r: 1, c: 1 + i * width + j * 2 }, e: { r: 1, c: 2 + i * width + j * 2 } });
+      }
+    }
+    for (let r = 1; r <= 10; r++) aoa.push([String(r), ...Array.from({ length: n * width }, (_, i) => `w${r}k${i}`)]);
+    return { aoa, merges, headerRow: 3 };
+  }
   if (kind === "numerowane") {
     const aoa = [["Klient", "Plan1", "Plan2", "Plan3", "Wynik1", "Wynik2", "Wynik3", "Premia1", "Premia2", "Premia3"]];
     for (let r = 1; r <= 12; r++) aoa.push([`Klient ${r}`, ...Array.from({ length: 9 }, (_, i) => `${r * 100 + i} zł`)]);
@@ -207,6 +226,23 @@ async function run() {
   await report();
   s = await state();
   check("Kwartały: „Grupa jako wiersz”, etykiety Q1–Q4, zero „Cykl”", s.layouts[0] === "Grupa jako wiersz" && s.heads[0][0].join() === "Region,Opiekun,Grupa,Plan,Wykonanie,Odchylenie procentowe" && s.rows[0][3][2] === "Q4" && !/Cykl/.test(JSON.stringify(s)), s.heads);
+  // Każda wartość na swoim miejscu i dokładnie raz: wiersz × grupa zgodne z arkuszem.
+  const src = sheetData("kwartaly").aoa.slice(2);
+  const wantRows = src.flatMap((r) => [0, 1, 2, 3].map((q) => [r[0], r[1], `Q${q + 1}`, ...r.slice(2 + q * 3, 5 + q * 3)]).filter((x) => x.slice(3).some(Boolean)));
+  check("Kwartały: każda wartość raz i we właściwej grupie", JSON.stringify(s.rows[0]) === JSON.stringify(wantRows), [s.rows[0].length, wantRows.length, s.rows[0].find((x, i) => x.join() !== wantRows[i]?.join())]);
+
+  // Dwa wiersze scaleń nad nagłówkiem: bez podwojonych kolumn, nazwy z najbliższego pasującego wiersza.
+  await load("dwa-wiersze");
+  await report({ layout: "blocks" });
+  s = await state();
+  const heads = s.heads.map((h) => h.at(-1)).flatMap((h, i) => (i ? h.slice(1) : h));
+  check("Dwa wiersze scaleń: każda kolumna raz", heads.length === 13 && new Set(heads).size === 13 && heads[3] === "Plan 1x", heads);
+  check("Dwa wiersze scaleń: etykiety Q1–Q6", s.heads.flatMap((h) => h[0]).filter(Boolean).join() === "Q1,Q2,Q3,Q4,Q5,Q6", s.heads.map((h) => h[0]));
+  await load("podtytuly");
+  await report();
+  s = await state();
+  check("Podtytuł części grupy nie jest nazwą grupy", s.rows[0].slice(0, 2).map((x) => x[1]).join() === "Rok 2021,Rok 2022", s.rows[0].slice(0, 2));
+
   await load("szeroka");
   await report();
   s = await state();
@@ -280,7 +316,8 @@ async function run() {
 
   // Filtr i sortowanie: drukujemy to, co widać, w tej kolejności.
   await page.evaluate(() => { window.__report.close(); setPrimarySort(currentHeaders[0], "desc"); renderTable(); searchQueryEl.value = "Aleksandra"; searchQueryEl.dispatchEvent(new Event("input", { bubbles: true })); searchQueryEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  await page.waitForFunction(() => getDisplayModel().rows.length === 10);
+  await page.waitForFunction(() => currentDisplayModel?.rows.length === 10); // podgląd bierze model narysowanej tabeli
+  await tableSettled(page);
   await table();
   s = await state();
   check("PDF: filtr i sortowanie", s.rows[0].map((r) => r[0]).join() === "110,099,088,077,066,055,044,033,022,011", s.rows[0].map((r) => r[0]));
@@ -289,6 +326,11 @@ async function run() {
   await load("kwartaly");
   await table();
   s = await state();
+  const joined = src.map((r, i) => [r[0], r[1], ...["Q1 – Q2", "Q3 – Q4"].flatMap((name) => {
+    const hits = s.rows.flatMap((rows, k) => (s.titles[k] === name ? rows : [])).filter((x) => x[0] === r[0]);
+    return hits.length === 1 && hits[0][1] === r[1] ? hits[0].slice(2) : [`wiersz ${i}: ${hits.length} razy`];
+  })]);
+  check("PDF kwartały: pasma złożone obok siebie = arkusz", JSON.stringify(joined) === JSON.stringify(src), joined.find((x, i) => x.join() !== src[i].join()));
   check("PDF kwartały: etykiety z arkusza, bez „Cykl”", s.titles[0] === "Q1 – Q2" && s.layouts[1] === "Grupa jako wiersz" && s.heads.every((h) => h[1][0] === "Region" && h[1][1] === "Opiekun") && !/Cykl/.test(JSON.stringify(s)), s.titles);
   clean("PDF kwartały", s);
   await printOk("PDF kwartały", s);
@@ -375,6 +417,23 @@ async function run() {
   s = await state();
   const saved = await page.evaluate(async () => { const r = await window.__report.downloadPdf({ deliver: false }); return { pages: r.pages, head: await r.blob.slice(0, 5).text(), left: [...document.querySelectorAll(".rp-band-page")].filter((x) => /** @type {any} */ (x).style.height).length }; });
   check("Pobierz PDF: tyle stron, co w podglądzie", saved.pages === s.pages && saved.head === "%PDF-" && saved.left === 0, [saved, s.pages]);
+  // W trakcie zapisu nie da się przebudować podglądu; zamknięcie przerywa zapis bez błędu.
+  const lock = await page.evaluate(async () => {
+    const free = () => ["rpLook", "rpScopeBar", "rpContentBtn", "rpContentPanel"].map((id) => document.getElementById(id).inert);
+    const saving = window.__report.downloadPdf({ deliver: false });
+    const during = free();
+    window.dispatchEvent(new Event("resize"));
+    const pages = (await saving).pages;
+    const after = free();
+    const cancelled = window.__report.downloadPdf({ deliver: false });
+    await new Promise((r) => setTimeout(r, 30));
+    window.__report.close();
+    const result = await cancelled;
+    window.__report.openTable({});
+    return { during, after, pages, now: window.__report.pageCount(), result, busy: /** @type {any} */ (document.getElementById("rpPdfBtn")).disabled, note: document.getElementById("rpFitNote").textContent };
+  });
+  check("Zapis PDF: opcje zablokowane tylko w trakcie, komplet stron", lock.during.every(Boolean) && !lock.after.some(Boolean) && lock.pages === lock.now, lock);
+  check("Zapis PDF: zamknięcie podglądu przerywa zapis", lock.result === null && !lock.busy && /^Wydruk zajmie/.test(lock.note), lock);
   await load("obieg-dlugi");
   await table();
   await pick("#rpOrient", "portrait");

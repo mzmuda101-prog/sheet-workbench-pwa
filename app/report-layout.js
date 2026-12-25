@@ -24,6 +24,22 @@ const SwbReportLayout = (() => {
     return out.every(Boolean) && new Set(out.map((o) => o.label)).size === out.length ? out : null;
   }
 
+  const blockCols = (b) => (Array.isArray(b.valueIndexes) && b.valueIndexes.length
+    ? b.valueIndexes.slice()
+    : Array.from({ length: b.endIndex - b.startIndex + 1 }, (_, i) => b.startIndex + i));
+
+  // Numery bloków, które nie wchodzą na siebie. Scalenia w dwóch wierszach nad nagłówkiem dają po dwa
+  // bloki na te same kolumny, a każda kolumna ma być na kartce raz.
+  function separateBlocks(blocks) {
+    const taken = new Set();
+    return blocks.map((_, i) => i).filter((i) => {
+      const cols = blockCols(blocks[i]).filter((c) => c >= 0);
+      if (cols.some((c) => taken.has(c))) return false;
+      cols.forEach((c) => taken.add(c));
+      return true;
+    });
+  }
+
   // Bloki wykryte w arkuszu (detectRepeatingBlocks) → grupy na kartce.
   //   cols      kolumny do pokazania, po kolei; complete = dopełnij blok także kolumnami spoza `cols`
   //             (Raport pomija puste kolumny, ale blok ma zostać cały);
@@ -32,15 +48,15 @@ const SwbReportLayout = (() => {
   function planGroups({ cols, blocks, headers, labels = [], fallback, base, complete = false }) {
     if (!Array.isArray(blocks) || blocks.length < 2) return null;
     const shown = new Set(cols);
-    const all = blocks.map((b) => (Array.isArray(b.valueIndexes) && b.valueIndexes.length
-      ? b.valueIndexes.slice()
-      : Array.from({ length: b.endIndex - b.startIndex + 1 }, (_, i) => b.startIndex + i)));
+    const kept = separateBlocks(blocks);
+    const all = kept.map((i) => blockCols(blocks[i]));
     const width = Math.max(...all.map((list) => list.length));
     const usedField = Array.from({ length: width }, (_, i) => all.some((list) => shown.has(list[i])));
     const taken = new Set(all.flat());
     const picked = all
-      .map((list, block) => ({
-        block,
+      .map((list, n) => ({
+        block: kept[n], // numer z arkusza: po nim idą etykiety i filtry
+        no: n + 1,
         cols: Array.from({ length: width }, (_, i) => i).filter((i) => usedField[i])
           .map((i) => (list[i] >= 0 && (complete || shown.has(list[i])) ? list[i] : -1)),
         any: list.some((c) => shown.has(c)),
@@ -67,7 +83,7 @@ const SwbReportLayout = (() => {
       rest: loose.filter((c) => c > firstCol),
       groups: picked.map((g, i) => ({
         block: g.block,
-        label: labels[g.block] || (prefixed && prefixed[i].label) || fallback(blocks[g.block].order || g.block + 1),
+        label: labels[g.block] || (prefixed && prefixed[i].label) || fallback(blocks[g.block].order || g.no),
         cols: g.cols,
       })),
       fields,
@@ -257,6 +273,6 @@ const SwbReportLayout = (() => {
     return colRange(Math.min(...cols) + 1, Math.max(...cols) + 1);
   }
 
-  return { ROW_NO, planGroups, groupWord, toLong, totalLine, planBands, blockRows, pageChunks, splitPages, bandLabel };
+  return { ROW_NO, separateBlocks, planGroups, groupWord, toLong, totalLine, planBands, blockRows, pageChunks, splitPages, bandLabel };
 })();
 if (typeof module !== "undefined") module.exports = SwbReportLayout;

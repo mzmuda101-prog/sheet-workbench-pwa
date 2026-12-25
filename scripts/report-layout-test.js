@@ -130,6 +130,20 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
   assert.ok(grid.groups.length === 2 && !grid.repeating);
 }
 
+// ── Dwa wiersze scaleń nad tymi samymi kolumnami: każda kolumna na kartce raz ──
+{
+  const headers = ["Plan", "Wynik", "Koszt", "Zysk"];
+  const merges = [0, 1].flatMap((r) => [0, 2].map((c) => ({ s: { r, c }, e: { r, c: c + 1 } })));
+  const sheet = { A1: { t: "s", v: "Rok 2025" }, C1: { t: "s", v: "Rok 2026" }, A2: { t: "s", v: "Q1" }, C2: { t: "s", v: "Q2" } };
+  const [found] = ctx.detectRepeatingBlocks(sheet, 3, { headers, merges, startCol: 0 });
+  assert.strictEqual(found.blocks.length, 4, "wykrywacz widzi scalenia z obu wierszy");
+  assert.deepStrictEqual(plain(L.separateBlocks(found.blocks)), [0, 2]);
+  const grid = makeGrid({ headers, rows: [["1", "2", "3", "4"]], merges, sheet, headerRow: 3 });
+  assert.deepStrictEqual(plain(grid.groups.map((g) => [g.block, g.label, g.cols])), [[0, "Grupa 1", [0, 1]], [2, "Grupa 2", [2, 3]]]);
+  assert.deepStrictEqual(plain(L.planBands(grid, widths(grid), LAND).flatMap((b) => b.parts.flatMap((p) => p.cols))), [0, 1, 2, 3]);
+  assert.strictEqual(grid.repeating, false);
+}
+
 // ── 3. Zwykła szeroka tabela: 18 różnych kolumn, bez grup ───────────────────
 {
   const headers = "Kod,Klient,Miasto,Ulica,Telefon,Mail,Status,Data,Kwota,Rabat,Netto,Waluta,Opiekun,Typ,Źródło,Priorytet,Termin,Uwagi".split(",");
