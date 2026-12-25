@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.46", pl: [
+    "Na telefonie podgląd raportu i PDF pokazuje więcej kartki. „Pomijaj puste” i rozmiar tekstu masz od razu na pasku, a „Wygląd” zajmuje mniej miejsca.",
+  ], en: [
+    "On a phone, the report and PDF preview shows more of the page. “Skip empty” and text size are right on the bar, and “Look” takes up less space.",
+  ] },
   { v: "v1.16.45", pl: [
     "Raport pokazuje całą szeroką tabelę, a nie tylko pierwsze 8 kolumn. Powtarzające się grupy, na przykład cykle albo kwartały, układa w wierszach. Możesz też wybrać „Bloki pod spodem”.",
     "Szeroka tabela w PDF i na wydruku dzieli się na czytelne strony. Na każdej są nazwy kolumn i kolumna, po której poznasz wiersz, a puste strony znikają.",

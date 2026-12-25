@@ -8208,21 +8208,32 @@ body.rp-active { overflow: hidden; }
 .rp-look { display: contents; }
 .rp-look-btn { display: none; }
 @media (max-width: 640px) {
-  .rp-look-btn { display: inline-flex; }
-  .rp-look { display: none; }
-  .rp-overlay.look-open .rp-look {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 10px 12px;
-    order: 10; flex-basis: 100%;
+  /* Pasek i szuflada to jeden układ (`contents`): „Pomijaj puste” stoi obok tytułu, „A” przy „Wygląd”, oba także przy
+     zamkniętej szufladzie. Pseudoelementy łamią rząd po tytule i po przyciskach. */
+  .rp-toolbar { gap: 8px 6px; }
+  .rp-toolbar-tools, .rp-look { display: contents; }
+  .rp-toolbar::before, .rp-overlay.look-open .rp-toolbar::after { content: ""; order: 2; flex: 0 0 100%; }
+  .rp-overlay.look-open .rp-toolbar::after { order: 7; }
+  .rp-toolbar-main { flex: 1 1 0; }
+  .rp-toolbar-main, .rp-look > .rp-check { margin-bottom: -8px; } /* odstęp doliczony przez pusty rząd łamiący */
+  .rp-look > .rp-check { order: 1; min-height: 40px; font-size: 14px; color: var(--ink); }
+  .rp-toolbar-tools .btn { order: 6; flex: 1 0 auto; max-width: 100%; min-height: 40px; padding-inline: 8px; }
+  .rp-toolbar-tools #rpContentBtn { order: 3; }
+  .rp-toolbar-tools #rpSizeBtn { order: 4; flex: 0 0 44px; }
+  .rp-toolbar-tools .rp-look-btn { order: 5; display: inline-flex; }
+  .rp-toolbar-tools > .modal-close { order: 6; width: 36px; height: 36px; margin-left: auto; }
+  .rp-overlay:not(.look-open) .rp-look > :not(#rpSkipField, #rpSizeBtn) { display: none; }
+  /* Szuflada: dwie równe kolumny, podpis nad listą. Nazwa grupy bywa długa, więc „Układ” ma cały rząd. */
+  .rp-look > .rp-field:not(.rp-check, .hidden), .rp-look > .rp-accents {
+    order: 10; flex: 0 0 calc(50% - 3px); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
   }
-  /* Szuflada: dwie równe kolumny, podpis nad listą, kolory w ostatnim rzędzie. */
-  .rp-look > .rp-field:not(.rp-check, .hidden) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  /* Nazwa grupy z arkusza bywa długa: „Układ” ma cały rząd, a w ostateczności skraca się w liście. */
-  .rp-look > #rpLayoutField { grid-column: 1 / -1; }
-  .rp-toolbar-tools, .rp-look > .rp-field, .rp-look select { min-width: 0; max-width: 100%; }
-  .rp-look select { width: 100%; text-overflow: ellipsis; }
-  .rp-look > .rp-check { min-height: 40px; font-size: 14px; color: var(--ink); }
-  .rp-look > .rp-accents { order: 1; grid-column: 1 / -1; }
-  .rp-look > .btn { justify-self: start; min-width: 44px; min-height: 40px; }
+  .rp-look > #rpLayoutField:not(.hidden) { order: 8; flex-basis: 100%; }
+  .rp-look select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+  .rp-look > .rp-accents { order: 9; align-self: flex-end; grid-template-columns: repeat(5, auto); justify-content: space-between; align-items: center; grid-template-rows: auto 40px; padding: 0 8px 0 2px; }
+  .rp-look > .rp-accents::before { content: attr(aria-label) / ""; grid-column: 1 / -1; margin-left: -2px; font-size: 12.5px; color: var(--muted-strong); }
+  /* Kółko mniejsze niż palec: pole trafienia sięga w górę i w dół do 40 px, a na boki do sąsiada. */
+  .rp-look .rp-swatch { position: relative; }
+  .rp-look .rp-swatch::after { content: ""; position: absolute; inset: -8px -3px; }
 }
 .rp-overlay .btn[inert], .rp-look[inert] > *, .rp-scope-bar[inert], .rp-content-panel[inert] { opacity: 0.45; } /* trwa zapis PDF */
 .rp-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted-strong); }
@@ -8270,6 +8281,7 @@ body.rp-active { overflow: hidden; }
 .rp-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .rp-swatch:disabled { opacity: 0.3; cursor: default; }
 @media (pointer: coarse) { .rp-swatch { width: 30px; height: 30px; } }
+@media (max-width: 374px) { .rp-swatch { width: 24px; height: 24px; } }
 
 .rp-stage {
   flex: 1;

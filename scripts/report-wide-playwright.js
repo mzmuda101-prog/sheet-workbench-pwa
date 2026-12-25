@@ -468,6 +468,22 @@ async function run() {
           .map((el) => ({ id: el.id || el.className, r: el.getBoundingClientRect() })).filter((x) => x.r.width && (x.r.right > innerWidth + 0.5 || x.r.left < -0.5)).map((x) => [x.id, Math.round(x.r.right)]));
         const label = await page.evaluate(() => /** @type {any} */ (document.getElementById("rpLayout")).selectedOptions[0].text);
         check(`Telefon ${width} px, ${mode}: długa nazwa grupy mieści się w pasku`, !out.length && label === "Zapotrzebowanie jako wiersz", [out, label]);
+        // Szkic Mateusza: „Pomijaj puste” przy tytule, A przy „Wygląd”, kolory przy „Styl”; pierwsze dwa także po zamknięciu.
+        const place = () => page.evaluate(() => {
+          const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+          const [title, skip, size, look, accents, style, close, last] = ["#rpHeading", "#rpSkipField", "#rpSizeBtn", "#rpLookBtn", "#rpAccents", "#rpStyle", "#rpCloseBtn", ".rp-swatch:last-child"].map(box);
+          const row = (a, b) => a.width > 0 && b.width > 0 && a.right <= b.left + 0.5 && a.top < b.bottom && b.top < a.bottom;
+          return { skip: row(box(".rp-toolbar-main"), skip) && skip.bottom <= size.top && title.top < skip.bottom, size: row(size, look) && look.left - size.right < 12,
+            accents: row(accents, style) && last.right <= accents.right, oneRow: row(size, close) };
+        });
+        const open = await place();
+        await page.evaluate(() => { document.getElementById("rpFitNote").textContent = "Zapisuję PDF: strona 128 z 256, to może chwilę potrwać"; });
+        const long = await place();
+        await page.click("#rpLookBtn");
+        const closed = await place();
+        check(`Telefon ${width} px, ${mode}: „Pomijaj puste” przy tytule, A przy „Wygląd”, kolory przy „Styl”`,
+          open.skip && open.size && open.accents && long.skip && closed.skip && closed.size && !closed.accents && (width < 390 || mode === "raport" || open.oneRow), { open, long, closed });
+        await page.click("#rpLookBtn");
         await shot(`szuflada-dluga-nazwa-${mode}`, String(width));
       }
     }
@@ -475,6 +491,14 @@ async function run() {
     await table();
     const pad = await page.evaluate(() => ["rpSkipField", "rpSizeBtn", "rpLayout"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [id, r.width, r.height]; }));
     check("iPad: „Pomijaj puste”, A i „Układ” mają co najmniej 40 px", pad.every((x) => x[1] >= 40 && x[2] >= 40), pad);
+  }
+
+  if (!MOBILE) {
+    await load("obieg");
+    await table();
+    const bar = await page.evaluate(() => ["rpLayout", "rpSkipEmpty", "rpStyle", "rpMargin", "rpAccents", "rpOrient", "rpSizeBtn", "rpPdfBtn", "rpPrintBtn", "rpCloseBtn"]
+      .map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { id, x: r.left, y: r.top + r.height / 2, w: r.width }; }));
+    check("Komputer: pasek bez zmian, wszystkie opcje w jednym rzędzie i w stałej kolejności", bar.every((b, i) => b.w > 0 && (!i || (b.x > bar[i - 1].x && Math.abs(b.y - bar[0].y) < 6))), bar);
   }
 
   check("brak błędów w konsoli", errors.length === 0, errors);
