@@ -3087,14 +3087,15 @@ function swbSameField(headers, c, list) {
 }
 
 // Czy liczba w komórce to data: pokazana jako data (każda liczba na ekranie to jej dzień, miesiąc albo rok, a rok jest),
-// z formatem daty w arkuszu („dddd”, „dd.mm”) albo, gdy `bare`, goły numer Excela (46023). „12”, „100 zł” i „10 szt.” nie.
+// z formatem daty w arkuszu („dddd”, „dd.mm”) albo, gdy `bare`, goły numer Excela (46023). „12”, „100 zł” i „10 szt.” nie,
+// tak jak kwota 1905, która jako numer Excela też wypada w 1905 roku.
 function swbNumberIsDate(row, c, value, shown, bare) {
   const d = value >= 1 && value < 2958466 ? parseDateFlexible(value) : null;
   if (!d) return false;
   const parts = (shown.replace(/\d{1,2}:\d{2}(:\d{2})?/g, " ").match(/\d+/g) || []).map(Number);
   const y = d.getFullYear();
   if (parts.every((n) => [d.getDate(), d.getMonth() + 1, y, y % 100].includes(n))
-    && (parts.includes(y) || (value >= 10000 && parts.length > 1 && parts.includes(y % 100)))) return true;
+    && ((parts.includes(y) && value !== y) || (value >= 10000 && parts.length > 1 && parts.includes(y % 100)))) return true;
   if (bare && value >= 10000 && /^[\d\s.,]+$/.test(shown)) return true;
   if (row.isLongViewRow || !Number.isFinite(row.rowIndex0) || c >= swbRealHeaderCount()) return false;
   const z = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + c })]?.z;
@@ -3150,7 +3151,7 @@ function swbMonthDateCols(model, profiles) {
   const versions = new Set(cols.filter((p) => inferAggregationValueKind(p.header, null) !== "date" && !p.timeHeader
     && model.rows.every((row) => !swbDateIn(row, p.idx) || /^[1-9]\d?\.[1-9]\d?\.\d{2}$/.test(text(row, p)))).map((p) => p.idx));
   const best = cols.slice().sort((a, b) => (Number(versions.has(a.idx)) - Number(versions.has(b.idx))) || (b.dateCount - a.dateCount))[0];
-  return { cols, versions, picked: best ? swbSameField(model.headers, best.idx, cols) : [] };
+  return { cols, picked: best ? swbSameField(model.headers, best.idx, cols) : [] };
 }
 
 function renderMonthlySummary() {

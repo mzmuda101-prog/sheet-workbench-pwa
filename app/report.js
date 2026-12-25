@@ -212,8 +212,8 @@ function rpColName(c) {
 
 // ── Rozpoznanie kolumn po wartościach ───────────────────────────────────────
 // Jeden przebieg po wierszach. Czy komórka jest datą, rozstrzyga swbDateIn (analysis.js), wspólne z panelem miesięcznym.
-// Goły numer Excela (46023) w kolumnie o datowej nazwie to data; gdy cała kolumna to takie numery, zostaje liczbowa
-// (serials), bo tak samo wyglądają kwoty „do zapłaty”.
+// Goły numer Excela (46023) jest datą obok prawdziwych dat (próg jak w panelu) albo w kolumnie nazwanej jak data („od”, „Data wpisu”).
+// Sama taka kolumna zostaje liczbowa (serials). Kwoty w „Do zapłaty” wyglądają tak samo, więc to zwykłe liczby.
 
 function rpProfileColumns(rows) {
   const cols = currentHeaders.map((_, c) => /** @type {any} */ ({
@@ -224,6 +224,7 @@ function rpProfileColumns(rows) {
     times: 0, // ile z nums to godziny (doby)
     dates: [],
     serials: [],
+    dotted: [], // teksty „1.2.24”: data albo numer wersji, rozstrzyga rpIsVersion
     counts: new Map(),
     groups: new Map(),
   }));
@@ -245,13 +246,17 @@ function rpProfileColumns(rows) {
       const time = row.values ? swbTimeValue(row, col.c, value, shown) : null;
       const date = time != null ? null : swbDateIn(row, col.c, false);
       if (time != null) { col.nums.push(time); col.times += 1; }
-      else if (date) col.dates.push(date);
+      else if (date) (RP_DOTTED_RE.test(shown) && typeof value === "string" ? col.dotted : col.dates).push(date);
       else if (typeof value === "number") (rpCellDate(row, col.c) ? col.serials : col.nums).push(value);
     });
   });
+  cols.forEach((col) => { col.version = rpIsVersion(cols, col); });
   cols.forEach((col) => {
-    if (col.dates.length) col.dates.push(...col.serials.map((v) => parseDateFlexible(v)));
+    if (!col.version) col.dates.push(...col.dotted);
+    const named = swbTimeName(currentHeaders[col.c]);
+    if (col.dates.length && (named || col.dates.length / col.nonEmpty >= 0.6)) col.dates.push(...col.serials.map((v) => parseDateFlexible(v)));
     else col.nums.push(...col.serials);
+    if (!named) col.serials = [];
     col.unique = col.counts.size;
     col.time = col.times > 0 && col.times === col.nums.length;
     col.uniqueGroups = col.groups.size;
@@ -262,6 +267,21 @@ function rpProfileColumns(rows) {
           : "text";
   });
   return cols;
+}
+
+// Czy teksty „1.2.24” w kolumnie to numery wersji, a nie daty. Tak przy nazwie „Wersja”, „Kod” i podobnej, a przy nazwie bez
+// daty także wtedy, gdy w całym polu nie ma innej daty i żaden tekst nie ma zera z przodu („05.05.26” to data).
+const RP_DOTTED_RE = /^\d{1,2}\.\d{1,2}\.\d{2}$/;
+function rpIsVersion(cols, col) {
+  const h = String(currentHeaders[col.c] ?? "");
+  if (!col.dotted.length || /\bdat[ae]\b/i.test(h)) return false;
+  if (/wersj|version|\bver\b|release|rewizj|revision|build/i.test(h) || classifyAggregationHeader(h) === "id") return true;
+  return !rpDateName(col.c) && rpFieldCols(cols, col).every((x) => !x.dates.length
+    && [...x.counts.keys()].every((v) => !RP_DOTTED_RE.test(v) || /^[1-9]\d?\.[1-9]/.test(v)));
+}
+
+function rpHasDates(col) {
+  return col.dates.length + col.serials.length > 0;
 }
 
 function rpValueKey(shown) {
@@ -398,12 +418,13 @@ function rpFieldCols(cols, col) {
 // tabeli jedna kolumna z największą liczbą dat. Daty liczy to samo miejsce co w panelu (swbEachMonthDate).
 function rpPickDate(cols, rows) {
   const model = { headers: currentHeaders, rows, mode: "wide" };
-  const { cols: dateCols, versions, picked } = swbMonthDateCols(model, collectAggregationProfiles(model));
-  const inGroup = (c) => swbGroups(currentHeaders).at.has(c);
+  const { cols: dateCols, picked } = swbMonthDateCols(model, collectAggregationProfiles(model));
+  const inGroup = (c) => swbGroupFieldCols(currentHeaders, c).length > 1;
   let field = picked.map((c) => cols[c]);
-  if (!field.length || !inGroup(picked[0])) {
+  // Panel przyjmuje też wersje „1.2.24” i kwoty „Do zapłaty”; w Raporcie takie kolumny nie mają dat.
+  if (!field.some(rpHasDates) || !picked.some(inGroup)) {
     // Kolumna samych numerów Excela („od”: 46023…) jest osią czasu tylko wtedy, gdy innej nie ma.
-    const rank = (col) => (col.kind === "date" ? (versions.has(col.c) ? 1 : 2) : 0);
+    const rank = (col) => Number(col.kind === "date");
     const best = cols.filter((col) => col.dates.length + col.serials.length >= 2 && (rank(col) || col.serials.length / col.nonEmpty >= 0.8))
       .sort((a, b) => rank(b) - rank(a) || b.dates.length - a.dates.length || b.serials.length - a.serials.length)[0];
     if (!best) return null;
@@ -967,7 +988,8 @@ function rpAutoAggregations(d) {
   }
 
   // 2. Czas trwania start → koniec (para kolumn, którą wykrywa silnik) wg kategorii.
-  const dur = probe.measures.find((x) => x.measureType === "date_range") || probe.measures.find((x) => x.kind === "duration" && x.measureType === "column");
+  // „Dopłata od klienta” i „Do zapłaty” to kwoty, a nie początek i koniec.
+  const dur = probe.measures.find((x) => x.measureType === "date_range" && rpHasDates(d.cols[x.startIdx]) && rpHasDates(d.cols[x.endIdx])) || probe.measures.find((x) => x.kind === "duration" && x.measureType === "column");
   const durs = dur ? rpSameDurations(probe.measures, dur) : [];
   if (durs.length > 1) {
     const entries = rpGroupByCategory(d, (row) => durs.map(([c, read]) => [read(row), c]).filter(([v]) => Number.isFinite(v)));
@@ -1143,12 +1165,17 @@ function rpDaysBetween(a, b) {
   return Math.round((b - a) / RP_DAY_MS);
 }
 
+// Czy nazwa kolumny mówi o dacie. Samo „od” albo „do” w środku nie wystarcza: „Do zapłaty”, „Dopłata od klienta” to kwoty.
+function rpDateName(c) {
+  const h = (parseRepeatedHeader(swbBareHeader(currentHeaders[c]))?.base || "").replace(/_/g, " ").replace(/\b(od|do|from|to)\b/gi, " ");
+  return swbTimeName(currentHeaders[c]) || [RP_DATEISH_RE, RP_START_RE, RP_END_RE, RP_DUE_RE].some((re) => re.test(h));
+}
+
 // Dzień z komórki. Goły numer Excela (46023) jest datą tylko w kolumnie o datowej nazwie i w latach 1970–2100.
-function rpCellDate(row, c) {
+function rpCellDate(row, c, named = null) {
   if (c == null || c < 0) return null;
   const v = row.values?.[c];
-  const h = (parseRepeatedHeader(swbBareHeader(currentHeaders[c]))?.base || "").replace(/_/g, " "); // „od2”, „C2_od” → „od”
-  const bare = v >= RP_SERIAL_MIN && v <= RP_SERIAL_MAX && Number.isInteger(v) && [RP_DATEISH_RE, RP_START_RE, RP_END_RE, RP_DUE_RE].some((re) => re.test(h));
+  const bare = Number.isInteger(v) && v >= RP_SERIAL_MIN && v <= RP_SERIAL_MAX && (named ?? rpDateName(c));
   const d = swbDateIn(row, c, bare);
   return d && new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
@@ -1243,13 +1270,19 @@ function rpStatusCol(cols, rows) {
   return null;
 }
 
+// Cykle z inteligentnych filtrów; model, który w którymś bloku za początek wziął numery wersji, nie nadaje się do Raportu.
+function rpSmartModel(d) {
+  const smart = typeof getSmartModel === "function" ? getSmartModel() : null;
+  return smart && smart.startIdx >= 0 && smart.blocks.some((b) => d.cols[b.startIndex + smart.startIdx]?.version) ? null : smart;
+}
+
 function rpStateModel(d) {
   const rows = d.rowsList;
   if (rows.length < 3) return null;
   const roles = d.roles;
   const status = rpStatusCol(d.cols, rows);
   // Arkusz z cyklami (Tryby auto): stan wiersza = stan jego cykli (otwarty cykl = zaczęty, nieskończony).
-  const smart = !status && typeof getSmartModel === "function" ? getSmartModel() : null;
+  const smart = status ? null : rpSmartModel(d);
   const records = smart && smart.hasStateColumns && typeof buildSmartRecords === "function" ? smart : null;
   const mode = status ? "status" : records ? "records" : roles.start && roles.end ? "dates" : roles.start ? "activity" : null;
   if (!mode) return null;
@@ -1282,12 +1315,13 @@ function rpStateModel(d) {
       const recs = buildSmartRecords(row, records).filter((r) => r.filled);
       const openRec = recs.filter((r) => r.state === "open").pop();
       kind = openRec ? "open" : recs.some((r) => r.state === "closed") ? "closed" : "other";
-      start = openRec ? rpCellDate(row, openRec.startCol) : null;
+      const read = (c) => (c >= 0 && rpHasDates(d.cols[c]) ? rpCellDate(row, c) : null);
+      start = openRec ? read(openRec.startCol) : null;
       const own = openRec && grouped ? roles.groups.find((g) => g.start.c === openRec.startCol) : null;
       if (own) dueCol = own.due;
       // „Kto” z otwartego cyklu (kolumna osoby w bloku) — w arkuszu obiegu to najważniejsza informacja.
       if (openRec && records.entityIdx >= 0) who = String(getDisplayValue(row, openRec.blockStart + records.entityIdx) ?? "").trim();
-      recs.forEach((r) => seen.push(rpCellDate(row, r.startCol), rpCellDate(row, r.endCol)));
+      recs.forEach((r) => seen.push(read(r.startCol), read(r.endCol)));
     }
     counts[kind] += 1;
     seen.forEach((dt) => {
@@ -1638,15 +1672,18 @@ function rpPeriodSources(d) {
     return n ? { ok, n, r: ok / n } : { ok: 0, n: 0, r: 0 };
   };
   // Cykle (Tryby auto): starty z każdego bloku.
-  const smart = typeof getSmartModel === "function" ? getSmartModel() : null;
+  const smart = rpSmartModel(d);
   if (smart && smart.startIdx >= 0 && typeof buildSmartRecords === "function") {
-    const startName = rpColName(smart.blocks[0].startIndex + smart.startIdx);
+    const startCol = smart.blocks[0].startIndex + smart.startIdx;
+    const startName = rpColName(startCol);
+    // Goły numer Excela w cyklach jest datą, gdy początek cyklu nazywa się jak data („OkrA_Start” tak, „Kw1_Kwota” i „Dopłata od klienta” nie).
+    const named = swbTimeName(currentHeaders[startCol]) || RP_DATEISH_RE.test(String(currentHeaders[startCol] ?? "").replace(/\b(od|do)\b/gi, " "));
     out.push({
       id: "records",
       label: t("rpPerSrcRecords", { col: startName }),
       what: "cycles",
-      datesOf: (row) => buildSmartRecords(row, smart).filter((r) => r.filled && r.startCol >= 0).map((r) => rpCellDate(row, r.startCol)).filter(Boolean),
-      endsOf: smart.endIdx >= 0 ? (row) => buildSmartRecords(row, smart).filter((r) => r.filled && r.endCol >= 0).map((r) => rpCellDate(row, r.endCol)).filter(Boolean) : null,
+      datesOf: (row) => buildSmartRecords(row, smart).filter((r) => r.filled && r.startCol >= 0).map((r) => rpCellDate(row, r.startCol, named)).filter(Boolean),
+      endsOf: smart.endIdx >= 0 ? (row) => buildSmartRecords(row, smart).filter((r) => r.filled && r.endCol >= 0).map((r) => rpCellDate(row, r.endCol, named)).filter(Boolean) : null,
     });
   }
   // Kolumny z datą (sensowne lata). Termin na końcu — bywa w przyszłości.
