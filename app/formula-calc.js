@@ -110,7 +110,7 @@ function fcContext(sheetName, r, c) {
       now: () => FC.jsDateToSerial(new Date()),
       structured: FC.makeStructuredResolver(fcTables()),
       name: FC.makeNameResolver((workbook.Workbook && workbook.Workbook.Names) || [], workbook.SheetNames),
-      formatNumber: (fmt, n) => { try { return XLSX.SSF.format(fmt, n); } catch { return null; } },
+      formatNumber: (fmt, n) => { try { return SwbNumberFormat.format(fmt, n, XLSX.SSF); } catch { return null; } },
     };
   }
   const lang = typeof currentLang === "string" ? currentLang : "pl";

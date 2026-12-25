@@ -46,6 +46,7 @@ const SHELL_ASSETS = [
   `./app/row-grow.js?v=${ASSET_V}`,
   `./app/shortcuts.js?v=${ASSET_V}`,
   `./app/app-settings.js?v=${ASSET_V}`,
+  `./app/number-format.js?v=${ASSET_V}`,
   `./app/excel-date-format.js?v=${ASSET_V}`,
   `./app/excel-fonts.js?v=${ASSET_V}`,
   `./app/workbook.js?v=${ASSET_V}`,

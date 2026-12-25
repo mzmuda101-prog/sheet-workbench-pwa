@@ -419,7 +419,7 @@ function swbSsfFormat(code, value, wb = workbook) {
     if (Number.isNaN(value.getTime())) return null;
     value = swbSerialFromDate(value) - fcDurationShift(code, wb);
   }
-  try { return ssf.format(code, value); } catch { /* druga próba niżej */ }
+  try { return SwbNumberFormat.format(code, value, ssf); } catch { /* druga próba niżej */ }
   const fixed = swbEscapeFormatDots(String(code));
   if (fixed === code) return null;
   try { return ssf.format(fixed, value); } catch { return null; }
@@ -483,7 +483,7 @@ function swbMissingCellText(/** @type {any} */ cell, wb = workbook) {
   return cell.v instanceof Date ? swbGeneralText(cell.v) : null;
 }
 
-// Po XLSX.read: uzupełnij tekst komórek, których SheetJS nie umiał sformatować.
+// Po XLSX.read: uzupełnij tekst komórek, których SheetJS nie umiał sformatować, i popraw liczby, które źle zaokrąglił.
 function swbFillMissingCellText(wb) {
   if (!wb || !wb.Sheets) return 0;
   let filled = 0;
@@ -493,7 +493,7 @@ function swbFillMissingCellText(wb) {
     for (const ref in sheet) {
       if (ref.charCodeAt(0) === 33) continue; // „!ref”, „!merges”…
       const cell = sheet[ref];
-      const w = cell && cell.w === undefined ? swbMissingCellText(cell, wb) : null;
+      const w = cell && (cell.w === undefined || (cell.t === "n" && SwbNumberFormat.compile(cell.z))) ? swbMissingCellText(cell, wb) : null;
       if (w != null) { cell.w = w; filled += 1; }
     }
   }
@@ -563,8 +563,10 @@ function swbLocalizeCellText(shown, cell, lang) {
     if (swbIsDateFormat(z)) return swbLocalizeDateWords(shown, z);
   }
   // data w kolumnie 0,00 to też liczba na ekranie (46361,00); data bez formatu zostaje datą
-  if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/\d[.,]\d/.test(shown)) return shown;
-  return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
+  if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/[.,]/.test(shown)) return shown;
+  const out = shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
+  // „5” w formacie 0.## to w Excelu „5.”, po polsku „5,”
+  return /[0#?]\.[#?]/.test(cell.z || "") ? out.replace(/(\d)\.(?!\d)/, "$1,") : out;
 }
 
 // Wartość bez formatu (Ogólny) — jak pokazuje ją polski Excel: 12,5 zamiast 12.5,

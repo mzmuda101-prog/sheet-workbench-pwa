@@ -180,7 +180,7 @@ function rpLocale() {
 
 function rpNum(n, digits = 2) {
   if (!Number.isFinite(n)) return "—";
-  return n.toLocaleString(rpLocale(), { maximumFractionDigits: digits });
+  return SwbNumberFormat.round(n, digits).toLocaleString(rpLocale(), { maximumFractionDigits: digits });
 }
 
 // Odmiana polska: 2–4 strony, 5–21 stron, 22–24 strony… (EN ma tylko jedną formę „many”).

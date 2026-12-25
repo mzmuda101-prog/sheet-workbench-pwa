@@ -25,6 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const XLSX = require(path.join(ROOT, "lib/xlsx.full.min.js"));
 const JSZip = require(path.join(ROOT, "lib/jszip.min.js"));
 const FE = require(path.join(ROOT, "app/formula-engine.js"));
+const NF = require(path.join(ROOT, "app/number-format.js"));
 const THRESHOLD = Number(process.env.THRESHOLD || 0.995);
 
 const failures = [];
@@ -161,7 +162,7 @@ function mkCtx(sheetName, get, bounds, extra = {}) {
     sheetFor: extra.sheetFor || ((n) => n),
     now: () => extra.today ?? 45900,
     structured: extra.structured, name: extra.name,
-    formatNumber: (fmt, n) => { try { return XLSX.SSF.format(fmt, n); } catch { return null; } },
+    formatNumber: (fmt, n) => { try { return NF.format(fmt, n, XLSX.SSF); } catch { return null; } },
   };
 }
 
