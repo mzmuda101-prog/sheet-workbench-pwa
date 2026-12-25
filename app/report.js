@@ -31,7 +31,7 @@ const RP_SIZES = ["normal", "large"];
 const RP_MAX_FINDINGS = 6;        // w wersji krótkiej — ma się zmieścić na jednej kartce
 const RP_MAX_NUM_COLS = 8;
 const RP_MAX_OTHER_CATS = 3;
-const RP_MAX_DATA_COLS = 8;       // więcej kolumn na pionowym A4 = nieczytelne; resztę daje Eksport
+const RP_WIDE_COLS = 8;           // więcej kolumn = szeroka tabela: układ do wyboru zamiast ucinania
 const RP_MAX_DATA_ROWS = 500;
 const RP_MAX_MONTHS = 18;
 
@@ -77,9 +77,12 @@ function rpOrient() {
   const choice = rpOrientChoice();
   return choice === "auto" ? rpAutoOrient() : choice;
 }
-// Auto: szeroka tabela (> 6 kolumn) poziomo, reszta pionowo.
+// Auto: szeroka tabela poziomo, reszta (także wąski układ „jako wiersz”) pionowo.
 function rpAutoOrient() {
-  return rpMode === "table" && rpTableSpec && rpTableSpec.cols.length > 6 ? "landscape" : "portrait";
+  if (rpMode === "table") return rpTableSpec && rpTableSpec.cols.length > 6 ? "landscape" : "portrait";
+  if (!rpGrid || (rpGrid.names.length <= RP_WIDE_COLS && rpGridFits(rpGrid, "portrait"))) return "portrait";
+  if (rpGrid.repeating && rpPrefs.layout !== "blocks") return rpGridFits(rpLongGrid(), "portrait") ? "portrait" : "landscape";
+  return "landscape";
 }
 function rpPageMm() {
   return rpOrient() === "landscape" ? { w: 297, h: 210 } : { w: 210, h: 297 };
@@ -118,6 +121,10 @@ const rpPageEl = document.getElementById("rpPage");
 const rpStyleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpStyle"));
 const rpMarginEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpMargin"));
 const rpOrientEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpOrient"));
+const rpLayoutEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpLayout"));
+const rpLayoutFieldEl = document.getElementById("rpLayoutField");
+const rpSkipEmptyEl = /** @type {HTMLInputElement | null} */ (document.getElementById("rpSkipEmpty"));
+const rpSkipFieldEl = document.getElementById("rpSkipField");
 const rpPdfBtn = document.getElementById("rpPdfBtn");
 const rpAccentsEl = document.getElementById("rpAccents");
 const rpSizeBtn = document.getElementById("rpSizeBtn");
@@ -133,7 +140,7 @@ let rpIsOpen = false;
 let rpReturnFocusEl = null;
 let rpData = null;
 let rpTitle = "";
-let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "auto", preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
+let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "auto", layout: "rows", skipEmpty: true, preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
 let rpDocTitleBefore = "";
 
 // ── Ustawienia wyglądu ──────────────────────────────────────────────────────
@@ -147,6 +154,8 @@ function rpLoadPrefs() {
       size: RP_SIZES.includes(p.size) ? p.size : "normal",
       margin: RP_MARGINS[p.margin] ? p.margin : "normal",
       orient: RP_ORIENTS.includes(p.orient) ? p.orient : "auto",
+      layout: ["rows", "blocks", "short"].includes(p.layout) ? p.layout : "rows",
+      skipEmpty: p.skipEmpty !== false,
       preset: RP_PRESETS[p.preset] || p.preset === "custom" ? p.preset : "short",
       angle: ["overview", "state", "compare", "periods"].includes(p.angle) ? p.angle : "overview",
       sections: Array.isArray(p.sections)
@@ -1965,6 +1974,8 @@ function rpRender() {
   const d = rpData;
   rpPageEl.dataset.style = rpPrefs.style;
   rpPageEl.dataset.size = rpPrefs.size;
+  rpGrid = rpBuildGrid(d); // przed orientacją: „Auto” zależy od szerokości tabeli
+  rpSkipUseful = false;
   rpPageEl.dataset.margin = RP_MARGINS[rpPrefs.margin] ? rpPrefs.margin : "normal";
   rpPageEl.dataset.orient = rpOrient();
   rpSetPrintPage();
@@ -2101,14 +2112,275 @@ function rpTable(headers, rows, { numCols = [] } = {}) {
     cells.forEach((c, i) => {
       // Nierozdzielne: jedno słowo/data/kod albo krótka wartość („Klient 7”, „W toku”).
       // Dłuższe opisy zawijają się normalnie na spacjach.
-      const txt = String(c).trim();
-      const token = !/\s/.test(txt) || txt.length <= 20;
-      tr.appendChild(rpEl("td", [isNum(i) ? "is-num" : "", token ? "is-token" : ""].filter(Boolean).join(" "), c));
+      tr.appendChild(rpEl("td", [isNum(i) ? "is-num" : "", rpIsToken(c) ? "is-token" : ""].filter(Boolean).join(" "), c));
     });
     tbody.appendChild(tr);
   });
   table.append(thead, tbody);
   return table;
+}
+
+// ── Szeroka tabela: siatka, układy, tabele z ustalonymi szerokościami ───────
+// Podział na grupy i pasma liczy report-layout.js (czysta logika, test w Node); tu są pomiary
+// czcionki, etykiety z arkusza i budowa DOM.
+const RP_MIN_PT = 8;             // mniejszej czcionki sami nie wybieramy
+const RP_DATA_EM = 0.78;         // = .rp-data .rp-table w app.css
+const RP_TOKEN_CHARS = 20;       // krótsza wartość („18 sty 26”, „Klient 7”) nie łamie się wcale
+let rpGrid = null;               // siatka tabeli danych bieżącego podglądu (null = nie ma jej na kartce)
+let rpSkipUseful = false;        // czy „Pomijaj puste” coś zmienia w tym układzie
+
+function rpIsToken(text) {
+  const s = String(text ?? "").trim();
+  return s.length <= RP_TOKEN_CHARS || !/\s/.test(s);
+}
+
+// Aplikacja numeruje powtórzone nagłówki („od (2)”, makeHeadersUnique) — bez tego dopisku znów są takie same.
+function rpBareHeader(h) {
+  return String(h ?? "").replace(/ \(\d+\)$/, "");
+}
+// Bloki wykryte w arkuszu, a gdy nie ma nad nimi etykiet i nagłówki powtarzają się wprost, ten sam
+// wykrywacz na nagłówkach bez dopisanych numerów.
+function rpRepeatingGroup() {
+  return getActiveRepeatingGroup()
+    || detectSignatureRepeatingBlocks(currentHeaders.map(rpBareHeader), currentStartCol, new Map())[0] || null;
+}
+
+// Prawdziwe etykiety grup z wierszy nad nagłówkiem: scalone („1 Cykl” nad czterema kolumnami) albo
+// wpisane nad pierwszą kolumną bloku, gdy reszta wiersza nad blokiem jest pusta. Tytuł scalony nad
+// całą tabelą etykietą nie jest.
+function rpGroupLabels(group) {
+  const ws = workbook && workbook.Sheets[currentSheetName];
+  const top = (currentHeaderRow || 1) - 1;
+  for (let r = top - 1; ws && r >= Math.max(0, top - 4); r--) {
+    const labels = group.blocks.map((b) => {
+      const m = currentMerges.find((x) => x.s.r <= r && x.e.r >= r && x.s.c <= b.startAbs && x.e.c >= b.startAbs);
+      if (m) return m.s.c === b.startAbs && m.e.c <= b.endAbs ? getCellDisplayText(ws, m.s.r, m.s.c) : "";
+      for (let c = b.startAbs + 1; c <= b.endAbs; c++) if (getCellDisplayText(ws, r, c)) return "";
+      return getCellDisplayText(ws, r, b.startAbs);
+    });
+    const real = labels.filter(Boolean);
+    if (real.length >= 2 && new Set(real).size === real.length) return labels;
+  }
+  return [];
+}
+
+function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = false }) {
+  const plan = group ? SwbReportLayout.planGroups({
+    cols,
+    blocks: group.blocks,
+    headers,
+    labels: rpGroupLabels(group),
+    base: (h) => parseRepeatedHeader(rpBareHeader(h))?.base || "",
+    fallback: (n) => t(group.kind === "suffixed-cycle" ? "rpCycleN" : "rpGroupN", { n }),
+    complete,
+  }) : null;
+  const need = plan
+    ? [...plan.fixed, ...plan.groups.flatMap((g) => g.cols.filter((c) => c >= 0)), ...plan.rest].sort((a, b) => a - b)
+    : cols;
+  const at = new Map(need.map((c, i) => [c, i]));
+  const map = (list) => list.map((c) => (at.has(c) ? at.get(c) : -1));
+  const names = need.map((c) => (typeof exportColLabel === "function" ? exportColLabel(headers[c], c) : String(headers[c] ?? "")));
+  const short = names.slice(); // nazwa pod etykietą grupy: „od”, a nie „od3”
+  const groups = plan ? plan.groups.map((g) => ({ ...g, cols: map(g.cols) })) : null;
+  if (groups) groups.forEach((g) => g.cols.forEach((c, i) => { if (c >= 0 && plan.fields[i]) short[c] = plan.fields[i]; }));
+  // Podsumowania („Razem”) to pojedyncze wiersze; gdy „jest nimi” spora część tabeli, to są zwykłe dane.
+  let totals = plan && typeof swbIsTotalRow === "function" ? rows.map((row) => swbIsTotalRow(row)) : [];
+  if (totals.filter(Boolean).length > Math.max(3, rows.length / 10)) totals = [];
+  const accept = smart && plan && typeof smartFilterIsActive === "function" && smartFilterIsActive()
+    ? (row, block) => smartRecordAccepted(row.source, block) : null;
+  return {
+    names,
+    short,
+    rows: rows.map((row, i) => ({
+      cells: need.map((c) => String(getDisplayValue(row, c) ?? "")),
+      no: String((row.rowIndex0 ?? i) + 1),
+      total: !!totals[i],
+      source: row,
+    })),
+    fixed: plan ? map(plan.fixed) : [],
+    rest: plan ? map(plan.rest) : [],
+    groups,
+    fields: plan ? plan.fields : [],
+    repeating: !!(plan && plan.repeating),
+    labelled: !!(plan && plan.labelled),
+    accept,
+  };
+}
+
+function rpBuildGrid(d) {
+  if (rpMode === "table" || !rpActiveSections().includes("data")) return null;
+  return rpMakeGrid({
+    headers: currentHeaders,
+    rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
+    cols: d.used.map((c) => c.c),
+    group: rpRepeatingGroup(),
+    complete: true,
+    smart: rpScope.kind === "view",
+  });
+}
+
+function rpGroupWord() {
+  return (rpGrid && rpGrid.groups && SwbReportLayout.groupWord(rpGrid.groups.map((g) => g.label))) || t("rpGroupWord");
+}
+
+// „Grupa jako wiersz” z bieżącej siatki (liczone raz na ustawienie „Pomijaj puste”).
+function rpLongGrid() {
+  if (!rpGrid.long || rpGrid.long.skip !== rpPrefs.skipEmpty) {
+    const long = SwbReportLayout.toLong(rpGrid, { word: rpGroupWord(), skipEmpty: rpPrefs.skipEmpty, accept: rpGrid.accept });
+    rpGrid.long = { ...long, short: long.names, skip: rpPrefs.skipEmpty };
+  }
+  return rpGrid.long;
+}
+
+// Szerokości kolumn mierzone tą samą czcionką, którą rysuje je kartka: min = najdłuższa wartość,
+// której nie wolno łamać, comfy = wygodna (długi opis zawija się w ok. 35–60 mm), pref = gdy jest miejsce.
+const rpMeasureCtx = document.createElement("canvas").getContext("2d");
+function rpDataPt() {
+  return (rpPrefs.size === "large" ? 12.5 : 10.5) * RP_DATA_EM;
+}
+function rpWidthOf(grid, scale = 1) {
+  const family = getComputedStyle(rpPageEl).fontFamily;
+  const px = (rpDataPt() * 96) / 72;
+  const key = `${px}|${family}`;
+  if (!grid.measured || grid.measured.key !== key) {
+    const textW = (s) => rpMeasureCtx.measureText(s).width;
+    const wordW = (s) => Math.max(0, ...String(s).split(/\s+/).map(textW));
+    rpMeasureCtx.font = `700 ${px}px ${family}`;
+    const cols = grid.names.map((name, c) => ({ min: Math.max(wordW(name), wordW(grid.short[c])), full: textW(name) }));
+    rpMeasureCtx.font = `400 ${px}px ${family}`;
+    cols.forEach((col, c) => {
+      new Set(grid.rows.map((row) => row.cells[c].trim())).forEach((s) => {
+        const w = textW(s);
+        col.full = Math.max(col.full, w);
+        col.min = Math.max(col.min, rpIsToken(s) ? w : wordW(s));
+      });
+    });
+    grid.measured = { key, cols, no: Math.max(textW("00000"), wordW(t("rpRowNo")) * 1.1) };
+  }
+  const mm = rpMmToPx;
+  const pad = mm(4) + 2;
+  return (c) => {
+    if (c < 0) { const w = grid.measured.no * scale + pad; return { min: w, comfy: w, pref: w }; }
+    const col = grid.measured.cols[c];
+    const min = col.min * scale + pad;
+    const full = col.full * scale + pad;
+    return { min, comfy: Math.max(min, Math.min(full, mm(full > mm(250) ? 60 : 35))), pref: Math.max(min, Math.min(full, mm(90))) };
+  };
+}
+function rpAvailPx(orient) {
+  return rpMmToPx((orient === "landscape" ? 297 : 210) - 2 * rpMargin().h);
+}
+// Czy cała szerokość mieści się czytelnie: bez łamania krótkich wartości i nie mniejszą czcionką niż 8 pt.
+function rpGridFits(grid, orient) {
+  const width = rpWidthOf(grid, Math.min(1, RP_MIN_PT / rpDataPt()));
+  return grid.names.reduce((sum, _, c) => sum + width(c).min, 0) <= rpAvailPx(orient);
+}
+
+// Układy do wyboru dla bieżącej tabeli; pusta lista = zwykła, wąska tabela i nic do wybierania.
+function rpLayouts() {
+  if (!rpGrid) return [];
+  const fits = rpGridFits(rpGrid, rpOrient());
+  if (rpGrid.repeating && (!fits || rpGrid.names.length > RP_WIDE_COLS)) return ["rows", "blocks"];
+  return fits ? [] : ["blocks", "short"];
+}
+function rpLayout() {
+  const list = rpLayouts();
+  return list.includes(rpPrefs.layout) ? rpPrefs.layout : list[0] || "plain";
+}
+
+function rpColRange(a, b) {
+  return a === b ? t("rpColsOne", { a }) : t("rpColsRange", { a, b });
+}
+
+// Tabela z siatki. `band` = pasmo z planBands (ustalone szerokości) albo null = wszystkie kolumny
+// (szerokości dobiera przeglądarka, jak w zwykłej tabeli).
+function rpGridTable(grid, band = null, rowIdx = null) {
+  const parts = band ? band.parts : grid.groups && grid.labelled
+    ? rpWholeParts(grid)
+    : [{ label: "", cols: grid.names.map((_, c) => c) }];
+  const cols = [...(band ? band.repeat : []), ...parts.flatMap((p) => p.cols)];
+  const table = rpEl("table", `rp-table${band ? " is-sized" : ""}`);
+  if (band) {
+    const group = rpEl("colgroup");
+    band.widths.forEach((w) => { const col = rpEl("col"); col.style.width = `${w}px`; group.appendChild(col); });
+    table.style.width = `${band.widths.reduce((a, w) => a + w, 0)}px`;
+    table.appendChild(group);
+  }
+  const thead = rpEl("thead");
+  const grouped = parts.some((p) => p.label);
+  if (grouped) {
+    const top = rpEl("tr", "rp-group-head");
+    const cell = (label, span) => { const th = rpEl("th", label ? "rp-group" : "", label); th.colSpan = span; top.appendChild(th); };
+    if (band) cell("", band.repeat.length);
+    parts.forEach((p) => cell(p.label, p.cols.length));
+    thead.appendChild(top);
+  }
+  const hrow = rpEl("tr");
+  cols.forEach((c) => hrow.appendChild(rpEl("th", "", c < 0 ? t("rpRowNo") : (grouped ? grid.short : grid.names)[c])));
+  thead.appendChild(hrow);
+  const tight = new Set(band ? band.tight : []);
+  const own = new Set(grid.fixed);
+  const tbody = rpEl("tbody");
+  (rowIdx || grid.rows.map((_, i) => i)).forEach((i) => {
+    const row = grid.rows[i];
+    const tr = rpEl("tr", row.more ? "has-more" : "");
+    cols.forEach((c) => {
+      const text = c < 0 ? row.no : row.cells[c];
+      const cls = [tight.has(c) ? "is-break" : rpIsToken(text) ? "is-token" : ""];
+      if (c === grid.groupCol) cls.push("rp-grp");
+      else if (row.cont && own.has(c)) cls.push("rp-cont");
+      tr.appendChild(rpEl("td", cls.filter(Boolean).join(" "), text));
+    });
+    tbody.appendChild(tr);
+  });
+  table.append(thead, tbody);
+  return table;
+}
+// Cała szerokość z etykietami grup nad kolumnami; kolumny zostają w kolejności z arkusza.
+function rpWholeParts(grid) {
+  const of = new Map();
+  grid.groups.forEach((g) => g.cols.forEach((c) => of.set(c, g.label)));
+  const parts = [];
+  grid.names.forEach((_, c) => {
+    const label = of.get(c) || "";
+    if (parts.length && parts[parts.length - 1].label === label) parts[parts.length - 1].cols.push(c);
+    else parts.push({ label, cols: [c] });
+  });
+  return parts;
+}
+
+// „Bloki pod spodem”: kolejne sekcje z pełnymi grupami (albo kolejnymi kolumnami).
+function rpAppendBlocks(sec, grid, { onlyFirst = false } = {}) {
+  let bands = SwbReportLayout.planBands(grid, rpWidthOf(grid), rpAvailPx(rpOrient()));
+  if (onlyFirst) {
+    const shown = bands[0].cols.filter((c) => c >= 0).length;
+    sec.appendChild(rpEl("p", "rp-note", t("rpDataColsCut", { shown, all: grid.names.length })));
+    bands = bands.slice(0, 1);
+  }
+  const rows = SwbReportLayout.blockRows(grid, bands, rpPrefs.skipEmpty);
+  if (bands.length > 1) rpSkipUseful = true;
+  const skipped = [];
+  bands.forEach((band, b) => {
+    const label = SwbReportLayout.bandLabel(grid, band, rpColRange);
+    if (b > 0 && !rows[b].length) { skipped.push(label); return; }
+    if (bands.length > 1) {
+      const h = rpEl("h3", "rp-h3 rp-band-title", label);
+      if (rows[b].length < grid.rows.length) {
+        h.appendChild(rpEl("span", "rp-band-info", t("rpBlockRows", { shown: rpNum(rows[b].length, 0), all: rpNum(grid.rows.length, 0) })));
+      }
+      sec.appendChild(h);
+    }
+    sec.appendChild(rpGridTable(grid, band, rows[b]));
+  });
+  if (skipped.length) sec.appendChild(rpEl("p", "rp-note", t("rpBlocksSkipped", { list: skipped.join(", ") })));
+}
+
+function rpAppendLong(sec) {
+  const long = rpLongGrid();
+  rpSkipUseful = true;
+  if (rpGridFits(long, rpOrient())) sec.appendChild(rpGridTable(long));
+  else rpAppendBlocks(sec, long);
+  long.totals.forEach((row) => sec.appendChild(rpEl("p", "rp-total-line", SwbReportLayout.totalLine(rpGrid, row))));
 }
 
 const RP_KIND_LABEL = { num: "rpKindNum", date: "rpKindDate", text: "rpKindText", empty: "rpKindEmpty" };
@@ -2460,16 +2732,12 @@ const RP_BUILDERS = {
   },
   data(d) {
     const sec = rpSection(t("rpDataTitle"), "rp-data");
-    const cols = d.used.slice(0, RP_MAX_DATA_COLS);
-    const rows = d.rowsList.slice(0, RP_MAX_DATA_ROWS);
-    const notes = [];
-    if (d.used.length > cols.length) notes.push(t("rpDataColsCut", { shown: cols.length, all: d.used.length }));
-    if (d.rowsList.length > rows.length) notes.push(t("rpDataRowsCut", { shown: rpNum(rows.length, 0), all: rpNum(d.rowsList.length, 0) }));
-    if (notes.length) sec.appendChild(rpEl("p", "rp-note", notes.join(" ")));
-    sec.appendChild(rpTable(
-      cols.map((c) => c.name),
-      rows.map((row) => cols.map((c) => String(getDisplayValue(row, c.c) ?? ""))),
-    ));
+    const shown = rpGrid.rows.length;
+    if (d.rowsList.length > shown) sec.appendChild(rpEl("p", "rp-note", t("rpDataRowsCut", { shown: rpNum(shown, 0), all: rpNum(d.rowsList.length, 0) })));
+    const layout = rpLayout();
+    if (layout === "rows") rpAppendLong(sec);
+    else if (layout === "plain") sec.appendChild(rpGridTable(rpGrid));
+    else rpAppendBlocks(sec, rpGrid, { onlyFirst: layout === "short" });
     return sec;
   },
 };
@@ -2752,9 +3020,10 @@ function rpPrintUnits() {
     if (isGap(el)) return;
     if (!el.matches(".rp-aggs, .rp-data")) { units.push({ start: el, end: el }); return; }
     let lead = null;
+    let leadEnd = null;
     Array.from(el.children).forEach((ch) => {
       if (isGap(ch)) return;
-      if (ch.matches(".rp-h2, .rp-note")) { lead = lead || ch; return; }
+      if (ch.matches(".rp-h2, .rp-h3, .rp-note")) { lead = lead || ch; leadEnd = ch; return; }
       if (ch.matches("table") && el.matches(".rp-data") && ch.tBodies[0]) {
         Array.from(ch.tBodies[0].rows).forEach((tr, i) => {
           if (isGap(tr)) return;
@@ -2766,7 +3035,7 @@ function rpPrintUnits() {
       lead = null;
     });
     // Notka PO tabeli (np. „tabela pomniejszona…”) też musi zmieścić się na stronie.
-    if (lead) units.push({ start: lead, end: lead });
+    if (lead) units.push({ start: lead, end: leadEnd });
   });
   return units;
 }
@@ -2845,26 +3114,26 @@ function rpPaginate() {
       td.appendChild(filler);
       gapRow.appendChild(td);
       u.row.parentNode.insertBefore(gapRow, u.row);
-      let first = u.row;
-      const headRow = u.table.tHead && u.table.tHead.rows[0];
-      if (headRow) {
+      Array.from(u.table.tHead ? u.table.tHead.rows : []).forEach((headRow) => {
         // Kopia nagłówka ze ZWYKŁYCH komórek (td.rp-th): ogólne style apki dla <th> w <tbody>
         // (numery wierszy głównej tabeli) rozciągały kopię z <th> do ~47 px zamiast 28 px —
         // i podgląd mieścił na stronie o wiersz mniej niż druk. Wysokość = prawdziwy thead.
         const clone = document.createElement("tr");
-        clone.className = "rp-head-repeat";
+        clone.className = `rp-head-repeat ${headRow.className}`.trim();
         clone.setAttribute("aria-hidden", "true");
         Array.from(headRow.cells).forEach((th) => {
           const td = document.createElement("td");
-          td.className = `rp-th${th.classList.contains("is-num") ? " is-num" : ""}`;
+          td.className = `rp-th ${th.className}`.trim();
+          td.colSpan = th.colSpan;
           td.textContent = th.textContent;
           clone.appendChild(td);
         });
-        clone.style.height = `${rpHeight(u.table.tHead)}px`;
+        clone.style.height = `${rpHeight(headRow)}px`;
         u.row.parentNode.insertBefore(clone, u.row);
-        first = clone;
-      }
-      rpSettle(filler, first, contentTop(k));
+      });
+      // Mierzymy do WIERSZA, nie do kopii nagłówka: kopie są o ułamek piksela wyższe od thead, a na
+      // stronie z 23 wierszami „na styk” ten ułamek wypychał ostatni wiersz inaczej niż w druku.
+      rpSettle(filler, u.row, contentTop(k) + (u.table.tHead ? rpHeight(u.table.tHead) : 0));
       bands.push(rpGapBand(boundary, G, k + 1));
     } else {
       const gap = document.createElement("div");
@@ -2889,6 +3158,7 @@ function rpSyncControls() {
   if (rpStyleEl) rpStyleEl.value = rpPrefs.style;
   if (rpMarginEl) rpMarginEl.value = rpPrefs.margin;
   if (rpOrientEl) rpOrientEl.value = rpOrientChoice();
+  rpSyncLayoutControls();
   // W trybie tabeli nie ma sekcji do wybierania.
   if (rpContentBtn) rpContentBtn.classList.toggle("hidden", rpMode === "table");
   if (rpAccentsEl) {
@@ -2904,6 +3174,23 @@ function rpSyncControls() {
     rpSizeBtn.textContent = rpPrefs.size === "large" ? "A+" : "A";
     rpSizeBtn.setAttribute("aria-pressed", rpPrefs.size === "large" ? "true" : "false");
   }
+}
+
+// „Układ” i „Pomijaj puste” widać tylko wtedy, gdy mają co zmieniać (szeroka tabela na kartce).
+function rpSyncLayoutControls() {
+  const list = rpLayouts();
+  const labels = {
+    rows: () => t("rpLayoutRows", { word: rpGroupWord() }),
+    blocks: () => t("rpLayoutBlocks"),
+    short: () => t("rpLayoutShort"),
+  };
+  if (rpLayoutEl) {
+    rpLayoutEl.replaceChildren(...list.map((id) => new Option(labels[id](), id)));
+    rpLayoutEl.value = rpLayout();
+  }
+  if (rpLayoutFieldEl) rpLayoutFieldEl.classList.toggle("hidden", !list.length);
+  if (rpSkipEmptyEl) rpSkipEmptyEl.checked = rpPrefs.skipEmpty;
+  if (rpSkipFieldEl) rpSkipFieldEl.classList.toggle("hidden", !rpSkipUseful);
 }
 
 // Nasłuchy przycisków paska — rejestrowane RAZ. Dawniej stały w środku rpSyncControls
@@ -3312,6 +3599,8 @@ if (rpOrientEl) {
     if (rpMode === "table") { rpTableOrient = v; rpRender(); } else rpSetPref("orient", v);
   });
 }
+if (rpLayoutEl) rpLayoutEl.addEventListener("change", () => rpSetPref("layout", rpLayoutEl.value));
+if (rpSkipEmptyEl) rpSkipEmptyEl.addEventListener("change", () => rpSetPref("skipEmpty", rpSkipEmptyEl.checked));
 if (rpPdfBtn) rpPdfBtn.addEventListener("click", () => rpDownloadPdf());
 if (rpMarginEl) rpMarginEl.addEventListener("change", () => rpSetPref("margin", RP_MARGINS[rpMarginEl.value] ? rpMarginEl.value : "normal"));
 if (rpSizeBtn) rpSizeBtn.addEventListener("click", () => rpSetPref("size", rpPrefs.size === "large" ? "normal" : "large"));

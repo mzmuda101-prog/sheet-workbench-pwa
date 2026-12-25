@@ -681,6 +681,19 @@ const I18N = {
     rpHeading: "Raport",
     rpStyleLabel: "Styl",
     rpMarginLabel: "Marginesy",
+    rpLayoutLabel: "Układ",
+    rpLayoutRows: "{word} jako wiersz",
+    rpLayoutBlocks: "Bloki pod spodem",
+    rpLayoutShort: "Tylko pierwsze kolumny",
+    rpSkipEmpty: "Pomijaj puste",
+    rpGroupWord: "Grupa",
+    rpGroupN: "Grupa {n}",
+    rpCycleN: "Cykl {n}",
+    rpColsRange: "Kolumny {a}–{b}",
+    rpColsOne: "Kolumna {a}",
+    rpRowNo: "Wiersz",
+    rpBlockRows: "dane w {shown} z {all} wierszy",
+    rpBlocksSkipped: "Pominięto puste: {list}.",
     rpOrientLabel: "Strona",
     rpLookBtn: "Wygląd",
     rpOrientAuto: "Auto",
@@ -2800,6 +2813,19 @@ const I18N = {
     rpHeading: "Report",
     rpStyleLabel: "Style",
     rpMarginLabel: "Margins",
+    rpLayoutLabel: "Layout",
+    rpLayoutRows: "{word} as a row",
+    rpLayoutBlocks: "Blocks below each other",
+    rpLayoutShort: "First columns only",
+    rpSkipEmpty: "Skip empty",
+    rpGroupWord: "Group",
+    rpGroupN: "Group {n}",
+    rpCycleN: "Cycle {n}",
+    rpColsRange: "Columns {a}–{b}",
+    rpColsOne: "Column {a}",
+    rpRowNo: "Row",
+    rpBlockRows: "data in {shown} of {all} rows",
+    rpBlocksSkipped: "Skipped empty: {list}.",
     rpOrientLabel: "Page",
     rpLookBtn: "Look",
     rpOrientAuto: "Auto",
@@ -5685,6 +5711,8 @@ function applyStaticTranslations() {
   setText("#rpStyleLabel", t("rpStyleLabel"));
   setText("#rpMarginLabel", t("rpMarginLabel"));
   setText("#rpOrientLabel", t("rpOrientLabel"));
+  setText("#rpLayoutLabel", t("rpLayoutLabel"));
+  setText("#rpSkipLabel", t("rpSkipEmpty"));
   setText("#rpLookBtn", t("rpLookBtn"));
   setText('#rpOrient option[value="auto"]', t("rpOrientAuto"));
   setText('#rpOrient option[value="portrait"]', t("rpOrientPortrait"));

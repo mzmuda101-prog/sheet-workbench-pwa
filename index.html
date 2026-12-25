@@ -2060,6 +2060,15 @@
           <button class="btn btn-sm ghost" id="rpContentBtn" type="button" aria-expanded="false" aria-controls="rpContentPanel">Zawartość: krótki</button>
           <button class="btn btn-sm ghost rp-look-btn" id="rpLookBtn" type="button" aria-expanded="false" aria-controls="rpLook">Wygląd</button>
           <div class="rp-look" id="rpLook">
+          <!-- Szeroka tabela: opcje układu wypełnia report.js (rpSyncLayoutControls), przy wąskiej są schowane. -->
+          <label class="rp-field hidden" id="rpLayoutField">
+            <span id="rpLayoutLabel">Układ</span>
+            <select id="rpLayout"></select>
+          </label>
+          <label class="rp-field rp-check hidden" id="rpSkipField">
+            <input type="checkbox" id="rpSkipEmpty" checked>
+            <span id="rpSkipLabel">Pomijaj puste</span>
+          </label>
           <label class="rp-field">
             <span id="rpStyleLabel">Styl</span>
             <select id="rpStyle">
@@ -2204,6 +2213,7 @@
     <script defer src="app/entry.js?v=v1.16.42"></script>
     <script defer src="app/local-ai.js?v=v1.16.42"></script>
     <script defer src="app/nl-query.js?v=v1.16.42"></script>
+    <script defer src="app/report-layout.js?v=v1.16.42"></script>
     <script defer src="app/report.js?v=v1.16.42"></script>
     <script defer src="app/freeze-pane.js?v=v1.16.42"></script>
     <script defer src="app/app-frame.js?v=v1.16.42"></script>

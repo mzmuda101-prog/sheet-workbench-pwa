@@ -105,6 +105,7 @@ const SHELL_ASSETS = [
   `./app/local-ai.js?v=${ASSET_V}`,
   `./app/local-ai-worker.js?v=${ASSET_V}`,
   `./app/nl-query.js?v=${ASSET_V}`,
+  `./app/report-layout.js?v=${ASSET_V}`,
   `./app/report.js?v=${ASSET_V}`,
   `./app/freeze-pane.js?v=${ASSET_V}`,
   `./app/app-frame.js?v=${ASSET_V}`,
