@@ -34,7 +34,7 @@ function check(name, cond, got) {
 }
 
 let fileNo = 0;
-// sheets: [{ top?, head, rows, merges? }] — pierwszy jest wczytany, chyba że podano `open`.
+// sheets: [{ top?, head, rows, merges?, fmt?: { kolumna: format liczby } }] — pierwszy jest wczytany, chyba że podano `open`.
 async function load(page, sheets, open = 0) {
   const file = `miesiace-${++fileNo}.xlsx`;
   await page.evaluate(({ sheets, open, file }) => {
@@ -44,6 +44,10 @@ async function load(page, sheets, open = 0) {
     sheets.forEach((s, i) => {
       const ws = XLSX.utils.aoa_to_sheet([...(s.top ? [s.top] : []), s.head, ...s.rows.map((r) => r.map(cell))], { cellDates: true, dateNF: "d mmm yy" });
       ws["!merges"] = (s.merges || []).map(([a, b]) => ({ s: { r: 0, c: a }, e: { r: 0, c: b } }));
+      Object.entries(s.fmt || {}).forEach(([c, z]) => s.rows.forEach((_, r) => {
+        const x = ws[XLSX.utils.encode_cell({ r: r + (s.top ? 2 : 1), c: Number(c) })];
+        if (x && x.t === "n") { x.z = z; delete x.w; XLSX.utils.format_cell(x); }
+      }));
       Sheets[names[i]] = ws;
     });
     workbook = { SheetNames: names, Sheets, Props: {} };
@@ -79,6 +83,7 @@ const read = (page, dateCols = null) => page.evaluate((dateCols) => {
   const names = Array.from({ length: 12 }, (_, i) => new Date(2026, i, 1).toLocaleDateString("pl-PL", { month: "long" }));
   const sec = document.querySelector('#rpPage [data-section="months"]');
   const bars = Array.from(sec ? sec.querySelectorAll(".rp-bar-row") : []).map((r) => {
+    if (!r.querySelector(".rp-bar-label")) return [null, parseInt(r.textContent, 10)]; // „N miesięcy bez danych”
     const [name, y] = r.querySelector(".rp-bar-label").textContent.split(" ");
     return [`${y}-${String(names.indexOf(name) + 1).padStart(2, "0")}`, Number(r.querySelector(".rp-bar-value").textContent.split("·")[0].replace(/\s/g, ""))];
   });
@@ -92,6 +97,8 @@ const read = (page, dateCols = null) => page.evaluate((dateCols) => {
     panelCols: monthlySummaryState.dateCols,
     tile: rpTiles(d).map((x) => `${x.label}: ${x.value}`).join(" | "),
     findings: R.findings(),
+    nums: Object.fromEntries(d.numericCols.map((s) => [s.col.name, Math.round(s.sum)])),
+    byGroup: d.aggs.filter((a) => a.type === "byGroup").map((a) => Object.fromEntries(a.entries.map((e) => [e.label, Math.round(e.sum)])))[0] || null,
     state: d.state && { mode: d.state.mode, ...d.state.counts, ages: d.state.ages.length },
     duration: d.aggs.filter((a) => a.type === "duration").map((a) => ({ title: a.title, e: Object.fromEntries(a.entries.map((e) => [e.label, [e.count, e.average]])) }))[0] || null,
     compare: d.compare && d.compare.groups.map((g) => [g.label, g.duration]),
@@ -109,9 +116,24 @@ function same(name, got, want) {
   const inWindow = Object.keys(got.panel);
   check(`${name}: panel = proste zliczenie`, inWindow.length === 36 && inWindow.every((m) => got.panel[m] === (want[m] || 0)), got.panel);
   check(`${name}: te same kolumny w obu`, JSON.stringify(got.cols) === JSON.stringify(got.panelCols), [got.cols, got.panelCols]);
-  const from = got.bars.length ? got.bars[0][0] : "";
-  check(`${name}: na kartce kolejne miesiące, puste z zerem`, JSON.stringify(got.bars) === JSON.stringify(months(from, known[known.length - 1]).map((m) => [m, want[m] || 0]))
-    && (known.length > 18 || from === known[0]), got.bars);
+  barsOk(name, got, want);
+}
+
+// Kartka: najnowsze miesiące z danymi, przerwy jako zera albo jeden wiersz „N miesięcy bez danych”, wszystko na jednej stronie.
+function barsOk(name, { bars, note }, want) {
+  const known = Object.keys(want).sort();
+  const shown = bars.filter(([m, n]) => m && n).map(([m]) => m);
+  const all = shown.length ? months(shown[0], known[known.length - 1]) : [];
+  const empty = all.filter((m) => !want[m]).length;
+  const skipped = note.includes(`pomija miesiące bez danych: ${empty}.`); // bardzo rzadkie dane: same miesiące z danymi i podpis
+  let at = 0;
+  const steps = bars.every(([m, n]) => {
+    const part = all.slice(at, at + (m ? 1 : n));
+    at += part.length;
+    return m ? part[0] === m && n === (want[m] || 0) : part.length === n && n >= 2 && part.every((x) => !want[x]);
+  });
+  check(`${name}: na kartce miesiące po kolei, bez ukrytych`, (skipped ? empty > 6 && bars.length === shown.length && bars.every(([m, n]) => want[m] === n) : steps && at === all.length)
+    && bars.length <= 24 && JSON.stringify(shown) === JSON.stringify(known.slice(-18)), [bars, note]);
 }
 
 const GROUP = ["Osoba", "od", "do"];
@@ -161,7 +183,7 @@ async function handMade(page) {
   check("zwykła tabela: tylko pierwsza data", JSON.stringify(r.cols) === "[1]", r.cols);
 
   // Drugi arkusz liczy swoje dane, nie pierwszego.
-  await load(page, [{ head: ["Nr.", ...numbered(3)], rows }, { head: ["Kto", "Start", "Start2"], rows: [["A", [2025, 12, 31], [2026, 1, 1]], ["B", [2025, 12, 30], null]] }], 1);
+  await load(page, [{ head: ["Nr.", ...numbered(3)], rows }, { head: ["Kto", "Start", "Koniec", "Start2", "Koniec2"], rows: [["A", [2025, 12, 31], null, [2026, 1, 1], null], ["B", [2025, 12, 30], null, null, null]] }], 1);
   same("drugi arkusz", await read(page), { "2025-12": 2, "2026-01": 1 });
 }
 
@@ -205,6 +227,128 @@ async function otherSections(page) {
   check("podpowiedź zakresu: grudzień 2026 z 3 wierszami", s.some(([label, n]) => label === "grudzień 2026" && n === 3), s);
 }
 
+// Przykłady z recenzji: tabele, w których podobna nazwa, liczba albo tekst udawały grupę lub datę.
+async function lookAlikes(page) {
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const eq = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), got);
+  const get = async (sheet) => { await load(page, [sheet]); return read(page); };
+  const region = (i) => (i % 2 ? "A" : "B");
+  let r;
+
+  // 1. Łączenie kolumn po podobnej nazwie.
+  r = await get({ head: ["Klient", "Region", "Data", "Marża", "Marża %"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], 100, 20]) });
+  eq("Marża i Marża % osobno", r.nums, { "Marża": 600, "Marża %": 120 });
+  r = await get({ head: ["Klient", "Region", "Data", "Cena €", "Cena $"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], 100.5, 110.5]) });
+  eq("Cena € i Cena $ osobno", r.nums, { "Cena €": 603, "Cena $": 663 });
+  r = await get({ head: ["Klient", "Region", "Kwota", "Kwota1", "Kwota2"], rows: N(6, (i) => [`K${i}`, region(i), 100 + i * 7, 60 + i * 7, 40]) });
+  eq("Kwota = Kwota1 + Kwota2 liczona raz", [r.nums, r.byGroup], [{ "Kwota (2 kol.)": 705, Kwota: 705 }, { A: 363, B: 342 }]);
+  r = await get({ head: ["Klient", "Region", "Data", "Kwota", "Kwota2"], rows: N(4, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], 100 * (i + 1), 123 * (i + 1)]) });
+  eq("Kwota i Kwota2 osobno", r.nums, { Kwota: 1000, Kwota2: 1230 });
+  r = await get({ head: ["Klient", "Region", "Data 1", "Data 2"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], [2026, 1 + i, 13]]) });
+  eq("Data 1 i Data 2: początek i koniec, 6 wierszy i 10 dni", [Object.values(r.all), r.cols, (r.compare || []).map(([, d]) => d && [d.n, d.avg])], [[1, 1, 1, 1, 1, 1], [2], [[3, 10], [3, 10]]]);
+  check("Data 1 zostaje źródłem okresów", r.periods && r.periods.sources.includes("„Data 1”"), r.periods);
+  r = await get({ head: ["Klient", "Region", "Start1", "Start2", "Koniec"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 1], [2026, 1 + i, 11], [2026, 1 + i, 21]]) });
+  eq("wspólny koniec liczy się raz: 20 dni", (r.compare || []).map(([, d]) => d && [d.n, d.avg]), [[3, 20], [3, 20]]);
+  r = await get({ head: ["Region", "Klient", "Data od", "Kwota", "Data od2", "Kwota2", "Data do"], rows: N(6, (i) => [region(i), `K${i}`, [2026, 1 + i, 1], 5, [2026, 1 + i, 11], 5, [2026, 1 + i, 21]]) });
+  eq("wspólny koniec obok prawdziwych grup też raz", [(r.compare || []).map(([, d]) => d && d.n), Object.values(r.all)], [[3, 3], [2, 2, 2, 2, 2, 2]]);
+
+  // 2. Co jest datą.
+  r = await get({ head: ["Klient", "Region", "Wyjazd", "Wyjazd2"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 3], i < 3 ? 5 + i : null]) });
+  same("liczby 5, 6, 7 obok dat", r, Object.fromEntries(N(6, (i) => [`2026-0${1 + i}`, 1])));
+  const sparse = { head: ["Nr.", "Typ", "od", "do", "od2", "do2", "od3", "do3"], rows: [
+    ["1", "A", [2026, 1, 5], null, [2026, 4, 1], null, 12, null], ["2", "B", [2026, 2, 5], null, [2026, 5, 1], null, [2026, 7, 1], null],
+    ["3", "A", [2026, 3, 5], null, [2026, 5, 2], null, null, null], ["4", "A", [2026, 3, 6], null, null, null, null, null]] };
+  same("goła liczba 12 w od3", await get(sparse), { "2026-01": 1, "2026-02": 1, "2026-03": 2, "2026-04": 1, "2026-05": 2, "2026-07": 1 });
+  await page.evaluate(() => { viewRows = baseRows.filter((_, i) => i !== 1); renderActiveTable(); });
+  same("goła liczba 12 w od3 po filtrze", await read(page), { "2026-01": 1, "2026-03": 2, "2026-04": 1, "2026-05": 1 });
+  r = await get({ head: ["Data", "Klient", "Kwota"], rows: ["maj 2026", "cze 2026"].flatMap((m, k) => [[{ t: m }, null, null], ...N(8, (i) => [[2026, 5 + k, 2 + i], `K${i}`, 100 + i])]) });
+  same("wiersze sekcji „maj 2026” nie są styczniem", r, { "2026-05": 8, "2026-06": 8 });
+  r = await get({ head: ["Klient", "Miesiąc", "Kwota"], rows: N(12, (i) => [`K${i}`, ["sty 2026", "lut 2026", "maj 2026", "lis 2026"][i % 4], 100 + i * 3]) });
+  eq("kolumna z samym „maj 2026”: brak osi dni w obu", [r.all, r.panel], [{}, {}]);
+  r = await get({ head: ["Osoba", "Kod", "Wersja", "Data"], rows: N(4, (i) => [`Jan ${i + 1}`, `May ${i + 1}`, ["1.2.24", "1.2.25", "1.2.26", "2.1.26"][i], i < 3 ? [2026, 1 + i, 5] : null]) });
+  same("„Jan 1”, „May 1” i wersje to nie daty", r, { "2026-01": 1, "2026-02": 1, "2026-03": 1 });
+  r = await get({ head: ["Klient", "Kwota", "Ilość", "Data"], fmt: { 1: '#,##0 "zł"', 2: '0 "szt."' }, rows: N(4, (i) => [`K${i}`, 100 * (i + 1), 10 * (i + 1), i < 3 ? [2026, 1 + i, 5] : null]) });
+  same("100 zł i 10 szt. to liczby", r, { "2026-01": 1, "2026-02": 1, "2026-03": 1 });
+  eq("100 zł i 10 szt. mają sumy", r.nums, { Kwota: 1000, "Ilość": 100 });
+  r = await get({ head: ["Produkt", "Kwota", "Ilość"], fmt: { 1: '#,##0 "zł"', 2: '0 "szt."' }, rows: N(3, (i) => [`P${i}`, 100 * (i + 1), 10 * (i + 1)]) });
+  eq("tabela bez dat: brak osi w obu", [r.all, r.panel], [{}, {}]);
+  // Liczba pokazana jako data (Excel trzyma daty jako liczby): 46027 = 5 stycznia 2026.
+  eq("liczba jest datą, gdy tak ją widać", await page.evaluate(() => [[46027, "05.01.2026"], [46027, "5 sty 26"], [46027, "1/5/26"], [46027, "styczeń 2026"], [46027, "46027"], [46027, "46 027 zł"], [100, "100 marek"]]
+    .map(([value, shown]) => !!(typeof swbShownDate === "function" ? swbShownDate : rpCellDate)({ values: [value], display: [shown] }, 0, "Data"))), [true, true, true, true, false, false, false]);
+  eq("tekst jest datą z dniem, miesiącem i rokiem", await page.evaluate(() => [["1 maj 26", "Kod"], ["06.05.2026", "Kod"], ["2026-05-06", "Kod"], ["5.01.26", "od"], ["5.01.26", "Wersja"], ["maj 2026", "Data"], ["Jan 1", "Data"], ["12", "Data"], ["31.02.2026", "Data"]]
+    .map(([shown, h]) => !!(typeof swbShownDate === "function" ? swbShownDate : rpCellDate)({ values: [shown], display: [shown] }, 0, h))), [true, true, true, true, false, false, false, false, false]);
+
+  // 3. Czas trwania wg osoby: osoba i czas z tej samej grupy. Układ: Nr., osiem razy Osoba, od, do, Długość.
+  const names = ["Ala", "Jan", "Ola", "Marek"];
+  const rows = N(563, (i) => [i + 1, region(i), ...N(8, (g) => {
+    if (g > (i * 7) % 8) return [null, null, null, null]; // dalsze grupy coraz rzadsze
+    const len = 10 + g * 5 + (i % 3);
+    const end = new Date(2026, g, 1 + (i % 28) + len);
+    return [names[(i + g * g) % 4], [2026, 1 + g, 1 + (i % 28)], [end.getFullYear(), end.getMonth() + 1, end.getDate()], len];
+  }).flat()]);
+  r = await get({ head: ["Nr.", "Region", ...N(8, (g) => ["Osoba", "od", "do", "Długość"].map((h) => (g ? `${h}${g + 1}` : h))).flat()], rows });
+  same("563 wiersze i 8 grup", r, count(rows, N(8, (g) => 3 + g * 4)));
+  const person = {};
+  const place = {};
+  rows.forEach((row) => N(8, (g) => {
+    if (!row[2 + g * 4]) return;
+    [[person, row[2 + g * 4]], [place, row[1]]].forEach(([o, k]) => { o[k] = o[k] || [0, 0]; o[k][0] += 1; o[k][1] += row[5 + g * 4]; });
+  }));
+  const avg = (o) => sorted(Object.fromEntries(Object.entries(o).map(([k, [n, sum]]) => [k, [n, Math.round((sum / n) * 1e6)]])));
+  const round = (o) => sorted(Object.fromEntries(Object.entries(o || {}).map(([k, [n, a]]) => [k, [n, Math.round(a * 1e6)]])));
+  const byWhat = await page.evaluate(() => {
+    const R = window.__report;
+    R.open();
+    const out = {};
+    ["Osoba", "Region"].forEach((name) => {
+      const d = R.data();
+      const cat = rpCategories(d.cols, d.rows).find((c) => c.col.name === name);
+      rpSetCompareBy(`col:${name}`);
+      const aggs = rpAutoAggregations({ ...d, category: cat });
+      const of = (type, v) => Object.fromEntries(aggs.filter((a) => a.type === type).slice(0, 1).flatMap((a) => a.entries.map((e) => [e.label, v(e)])));
+      out[name] = {
+        duration: of("duration", (e) => [e.count, e.average]),
+        sum: of("byGroup", (e) => e.sum),
+        compare: Object.fromEntries(R.data().compare.groups.map((g) => [g.label, [g.duration.n, g.duration.avg]])),
+      };
+    });
+    rpSetCompareBy("");
+    R.close();
+    return out;
+  });
+  [["Osoba", person], ["Region", place]].forEach(([name, want]) => {
+    check(`czas trwania wg „${name}” = proste zliczenie`, round(byWhat[name].duration) === avg(want), [byWhat[name].duration, want]);
+    check(`porównanie wg „${name}” = proste zliczenie`, round(byWhat[name].compare) === avg(want), [byWhat[name].compare, want]);
+    check(`suma długości wg „${name}” = proste zliczenie`, sorted(byWhat[name].sum) === sorted(Object.fromEntries(Object.entries(want).map(([k, [, sum]]) => [k, sum]))), [byWhat[name].sum, want]);
+  });
+
+  // 4. Wykres miesięcy: literówka w roku nie chowa prawdziwych miesięcy, a całość mieści się na poziomym A4.
+  r = await get({ head: ["Klient", "Region", "od"], rows: [...N(24, (i) => [`K${i}`, region(i), [2025 + Math.floor(i / 12), 1 + (i % 12), 3]]), ["X", "A", [2206, 5, 3]]] });
+  check("rok 2206: 17 prawdziwych miesięcy zostaje na wykresie", r.bars.filter(([m, n]) => m && m < "2100" && n === 1).length === 17 && r.bars.length === 19 && r.bars[17][0] === null, r.bars);
+  check("rok 2206: podpis mówi o 7 wcześniejszych datach", / 7\.$/.test(r.note), r.note);
+  await get({ head: ["Klient", "od"], rows: [...N(40, (i) => [`K${i}`, [2024 + Math.floor((i + 1) / 12), 1 + ((i + 1) % 12), 3]]).filter((_, i) => i !== 21 && i !== 22 && i !== 25 && i !== 30 && i !== 34 && i !== 37), ["Y", [2031, 1, 1]]] });
+  const bad = await page.evaluate(() => {
+    const R = window.__report;
+    R.open();
+    R.setPreset("detailed");
+    const out = { landscape: null, rows: 0 };
+    rpPrefs.orient = "landscape";
+    rpRender();
+    out.landscape = rpPageMm().w > rpPageMm().h;
+    out.rows = document.querySelectorAll('#rpPage [data-section="months"] .rp-bar-row').length;
+    out.bad = R.marginViolations();
+    rpPrefs.size = "large";
+    rpRender();
+    out.large = R.marginViolations();
+    rpPrefs.size = "normal";
+    rpPrefs.orient = "auto";
+    rpRender();
+    R.close();
+    return out;
+  });
+  check("miesiące mieszczą się na poziomym A4", bad.landscape && bad.rows > 18 && bad.bad.length === 0 && bad.large.length === 0, bad);
+}
+
 async function random(page) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     let x = seed * 48271;
@@ -235,8 +379,8 @@ async function random(page) {
   const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
-  // Trzy niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, random].map(async (part) => {
+  // Niezależne części na osobnych stronach, naraz.
+  await Promise.all([handMade, otherSections, lookAlikes, random].map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });

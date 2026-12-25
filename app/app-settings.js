@@ -10,14 +10,14 @@
 const SWB_WHATS_NEW = [
   { v: "v1.16.47", pl: [
     "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: bierze daty ze wszystkich powtarzających się grup (od, od2, od3…), a nie tylko z pierwszej. Tytuł mówi, z których kolumn.",
-    "Miesiąc bez danych zostaje w Raporcie z zerem, zamiast znikać z wykresu.",
-    "Daty, czas trwania i porównanie okresów w Raporcie też obejmują wszystkie grupy.",
-    "Raport rozpoznaje też daty zapisane jako tekst, na przykład „5 maj 26” albo „05.05.2026”.",
+    "Krótka przerwa zostaje na wykresie miesięcy jako zera, a długa jako jeden wiersz, na przykład „9 miesięcy bez danych”.",
+    "Czas trwania w Raporcie obejmuje wszystkie grupy i trafia do osoby z tej samej grupy.",
+    "Raport rozpoznaje też daty zapisane jako tekst z dniem, miesiącem i rokiem, na przykład „5 maj 26” albo „05.05.2026”. Kwoty takie jak „100 zł” nie są już brane za daty.",
   ], en: [
     "The report counts months the same way as the “Monthly summary” panel: it uses dates from all repeating groups (from, from2, from3…), not just the first one. The title says which columns.",
-    "A month without data stays in the report with a zero instead of disappearing from the chart.",
-    "Dates, durations and period comparison in the report cover all groups too.",
-    "The report also recognizes dates stored as text, such as “5 May 26” or “05.05.2026”.",
+    "A short break stays on the month chart as zeros, and a long one as a single line, such as “9 months without data”.",
+    "Durations in the report cover all groups and go to the person from the same group.",
+    "The report also recognizes dates stored as text with a day, month and year, such as “5 May 26” or “05.05.2026”. Amounts such as “100 zł” are no longer taken for dates.",
   ] },
   { v: "v1.16.46", pl: [
     "Na telefonie podgląd raportu i PDF pokazuje więcej kartki. „Pomijaj puste” i rozmiar tekstu masz od razu na pasku, a „Wygląd” zajmuje mniej miejsca.",
