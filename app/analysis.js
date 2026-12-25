@@ -2967,8 +2967,8 @@ function swbRepeatingGroup() {
 // Powtarzające się grupy kolumn, także nierówne: „Osoba, od, do, Uwagi, Osoba2, od2, Osoba3, od3, do3”.
 // Kolumny łączy pole („od”) i numer grupy, a przy nagłówkach bez numerów kolejność pól: grupa zaczyna się od nowa,
 // gdy pole się powtarza albo cofa. Grupy są prawdziwe, gdy powtarzają się co najmniej dwa pola.
-// Wynik: groups = [pole → kolumna], at = kolumna → { group, field }.
-/** @type {{ headers: string[], groups: Map<string, number>[], at: Map<number, { group: Map<string, number>, field: string }> } | null} */
+// Wynik: groups = [pole → kolumna], at = kolumna → { group, field }, totals = kolumny „razem” obok swoich części.
+/** @type {{ headers: string[], groups: Map<string, number>[], at: Map<number, { group: Map<string, number>, field: string }>, totals: Set<number> } | null} */
 let _groupsMemo = null; // na czas jednego przeliczenia, bo zmiana nazwy kolumny podmienia nagłówek w tej samej tablicy
 function swbGroups(headers) {
   if (_groupsMemo?.headers === headers) return _groupsMemo;
@@ -3006,15 +3006,34 @@ function swbGroups(headers) {
     g.bare ||= x.num === null;
   });
   const whole = found.filter((g) => g.cols.size > 1);
-  const fields = rank.filter((f) => whole.filter((g) => g.cols.has(f)).length > 1);
+  const twice = rank.filter((f) => whole.filter((g) => g.cols.has(f)).length > 1);
   // W zwykłej tabeli „Data, Klient, Cena, Data, Uwagi, Cena” powtórki stoją wśród innych kolumn. Prawdziwe są co najmniej dwie
   // grupy bez obcych kolumn w środku; przy numerach w nagłówkach wystarczy, że obcych jest mniej niż pól.
   const width = (g) => all.filter((x) => x.field && x.c >= Math.min(...g.cols.values()) && x.c <= Math.max(...g.cols.values())).length;
   const sum = (/** @type {number[]} */ list) => list.reduce((a, b) => a + b, 0);
-  const real = whole.filter((g) => width(g) === g.cols.size).length > 1
-    || (whole.slice(1).every((g) => !g.bare) && sum(whole.map(width)) < 2 * sum(whole.map((g) => g.cols.size)));
-  const groups = fields.length > 1 && real ? found.map((g) => new Map([...g.cols].filter(([f]) => fields.includes(f)))) : [];
+  const even = whole.slice(1).every((g) => !g.bare) && sum(whole.map(width)) < 2 * sum(whole.map((g) => g.cols.size));
+  const tight = whole.filter((g) => width(g) === g.cols.size);
+  const sure = (/** @type {string} */ f) => tight.filter((g) => g.cols.has(f)).length > 1;
+  const fields = twice.filter((f) => even || tight.some((g) => g.cols.has(f) && [...g.cols.keys()].some(sure)));
+  const groups = fields.length > 1 ? found.map((g) => new Map([...g.cols].filter(([f]) => fields.includes(f)))) : [];
   const at = new Map(groups.flatMap((group) => [...group].map(([field, c]) => [c, { group, field }])));
+  // Pole bez numeru zaczyna grupy tylko wtedy, gdy numery idą dalej od niego: od, od2, od3 (także bez jednej grupy: od, od3).
+  // „Netto” obok „Netto 8, Netto 23”, „Sprzedaż” obok lat i „Kwota” obok „Kwota1, Kwota2” to suma swoich części. O polu z brakami
+  // (Osoba, Osoba4) decydują też pola z jego grup, a „Osoba” w grupie „od2, do2” do niej należy.
+  const numbers = (/** @type {string} */ field) => [...new Set(cols.filter((x) => x.field === field && x.num !== null).map((x) => x.order))].sort((a, b) => a - b);
+  const goesOn = (/** @type {number[]} */ nos) => nos[0] === 2 || (nos[0] > 2 && nos[nos.length - 1] <= nos.length + 2);
+  const totals = new Set(groups.flatMap((group) => {
+    const bare = [...group].filter(([, c]) => all[c].num === null);
+    const sums = bare.filter(([field]) => {
+      const hasNumber = (/** @type {Map<string, number>} */ g, /** @type {string} */ f) => g.has(f) && all[g.get(f)].num !== null;
+      const parts = groups.filter((g) => hasNumber(g, field));
+      const own = numbers(field);
+      return parts.length && !goesOn(own) && ![...group].some(([f, c]) => parts.some((g) => hasNumber(g, f))
+        && (all[c].num !== null || (own[0] !== 1 && goesOn(numbers(f)))));
+    });
+    // Jedno pole, które zostało obok sum („Data, Plan” przy „Plan1, Plan2”), też dotyczy całego wiersza.
+    return (sums.length && group.size - sums.length < 2 ? bare : sums).map(([, c]) => c);
+  }));
   // Inny nagłówek w jednej grupie („Osba5”, „Pracownik” zamiast „Osoba”): to samo miejsce w grupie i ten sam numer albo rodzaj.
   const model = groups.find((g) => g.size === fields.length);
   if (model) groups.forEach((group, i) => fields.filter((f) => !group.has(f)).forEach((f) => {
@@ -3028,14 +3047,15 @@ function swbGroups(headers) {
     at.set(c, { group, field: f });
   }));
   if (!_groupsMemo) queueMicrotask(() => { _groupsMemo = null; });
-  return _groupsMemo = { headers, groups, at };
+  return _groupsMemo = { headers, groups, at, totals };
 }
 
-// Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami sama kolumna c.
+// Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami i dla kolumny „razem” sama kolumna c.
 function swbGroupFieldCols(headers, c) {
-  const { groups, at } = swbGroups(headers);
+  const { groups, at, totals } = swbGroups(headers);
   const own = at.get(c);
-  return own ? groups.map((g) => g.get(own.field)).filter((x) => x !== undefined).sort((a, b) => a - b) : [c];
+  if (!own || totals.has(c)) return [c];
+  return groups.map((g) => g.get(own.field)).filter((x) => x !== undefined && !totals.has(x)).sort((a, b) => a - b);
 }
 
 // Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
@@ -3236,10 +3256,10 @@ function renderMonthlySummary() {
   // wszystkich cykli; za mało miar → ostatnia powtórzona; brak miary/licznik → null.
   // W powtarzających się grupach miara jest z tej samej grupy co data, także gdy grupa jej nie ma (wtedy brak).
   // Jedna miara wskazana ręcznie z kilku zostaje wspólna dla wszystkich dat.
-  const measureField = selectedMeasures.length ? swbGroupFieldCols(model.headers, selectedMeasures[0]) : [];
-  const byGroup = measureField.length > 1 && selectedMeasures.every((c) => measureField.includes(c))
-    && selectedCols.every((c) => swbGroupFieldCols(model.headers, c).length > 1)
-    && (selectedMeasures.length > 1 || measureCandidates.filter((p) => measureField.includes(p.idx)).length === 1);
+  const { at } = swbGroups(model.headers);
+  const measureField = at.get(selectedMeasures[0])?.field;
+  const byGroup = !!measureField && selectedMeasures.every((c) => at.get(c)?.field === measureField) && selectedCols.every((c) => at.has(c))
+    && (selectedMeasures.length > 1 || measureCandidates.filter((p) => at.get(p.idx)?.field === measureField).length === 1);
   const measureForPosition = (k) => {
     if (!aggMetric(metric) || !selectedMeasures.length) return null;
     if (byGroup) {

@@ -347,9 +347,9 @@ function rpNumericFamilies(cols) {
     const raw = own ? swbBareHeader(currentHeaders[col.c]) : String(currentHeaders[col.c] ?? "");
     const rh = parseRepeatedHeader(raw);
     if (!rh || !rh.base) return;
-    // Nazwa bez numeru należy do rodziny tylko w powtarzającej się grupie; „Kwota” (albo „Kwota, Ilość”) obok „Kwota1, Kwota2” to zwykle suma.
+    // Nazwa bez numeru należy do rodziny tylko w powtarzającej się grupie; „Kwota” (albo „Kwota, Ilość”) obok „Kwota1, Kwota2” to suma (totals w swbGroups).
     const field = swbGroupFieldCols(currentHeaders, col.c);
-    if (rh.base === raw.trim() && (!own || (field.some((c) => /\D1$/.test(currentHeaders[c])) && [...own.group.values()].every((c) => cols.some((x) => x.c === c))))) return;
+    if (rh.base === raw.trim() && field.length < 2) return;
     const middle = /^[A-Za-zĄąĆćĘęŁłŃńÓóŚśŹźŻż]{1,6}\d+[_\-. ]/.test(raw.trim());
     const pretty = middle ? (rh.base.split("_").slice(1).join("_") || rh.base) : rh.base;
     const key = own ? field[0] : rpValueKey(rh.base);
@@ -949,7 +949,8 @@ function rpAutoAggregations(d) {
   if (d.numeric && d.numeric.col.isFamily) {
     const fam = d.numeric.col;
     // Osoba w grupach: każda kwota idzie do osoby ze swojej grupy. Kategoria wiersza: suma bloków z wiersza.
-    const perGroup = swbGroupFieldCols(currentHeaders, d.category.col.c).length > 1 && swbGroupFieldCols(currentHeaders, fam.members[0].c).length > 1;
+    const { at } = swbGroups(currentHeaders);
+    const perGroup = at.has(d.category.col.c) && at.has(fam.members[0].c);
     const entries = rpGroupByCategory(d, (row) => (perGroup ? fam.members : [fam])
       .map((m) => [rpCellNum(row, m), perGroup ? m.c : d.category.col.c]).filter(([v]) => v != null)).sort((a, b) => b.sum - a.sum);
     if (entries.length) {
@@ -1484,7 +1485,7 @@ function rpCompareModel(d) {
     skipped = all.length - groups.length;
   }
   if (groups.length < 2 || groups.filter((g) => g.rows.length).length < 2) return null;
-  const inGroups = (col) => !!col && rpFieldCols(d.cols, col).length > 1;
+  const inGroups = (col) => !!col && swbGroups(currentHeaders).at.has(col.c);
   const isOwn = (row, near, label) => rpValueKey(rpCategoryShown(row, groupCol.c, near) || "") === rpValueKey(label);
   // Miary: najwyżej 2 liczby + czas trwania + % otwartych + kompletność + najczęstsza wartość innej kategorii.
   const measures = d.numericCols.filter((s) => !groupCol || s.col.c !== groupCol.c).slice(0, 2)
