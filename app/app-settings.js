@@ -9,15 +9,15 @@
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
   { v: "v1.16.47", pl: [
-    "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: bierze daty ze wszystkich powtarzających się grup (od, od2, od3…), a nie tylko z pierwszej. Grupy nie muszą być równe: w jednej może brakować kolumny albo mieć ona inny nagłówek. Tytuł mówi, z których kolumn są daty.",
+    "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: gdy grupy kolumn mają nagłówki jak od, od2, od3 albo takie same, bierze daty ze wszystkich, a nie tylko z pierwszej. Grupy nie muszą być równe: w jednej może brakować kolumny albo być literówka w nagłówku. Tytuł mówi, z których kolumn są daty.",
     "Krótka przerwa zostaje na wykresie miesięcy jako zera, a długa jako jeden wiersz, na przykład „9 miesięcy bez danych”.",
-    "Czas trwania i długość w Raporcie obejmują wszystkie grupy i trafiają do osoby z tej samej grupy.",
+    "Czas trwania i długość w Raporcie obejmują wszystkie takie grupy i trafiają do osoby z tej samej grupy.",
     "Raport rozpoznaje też daty zapisane jako tekst z dniem, miesiącem i rokiem, na przykład „5 maj 26” albo „05.05.2026”. Kwoty takie jak „100 zł” nie są już brane za daty.",
     "Pasek formuły nie wraca do starej treści, gdy zaczniesz w nim pisać zaraz po zamknięciu pola w komórce.",
   ], en: [
-    "The report counts months the same way as the “Monthly summary” panel: it uses dates from all repeating groups (from, from2, from3…), not just the first one. Groups do not have to be equal: one may lack a column or have a different header. The title says which columns the dates come from.",
+    "The report counts months the same way as the “Monthly summary” panel: when column groups have headers like from, from2, from3 or identical ones, it uses dates from all of them, not just the first. Groups do not have to be equal: one may lack a column or have a typo in a header. The title says which columns the dates come from.",
     "A short break stays on the month chart as zeros, and a long one as a single line, such as “9 months without data”.",
-    "Durations and lengths in the report cover all groups and go to the person from the same group.",
+    "Durations and lengths in the report cover all such groups and go to the person from the same group.",
     "The report also recognizes dates stored as text with a day, month and year, such as “5 May 26” or “05.05.2026”. Amounts such as “100 zł” are no longer taken for dates.",
     "The formula bar no longer goes back to the old text when you start typing in it right after closing the cell editor.",
   ] },
