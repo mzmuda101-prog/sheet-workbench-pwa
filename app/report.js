@@ -2170,13 +2170,16 @@ function rpGroupLabels(group) {
 }
 
 function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = false }) {
+  const labels = group ? rpGroupLabels(group) : [];
+  // Bez etykiet nad grupami numerujemy je sami; „Cykl” tylko wtedy, gdy to słowo jest w arkuszu.
+  const numbered = [...headers, ...labels].some((h) => /cykl|cycle/i.test(String(h ?? ""))) ? "rpCycleN" : "rpGroupN";
   const plan = group ? SwbReportLayout.planGroups({
     cols,
     blocks: group.blocks,
     headers,
-    labels: rpGroupLabels(group),
+    labels,
     base: (h) => parseRepeatedHeader(rpBareHeader(h))?.base || "",
-    fallback: (n) => t(group.kind === "suffixed-cycle" ? "rpCycleN" : "rpGroupN", { n }),
+    fallback: (n) => t(numbered, { n }),
     complete,
   }) : null;
   const need = plan
@@ -2293,10 +2296,16 @@ function rpGridFits(grid, orient) {
 }
 
 // Układy do wyboru dla bieżącej tabeli; pusta lista = zwykła, wąska tabela i nic do wybierania.
+// Przy „Auto” kartkę obraca sam wybór układu, więc lista nie może zależeć od tego, jak leży teraz:
+// inaczej „Bloki pod spodem” obracały ją poziomo, tam wszystko się mieściło i wybór układu znikał.
+function rpWholeFits() {
+  return rpGridFits(rpGrid, rpOrientChoice() === "auto" ? "landscape" : rpOrient());
+}
 function rpLayouts() {
   if (!rpGrid) return [];
-  const fits = rpGridFits(rpGrid, rpOrient());
-  const asRows = rpGrid.repeating && (!fits || rpGrid.names.length > RP_WIDE_COLS);
+  const fits = rpWholeFits();
+  const asRows = rpGrid.repeating && (rpGrid.names.length > RP_WIDE_COLS
+    || !rpGridFits(rpGrid, rpOrientChoice() === "auto" ? "portrait" : rpOrient()));
   if (rpMode === "table") {
     if (fits) return asRows ? ["split", "rows"] : [];
     return asRows ? ["split", "rows", "fit"] : ["split", "fit"];
@@ -2467,10 +2476,13 @@ function rpCutPages() {
   note.after(...cut);
 }
 
-// Jeden wiersz tabeli jako `n` wierszy: długie teksty cięte równo, na spacjach; krótkie tylko w pierwszym.
+// Jeden wiersz tabeli jako `n` wierszy: komórki wyższe niż n-ta część wiersza cięte równo, na spacjach,
+// reszta tylko w pierwszym. Liczy się zmierzona wysokość, bo w wąskiej kolumnie i krótszy tekst jest wysoki.
 function rpSliceRow(row, n) {
   const texts = Array.from(row.cells).map((c) => c.textContent);
-  const long = Math.max(...texts.map((x) => x.length)) / n;
+  const range = document.createRange();
+  const tall = Array.from(row.cells).map((c) => { range.selectNodeContents(c); return range.getBoundingClientRect().height; });
+  const part1 = Math.max(...tall) / n;
   return Array.from({ length: n }, (_, k) => {
     const part = row.cloneNode(true);
     Array.from(part.cells).forEach((cell, c) => {
@@ -2481,7 +2493,7 @@ function rpSliceRow(row, n) {
         const space = text.lastIndexOf(" ", raw);
         return space > raw - 40 ? Math.max(0, space) : raw;
       };
-      cell.textContent = text.length > long ? text.slice(at(k), at(k + 1)).trim() : k ? "" : text;
+      cell.textContent = tall[c] > part1 ? text.slice(at(k), at(k + 1)).trim() : k ? "" : text;
     });
     return part;
   });
@@ -3077,7 +3089,7 @@ function rpFit() {
 // najmniejsza (0,65 tekstu kartki, ok. 6,8 pt) nie pomoże (bardzo długie słowa/adresy),
 // dopuszczamy łamanie w środku słowa (.is-tight).
 const RP_TABLE_MIN_EM = 0.65;
-const RP_FIT_MIN_EM = 0.38; // „Zmieść na 1 stronę” w PDF: ok. 4 pt, bo to świadomy wybór całej szerokości
+const RP_FIT_MIN_EM = 0.38; // „Zmieść na szerokość” w PDF: ok. 4 pt, bo to świadomy wybór całej szerokości
 
 function rpFitTables() {
   rpPageEl.querySelectorAll("table.rp-table").forEach((/** @type {HTMLElement} */ table) => {
@@ -3164,7 +3176,10 @@ function rpPrintUnits() {
           units.push(i === 0 ? { start: lead || ch, end: tr } : { start: tr, end: tr, row: tr, table: ch });
         });
       } else {
-        units.push({ start: lead || ch, end: ch, newPage: ch.classList.contains("is-new") });
+        const newPage = ch.classList.contains("is-new");
+        // Kartka wymuszona od nowej strony nie zabiera ze sobą notki: w druku notka zostaje przed nią.
+        if (newPage && lead) { units.push({ start: lead, end: leadEnd }); lead = null; }
+        units.push({ start: lead || ch, end: ch, newPage });
       }
       lead = null;
     });
@@ -3330,7 +3345,7 @@ function rpSyncLayoutControls() {
   const labels = {
     rows: () => t("rpLayoutRows", { word: rpGroupWord() }),
     blocks: () => t("rpLayoutBlocks"),
-    split: () => t(rpGridFits(rpGrid, rpOrient()) ? "rpLayoutWhole" : "rpLayoutSplit"),
+    split: () => t(rpWholeFits() ? "rpLayoutWhole" : "rpLayoutSplit"),
     fit: () => t("rpLayoutFit"),
     short: () => t("rpLayoutShort"),
   };
@@ -3683,7 +3698,7 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   if (!rpIsOpen || rpBusy) return null;
   if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
     const how = await appDialog({
-      title: t("rpPdfBigTitle", { n: rpNum(rpPageCount, 0) }),
+      title: t(rpPluralKey("rpPdfBigTitle", rpPageCount), { n: rpNum(rpPageCount, 0) }),
       message: t("rpPdfBigText"),
       actions: [
         // Gdy PDF jest zastępstwem za okno druku, które się nie otworzyło, nie odsyłamy z powrotem do niego.

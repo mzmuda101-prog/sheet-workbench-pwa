@@ -41,6 +41,28 @@ function sheetData(kind) {
     }
     return { aoa, merges, headerRow: 1 };
   }
+  if (kind === "dlugie-nazwy") { // 6 grup z 15-znakową nazwą
+    const aoa = [[""], ["Nr"]];
+    for (let i = 0; i < 6; i++) { aoa[0].push(`Zapotrzebowanie ${i + 1}`, "", "", ""); aoa[1].push("Osoba", "od", "do", "Uwagi"); group(i, 1, 4); }
+    for (let r = 1; r <= 40; r++) aoa.push([String(r), ...Array.from({ length: 24 }, (_, i) => `wpis ${r}/${i}`)]);
+    return { aoa, merges, headerRow: 2 };
+  }
+  if (kind === "etapy") { // 7 kolumn: za szerokie w pionie, mieszczą się w poziomie
+    const aoa = [["", "Etap 1", "", "", "Etap 2", "", ""], ["Zlecenie", "Osoba", "Miejsce", "Stan", "Osoba", "Miejsce", "Stan"]];
+    group(0, 1, 3); group(1, 1, 3);
+    for (let r = 1; r <= 20; r++) aoa.push([`ZL-2026-${r}`, ...Array.from({ length: 6 }, (_, i) => ["Aleksandra Nowak", "Bielsko-Biała 12", "Gotowe do wydania"][i % 3])]);
+    return { aoa, merges, headerRow: 2 };
+  }
+  if (kind === "numerowane") {
+    const aoa = [["Klient", "Plan1", "Plan2", "Plan3", "Wynik1", "Wynik2", "Wynik3", "Premia1", "Premia2", "Premia3"]];
+    for (let r = 1; r <= 12; r++) aoa.push([`Klient ${r}`, ...Array.from({ length: 9 }, (_, i) => `${r * 100 + i} zł`)]);
+    return { aoa, merges, headerRow: 1 };
+  }
+  if (kind === "dlugi-pierwszy") { // wiersz 1 nie mieści się pod nagłówkiem kartki
+    const aoa = [Array.from({ length: 18 }, (_, i) => `Pole ${"ABCDEFGHIJKLMNOPQR"[i]}`)];
+    for (let r = 0; r < 25; r++) aoa.push(Array.from({ length: 18 }, (_, i) => (i === 3 && r === 0 ? "Klient prosi o telefon po południu, najlepiej po 16:00. ".repeat(22) : `wartość ${r}/${i}`)));
+    return { aoa, merges, headerRow: 1 };
+  }
   const aoa = [["Nr", "Klient", "Miasto", "Kwota", "Data"]];
   for (let r = 0; r < 30; r++) aoa.push([String(r + 1), `Klient ${r}`, "Łódź", `${r * 10} zł`, "2026-01-01"]);
   return { aoa, merges, headerRow: 1 };
@@ -65,9 +87,9 @@ async function run() {
     if (!cond) failed++;
     console.log(`${cond ? "✅" : "✗"} ${name}${cond ? "" : ` — dostałem: ${JSON.stringify(got)}`}`);
   };
-  const shot = async (name) => {
+  const shot = async (name, suffix = MOBILE ? "390" : "pc") => {
     await page.evaluate(() => document.getElementById("toastContainer").replaceChildren()); // dymki zasłaniałyby pasek
-    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${name}-${MOBILE ? "390" : "pc"}.png`) });
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${name}-${suffix}.png`) });
   };
 
   await page.goto(APP_URL, { waitUntil: "load" });
@@ -221,7 +243,7 @@ async function run() {
   await load("obieg");
   await table();
   s = await state();
-  check("PDF: domyślnie „Podziel na strony”, poziomo", s.layouts.join() === "Podziel na strony,Cykl jako wiersz,Zmieść na 1 stronę" && s.layout === "split" && s.orient === "landscape" && s.skipShown, [s.layouts, s.orient]);
+  check("PDF: domyślnie „Podziel na strony”, poziomo", s.layouts.join() === "Podziel na strony,Cykl jako wiersz,Zmieść na szerokość" && s.layout === "split" && s.orient === "landscape" && s.skipShown, [s.layouts, s.orient]);
   check("PDF: pasma po całych cyklach, Nr. i nagłówek grupy na każdej kartce", s.heads.length === s.pages && s.heads.every((h) => h.length === 2 && h[1][0] === "Nr." && (h[1].length - 1) % 4 === 0 && /\d Cykl/.test(h[0][1])), s.heads.at(-1));
   check("PDF: kolejność w dół, potem w prawo", s.titles[0] === "1 Cykl – 2 Cykl" && s.titles.at(-1) === "7 Cykl – 8 Cykl" && s.titles.join() === [...s.titles].sort().join(), s.titles);
   check("PDF: puste kartki pominięte i policzone w notce", /Pominięte puste strony: \d+/.test(s.notes[0]), s.notes);
@@ -253,7 +275,7 @@ async function run() {
   await printOk("PDF, cykl jako wiersz", s);
   await pick("#rpLayout", "fit");
   s = await state();
-  check("PDF: „Zmieść na 1 stronę” = wszystkie 33 kolumny obok siebie i procent w notce", s.heads.length === 1 && s.heads[0][1].length === 33 && !s.wide && !s.bad.length && /\d+%/.test(s.notes.join()), [s.wide, s.bad, s.notes]);
+  check("PDF: „Zmieść na szerokość” = wszystkie 33 kolumny obok siebie i procent w notce", s.heads.length === 1 && s.heads[0][1].length === 33 && !s.wide && !s.bad.length && /\d+%/.test(s.notes.join()), [s.wide, s.bad, s.notes]);
   await printOk("PDF, zmieść", s);
 
   // Filtr i sortowanie: drukujemy to, co widać, w tej kolejności.
@@ -274,7 +296,7 @@ async function run() {
   await load("szeroka");
   await table();
   s = await state();
-  check("PDF zwykła szeroka: podział po kolumnach, Kod na każdej kartce", s.layouts.join() === "Podziel na strony,Zmieść na 1 stronę" && s.heads.every((h) => h[0][0] === "Kod") && new Set(s.heads.flatMap((h) => h[0])).size === 18 && /^Kolumny 2–/.test(s.titles[0]), s.titles);
+  check("PDF zwykła szeroka: podział po kolumnach, Kod na każdej kartce", s.layouts.join() === "Podziel na strony,Zmieść na szerokość" && s.heads.every((h) => h[0][0] === "Kod") && new Set(s.heads.flatMap((h) => h[0])).size === 18 && /^Kolumny 2–/.test(s.titles[0]), s.titles);
   clean("PDF zwykła szeroka", s);
   await printOk("PDF zwykła szeroka", s);
   await page.evaluate(() => document.querySelector("#rpPage").scrollIntoView());
@@ -293,6 +315,59 @@ async function run() {
   check("PDF: olbrzymi opis w całości na kolejnych kartkach", seen === words.join(" "), seen.length);
   clean("PDF, olbrzymi opis", s);
   await printOk("PDF, olbrzymi opis", s);
+
+  // Dwie wysokie komórki o różnej szerokości: krótszy tekst w wąskiej kolumnie też się dzieli.
+  const sliced = await page.evaluate(() => {
+    const table = document.createElement("table");
+    table.style.cssText = "position:fixed;top:0;table-layout:fixed;width:500px";
+    const row = table.insertRow();
+    [["szeroki ".repeat(400), 440], ["wąski ".repeat(120), 60]].forEach(([text, w]) => { const td = row.insertCell(); td.style.width = `${w}px`; td.textContent = String(text); });
+    document.body.append(table);
+    const parts = rpSliceRow(row, 4).map((tr) => [...tr.cells].map((c) => c.textContent));
+    table.remove();
+    return parts.map((p) => p.map((x) => x.split(" ").filter(Boolean).length));
+  });
+  const sum = (c) => sliced.reduce((a, p) => a + p[c], 0);
+  check("PDF: wysoka wąska komórka dzieli się tak samo jak szeroka", sum(0) === 400 && sum(1) === 120 && sliced.every((p) => p[1] > 0 && p[1] <= 32), sliced);
+
+  // Wiersz 1 nie mieści się na 1. stronie: notka zostaje na niej sama, podgląd = PDF = druk.
+  await load("dlugi-pierwszy");
+  await table();
+  await pick("#rpMargin", "wide");
+  await pick("#rpOrient", "landscape");
+  s = await state();
+  const firstNew = await page.evaluate(() => document.querySelector("#rpPage .rp-band-page").classList.contains("is-new")
+    && rpRelTop(document.querySelector("#rpPage .rp-data .rp-note")) < rpMmToPx(rpPageMm().h));
+  check("PDF, długi wiersz 1: przechodzi na stronę 2, notka zostaje na 1., marginesy całe", firstNew && !s.bad.length, [firstNew, s.bad]);
+  await printOk("PDF, długi wiersz 1", s);
+  const firstPdf = await page.evaluate(async () => (await window.__report.downloadPdf({ deliver: false })).pages);
+  check("PDF, długi wiersz 1: „Pobierz PDF” = podgląd", firstPdf === s.pages, [firstPdf, s.pages]);
+  await pick("#rpMargin", "normal");
+
+  // 7 kolumn i „Auto”: wybór układu nie znika, da się wrócić.
+  await load("etapy");
+  await report();
+  s = await state();
+  check("Etapy, Auto: pionowo, „Etap jako wiersz”", s.orient === "portrait" && s.layouts.join() === "Etap jako wiersz,Bloki pod spodem", [s.orient, s.layouts]);
+  await pick("#rpLayout", "blocks");
+  s = await state();
+  check("Etapy, bloki: poziomo, a „Układ” zostaje", s.orient === "landscape" && s.layout === "blocks" && s.layouts.length === 2, [s.orient, s.layout, s.layouts]);
+  await printOk("Etapy, bloki", s);
+  await pick("#rpLayout", "rows");
+  s = await state();
+  check("Etapy: powrót do wierszy", s.orient === "portrait" && s.layout === "rows", [s.orient, s.layout]);
+  await table();
+  const back = [];
+  for (const id of ["rows", "split"]) { await pick("#rpLayout", id); s = await state(); back.push(s.layout, s.layouts.join()); }
+  check("Etapy, PDF: ta sama lista w obu układach", back[0] === "rows" && back[2] === "split" && back[1] === back[3] && back[1] === "Cała tabela,Etap jako wiersz", back);
+
+  await load("numerowane");
+  await report();
+  s = await state();
+  check("Plan1/Plan2 bez etykiet: „Grupa”, nie „Cykl”", s.layouts[0] === "Grupa jako wiersz" && s.rows[0][0][1] === "Grupa 1" && !/Cykl/.test(JSON.stringify(s)), [s.layouts, s.rows[0]?.[0]]);
+
+  const titles = await page.evaluate(() => [62, 65].map((n) => t(rpPluralKey("rpPdfBigTitle", n), { n })));
+  check("Duży PDF: „62 strony”, „65 stron”", / 62 strony$/.test(titles[0]) && / 65 stron$/.test(titles[1]), titles);
 
   // „Pobierz PDF”: tyle obrazów, ile stron; przy bardzo wielu stronach najpierw pytanie.
   await load("kwartaly");
@@ -322,6 +397,25 @@ async function run() {
     check("Telefon: „Układ” pod „Wygląd”, cele ≥ 36 px, nic poza ekranem", small.every((r) => r.h >= 36 && r.left >= 0 && r.right <= 390), small);
     check("Telefon: strona się nie rozjeżdża w bok", await page.evaluate(() => document.documentElement.scrollWidth <= 390));
     await shot("wyglad-szuflada");
+    // Długa nazwa grupy i najwęższy telefon: nic z paska nie wychodzi za ekran.
+    await load("dlugie-nazwy");
+    for (const [width, height] of [[390, 844], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      for (const mode of ["raport", "pdf"]) {
+        if (mode === "raport") await report(); else await table();
+        await openLook();
+        if (mode === "pdf") await page.selectOption("#rpLayout", "rows");
+        const out = await page.evaluate(() => [...document.querySelectorAll(".rp-toolbar, .rp-toolbar button, .rp-toolbar select, .rp-toolbar label")]
+          .map((el) => ({ id: el.id || el.className, r: el.getBoundingClientRect() })).filter((x) => x.r.width && (x.r.right > innerWidth + 0.5 || x.r.left < -0.5)).map((x) => [x.id, Math.round(x.r.right)]));
+        const label = await page.evaluate(() => /** @type {any} */ (document.getElementById("rpLayout")).selectedOptions[0].text);
+        check(`Telefon ${width} px, ${mode}: długa nazwa grupy mieści się w pasku`, !out.length && label === "Zapotrzebowanie jako wiersz", [out, label]);
+        await shot(`szuflada-dluga-nazwa-${mode}`, String(width));
+      }
+    }
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await table();
+    const pad = await page.evaluate(() => ["rpSkipField", "rpSizeBtn", "rpLayout"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [id, r.width, r.height]; }));
+    check("iPad: „Pomijaj puste”, A i „Układ” mają co najmniej 40 px", pad.every((x) => x[1] >= 40 && x[2] >= 40), pad);
   }
 
   check("brak błędów w konsoli", errors.length === 0, errors);
