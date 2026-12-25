@@ -857,6 +857,7 @@ function collectAggregationProfiles(model) {
       durationCount: 0,
       dateCount: 0,
       textCount: 0,
+      timeHeader: false,
       uniqueValues: new Set(),
     };
 
@@ -866,6 +867,7 @@ function collectAggregationProfiles(model) {
     // „Sprzedaż rok” z kwotami to liczby, nie daty z 1902 roku
     if (headerKind === "time" && SWB_YEAR_END_RE.test(header) && !/^(rok|year)\b/i.test(header)
       && !swbIsYearColumn(header, model.mode === "wide" && model.headers[idx] === currentHeaders[idx] ? baseRows : model.rows, idx)) headerKind = "other";
+    profile.timeHeader = headerKind === "time";
 
     model.rows.forEach((row) => {
       const raw = row.values?.[idx];
@@ -1024,12 +1026,7 @@ function detectAggregationDateRangeCandidates(model, profiles) {
       measureType: "date_range",
       startIdx: idx,
       endIdx,
-      getValue: (row) => {
-        const start = parseDateFlexible(row.values?.[idx] ?? getDisplayValue(row, idx));
-        const end = parseDateFlexible(row.values?.[endIdx] ?? getDisplayValue(row, endIdx));
-        if (!(start instanceof Date) || !(end instanceof Date)) return null;
-        return diffDays(start, end);
-      },
+      getValue: (row) => diffDays(swbDateIn(row, idx), swbDateIn(row, endIdx)),
     });
   });
 
@@ -2951,10 +2948,10 @@ function formatMonthlyValue(val, metric, measureType) {
 function monthlyHeaderBase(header) {
   const rep = (typeof parseRepeatedHeader === "function") ? parseRepeatedHeader(header) : null;
   const base = (rep && rep.base) || (typeof cleanSectionLabel === "function" ? cleanSectionLabel(header) : header) || header;
-  return normalizeAnalysisKey(base) || String(base ?? "").toLowerCase(); // klucz gubi litery spoza łaciny
+  return normalizeAnalysisKey(base);
 }
 
-// ── Wspólne z Raportem (report.js): te same kolumny, te same daty, te same miesiące ──
+// ── Wspólne z Raportem (report.js): te same grupy, te same kolumny dat, ten sam odczyt daty ──
 
 // Aplikacja numeruje powtórzone nagłówki („od (2)”, makeHeadersUnique) — bez tego dopisku znów są takie same.
 function swbBareHeader(h) {
@@ -2967,131 +2964,161 @@ function swbRepeatingGroup() {
     || detectSignatureRepeatingBlocks(currentHeaders.map(swbBareHeader), currentStartCol, new Map())[0] || null;
 }
 
-// Pole kolumny bez numeru grupy, znak w znak: „Marża” i „Marża %” to dwa różne pola.
-function swbFieldName(h) {
-  const bare = swbBareHeader(h);
-  return String(parseRepeatedHeader(bare)?.base || cleanSectionLabel(bare) || "").toLowerCase();
-}
-
-// Powtarzająca się CAŁA grupa: co najmniej dwa pola w tej samej kolejności (od, do, od2, do2…).
-// Wynik: dla każdej grupy numery kolumn kolejnych pól (-1 = grupa tego pola nie ma). Sama para „Kwota1, Kwota2”
-// albo „Data 1, Data 2” to nie grupa, więc takich kolumn nikt nie łączy.
-let _groupBlocksMemo = { key: "", source: null, blocks: [] };
-function swbGroupBlocks(headers) {
-  if (headers.length !== currentHeaders.length || !headers.every((h, i) => h === currentHeaders[i])) return []; // widok „long” ma inne kolumny
-  const active = getActiveRepeatingGroup();
-  const key = headers.join("\u0001");
-  if (_groupBlocksMemo.key !== key || _groupBlocksMemo.source !== active) {
-    const names = headers.map(swbFieldName);
-    let blocks = swbWholeGroups(headers, names, active);
-    if (!blocks.length) blocks = swbWholeGroups(headers, names, detectSignatureRepeatingBlocks(headers.map(swbBareHeader), currentStartCol, new Map())[0]);
-    _groupBlocksMemo = { key, source: active, blocks };
-  }
-  return _groupBlocksMemo.blocks;
-}
-
-function swbWholeGroups(headers, names, group) {
-  if (!group) return [];
-  const lists = group.blocks.map((b) => (Array.isArray(b.valueIndexes) && b.valueIndexes.length
-    ? b.valueIndexes
-    : Array.from({ length: b.endIndex - b.startIndex + 1 }, (_, i) => b.startIndex + i)));
-  const order = (c) => parseRepeatedHeader(swbBareHeader(headers[c]))?.order || 1;
-  const first = lists[0];
-  const usable = first.map((c, p) => {
-    const name = names[c];
-    if (!name || first.filter((x) => names[x] === name).length > 1) return false; // to samo pole dwa razy w grupie: nie zgadujemy
-    // „Kwota” obok „Kwota1, Kwota2”: suma i jej części mają ten sam numer 1.
-    return group.kind !== "suffixed-cycle" || !names.some((n, i) => n === name && !lists.some((l) => l.includes(i)) && lists.some((l) => l[p] >= 0 && order(l[p]) === order(i)));
+// Powtarzające się grupy kolumn, także nierówne: „Osoba, od, do, Uwagi, Osoba2, od2, Osoba3, od3, do3”.
+// Kolumny łączy pole („od”) i numer grupy, a przy nagłówkach bez numerów kolejność pól: grupa zaczyna się od nowa,
+// gdy pole się powtarza albo cofa. Grupy są prawdziwe, gdy powtarzają się co najmniej dwa pola.
+// Wynik: groups = [pole → kolumna], at = kolumna → { group, field }.
+/** @type {{ headers: string[], groups: Map<string, number>[], at: Map<number, { group: Map<string, number>, field: string }> } | null} */
+let _groupsMemo = null; // na czas jednego przeliczenia, bo zmiana nazwy kolumny podmienia nagłówek w tej samej tablicy
+function swbGroups(headers) {
+  if (_groupsMemo?.headers === headers) return _groupsMemo;
+  const fieldOf = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_.:-]+/g, " ").trim(); // „%” i „€” zostają: Marża to nie Marża %
+  const all = headers.map((h, c) => {
+    const bare = cleanSectionLabel(swbBareHeader(h));
+    const { base = "", order = 1 } = parseRepeatedHeader(bare) || {};
+    const field = /^(kolumna|column)$/i.test(base) ? "" : fieldOf(base); // „Kolumna 5” = pusty nagłówek
+    const middle = /^(\p{L}+)\d+[_\-. ]/u.exec(bare); // „Kw1_Plan” i „Data 1” to dwie różne numeracje
+    return { c, field, order, num: base === bare ? null : `${/\d$/.test(bare) || !middle ? "" : middle[1]}${order}` };
   });
-  const blocks = lists
-    .map((list) => first.map((c, p) => (usable[p] && list[p] >= 0 && names[list[p]] === names[c] ? list[p] : -1)))
-    .filter((list) => list.filter((c) => c >= 0).length >= 2);
-  if (blocks.length < 2) return [];
-  // Grupa za grupą, pola w tej samej kolejności: „Data1, Data2, Kwota1, Kwota2” to nie są grupy.
-  const flat = blocks.flat().filter((c) => c >= 0);
-  if (flat.some((c, i) => i && c <= flat[i - 1])) return [];
-  // Ostatnia grupa bywa ucięta: po od2, do2 stoi samo od3.
-  const last = blocks[blocks.length - 1];
-  const from = Math.max(...lists[lists.length - 1]) + 1;
-  const tail = first.map((c, p) => (last[p] >= 0 && names[from + p] === names[c] && order(from + p) === order(last[p]) + 1 ? from + p : -1));
-  const cut = tail.indexOf(-1);
-  if (cut > 0) blocks.push(tail.map((c, p) => (p < cut ? c : -1)));
-  return blocks;
+  const repeats = (list) => {
+    const n = new Map();
+    list.forEach((x) => n.set(x.field, (n.get(x.field) || 0) + 1));
+    return list.filter((x) => x.field && n.get(x.field) > 1);
+  };
+  // „Data1, Data2, Kwota1, Kwota2”: pole stoi obok siebie samego, więc to nie są grupy.
+  const again = repeats(all);
+  const count = (list, field) => list.filter((x) => x.field === field).length;
+  const beside = again.filter((x, i) => i && again[i - 1].field === x.field);
+  const cols = again.filter((x) => count(beside, x.field) * 2 < count(again, x.field));
+  const rank = [...new Set(cols.map((x) => x.field))];
+  /** @type {{ num: string | null, order: number, last: number, bare: boolean, cols: Map<string, number> }[]} */
+  const found = [];
+  cols.forEach((x) => {
+    const pos = rank.indexOf(x.field);
+    let g = found[found.length - 1];
+    if (!g || g.cols.has(x.field) || (x.num === null ? pos < g.last : x.num !== g.num)) {
+      // Ten sam numer dalej w tabeli („Kwota1” za wszystkimi datami) to ta sama grupa.
+      g = x.num === null ? undefined : found.find((y) => (y.num ?? "1") === x.num && !y.cols.has(x.field));
+      if (!g) { g = { num: x.num, order: x.order, last: -1, bare: false, cols: new Map() }; found.push(g); }
+    }
+    g.cols.set(x.field, x.c);
+    g.last = pos;
+    g.bare ||= x.num === null;
+  });
+  const whole = found.filter((g) => g.cols.size > 1);
+  const fields = rank.filter((f) => whole.filter((g) => g.cols.has(f)).length > 1);
+  // W zwykłej tabeli „Data, Klient, Cena, Data, Uwagi, Cena” powtórki stoją wśród innych kolumn. Prawdziwe są co najmniej dwie
+  // grupy bez obcych kolumn w środku; przy numerach w nagłówkach wystarczy, że obcych jest mniej niż pól.
+  const width = (g) => all.filter((x) => x.field && x.c >= Math.min(...g.cols.values()) && x.c <= Math.max(...g.cols.values())).length;
+  const sum = (/** @type {number[]} */ list) => list.reduce((a, b) => a + b, 0);
+  const real = whole.filter((g) => width(g) === g.cols.size).length > 1
+    || (whole.slice(1).every((g) => !g.bare) && sum(whole.map(width)) < 2 * sum(whole.map((g) => g.cols.size)));
+  const groups = fields.length > 1 && real ? found.map((g) => new Map([...g.cols].filter(([f]) => fields.includes(f)))) : [];
+  const at = new Map(groups.flatMap((group) => [...group].map(([field, c]) => [c, { group, field }])));
+  // Inny nagłówek w jednej grupie („Osba5”, „Pracownik” zamiast „Osoba”): to samo miejsce w grupie i ten sam numer albo rodzaj.
+  const model = groups.find((g) => g.size === fields.length);
+  if (model) groups.forEach((group, i) => fields.filter((f) => !group.has(f)).forEach((f) => {
+    const near = [...group.keys()].sort((p, q) => Math.abs(model.get(p) - model.get(f)) - Math.abs(model.get(q) - model.get(f)))[0];
+    const c = near === undefined ? -1 : group.get(near) + model.get(f) - model.get(near);
+    if (!all[c] || at.has(c) || all.some((x) => x.c !== c && x.field === all[c].field)) return;
+    const kind = classifyAggregationHeader(headers[c]);
+    const sameNumber = found[i].num !== null && new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]);
+    if (!sameNumber && (kind === "other" || kind !== classifyAggregationHeader(headers[model.get(f)]))) return;
+    group.set(f, c);
+    at.set(c, { group, field: f });
+  }));
+  if (!_groupsMemo) queueMicrotask(() => { _groupsMemo = null; });
+  return _groupsMemo = { headers, groups, at };
 }
 
-// Kolumny tego samego pola we wszystkich grupach, rosnąco (od, od2, od3…); poza grupą sama kolumna c.
+// Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami sama kolumna c.
 function swbGroupFieldCols(headers, c) {
-  const blocks = swbGroupBlocks(headers);
-  const p = blocks.map((b) => b.indexOf(c)).find((i) => i >= 0);
-  return p === undefined ? [c] : blocks.map((b) => b[p]).filter((i) => i >= 0);
+  const { groups, at } = swbGroups(headers);
+  const own = at.get(c);
+  return own ? groups.map((g) => g.get(own.field)).filter((x) => x !== undefined).sort((a, b) => a - b) : [c];
 }
 
-// Pole kolumny c w tej grupie, w której leży `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
+// Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
 // Kolumna spoza grup (Region, termin całego wiersza) jest wspólna dla wszystkich.
 function swbGroupPeer(headers, c, near) {
-  const blocks = swbGroupBlocks(headers);
-  const inside = (b, x) => x >= Math.min(...b.filter((i) => i >= 0)) && x <= Math.max(...b);
-  const own = blocks.find((b) => inside(b, c));
-  const other = blocks.find((b) => inside(b, near));
-  if (!own || !other || own === other) return c;
-  const p = own.indexOf(c);
-  return p < 0 ? -1 : other[p];
+  const { at } = swbGroups(headers);
+  const own = at.get(c);
+  const other = at.get(near);
+  return own && other ? other.group.get(own.field) ?? -1 : c;
 }
 
-// Domyślny wybór w panelu miesięcznym: pole ze wszystkich grup, a bez grup kolumny o tej samej nazwie z numerem.
-function swbSameFieldCols(headers, c) {
-  const grouped = swbGroupFieldCols(headers, c);
-  if (grouped.length > 1) return grouped;
+// Kolumny z listy należące do tego samego pola: z grup i po nazwie z numerem („od”, „od2”).
+function swbSameField(headers, c, list) {
+  const field = swbGroupFieldCols(headers, c);
   const base = monthlyHeaderBase(headers[c]);
-  return headers.map((_, i) => i).filter((i) => i === c || monthlyHeaderBase(headers[i]) === base);
+  return list.map((p) => p.idx).filter((i) => field.includes(i) || monthlyHeaderBase(headers[i]) === base);
 }
 
-// Rodzaj komórki po tym, co WIDZI użytkownik, i tylko z niej samej: nie zależy od filtra ani innych komórek.
-// Liczba jest datą tylko wtedy, gdy tak ją widać („05.01.2026”, „5 sty 26”), a 45872, „100 zł” i „10 szt.” nie.
-const SWB_DATE_MONTHS = ["sty jan", "lut feb", "mar", "kwi apr", "maj may", "cze jun", "lip jul", "sie aug", "wrz sep", "paź paz oct", "lis nov", "gru dec"].map((x) => x.split(" "));
-function swbNumberShownAsDate(value, shown) {
-  if (!/\p{L}|\d[-./]\d{1,2}[-./]\d/u.test(shown)) return false;
-  const d = parseDateFlexible(value);
-  if (!(d instanceof Date)) return false;
-  const words = shown.toLowerCase().match(/\p{L}+/gu) || [];
-  if (words.length) return words.some((w) => SWB_DATE_MONTHS[d.getMonth()].some((m) => w.startsWith(m)));
-  const parts = shown.replace(/\s.*$/, "").split(/[-./]/).map(Number);
-  return parts.length === 3 && parts.includes(d.getDate()) && parts.includes(d.getMonth() + 1) && parts.some((n) => n % 100 === d.getFullYear() % 100);
+// Czy liczba w komórce to data: pokazana jako data (każda liczba na ekranie to jej dzień, miesiąc albo rok, a rok jest),
+// z formatem daty w arkuszu („dddd”, „dd.mm”) albo, gdy `bare`, goły numer Excela (46023). „12”, „100 zł” i „10 szt.” nie.
+function swbNumberIsDate(row, c, value, shown, bare) {
+  const d = value >= 1 && value < 2958466 ? parseDateFlexible(value) : null;
+  if (!d) return false;
+  const parts = (shown.replace(/\d{1,2}:\d{2}(:\d{2})?/g, " ").match(/\d+/g) || []).map(Number);
+  const y = d.getFullYear();
+  if (parts.every((n) => [d.getDate(), d.getMonth() + 1, y, y % 100].includes(n))
+    && (parts.includes(y) || (value >= 10000 && parts.length > 1 && parts.includes(y % 100)))) return true;
+  if (bare && value >= 10000 && /^[\d\s.,]+$/.test(shown)) return true;
+  if (row.isLongViewRow || !Number.isFinite(row.rowIndex0) || c >= swbRealHeaderCount()) return false;
+  const z = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + c })]?.z;
+  return isDateFormatCode(z) && /[dmy]/i.test(z);
 }
 
-// Data zapisana tekstem musi mieć dzień, miesiąc i rok: „1 maj 26”, „06.05.2026”, „2026-05-06”. „maj 2026” i „Jan 1” nie.
-// „1.2.24” wygląda jak numer wersji, więc jest datą tylko w kolumnie, która nazywa się jak data (od, Data…).
-function swbTextDate(text, header) {
-  const v = text.trim().replace(/(\d)T\d.*$/, "$1").replace(/\s+\d{1,2}:\d{2}.*$/, "").replace(/,/g, "").replace(/\s+/g, " ");
-  if (/^\d{1,2}\.\d{1,2}\.\d{2}$/.test(v) && classifyAggregationHeader(header) !== "time") return null;
-  const full = /^(\d{1,2}[-./]\d{1,2}[-./](\d{4}|\d{2})|\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2} \p{L}+\.? (\d{4}|\d{2})|\p{L}+\.? \d{1,2} (\d{4}|\d{2}))$/u;
-  return full.test(v) ? parseDateFlexible(v) : null;
-}
-
-// Data z komórki albo null. Jedno miejsce dla panelu miesięcznego i całego Raportu.
-function swbShownDate(row, c, header) {
+// Data z komórki albo null: jedno miejsce dla panelu miesięcznego, czasu trwania i całego Raportu.
+// bare = czy kolumna jest kolumną dat, w której goły numer Excela też jest datą.
+function swbDateIn(row, c, bare = true) {
   const shown = String(getDisplayValue(row, c) ?? "").trim();
-  if (!shown) return null;
-  const value = (row.values ? row.values[c] : null) ?? shown;
+  const value = row.values?.[c] ?? shown;
+  if (typeof value === "string" && !/\d/.test(value)) return null;
   if (swbTimeValue(row, c, value, shown) != null) return null; // godzina to nie data z 1899 roku
-  const d = typeof value === "string" ? swbTextDate(value, header)
-    : value instanceof Date || (typeof value === "number" && swbNumberShownAsDate(value, shown)) ? parseDateFlexible(value) : null;
-  return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
-}
-
-function swbMonthKey(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const number = typeof value === "number" ? value : /^\d+(\.\d+)?$/.test(String(value).trim()) ? Number(value) : null;
+  if (number !== null) return swbNumberIsDate(row, c, number, shown, bare) ? parseDateFlexible(number) : null;
+  const d = parseDateFlexible(value);
+  if (!d || Number.isNaN(d.getTime())) return null;
+  // Nazwa miesiąca w tekście: przeglądarka robi z „maj 2026” styczeń, a z „Jan 1” rok 2001. Miesiąc i rok muszą być w tekście.
+  const written = typeof value === "string" ? value : "";
+  const month = (written.toLowerCase().match(/\p{L}+/gu) || []).map((w) => DATE_MONTH_MAP[w]).find(Boolean);
+  if (month) {
+    /** @type {string[]} */
+    const parts = written.match(/\d+/g) || [];
+    const hasYear = parts.includes(String(d.getFullYear())) || (parts.length > 1 && parts.includes(String(d.getFullYear() % 100).padStart(2, "0")));
+    if (month !== d.getMonth() + 1 || !hasYear) return null;
+  }
+  return d;
 }
 
 // Każda data z podanych kolumn = jedno wystąpienie: fn(data, klucz miesiąca, wiersz, kolumna, która z kolei kolumna, nr wiersza).
-function swbEachMonthDate(headers, rows, cols, fn) {
+function swbEachMonthDate(rows, cols, fn) {
   rows.forEach((row, ri) => {
-    if (!row) return; // także wiersz uznany za nagłówek sekcji: data w kolumnie dat to nadal data
+    // Pasek sekcji to sama etykieta. Wiersz z danymi, omyłkowo wzięty za sekcję („1 | Osoba 2 | 16.4.2026”), liczy się.
+    if (!row || (row.isSubheader && row.values.filter((v) => v != null && v !== "").length < 2)) return;
     cols.forEach((c, k) => {
-      const d = swbShownDate(row, c, headers[c]);
-      if (d) fn(d, swbMonthKey(d), row, c, k, ri);
+      const d = swbDateIn(row, c);
+      if (d) fn(d, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, row, c, k, ri);
     });
   });
+}
+
+// Kolumny z datami i domyślny wybór: kolumna z największą liczbą dat razem z tym samym polem w dalszych grupach.
+// Poprawia dateCount w profilach, bo „1”, „2” w Nr. i „Jan 1” to nie daty.
+function swbMonthDateCols(model, profiles) {
+  const text = (row, p) => (typeof row.values?.[p.idx] === "string" ? row.values[p.idx].trim() : "");
+  profiles.forEach((p) => {
+    p.dateCount = p.dateCount + p.numericCount ? model.rows.filter((row) => swbDateIn(row, p.idx, p.timeHeader)).length : 0;
+  });
+  const isDate = (p) => p.nonEmptyCount >= 2 && p.dateCount / p.nonEmptyCount >= 0.6;
+  const fields = new Set(profiles.filter(isDate).flatMap((p) => swbGroupFieldCols(model.headers, p.idx)));
+  const cols = profiles.filter((p) => isDate(p) || (p.dateCount > 0 && fields.has(p.idx))); // dalsza grupa bywa prawie pusta
+  // „1.2.24” to zwykle numer wersji: taka kolumna ustępuje kolumnie z prawdziwymi datami.
+  const versions = new Set(cols.filter((p) => inferAggregationValueKind(p.header, null) !== "date" && !p.timeHeader
+    && model.rows.every((row) => !swbDateIn(row, p.idx) || /^[1-9]\d?\.[1-9]\d?\.\d{2}$/.test(text(row, p)))).map((p) => p.idx));
+  const best = cols.slice().sort((a, b) => (Number(versions.has(a.idx)) - Number(versions.has(b.idx))) || (b.dateCount - a.dateCount))[0];
+  return { cols, versions, picked: best ? swbSameField(model.headers, best.idx, cols) : [] };
 }
 
 function renderMonthlySummary() {
@@ -3104,30 +3131,19 @@ function renderMonthlySummary() {
     return;
   }
   const profiles = collectAggregationProfiles(model);
-  // Daty liczymy tak, jak je potem czytamy: „1”, „2” w Nr. i „maj 2026” nie robią z kolumny kolumny dat.
-  profiles.forEach((p) => {
-    p.dateCount = model.rows.reduce((n, row) => n + (swbShownDate(row, p.idx, p.header) ? 1 : 0), 0);
-  });
-  const isDateCol = (p) => p.nonEmptyCount >= 2 && p.dateCount / p.nonEmptyCount >= 0.6;
-  // Dalsza grupa bywa prawie pusta: od3 z jedną datą to nadal data tego samego pola co od.
-  const sameField = (list) => new Set(list.flatMap((p) => swbGroupFieldCols(model.headers, p.idx)));
-  const dateFields = sameField(profiles.filter(isDateCol));
-  const dateCols = profiles.filter((p) => isDateCol(p) || (p.dateCount > 0 && dateFields.has(p.idx)));
+  const { cols: dateCols, picked } = swbMonthDateCols(model, profiles);
   if (!dateCols.length) {
     monthlySummaryEl.appendChild(createEmptyInsight(t("monthlyNoDate")));
     return;
   }
   const validIdx = new Set(dateCols.map((p) => p.idx));
-  const bestCol = dateCols.slice().sort((a, b) => b.dateCount - a.dateCount)[0];
 
   // Wybór kolumn dat (multi). Domyślnie SMART: wszystkie kolumny tego samego pola
   // (np. od/od2/od3) → łączny „obrót". Stan zapamiętany, jeśli wciąż poprawny.
   let selectedCols = Array.isArray(monthlySummaryState.dateCols)
     ? monthlySummaryState.dateCols.filter((i) => validIdx.has(i))
     : [];
-  if (!selectedCols.length) {
-    selectedCols = swbSameFieldCols(model.headers, bestCol.idx).filter((i) => validIdx.has(i));
-  }
+  if (!selectedCols.length) selectedCols = picked;
   selectedCols.sort((a, b) => a - b); // rosnąco po indeksie → parowanie pozycyjne z miarami (cykl k)
   const selectedSet = new Set(selectedCols);
   monthlySummaryState.dateCols = selectedCols.slice(); // zapamiętaj efektywny wybór (do chipów)
@@ -3136,7 +3152,7 @@ function renderMonthlySummary() {
   // po których grupujemy — bo z 2+ kolumn z datą liczymy ODSTĘP (np. od→do = czas trzymania).
   const allDateIdx = new Set(dateCols.map((p) => p.idx));
   const isMeasure = (p) => p.nonEmptyCount >= 2 && (p.numericCount + p.durationCount) / p.nonEmptyCount >= 0.6;
-  const measureFields = sameField(profiles.filter(isMeasure));
+  const measureFields = new Set(profiles.filter(isMeasure).flatMap((p) => swbGroupFieldCols(model.headers, p.idx)));
   const measureCandidates = profiles.filter((p) => isMeasure(p) || allDateIdx.has(p.idx)
     || (p.numericCount + p.durationCount > 0 && measureFields.has(p.idx)));
   const aggMetric = (m) => m === "sum" || m === "avg" || m === "min" || m === "max";
@@ -3167,8 +3183,7 @@ function renderMonthlySummary() {
       const pref = nonDate.find((p) => typeOfMeasure(p.idx) === "duration")
         || nonDate.find((p) => !isId(p))
         || nonDate[0] || measureCandidates[0];
-      const field = new Set(swbSameFieldCols(model.headers, pref.idx));
-      selectedMeasures = measureCandidates.filter((p) => field.has(p.idx)).map((p) => p.idx);
+      selectedMeasures = swbSameField(model.headers, pref.idx, measureCandidates);
     }
   }
   selectedMeasures.sort((a, b) => a - b);
@@ -3201,7 +3216,7 @@ function renderMonthlySummary() {
   const measureValueOfCol = (row, colIdx) => {
     if (colIdx == null) return null;
     const raw = (row.values ? row.values[colIdx] : null) ?? getDisplayValue(row, colIdx);
-    if (measureType === "date") return swbShownDate(row, colIdx, model.headers[colIdx])?.getTime() ?? null;
+    if (measureType === "date") return swbDateIn(row, colIdx)?.getTime() ?? null;
     if (measureType === "duration") return parseDurationDaysFlexible(raw);
     if (measureType === "time") return swbTimeValue(row, colIdx, raw, getDisplayValue(row, colIdx));
     return parseCellNumber(row.values ? row.values[colIdx] : null, getDisplayValue(row, colIdx));
@@ -3211,7 +3226,7 @@ function renderMonthlySummary() {
   const gapValueOf = (row) => {
     const ms = [];
     selectedMeasures.forEach((ci) => {
-      const d = swbShownDate(row, ci, model.headers[ci]);
+      const d = swbDateIn(row, ci);
       if (d) ms.push(d.getTime());
     });
     if (ms.length < 2) return null;
@@ -3219,9 +3234,12 @@ function renderMonthlySummary() {
   };
   // Parowanie pozycyjne: cykl k (k-ta wybrana data) ↔ k-ta wybrana miara. Jedna miara → dla
   // wszystkich cykli; za mało miar → ostatnia powtórzona; brak miary/licznik → null.
-  // Mniej miar niż dat (np. Długość3 pusta): miara z tej samej grupy, żeby od3 nie dostało cudzej długości.
-  const inField = (cols) => { const field = swbGroupFieldCols(model.headers, cols[0]); return field.length > 1 && cols.every((c) => field.includes(c)); };
-  const byGroup = selectedMeasures.length > 0 && selectedMeasures.length < selectedCols.length && inField(selectedCols) && inField(selectedMeasures);
+  // W powtarzających się grupach miara jest z tej samej grupy co data, także gdy grupa jej nie ma (wtedy brak).
+  // Jedna miara wskazana ręcznie z kilku zostaje wspólna dla wszystkich dat.
+  const measureField = selectedMeasures.length ? swbGroupFieldCols(model.headers, selectedMeasures[0]) : [];
+  const byGroup = measureField.length > 1 && selectedMeasures.every((c) => measureField.includes(c))
+    && selectedCols.every((c) => swbGroupFieldCols(model.headers, c).length > 1)
+    && (selectedMeasures.length > 1 || measureCandidates.filter((p) => measureField.includes(p.idx)).length === 1);
   const measureForPosition = (k) => {
     if (!aggMetric(metric) || !selectedMeasures.length) return null;
     if (byGroup) {
@@ -3252,7 +3270,7 @@ function renderMonthlySummary() {
   let maxKey = null;
   let gapRow = null; // odstęp liczony raz na wiersz
   let gap = null;
-  swbEachMonthDate(model.headers, model.rows, selectedCols, (_d, key, row, ci, k, ri) => {
+  swbEachMonthDate(model.rows, selectedCols, (_d, key, row, ci, k, ri) => {
     const rowId = (typeof row.rowIndex0 === "number") ? row.rowIndex0 : ri;
     if (measureIsGap && gapRow !== row) { gapRow = row; gap = gapValueOf(row); }
     const mv = measureIsGap ? gap : measureValueOfCol(row, measureForPosition(k)); // odstęp lub miara cyklu

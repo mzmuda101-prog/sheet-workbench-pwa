@@ -274,9 +274,9 @@ async function lookAlikes(page) {
   eq("tabela bez dat: brak osi w obu", [r.all, r.panel], [{}, {}]);
   // Liczba pokazana jako data (Excel trzyma daty jako liczby): 46027 = 5 stycznia 2026.
   eq("liczba jest datą, gdy tak ją widać", await page.evaluate(() => [[46027, "05.01.2026"], [46027, "5 sty 26"], [46027, "1/5/26"], [46027, "styczeń 2026"], [46027, "46027"], [46027, "46 027 zł"], [100, "100 marek"]]
-    .map(([value, shown]) => !!(typeof swbShownDate === "function" ? swbShownDate : rpCellDate)({ values: [value], display: [shown] }, 0, "Data"))), [true, true, true, true, false, false, false]);
-  eq("tekst jest datą z dniem, miesiącem i rokiem", await page.evaluate(() => [["1 maj 26", "Kod"], ["06.05.2026", "Kod"], ["2026-05-06", "Kod"], ["5.01.26", "od"], ["5.01.26", "Wersja"], ["maj 2026", "Data"], ["Jan 1", "Data"], ["12", "Data"], ["31.02.2026", "Data"]]
-    .map(([shown, h]) => !!(typeof swbShownDate === "function" ? swbShownDate : rpCellDate)({ values: [shown], display: [shown] }, 0, h))), [true, true, true, true, false, false, false, false, false]);
+    .map(([value, shown]) => !!swbDateIn({ values: [value], display: [shown] }, 0, false))), [true, true, true, true, false, false, false]);
+  eq("tekst jest datą z dniem, miesiącem i rokiem", await page.evaluate(() => ["1 maj 26", "06.05.2026", "2026-05-06", "5.01.26", "maj 2026", "Jan 1", "12", "31.02.2026"]
+    .map((shown) => !!swbDateIn({ values: [shown], display: [shown] }, 0))), [true, true, true, true, false, false, false, false]);
 
   // 3. Czas trwania wg osoby: osoba i czas z tej samej grupy. Układ: Nr., osiem razy Osoba, od, do, Długość.
   const names = ["Ala", "Jan", "Ola", "Marek"];
@@ -336,17 +336,162 @@ async function lookAlikes(page) {
     rpRender();
     out.landscape = rpPageMm().w > rpPageMm().h;
     out.rows = document.querySelectorAll('#rpPage [data-section="months"] .rp-bar-row').length;
-    out.bad = R.marginViolations();
-    rpPrefs.size = "large";
-    rpRender();
-    out.large = R.marginViolations();
+    out.bad = ["normal", "large"].flatMap((size) => ["narrow", "normal", "wide"].flatMap((margin) => {
+      rpPrefs.size = size;
+      rpPrefs.margin = margin;
+      rpRender();
+      return R.marginViolations().map((x) => [size, margin, x]);
+    }));
     rpPrefs.size = "normal";
+    rpPrefs.margin = "normal";
     rpPrefs.orient = "auto";
     rpRender();
     R.close();
     return out;
   });
-  check("miesiące mieszczą się na poziomym A4", bad.landscape && bad.rows > 18 && bad.bad.length === 0 && bad.large.length === 0, bad);
+  check("miesiące mieszczą się na poziomym A4: każdy margines i wielkość tekstu", bad.landscape && bad.rows > 18 && bad.bad.length === 0, bad);
+}
+
+// Arkusz z grup podanych jako listy nagłówków (pola: Osoba, od, do, Długość; null = kolumna obca) + niezależne zliczenie.
+// Grupa g (od 0): start w miesiącu g+1, 10 dni do końca, długość 10–14. 10 wierszy, osoby O0–O2.
+function groupSheet(groups) {
+  const head = ["Nr."];
+  const rows = Array.from({ length: 10 }, (_, i) => [i + 1]);
+  const want = { months: {}, days: {}, sum: {}, total: 0 };
+  groups.forEach((fields, g) => {
+    const has = (k) => fields.some(([f]) => f === k);
+    rows.forEach((row, i) => {
+      const v = { Osoba: `O${(i + g) % 3}`, od: [2026, 1 + g, 1 + i], do: [2026, 1 + g, 11 + i], "Długość": 10 + ((i * 7) % 5), Uwagi: "x" };
+      fields.forEach(([f]) => row.push(v[f]));
+      const who = has("Osoba") ? v.Osoba : "(puste)";
+      const m = monthOf(v.od);
+      if (has("od")) want.months[m] = (want.months[m] || 0) + 1;
+      if (has("od") && has("do")) { want.days[who] = want.days[who] || [0, 10]; want.days[who][0] += 1; }
+      if (has("Długość")) { want.sum[who] = (want.sum[who] || 0) + v["Długość"]; want.total += v["Długość"]; }
+    });
+    head.push(...fields.map(([, h]) => h));
+  });
+  return { sheet: { head, rows }, want };
+}
+
+// Grupy nierówne: brakuje pola, inny nagłówek, obca kolumna, ucięty koniec. Kolumny łączy pole i numer.
+async function uneven(page) {
+  const F = ["Osoba", "od", "do", "Długość"];
+  const num = (n, edit = () => {}) => { const g = Array.from({ length: n }, (_, i) => F.map((f) => [f, i ? `${f}${i + 1}` : f])); edit(g); return g; };
+  const bare = (n, edit) => num(n, edit).map((g) => g.map(([f, h]) => [f, h.replace(/\d+$/, "")]));
+  const drop = (g, f) => g.filter(([x]) => x !== f);
+  const cases = {
+    "8 równych grup": num(8),
+    "8 grup, Osoba5 zapisana „Osba5”": num(8, (g) => { g[4][0][1] = "Osba5"; }),
+    "8 grup, Osoba5 zapisana „Osoba 5 (zast.)”": num(8, (g) => { g[4][0][1] = "Osoba 5 (zast.)"; }),
+    "8 grup, Uwagi po 4. grupie": num(8, (g) => { g[3].push(["Uwagi", "Uwagi"]); }),
+    "8 grup bez Długość3": num(8, (g) => { g[2] = drop(g[2], "Długość"); }),
+    "3 grupy bez Długość2": num(3, (g) => { g[1] = drop(g[1], "Długość"); }),
+    "3 grupy bez do2": num(3, (g) => { g[1] = drop(g[1], "do"); }),
+    "3 grupy bez Osoba2": num(3, (g) => { g[1] = drop(g[1], "Osoba"); }),
+    "ucięta ostatnia grupa: Osoba4, od4": num(4, (g) => { g[3] = g[3].slice(0, 2); }),
+    "te same nagłówki, 8 grup": bare(8),
+    "te same nagłówki, Uwagi po 2. grupie": bare(4, (g) => { g[1].push(["Uwagi", "Uwagi"]); }),
+    "te same nagłówki, 2. grupa bez Długość": bare(3, (g) => { g[1] = drop(g[1], "Długość"); }),
+    "te same nagłówki, 2. grupa bez Osoba": bare(3, (g) => { g[1] = drop(g[1], "Osoba"); }),
+    "te same nagłówki, ucięta ostatnia: Osoba, od": bare(4, (g) => { g[3] = g[3].slice(0, 2); }),
+  };
+  for (const [name, groups] of Object.entries(cases)) {
+    const { sheet, want } = groupSheet(groups);
+    await load(page, [sheet]);
+    const r = await read(page);
+    same(name, r, want.months);
+    check(`${name}: suma długości ${want.total}`, r.nums[Object.keys(r.nums)[0]] === want.total, r.nums);
+    check(`${name}: długość wg osoby`, sorted(r.byGroup || {}) === sorted(want.sum), [r.byGroup, want.sum]);
+    check(`${name}: czas wg osoby`, sorted((r.duration || {}).e || {}) === sorted(want.days), [r.duration, want.days]);
+    // Panel, suma „Długość”: każda długość w miesiącu startu swojej grupy; grupa bez długości ma 0.
+    const sums = await page.evaluate(() => {
+      monthlySummaryState = { dateCols: null, metric: "sum", measureCols: null, months: 12, anchor: "data", split: true, gap: true };
+      forcingAnalysisRender = true;
+      try { renderMonthlySummary(); } finally { forcingAnalysisRender = false; }
+      return Array.from(document.querySelectorAll("#monthlySummary .monthly-value")).map((el) => Number(el.textContent.replace(/\s/g, ""))).filter((_, i, all) => i >= all.length - 8);
+    });
+    const byMonth = groups.map((g) => (g.some(([f]) => f === "Długość") ? 120 : 0));
+    check(`${name}: panel, suma długości w miesiącu swojej grupy`, JSON.stringify(sums.slice(-groups.length)) === JSON.stringify(byMonth), [sums, byMonth]);
+  }
+
+  // Sumy „Kwota, Ilość” przed „Kwota1, Ilość1, Kwota2, Ilość2” nie są trzecią grupą; kolejne liczby 10, 11, 12 w rzadkiej grupie to nadal długości.
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  await load(page, [{ head: ["Klient", "Kwota", "Ilość", "Kwota1", "Ilość1", "Kwota2", "Ilość2"], rows: N(4, (i) => [`K${i}`, 30 + 5 * i, 3, 10 + 5 * i, 1, 20, 2]) }]);
+  let x = await read(page);
+  check("suma obok swoich części liczona raz", sorted(x.nums) === sorted({ Kwota: 150, "Kwota (2 kol.)": 150, "Ilość": 12, "Ilość (2 kol.)": 12 }), x.nums);
+  await load(page, [{ head: ["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2"], rows: N(9, (i) => [i + 1, `O${i % 3}`, [2026, 1, 1 + i], 20 + (i % 4), ...(i < 3 ? ["O0", [2026, 2, 1 + i], 10 + i] : [null, null, null])]) }]);
+  x = await read(page);
+  check("długości 10, 11, 12 w drugiej grupie nie znikają", x.nums["Długość (2 kol.)"] === 192 + 33, x.nums);
+
+  // Neon, runda 2: brak kolumny Długość2 i bardzo rzadkie dane.
+  await load(page, [{ head: ["Nr.", "od", "do", "Długość", "od2", "do2", "od3", "do3", "Długość3"], rows: [
+    [1, [2026, 1, 5], [2026, 1, 15], 10, [2026, 2, 5], [2026, 2, 15], [2026, 3, 5], [2026, 3, 25], 20],
+    [2, [2026, 1, 6], [2026, 1, 16], 10, [2026, 2, 6], [2026, 2, 16], [2026, 3, 6], [2026, 3, 26], 20],
+    [3, [2026, 1, 7], [2026, 1, 17], 10, [2026, 2, 7], [2026, 2, 17], null, null, null]] }]);
+  same("bez Długość2", await read(page), { "2026-01": 3, "2026-02": 3, "2026-03": 2 });
+
+  // Neon, runda 2: 12 w od3 nie jest początkiem z 1900 roku. Biuro: 10, 9, 10, 10 dni; Teren: 10, 10.
+  await load(page, [{ head: ["Nr.", "Typ", "od", "do", "od2", "do2", "od3", "do3"], rows: [
+    [1, "Biuro", [2026, 1, 1], [2026, 1, 11], [2026, 2, 1], [2026, 2, 10], 12, [2026, 6, 1]],
+    [2, "Biuro", [2026, 1, 2], [2026, 1, 12], [2026, 2, 2], [2026, 2, 12], null, null],
+    [3, "Teren", [2026, 1, 3], [2026, 1, 13], null, null, null, null],
+    [4, "Teren", [2026, 1, 4], [2026, 1, 14], null, null, null, null]] }]);
+  const r = await read(page);
+  check("czas trwania bez 12 z od3", r.duration && JSON.stringify(r.duration.e) === JSON.stringify({ Teren: [2, 10], Biuro: [4, 9.75] }) || JSON.stringify(r.duration?.e) === JSON.stringify({ Biuro: [4, 9.75], Teren: [2, 10] }), r.duration);
+}
+
+// Co jest datą: tekst, goły numer Excela, liczba w każdym formacie daty (jak z formuły) i prawdziwy plik.
+async function formats(page) {
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const p2 = (n) => String(n).padStart(2, "0");
+  const sheet = (h, vals, fmt) => ({ head: ["Klient", "Region", h], rows: vals.map((v, i) => [`K${i}`, i % 2 ? "A" : "B", v]), ...(fmt ? { fmt: { 2: fmt } } : {}) });
+  const four = { "2026-01": 2, "2026-02": 2, "2026-03": 2, "2026-04": 2 };
+  const text = (f) => N(8, (i) => ({ t: f(3 + i, 1 + (i % 4)) }));
+  const en = ["Jan", "Feb", "Mar", "Apr"];
+  // 46023 = 1 stycznia 2026; co 15 dni: 1, 16, 31 sty, 15 lut, 2, 17 mar, 1, 16 kwi.
+  const serial = N(8, (i) => 46023 + i * 15);
+  const eight = { "2026-01": 3, "2026-02": 1, "2026-03": 2, "2026-04": 2 };
+  const cases = [
+    ["Termin „05.05.26”", sheet("Termin", text((d, m) => `${p2(d)}.${p2(m)}.26`)), four],
+    ["Data „05-May-26”", sheet("Data", text((d, m) => `${p2(d)}-${en[m - 1]}-26`)), four],
+    ["Data „5 maja 2026”", sheet("Data", text((d, m) => `${d} ${["stycznia", "lutego", "marca", "kwietnia"][m - 1]} 2026`)), four],
+    ["Data ISO z godziną", sheet("Data", text((d, m) => `2026-${p2(m)}-${p2(d)}T10:30:00Z`)), four],
+    ["Zwrot: 7 dat i 3 × „03.05.26”", sheet("Zwrot", [...N(7, (i) => [2026, 1 + (i % 3), 5]), { t: "03.05.26" }, { t: "04.05.26" }, { t: "05.05.26" }]), { "2026-01": 3, "2026-02": 2, "2026-03": 2, "2026-05": 3 }],
+    ["gołe numery Excela w od", sheet("od", serial), eight],
+    ["6 dat i 2 gołe numery w od", sheet("od", [...N(6, (i) => [2026, 1 + (i % 3), 5]), 46143, 46144]), { "2026-01": 2, "2026-02": 2, "2026-03": 2, "2026-05": 2 }],
+    ["4 daty i małe liczby w od", sheet("od", [...N(8, (i) => [2026, 1 + (i % 4), 5]), 12, 7]), four],
+    ...['dd.mm.yyyy "r."', "mm/dd/yyyy h:mm AM/PM", "ddd, dd.mm.yyyy", "dddd", "d mmm yy", "mmmm yyyy", "mm.yyyy", "dd.mm", "yyyy"]
+      .map((z) => [`liczba w formacie ${z}`, sheet("od", serial.map((v) => v + (z.includes("h:") ? 0.6041667 : 0)), z), eight]),
+  ];
+  for (const [name, s, want] of cases) {
+    await load(page, [s]);
+    const r = await read(page);
+    same(name, r, want);
+    if (name.startsWith("liczba")) check(`${name}: to nie jest suma liczb`, Object.keys(r.nums).length === 0, r.nums);
+  }
+
+  // Teksty podobne do dat nie zabierają miejsca prawdziwej kolumnie dat, choć jest ich więcej.
+  await load(page, [{ head: ["Osoba", "Kod", "Wersja", "Data"], rows: N(12, (i) => [`Jan ${1 + i}`, `May ${1 + i}`, `1.${1 + i}.24`, i < 9 ? [2026, 1 + (i % 3), 5] : null]) }]);
+  same("„Jan 1”, „May 1”, „1.2.24” obok Daty", await read(page), { "2026-01": 3, "2026-02": 3, "2026-03": 3 });
+  // Tekstowe numery w „Nr.” (po 10000 też) nie są datami.
+  await load(page, [{ head: ["Nr.", "Data"], rows: N(12, (i) => [String(i < 6 ? 1 + i : 20000 + i), i < 9 ? [2026, 1 + (i % 3), 5] : null]) }]);
+  same("tekstowe numery w Nr.", await read(page), { "2026-01": 3, "2026-02": 3, "2026-03": 3 });
+
+  // Prawdziwy plik .xlsx wybrany z dysku: dwie grupy, w drugiej daty z formuł, format z „r.” i z godziną.
+  const file = await page.evaluate(() => {
+    const ws = XLSX.utils.aoa_to_sheet([["Klient", "od", "do", "od2", "do2"], ...Array.from({ length: 8 }, (_, i) => [`K${i}`, 46023 + i * 15, 46033 + i * 15, 46143 + i, 46153 + i])]);
+    Object.keys(ws).filter((a) => /^[BCDE]\d+$/.test(a) && a.slice(1) !== "1").forEach((a) => {
+      ws[a].z = { B: 'dd.mm.yyyy "r."', C: "dd.mm.yyyy hh:mm", D: "ddd, dd.mm.yyyy", E: "d mmm yy" }[a[0]];
+      if (a[0] === "E") ws[a].f = `D${a.slice(1)}+10`;
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "A");
+    return XLSX.write(wb, { type: "base64", bookType: "xlsx" });
+  });
+  await page.setInputFiles("#fileInput", { name: "prawdziwy.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(file, "base64") });
+  await page.waitForFunction(() => currentFileName === "prawdziwy.xlsx" && baseRows.length === 8 && currentDisplayModel?.rows[0]?.values === baseRows[0].values);
+  same("prawdziwy plik", await read(page), { ...eight, "2026-05": 8 });
 }
 
 async function random(page) {
@@ -380,7 +525,7 @@ async function random(page) {
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   // Niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, lookAlikes, random].map(async (part) => {
+  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, random].map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
