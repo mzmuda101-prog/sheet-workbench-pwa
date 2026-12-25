@@ -67,6 +67,7 @@ const RP_TABLE_MODE_MAX_ROWS = 3000; // wydruk tabeli: więcej = setki stron; pe
 let rpMode = "report";       // "report" | "table" (druk tabeli z okna Eksport)
 let rpTableSpec = null;      // { model, cols } w trybie tabeli
 let rpTableOrient = "auto";  // orientacja w trybie tabeli (na tę sesję, nie zmienia ustawień raportu)
+let rpTableLayout = "split";  // układ szerokiej tabeli w trybie tabeli (też na jedno otwarcie)
 let rpPageCount = 1;
 let rpBusy = false;
 // Wybór użytkownika („auto” też) i orientacja, która z niego wychodzi.
@@ -79,9 +80,10 @@ function rpOrient() {
 }
 // Auto: szeroka tabela poziomo, reszta (także wąski układ „jako wiersz”) pionowo.
 function rpAutoOrient() {
-  if (rpMode === "table") return rpTableSpec && rpTableSpec.cols.length > 6 ? "landscape" : "portrait";
-  if (!rpGrid || (rpGrid.names.length <= RP_WIDE_COLS && rpGridFits(rpGrid, "portrait"))) return "portrait";
-  if (rpGrid.repeating && rpPrefs.layout !== "blocks") return rpGridFits(rpLongGrid(), "portrait") ? "portrait" : "landscape";
+  const narrow = rpMode === "table" ? 6 : RP_WIDE_COLS;
+  if (!rpGrid || (rpGrid.names.length <= narrow && rpGridFits(rpGrid, "portrait"))) return "portrait";
+  const asRows = rpMode === "table" ? rpTableLayout === "rows" : rpPrefs.layout !== "blocks";
+  if (rpGrid.repeating && asRows) return rpGridFits(rpLongGrid(), "portrait") ? "portrait" : "landscape";
   return "landscape";
 }
 function rpPageMm() {
@@ -1976,6 +1978,7 @@ function rpRender() {
   rpPageEl.dataset.size = rpPrefs.size;
   rpGrid = rpBuildGrid(d); // przed orientacją: „Auto” zależy od szerokości tabeli
   rpSkipUseful = false;
+  rpSplit = null;
   rpPageEl.dataset.margin = RP_MARGINS[rpPrefs.margin] ? rpPrefs.margin : "normal";
   rpPageEl.dataset.orient = rpOrient();
   rpSetPrintPage();
@@ -2033,6 +2036,7 @@ function rpRender() {
   });
   parts.push(rpEl("footer", "rp-foot", t("rpFooter")));
   rpPageEl.append(...parts);
+  rpCutPages();
   rpFitTables();
   rpSyncControls();
   rpRenderScopeBar();
@@ -2045,17 +2049,18 @@ function rpRender() {
 // informacji o filtrze. Teraz idzie przez ten sam podgląd co raport: te same marginesy,
 // łamanie stron, powtórzony nagłówek, dopasowanie szerokości i pobieranie PDF.
 function rpBuildTableModeSection() {
-  const { model, cols } = rpTableSpec;
   const sec = rpEl("section", "rp-block rp-data");
-  const rows = model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS);
-  if (model.rows.length > rows.length) {
-    sec.appendChild(rpEl("p", "rp-note", t("rpTableModeCut", { shown: rpNum(rows.length, 0), all: rpNum(model.rows.length, 0) })));
+  const shown = rpGrid.rows.length;
+  const all = rpTableSpec.model.rows.length;
+  if (all > shown) sec.appendChild(rpEl("p", "rp-note", t("rpTableModeCut", { shown: rpNum(shown, 0), all: rpNum(all, 0) })));
+  const layout = rpLayout();
+  if (layout === "rows") rpAppendLong(sec);
+  else if (layout === "split" && !rpGridFits(rpGrid, rpOrient())) rpAppendSplit(sec, rpGrid);
+  else {
+    const table = rpGridTable(rpGrid);
+    if (layout === "fit") table.dataset.fit = "1"; // świadomy wybór: rpFitTables może zejść niżej z czcionką
+    sec.appendChild(table);
   }
-  const label = (ci) => (typeof exportColLabel === "function" ? exportColLabel(model.headers[ci], ci) : String(model.headers[ci] ?? ""));
-  sec.appendChild(rpTable(
-    cols.map(label),
-    rows.map((row) => cols.map((ci) => String(getDisplayValue(row, ci) ?? ""))),
-  ));
   return sec;
 }
 
@@ -2208,7 +2213,18 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
 }
 
 function rpBuildGrid(d) {
-  if (rpMode === "table" || !rpActiveSections().includes("data")) return null;
+  if (rpMode === "table") {
+    const { model, cols } = rpTableSpec;
+    rpTableSpec.grid = rpTableSpec.grid || rpMakeGrid({
+      headers: model.headers,
+      rows: model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS), // limit w pozycjach arkusza, nie w cyklach
+      cols,
+      group: model.mode === "long" ? null : rpRepeatingGroup(),
+      smart: true,
+    });
+    return rpTableSpec.grid;
+  }
+  if (!rpActiveSections().includes("data")) return null;
   return rpMakeGrid({
     headers: currentHeaders,
     rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
@@ -2280,12 +2296,18 @@ function rpGridFits(grid, orient) {
 function rpLayouts() {
   if (!rpGrid) return [];
   const fits = rpGridFits(rpGrid, rpOrient());
-  if (rpGrid.repeating && (!fits || rpGrid.names.length > RP_WIDE_COLS)) return ["rows", "blocks"];
+  const asRows = rpGrid.repeating && (!fits || rpGrid.names.length > RP_WIDE_COLS);
+  if (rpMode === "table") {
+    if (fits) return asRows ? ["split", "rows"] : [];
+    return asRows ? ["split", "rows", "fit"] : ["split", "fit"];
+  }
+  if (asRows) return ["rows", "blocks"];
   return fits ? [] : ["blocks", "short"];
 }
 function rpLayout() {
   const list = rpLayouts();
-  return list.includes(rpPrefs.layout) ? rpPrefs.layout : list[0] || "plain";
+  const choice = rpMode === "table" ? rpTableLayout : rpPrefs.layout;
+  return list.includes(choice) ? choice : list[0] || "plain";
 }
 
 function rpColRange(a, b) {
@@ -2375,10 +2397,101 @@ function rpAppendBlocks(sec, grid, { onlyFirst = false } = {}) {
   if (skipped.length) sec.appendChild(rpEl("p", "rp-note", t("rpBlocksSkipped", { list: skipped.join(", ") })));
 }
 
+// „Podziel na strony”: każda kartka to osobna tabela — jedno pasmo kolumn i jeden zakres wierszy.
+// Najpierw powstają pełne pasma (pomiar wysokości wierszy), potem rpCutPages tnie je na kartki.
+// Druk, podgląd i „Pobierz PDF” dostają te same kartki, więc nie mogą się rozjechać.
+let rpSplit = null; // { sec, grid, bands, note } — czeka na pocięcie po wstawieniu na kartkę
+function rpAppendSplit(sec, grid) {
+  const bands = SwbReportLayout.planBands(grid, rpWidthOf(grid), rpAvailPx(rpOrient()));
+  const note = rpEl("p", "rp-note", rpSplitNote(bands.length, 999));
+  sec.appendChild(note);
+  bands.forEach((band, b) => {
+    const page = rpEl("div", "rp-band-page");
+    const n = grid.rows.length;
+    const title = rpEl("p", "rp-band-title", SwbReportLayout.bandLabel(grid, band, rpColRange));
+    title.appendChild(rpEl("span", "rp-band-info", rpSplitInfo(b, bands.length, n, n, n)));
+    page.append(title, rpGridTable(grid, band));
+    sec.appendChild(page);
+  });
+  rpSkipUseful = bands.length > 1 || rpSkipUseful;
+  rpSplit = { sec, grid, bands, note };
+}
+function rpSplitNote(parts, skipped) {
+  return `${t("rpSplitParts", { parts })}${skipped ? ` ${t("rpSplitSkipped", { n: skipped })}` : ""}`;
+}
+function rpSplitInfo(band, parts, from, to, all) {
+  return t("rpSplitInfo", { part: band + 1, parts, from: rpNum(from, 0), to: rpNum(to, 0), all: rpNum(all, 0) });
+}
+
+function rpCutPages() {
+  if (!rpSplit) return;
+  const { sec, grid, bands, note } = rpSplit;
+  rpSplit = null;
+  const spare = rpMmToPx(1.5); // zapas: druk liczy ułamki pikseli trochę inaczej niż ekran
+  const P = rpMmToPx(rpPageMm().h);
+  const M = rpMmToPx(rpMargin().v);
+  const full = Array.from(sec.querySelectorAll(".rp-band-page")).map((page) => {
+    const table = page.querySelector("table");
+    const rows = Array.from(table.tBodies[0].rows);
+    return { page, table, rows, tall: rows.map(rpHeight), head: rows.length ? rpRelTop(rows[0]) - rpRelTop(page) : 0 };
+  });
+  // Wiersz ma tę samą wysokość w każdym paśmie, żeby kartki dało się położyć obok siebie.
+  const heights = grid.rows.map((_, i) => Math.max(...full.map((f) => f.tall[i])));
+  const head = Math.max(...full.map((f) => f.head));
+  const room = P - 2 * M - head - spare;
+  const chunks = SwbReportLayout.pageChunks(heights, P - M - rpRelTop(full[0].page) - head - spare, room);
+  const { pages, skipped } = SwbReportLayout.splitPages(grid, bands, chunks, rpPrefs.skipEmpty);
+  note.textContent = rpSplitNote(bands.length, skipped);
+  const cut = pages.flatMap(({ band, from, to }) => {
+    const { page, table, rows, tall } = full[band];
+    const sheet = (list) => {
+      const el = rpEl("div", "rp-band-page is-new");
+      const title = page.firstElementChild.cloneNode(true);
+      title.lastChild.textContent = rpSplitInfo(band, bands.length, from + 1, to, grid.rows.length);
+      const part = /** @type {HTMLTableElement} */ (table.cloneNode(false));
+      Array.from(table.children).forEach((ch) => { if (ch !== table.tBodies[0]) part.appendChild(ch.cloneNode(true)); });
+      const body = rpEl("tbody");
+      body.append(...list);
+      part.appendChild(body);
+      el.append(title, part);
+      return el;
+    };
+    // Wiersz wyższy niż kartka (olbrzymi opis) stoi sam: jego tekst dzielimy na kolejne kartki.
+    if (tall[from] > room) return rpSliceRow(rows[from], Math.ceil(tall[from] / (room * 0.9))).map((row) => sheet([row]));
+    // Wyrównanie do olbrzyma z innego pasma dałoby tu puste strony, więc taki wiersz zostaje przy swojej wysokości.
+    for (let r = from; r < to; r++) if (heights[r] <= room) rows[r].style.height = `${heights[r]}px`;
+    return [sheet(rows.slice(from, to))];
+  });
+  if (chunks[0][1] > 0) cut[0].classList.remove("is-new");
+  full.forEach((f) => f.page.remove());
+  note.after(...cut);
+}
+
+// Jeden wiersz tabeli jako `n` wierszy: długie teksty cięte równo, na spacjach; krótkie tylko w pierwszym.
+function rpSliceRow(row, n) {
+  const texts = Array.from(row.cells).map((c) => c.textContent);
+  const long = Math.max(...texts.map((x) => x.length)) / n;
+  return Array.from({ length: n }, (_, k) => {
+    const part = row.cloneNode(true);
+    Array.from(part.cells).forEach((cell, c) => {
+      const text = texts[c];
+      const at = (i) => {
+        if (i <= 0 || i >= n) return i <= 0 ? 0 : text.length;
+        const raw = Math.round((text.length * i) / n);
+        const space = text.lastIndexOf(" ", raw);
+        return space > raw - 40 ? Math.max(0, space) : raw;
+      };
+      cell.textContent = text.length > long ? text.slice(at(k), at(k + 1)).trim() : k ? "" : text;
+    });
+    return part;
+  });
+}
+
 function rpAppendLong(sec) {
   const long = rpLongGrid();
   rpSkipUseful = true;
   if (rpGridFits(long, rpOrient())) sec.appendChild(rpGridTable(long));
+  else if (rpMode === "table") rpAppendSplit(sec, long);
   else rpAppendBlocks(sec, long);
   long.totals.forEach((row) => sec.appendChild(rpEl("p", "rp-total-line", SwbReportLayout.totalLine(rpGrid, row))));
 }
@@ -2964,6 +3077,7 @@ function rpFit() {
 // najmniejsza (0,65 tekstu kartki, ok. 6,8 pt) nie pomoże (bardzo długie słowa/adresy),
 // dopuszczamy łamanie w środku słowa (.is-tight).
 const RP_TABLE_MIN_EM = 0.65;
+const RP_FIT_MIN_EM = 0.38; // „Zmieść na 1 stronę” w PDF: ok. 4 pt, bo to świadomy wybór całej szerokości
 
 function rpFitTables() {
   rpPageEl.querySelectorAll("table.rp-table").forEach((/** @type {HTMLElement} */ table) => {
@@ -2972,11 +3086,14 @@ function rpFitTables() {
     table.classList.remove("is-tight");
     table.style.fontSize = "";
     box.querySelectorAll(":scope > .rp-shrunk-note").forEach((n) => n.remove());
+    if (table.dataset.fit) { table.classList.remove("is-sized"); table.querySelector("colgroup")?.remove(); }
     if (!avail || table.offsetWidth <= avail + 0.5) return;
     // Procent w notce liczymy od zwykłej czcionki tej tabeli, a nie od tekstu kartki.
     const base = parseFloat(getComputedStyle(table).fontSize);
-    const minScale = Math.min(1, (parseFloat(getComputedStyle(box).fontSize) * RP_TABLE_MIN_EM) / base);
-    let scale = 1;
+    const minScale = Math.min(1, (parseFloat(getComputedStyle(box).fontSize) * (table.dataset.fit ? RP_FIT_MIN_EM : RP_TABLE_MIN_EM)) / base);
+    // Szerokość maleje najwyżej proporcjonalnie do czcionki, więc większych kroków nie ma po co mierzyć.
+    let scale = Math.max(minScale, 1 - 0.05 * Math.floor((1 - avail / table.offsetWidth) / 0.05));
+    if (scale < 1) table.style.fontSize = `${base * scale}px`;
     while (table.offsetWidth > avail + 0.5 && scale > minScale + 0.001) {
       scale = Math.max(minScale, scale - 0.05);
       table.style.fontSize = `${base * scale}px`;
@@ -2986,7 +3103,24 @@ function rpFitTables() {
     note.className = "rp-note rp-shrunk-note";
     note.textContent = t("rpTableShrunk", { pct: Math.round(scale * 100) });
     table.after(note);
+    if (table.dataset.fit) rpFreezeCols(/** @type {HTMLTableElement} */ (table));
   });
+}
+
+// Zamraża zmierzone szerokości kolumn: bez tego każda przekładka strony liczyłaby od nowa
+// szerokości całej tabeli (563 wiersze × 33 kolumny = 10 s na podgląd).
+function rpFreezeCols(table) {
+  const row = table.tBodies[0]?.rows[0];
+  if (!row) return;
+  const total = row.getBoundingClientRect().width;
+  const group = document.createElement("colgroup");
+  Array.from(row.cells).forEach((cell) => {
+    const col = document.createElement("col");
+    col.style.width = `${(cell.getBoundingClientRect().width / total) * 100}%`;
+    group.appendChild(col);
+  });
+  table.prepend(group);
+  table.classList.add("is-sized");
 }
 
 // ── Podgląd stronami (= wydruk) ──
@@ -3030,7 +3164,7 @@ function rpPrintUnits() {
           units.push(i === 0 ? { start: lead || ch, end: tr } : { start: tr, end: tr, row: tr, table: ch });
         });
       } else {
-        units.push({ start: lead || ch, end: ch });
+        units.push({ start: lead || ch, end: ch, newPage: ch.classList.contains("is-new") });
       }
       lead = null;
     });
@@ -3058,14 +3192,17 @@ function rpGapBand(boundary, gapH, nextPage) {
   return band;
 }
 
-// Ustaw wysokość przekładki tak, żeby `target` zaczynał się DOKŁADNIE na górze obszaru druku.
+// Ustaw wysokości przekładek tak, żeby każdy `target` zaczynał się DOKŁADNIE na górze obszaru druku.
 // Dwa przebiegi: pierwszy zgrubnie, drugi koryguje ułamki (zaokrąglenia układu, marginesy).
-function rpSettle(spacer, target, wantTop) {
-  let h = 0;
-  spacer.style.height = "0px";
+// Wszystkie naraz (najpierw pomiary, potem zapis): osobno każda przekładka przeliczała układ całej
+// tabeli i 3000 wierszy liczyło się pół minuty.
+function rpSettle(gaps) {
   for (let pass = 0; pass < 2; pass++) {
-    h = Math.max(0, h + (wantTop - rpRelTop(target)));
-    spacer.style.height = `${h}px`;
+    const miss = gaps.map((g) => g.want - rpRelTop(g.target));
+    gaps.forEach((g, i) => {
+      g.h = Math.max(0, g.h + miss[i] - (i ? miss[i - 1] : 0));
+      g.spacer.style.height = `${g.h}px`;
+    });
   }
 }
 
@@ -3081,12 +3218,18 @@ function rpPaginate() {
   const bands = [];
   const foot = rpPageEl.querySelector(".rp-foot");
   if (foot) foot.classList.remove("is-dropped");
-  rpPrintUnits().forEach((u) => {
-    const top = rpRelTop(u.start);
-    const bottom = rpRelTop(u.end) + rpHeight(u.end);
+  // Pomiary raz, przed wstawianiem; `shift` = o ile przekładki zsunęły dalszą treść.
+  const units = rpPrintUnits().map((u) => ({ u, top0: rpRelTop(u.start), bottom0: rpRelTop(u.end) + rpHeight(u.end) }));
+  const heads = new Map(units.filter((x) => x.u.table?.tHead).map((x) => [x.u.table, null]));
+  heads.forEach((_, table) => heads.set(table, { all: rpHeight(table.tHead), rows: Array.from(table.tHead.rows).map(rpHeight) }));
+  const gaps = [];
+  let shift = 0;
+  units.forEach(({ u, top0, bottom0 }) => {
+    const top = top0 + shift;
+    const bottom = bottom0 + shift;
     // Bez tolerancji „na plus”: blok kończący się ułamek piksela za granicą druk przenosi dalej
     // (tak wylądowała sama stopka na nowej stronie, choć podgląd mówił, że się mieści).
-    if (bottom <= pageEnd(k) - 0.5) return;
+    if (!u.newPage && bottom <= pageEnd(k) - 0.5) return;
     // Stopka (jedna linijka „raport policzony na tym urządzeniu”) nie jest warta osobnej
     // kartki papieru — gdy nie mieści się na ostatniej stronie, po prostu jej nie ma
     // (także w druku i w PDF: klasa działa wszędzie).
@@ -3094,7 +3237,7 @@ function rpPaginate() {
       foot.classList.add("is-dropped");
       return;
     }
-    if (top <= contentTop(k) + 1) {
+    if (!u.newPage && top <= contentTop(k) + 1) {
       // Blok wyższy niż strona, już stoi na górze strony — druk i tak go potnie.
       while (bottom > pageEnd(k) + 0.5) k += 1;
       return;
@@ -3114,7 +3257,8 @@ function rpPaginate() {
       td.appendChild(filler);
       gapRow.appendChild(td);
       u.row.parentNode.insertBefore(gapRow, u.row);
-      Array.from(u.table.tHead ? u.table.tHead.rows : []).forEach((headRow) => {
+      const head = heads.get(u.table);
+      Array.from(u.table.tHead ? u.table.tHead.rows : []).forEach((headRow, i) => {
         // Kopia nagłówka ze ZWYKŁYCH komórek (td.rp-th): ogólne style apki dla <th> w <tbody>
         // (numery wierszy głównej tabeli) rozciągały kopię z <th> do ~47 px zamiast 28 px —
         // i podgląd mieścił na stronie o wiersz mniej niż druk. Wysokość = prawdziwy thead.
@@ -3128,22 +3272,26 @@ function rpPaginate() {
           td.textContent = th.textContent;
           clone.appendChild(td);
         });
-        clone.style.height = `${rpHeight(headRow)}px`;
+        clone.style.height = `${head.rows[i]}px`;
         u.row.parentNode.insertBefore(clone, u.row);
       });
       // Mierzymy do WIERSZA, nie do kopii nagłówka: kopie są o ułamek piksela wyższe od thead, a na
       // stronie z 23 wierszami „na styk” ten ułamek wypychał ostatni wiersz inaczej niż w druku.
-      rpSettle(filler, u.row, contentTop(k) + (u.table.tHead ? rpHeight(u.table.tHead) : 0));
+      gaps.push({ spacer: filler, target: u.row, want: contentTop(k) + (head ? head.all : 0), h: 0 });
       bands.push(rpGapBand(boundary, G, k + 1));
     } else {
       const gap = document.createElement("div");
       gap.className = "rp-sheet-gap";
       gap.setAttribute("aria-hidden", "true");
       u.start.parentNode.insertBefore(gap, u.start);
-      rpSettle(gap, u.start, contentTop(k));
+      gaps.push({ spacer: gap, target: u.start, want: contentTop(k), h: 0 });
       bands.push(rpGapBand(boundary, G, k + 1));
     }
+    // Wyższy niż cała kartka (olbrzymi opis): druk potnie go na kolejne strony, więc liczymy je też tutaj.
+    shift = gaps[gaps.length - 1].want - top0;
+    while (bottom0 + shift > pageEnd(k) + 0.5) k += 1;
   });
+  rpSettle(gaps);
   // Warstwy dopiero na końcu — absolutne, nie ruszają układu, więc pomiary wyżej są czyste.
   bands.forEach((b) => rpPageEl.appendChild(b));
   const pages = k + 1;
@@ -3182,6 +3330,8 @@ function rpSyncLayoutControls() {
   const labels = {
     rows: () => t("rpLayoutRows", { word: rpGroupWord() }),
     blocks: () => t("rpLayoutBlocks"),
+    split: () => t(rpGridFits(rpGrid, rpOrient()) ? "rpLayoutWhole" : "rpLayoutSplit"),
+    fit: () => t("rpLayoutFit"),
     short: () => t("rpLayoutShort"),
   };
   if (rpLayoutEl) {
@@ -3262,6 +3412,7 @@ function openReportTable({ cols } = /** @type {any} */ ({})) {
   rpMode = "table";
   rpTableSpec = { model, cols: useCols };
   rpTableOrient = "auto";
+  rpTableLayout = "split";
   rpData = rpCollectScope(model);
   const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
   rpTitle = t("rpTableTitleDefault", { name: base });
@@ -3371,6 +3522,8 @@ function printReport() {
 // tekstem zostaje „Drukuj / PDF” → „Zapisz jako PDF”.
 const RP_PDF_SCALE = 2;          // ~190 dpi na A4 — ostro na wydruku, rozsądny rozmiar pliku
 const RP_PDF_JPEG_QUALITY = 0.9;
+const RP_PDF_ASK_PAGES = 60;     // więcej stron-obrazów = długo i dużo pamięci: najpierw pytamy
+const RP_PDF_ASK_PAGES_IOS = 30; // iPad potrafi zamknąć kartę przeglądarki, gdy zabraknie pamięci
 let rpH2cPromise = null;
 
 function rpEnsureHtml2canvas() {
@@ -3528,11 +3681,30 @@ async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})
 
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   if (!rpIsOpen || rpBusy) return null;
+  if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
+    const how = await appDialog({
+      title: t("rpPdfBigTitle", { n: rpNum(rpPageCount, 0) }),
+      message: t("rpPdfBigText"),
+      actions: [
+        // Gdy PDF jest zastępstwem za okno druku, które się nie otworzyło, nie odsyłamy z powrotem do niego.
+        ...(intent === "print" ? [] : [{ label: t("exportActionPrint"), value: "print", kind: "primary" }]),
+        { label: t("rpPdfBigGo"), value: "pdf", kind: "secondary" },
+        { label: t("dlgCancel"), value: null, kind: "secondary" },
+      ],
+    });
+    if (how === "print") printReport();
+    if (how !== "pdf" || !rpIsOpen || rpBusy) return null;
+  }
   rpBusy = true;
   const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });
   const noteBefore = rpFitNoteEl ? rpFitNoteEl.textContent : "";
   const transformBefore = rpPageEl.style.transform;
+  // Kartki z „Podziel na strony”: przy obrazie jednej strony treść pozostałych pomijamy (stała wysokość
+  // trzyma układ). Bez tego każda strona kopiowała całą tabelę i czas rósł z kwadratem liczby stron.
+  const sheets = /** @type {HTMLElement[]} */ (Array.from(rpPageEl.querySelectorAll(".rp-band-page")))
+    .map((el) => ({ el, top: rpRelTop(el), h: rpHeight(el) }));
+  sheets.forEach((s) => { s.el.style.height = `${s.h}px`; });
   try {
     if (rpFitNoteEl) rpFitNoteEl.textContent = t("rpPdfLoading");
     await rpEnsureHtml2canvas();
@@ -3550,15 +3722,17 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     for (let k = 0; k < rpPageCount; k++) {
       if (rpFitNoteEl) rpFitNoteEl.textContent = t("rpPdfProgress", { n: k + 1, all: rpPageCount });
       await new Promise((r) => setTimeout(r, 0)); // oddaj wątek — pasek postępu ma się odświeżyć
+      const from = k * (P + G);
+      const away = new Set(sheets.filter((s) => s.top + s.h <= from || s.top >= from + P).map((s) => s.el));
       const canvas = await window.html2canvas(rpPageEl, {
         scale: RP_PDF_SCALE,
         backgroundColor: "#ffffff",
         x: 0,
-        y: Math.round(k * (P + G)),
+        y: Math.round(from),
         width: Math.round(W),
         height: Math.round(P),
         logging: false,
-        ignoreElements: (el) => !keep(el) || el.classList?.contains("rp-sheet-band") || el.classList?.contains("rp-screen-only"),
+        ignoreElements: (el) => !keep(el) || away.has(el.parentElement) || el.classList?.contains("rp-sheet-band") || el.classList?.contains("rp-screen-only"),
       });
       images.push({ bytes: await rpCanvasToJpeg(canvas), w: canvas.width, h: canvas.height });
       canvas.width = 0; // zwolnij pamięć od razu (iPad)
@@ -3578,6 +3752,7 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     return null;
   } finally {
     rpPageEl.style.transform = transformBefore;
+    sheets.forEach((s) => { s.el.style.height = ""; });
     if (rpFitNoteEl) rpFitNoteEl.textContent = noteBefore;
     buttons.forEach((b) => { b.disabled = false; });
     rpBusy = false;
@@ -3599,7 +3774,11 @@ if (rpOrientEl) {
     if (rpMode === "table") { rpTableOrient = v; rpRender(); } else rpSetPref("orient", v);
   });
 }
-if (rpLayoutEl) rpLayoutEl.addEventListener("change", () => rpSetPref("layout", rpLayoutEl.value));
+if (rpLayoutEl) {
+  rpLayoutEl.addEventListener("change", () => {
+    if (rpMode === "table") { rpTableLayout = rpLayoutEl.value; rpRender(); } else rpSetPref("layout", rpLayoutEl.value);
+  });
+}
 if (rpSkipEmptyEl) rpSkipEmptyEl.addEventListener("change", () => rpSetPref("skipEmpty", rpSkipEmptyEl.checked));
 if (rpPdfBtn) rpPdfBtn.addEventListener("click", () => rpDownloadPdf());
 if (rpMarginEl) rpMarginEl.addEventListener("change", () => rpSetPref("margin", RP_MARGINS[rpMarginEl.value] ? rpMarginEl.value : "normal"));
@@ -3614,7 +3793,7 @@ if (rpOverlayEl) {
   // Capture: Esc nie może dotrzeć do globalnych skrótów tabeli pod spodem. Esc w trakcie
   // edycji tytułu tylko kończy edycję.
   document.addEventListener("keydown", (e) => {
-    if (!rpIsOpen || e.key !== "Escape") return;
+    if (!rpIsOpen || e.key !== "Escape" || appDialogStack.length) return; // Esc najpierw zamyka okno nad podglądem
     e.preventDefault();
     e.stopPropagation();
     if (document.activeElement && document.activeElement.classList?.contains("rp-title")) {
@@ -3654,7 +3833,7 @@ window.__report = {
     const P = rpMmToPx(rpPageMm().h);
     const G = rpMmToPx(RP_SHEET_GAP_MM);
     const M = rpMmToPx(rpMargin().v);
-    return rpPrintUnits().map((u) => {
+    return rpPrintUnits().filter((u) => !u.start.classList.contains("is-dropped")).map((u) => {
       const top = rpRelTop(u.start);
       const bottom = rpRelTop(u.end) + rpHeight(u.end);
       const k = Math.floor(top / (P + G));

@@ -8553,6 +8553,7 @@ body.rp-active { overflow: hidden; }
 .rp-table td.rp-grp { color: var(--rp-accent); font-weight: 600; }
 .rp-band-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3mm; }
 .rp-table + .rp-band-title { margin-top: 5mm; }
+p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
 .rp-band-info { font-weight: 400; font-size: 0.85em; color: var(--rp-muted); }
 .rp-total-line { margin: 2mm 0 0; font-size: 0.8em; font-weight: 600; }
 .rp-shrunk-note { margin: 1.5mm 0 0; }
@@ -8561,6 +8562,7 @@ body.rp-active { overflow: hidden; }
 .rp-page[data-style="ink"] .rp-table th, .rp-page[data-style="ink"] .rp-table td.rp-th { background: none; }
 .rp-table thead { display: table-header-group; } /* nagłówek powtarzany na każdej stronie */
 .rp-table th, .rp-table td { padding: 1.2mm 2mm; border-bottom: 0.25mm solid var(--rp-line); text-align: left; vertical-align: top; }
+.rp-table[data-fit] th, .rp-table[data-fit] td { padding: 0.35em 0.5em; } /* odstępy maleją razem z czcionką */
 .rp-table th, .rp-table td.rp-th { font-weight: 700; color: var(--rp-muted); border-bottom: 0.4mm solid var(--rp-accent); }
 .rp-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .rp-table td { color: var(--rp-ink); }
@@ -8568,6 +8570,9 @@ body.rp-active { overflow: hidden; }
 /* Nagłówki (np. imiona i nazwiska w tabeli krzyżowej) zawijają się zamiast nachodzić na siebie. */
 .rp-table th { hyphens: manual; } /* bez dzielenia wyrazów („(pu-ste)”) — zawijanie tylko na spacjach */
 .rp-table tr { break-inside: avoid; }
+/* „Podziel na strony”: jedna kartka = jeden taki blok (rpCutPages). */
+.rp-band-page { break-inside: avoid; }
+.rp-band-page.is-new { break-before: page; }
 .rp-data .rp-table { font-size: 0.78em; }
 /* Tylko tabela DANYCH może przechodzić przez strony (bywa długa). Małe tabele (statystyki,
    przegląd kolumn) trzymają się razem z nagłówkiem — inaczej tytuł zostaje sam na dole strony. */

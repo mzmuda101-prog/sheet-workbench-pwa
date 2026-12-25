@@ -158,4 +158,19 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
   assert.strictEqual(bands.length, 1);
   assert.ok(Math.abs(bands[0].widths.reduce((a, x) => a + x, 0) - PORT) < 0.01);
 }
+
+// ── 5. Kartki: cięcie wierszy i kolejność „w dół, potem w prawo” ────────────
+{
+  assert.deepStrictEqual(plain(L.pageChunks([10, 10, 10, 10, 10], 20, 30)), [[0, 2], [2, 5]]);
+  assert.deepStrictEqual(plain(L.pageChunks([10, 10], 5, 30)), [[0, 0], [0, 2]], "na 1. stronie nie mieści się nic");
+  assert.deepStrictEqual(plain(L.pageChunks([10, 99, 10], 20, 30)), [[0, 1], [1, 2], [2, 3]], "wiersz wyższy niż kartka stoi sam");
+  assert.deepStrictEqual(plain(L.pageChunks([99], 20, 30)), [[0, 0], [0, 1]]);
+  const headers = ["Nr", "A", "B", "C"];
+  const grid = makeGrid({ headers, rows: [["1", "x", "", ""], ["2", "", "", ""], ["3", "", "", ""], ["4", "x", "", "#ARG!"]] });
+  const band = (cols) => ({ repeat: [0], parts: [{ label: "", cols }] });
+  const bands = [band([1]), band([2]), band([3])];
+  const order = (skip) => { const r = L.splitPages(grid, bands, [[0, 0], [0, 2], [2, 4]], skip); return [plain(r.pages.map((x) => [x.band, x.from])), r.skipped]; };
+  assert.deepStrictEqual(order(true), [[[0, 0], [0, 2], [2, 2]], 3], "puste kartki dalszych pasm znikają, pierwsze pasmo i błąd formuły zostają");
+  assert.deepStrictEqual(order(false), [[[0, 0], [0, 2], [1, 0], [1, 2], [2, 0], [2, 2]], 0]);
+}
 console.log("✅ report-layout: OK");

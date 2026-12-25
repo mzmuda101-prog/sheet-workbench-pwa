@@ -221,6 +221,33 @@ const SwbReportLayout = (() => {
     return bands.map((band, b) => (b === 0 || !skipEmpty ? all : all.filter((i) => bandHasData(grid.rows[i], band))));
   }
 
+  // „Podziel na strony”: wiersze tnie się raz, wspólnie dla wszystkich pasm (kartki leżą obok siebie jak
+  // w Excelu). heights = wysokość wiersza, first/rest = miejsce na wiersze na 1. i na kolejnych kartkach.
+  // Zwraca zakresy [od, do); pusty pierwszy zakres = na 1. kartce nie mieści się ani jeden wiersz.
+  function pageChunks(heights, first, rest) {
+    const chunks = [];
+    let from = 0;
+    let left = first;
+    heights.forEach((h, i) => {
+      if (h > left && (i > from || !chunks.length)) { chunks.push([from, i]); from = i; left = rest; }
+      left -= h;
+    });
+    chunks.push([from, heights.length]);
+    return chunks;
+  }
+
+  // Kolejność kartek jak w Excelu: najpierw w dół, potem w prawo. Bez pustych kartek dalszych pasm.
+  function splitPages(grid, bands, chunks, skipEmpty) {
+    const pages = [];
+    let skipped = 0;
+    bands.forEach((band, b) => chunks.forEach(([from, to]) => {
+      if (from === to) return;
+      if (b > 0 && skipEmpty && !grid.rows.slice(from, to).some((row) => bandHasData(row, band))) skipped++;
+      else pages.push({ band: b, from, to });
+    }));
+    return { pages, skipped };
+  }
+
   // Nazwa pasma: prawdziwe etykiety grup („1 Cykl – 2 Cykl”), a bez grup zakres kolumn.
   function bandLabel(grid, band, colRange) {
     const labels = band.parts.map((p) => p.label).filter(Boolean);
@@ -230,6 +257,6 @@ const SwbReportLayout = (() => {
     return colRange(Math.min(...cols) + 1, Math.max(...cols) + 1);
   }
 
-  return { ROW_NO, planGroups, groupWord, toLong, totalLine, planBands, blockRows, bandHasData, bandLabel };
+  return { ROW_NO, planGroups, groupWord, toLong, totalLine, planBands, blockRows, pageChunks, splitPages, bandLabel };
 })();
 if (typeof module !== "undefined") module.exports = SwbReportLayout;

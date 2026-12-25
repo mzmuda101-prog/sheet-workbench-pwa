@@ -13,12 +13,12 @@ const WEBKIT = process.env.ENGINE === "webkit";
 function sheetData(kind) {
   const merges = [];
   const group = (i, first, span) => merges.push({ s: { r: 0, c: first + i * span }, e: { r: 0, c: first + i * span + span - 1 } });
-  if (kind === "obieg") {
+  if (kind === "obieg" || kind === "obieg-dlugi") {
     const top = [""];
     const head = ["Nr."];
     for (let i = 0; i < 8; i++) { top.push(`${i + 1} Cykl`, "", "", ""); head.push("Imię i Nazwisko", "od", "do", "Długość"); group(i, 1, 4); }
     const aoa = [top, head];
-    for (let r = 1; r <= 120; r++) {
+    for (let r = 1; r <= (kind === "obieg" ? 120 : 300); r++) {
       const n = r === 42 ? 8 : r === 5 ? 0 : r % 17 === 0 ? 3 : r % 3 === 0 ? 2 : 1;
       const row = [String(r).padStart(3, "0")];
       for (let i = 0; i < 8; i++) row.push(...(i < n ? [r % 11 ? `Osoba ${r}` : "Aleksandra Kowalska-Nowaczyk", `${1 + (r % 28)} maj 26`, i === n - 1 ? "" : "15 mar 26", r === 9 && i === 1 ? "#ARG!" : "4m 13d 🛡️"] : ["", "", "", ""]));
@@ -201,7 +201,118 @@ async function run() {
   check("Wąska: bez przełączników i pasm, pionowo", !s.layouts.length && !s.skipShown && !s.titles.length && s.orient === "portrait" && s.heads[0].length === 1 && s.rows[0].length === 30, s);
   await printOk("Wąska", s);
 
-  // __PDF__
+  // ── PDF / druk tabeli ─────────────────────────────────────────────────────
+  const table = (opts = {}) => page.evaluate((o) => { window.__report.close(); window.__report.openTable(o); }, opts);
+  // Każda wartość z arkusza jest na którejś kartce (sprawdzamy sumę po pasmach).
+  const allCells = (st) => new Set(st.rows.flat(2));
+  const sheetTops = () => page.evaluate(() => {
+    const byRows = {};
+    document.querySelectorAll("#rpPage .rp-band-page").forEach((el) => {
+      const key = el.querySelector(".rp-band-info").textContent.split("·")[1];
+      (byRows[key] ||= []).push([...el.querySelectorAll("tbody tr")].map((r) => Math.round(r.getBoundingClientRect().height * 4) / 4).join());
+    });
+    return Object.values(byRows).filter((x) => x.length > 1);
+  });
+  await table();
+  s = await state(); // wąska
+  check("PDF wąska: bez przełączników i pasm", !s.layouts.length && !s.skipShown && !s.titles.length && s.orient === "portrait" && s.rows[0].length === 30, s.layouts);
+  await printOk("PDF wąska", s);
+
+  await load("obieg");
+  await table();
+  s = await state();
+  check("PDF: domyślnie „Podziel na strony”, poziomo", s.layouts.join() === "Podziel na strony,Cykl jako wiersz,Zmieść na 1 stronę" && s.layout === "split" && s.orient === "landscape" && s.skipShown, [s.layouts, s.orient]);
+  check("PDF: pasma po całych cyklach, Nr. i nagłówek grupy na każdej kartce", s.heads.length === s.pages && s.heads.every((h) => h.length === 2 && h[1][0] === "Nr." && (h[1].length - 1) % 4 === 0 && /\d Cykl/.test(h[0][1])), s.heads.at(-1));
+  check("PDF: kolejność w dół, potem w prawo", s.titles[0] === "1 Cykl – 2 Cykl" && s.titles.at(-1) === "7 Cykl – 8 Cykl" && s.titles.join() === [...s.titles].sort().join(), s.titles);
+  check("PDF: puste kartki pominięte i policzone w notce", /Pominięte puste strony: \d+/.test(s.notes[0]), s.notes);
+  check("PDF: błąd formuły i emoji widać", allCells(s).has("#ARG!") && allCells(s).has("4m 13d 🛡️"));
+  const tops = await sheetTops();
+  check("PDF: te same wiersze mają równe wysokości w każdym paśmie", tops.length > 0 && tops.every((x) => new Set(x).size === 1), tops[0]);
+  clean("PDF, podział", s);
+  await printOk("PDF, podział", s);
+  await shot("pdf-podziel-czesc-1");
+  await page.evaluate(() => [...document.querySelectorAll("#rpPage .rp-band-page")].find((x) => /3 Cykl/.test(x.textContent.slice(0, 20))).scrollIntoView());
+  await shot("pdf-podziel-dalsza-czesc");
+  const withSkip = s.pages;
+  await openLook();
+  await page.click("#rpSkipEmpty");
+  s = await state();
+  check("PDF: „Pomijaj puste” wyłączone = komplet kartek", s.pages > withSkip && !/Pominięte/.test(s.notes[0]) && s.pages % 4 === 0, [withSkip, s.pages]);
+  await page.click("#rpSkipEmpty");
+
+  await pick("#rpOrient", "portrait");
+  s = await state();
+  check("PDF pionowo: jeden cykl na kartkę", s.orient === "portrait" && s.titles[0] === "1 Cykl", s.titles[0]);
+  clean("PDF pionowo", s);
+  await printOk("PDF pionowo", s);
+  await pick("#rpOrient", "auto");
+  await pick("#rpLayout", "rows");
+  s = await state();
+  check("PDF: „Cykl jako wiersz” = wąska tabela, pionowo", s.orient === "portrait" && s.heads[0][0].join() === "Nr.,Cykl,Imię i Nazwisko,od,do,Długość" && !s.titles.length, s.heads[0]);
+  clean("PDF, cykl jako wiersz", s);
+  await printOk("PDF, cykl jako wiersz", s);
+  await pick("#rpLayout", "fit");
+  s = await state();
+  check("PDF: „Zmieść na 1 stronę” = wszystkie 33 kolumny obok siebie i procent w notce", s.heads.length === 1 && s.heads[0][1].length === 33 && !s.wide && !s.bad.length && /\d+%/.test(s.notes.join()), [s.wide, s.bad, s.notes]);
+  await printOk("PDF, zmieść", s);
+
+  // Filtr i sortowanie: drukujemy to, co widać, w tej kolejności.
+  await page.evaluate(() => { window.__report.close(); setPrimarySort(currentHeaders[0], "desc"); renderTable(); searchQueryEl.value = "Aleksandra"; searchQueryEl.dispatchEvent(new Event("input", { bubbles: true })); searchQueryEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  await page.waitForFunction(() => getDisplayModel().rows.length === 10);
+  await table();
+  s = await state();
+  check("PDF: filtr i sortowanie", s.rows[0].map((r) => r[0]).join() === "110,099,088,077,066,055,044,033,022,011", s.rows[0].map((r) => r[0]));
+  await printOk("PDF, filtr", s);
+
+  await load("kwartaly");
+  await table();
+  s = await state();
+  check("PDF kwartały: etykiety z arkusza, bez „Cykl”", s.titles[0] === "Q1 – Q2" && s.layouts[1] === "Grupa jako wiersz" && s.heads.every((h) => h[1][0] === "Region" && h[1][1] === "Opiekun") && !/Cykl/.test(JSON.stringify(s)), s.titles);
+  clean("PDF kwartały", s);
+  await printOk("PDF kwartały", s);
+
+  await load("szeroka");
+  await table();
+  s = await state();
+  check("PDF zwykła szeroka: podział po kolumnach, Kod na każdej kartce", s.layouts.join() === "Podziel na strony,Zmieść na 1 stronę" && s.heads.every((h) => h[0][0] === "Kod") && new Set(s.heads.flatMap((h) => h[0])).size === 18 && /^Kolumny 2–/.test(s.titles[0]), s.titles);
+  clean("PDF zwykła szeroka", s);
+  await printOk("PDF zwykła szeroka", s);
+  await page.evaluate(() => document.querySelector("#rpPage").scrollIntoView());
+  await shot("pdf-zwykla-szeroka");
+  const cols = await page.evaluate(() => { window.__report.close(); window.__report.openTable({ cols: [1, 5] }); return [...document.querySelectorAll("#rpPage thead th")].map((x) => x.textContent); });
+  check("PDF: tylko kolumny wybrane w Eksporcie", cols.join() === "Klient,Mail", cols);
+
+  // Opis dłuższy niż kartka: dzieli się na kolejne, nic nie ginie, podgląd = druk.
+  const words = Array.from({ length: 2600 }, (_, i) => `słowo${i}`);
+  await page.evaluate((v) => { window.__report.close(); workbook.Sheets.szeroka.R22 = { t: "s", v }; document.getElementById("loadBtn").click(); }, words.join(" "));
+  await page.waitForFunction(() => /słowo9/.test(JSON.stringify(getDisplayModel().rows[20])));
+  await tableSettled(page);
+  await table();
+  s = await state();
+  const seen = s.rows.flat(2).filter((x) => /słowo/.test(x)).join(" ");
+  check("PDF: olbrzymi opis w całości na kolejnych kartkach", seen === words.join(" "), seen.length);
+  clean("PDF, olbrzymi opis", s);
+  await printOk("PDF, olbrzymi opis", s);
+
+  // „Pobierz PDF”: tyle obrazów, ile stron; przy bardzo wielu stronach najpierw pytanie.
+  await load("kwartaly");
+  await table();
+  s = await state();
+  const saved = await page.evaluate(async () => { const r = await window.__report.downloadPdf({ deliver: false }); return { pages: r.pages, head: await r.blob.slice(0, 5).text(), left: [...document.querySelectorAll(".rp-band-page")].filter((x) => /** @type {any} */ (x).style.height).length }; });
+  check("Pobierz PDF: tyle stron, co w podglądzie", saved.pages === s.pages && saved.head === "%PDF-" && saved.left === 0, [saved, s.pages]);
+  await load("obieg-dlugi");
+  await table();
+  await pick("#rpOrient", "portrait");
+  await openLook();
+  if (await page.isChecked("#rpSkipEmpty").catch(() => true)) await page.click("#rpSkipEmpty");
+  s = await state();
+  const many = await page.evaluate(() => { void window.__report.downloadPdf(); return window.__report.pageCount(); });
+  if (many > 60) {
+    await page.waitForSelector(".app-dialog", { state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".app-dialog", { state: "hidden" });
+    check("Pobierz PDF: pytanie przy wielu stronach; Esc zamyka tylko pytanie", await page.evaluate(() => window.__report.isOpen()));
+  } else check("Pobierz PDF: dane testu mają ponad 60 stron", false, many);
 
   if (MOBILE) {
     await load("obieg");
