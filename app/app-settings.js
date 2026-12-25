@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.47", pl: [
+    "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: bierze daty ze wszystkich powtarzających się grup (od, od2, od3…), a nie tylko z pierwszej. Tytuł mówi, z których kolumn.",
+    "Miesiąc bez danych zostaje w Raporcie z zerem, zamiast znikać z wykresu.",
+    "Daty, czas trwania i porównanie okresów w Raporcie też obejmują wszystkie grupy.",
+    "Raport rozpoznaje też daty zapisane jako tekst, na przykład „5 maj 26” albo „05.05.2026”.",
+  ], en: [
+    "The report counts months the same way as the “Monthly summary” panel: it uses dates from all repeating groups (from, from2, from3…), not just the first one. The title says which columns.",
+    "A month without data stays in the report with a zero instead of disappearing from the chart.",
+    "Dates, durations and period comparison in the report cover all groups too.",
+    "The report also recognizes dates stored as text, such as “5 May 26” or “05.05.2026”.",
+  ] },
   { v: "v1.16.46", pl: [
     "Na telefonie podgląd raportu i PDF pokazuje więcej kartki. „Pomijaj puste” i rozmiar tekstu masz od razu na pasku, a „Wygląd” zajmuje mniej miejsca.",
   ], en: [

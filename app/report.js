@@ -33,7 +33,8 @@ const RP_MAX_NUM_COLS = 8;
 const RP_MAX_OTHER_CATS = 3;
 const RP_WIDE_COLS = 8;           // więcej kolumn = szeroka tabela: układ do wyboru zamiast ucinania
 const RP_MAX_DATA_ROWS = 500;
-const RP_MAX_MONTHS = 18;
+const RP_MAX_MONTHS = 18;         // tyle miesięcy z danymi…
+const RP_MAX_MONTH_ROWS = 36;     // …i najwyżej tyle słupków razem z pustymi
 
 // Sekcje raportu w stałej kolejności. „Zakres” (jaki to wycinek danych) NIE jest na
 // liście — jest zawsze, bo wydruk bez niego łatwo wziąć za pełne dane.
@@ -113,8 +114,6 @@ const RP_CAT_STRONG_RE = /status|stan\b|etap|faza|priorytet|state|stage|priority
 const RP_CAT_RE = /typ|rodzaj|kategor|grupa|dział|dzial|miasto|region|oddział|type|category|group|city|branch/i;
 const RP_NUM_RE = /kwot|cen|wart|sum|koszt|brutto|netto|ilo|liczb|godz|czas|dni|waga|wynik|amount|price|value|cost|total|qty|quantity|hours|days|score/i;
 const RP_ID_RE = /^\s*(nr|lp|l\.\s*p|id|numer|no|#)(\b|\.|$)/i;
-const RP_DATE_TEXT_RE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}/;
-const RP_NUMBER_TEXT_RE = /^[-+]?[\d\s .,]+%?$/;
 
 const reportBtn = document.getElementById("reportBtn");
 const rpOverlayEl = document.getElementById("reportOverlay");
@@ -211,25 +210,7 @@ function rpColName(c) {
 }
 
 // ── Rozpoznanie kolumn po wartościach ───────────────────────────────────────
-// Jeden przebieg po wierszach. Liczby i daty rozróżniamy po tym, co WIDZI użytkownik:
-// komórka z liczbą, która wyświetla się jako „05.01.2026”, jest datą; parseDateFlexible
-// sam z siebie zrobiłby datę z każdej liczby (numer seryjny Excela).
-
-function rpClassifyCell(value, shown) {
-  if (value instanceof Date) return "date";
-  if (typeof value === "number") {
-    if (RP_DATE_TEXT_RE.test(shown) || /[a-ząćęłńóśźż]/i.test(shown)) {
-      return parseDateFlexible(value) instanceof Date ? "date" : "text";
-    }
-    return "num";
-  }
-  if (typeof value === "string") {
-    const v = value.trim();
-    if (RP_NUMBER_TEXT_RE.test(v)) return "text"; // „0012”, „1 200” jako tekst — nie zgadujemy
-    if (RP_DATE_TEXT_RE.test(v) && parseDateFlexible(v) instanceof Date) return "date";
-  }
-  return "text";
-}
+// Jeden przebieg po wierszach. Rodzaj komórki rozstrzyga swbClassifyCell (analysis.js), wspólny z panelem miesięcznym.
 
 function rpProfileColumns(rows) {
   const cols = currentHeaders.map((_, c) => /** @type {any} */ ({
@@ -258,7 +239,7 @@ function rpProfileColumns(rows) {
       g.spell.set(shown, (g.spell.get(shown) || 0) + 1);
       const value = row.values ? row.values[col.c] : shown;
       const time = row.values ? swbTimeValue(row, col.c, value, shown) : null;
-      const kind = time != null ? "time" : rpClassifyCell(value, shown);
+      const kind = time != null ? "time" : swbClassifyCell(value, shown);
       if (kind === "time") { col.nums.push(time); col.times += 1; }
       else if (kind === "num") col.nums.push(value);
       else if (kind === "date") {
@@ -359,12 +340,14 @@ function rpNumericFamilies(cols) {
   if (typeof parseRepeatedHeader !== "function") return [];
   const byBase = new Map();
   cols.forEach((col) => {
-    const raw = String(currentHeaders[col.c] ?? "");
+    const field = swbSameFieldCols(currentHeaders, col.c);
+    if (field.length < 2) return;
+    const raw = swbBareHeader(currentHeaders[col.c]);
     const rh = parseRepeatedHeader(raw);
-    if (!rh || !rh.base || rh.base === raw.trim()) return;
+    if (!rh || !rh.base) return;
     const middle = /^[A-Za-zĄąĆćĘęŁłŃńÓóŚśŹźŻż]{1,6}\d+[_\-. ]/.test(raw.trim());
     const pretty = middle ? (rh.base.split("_").slice(1).join("_") || rh.base) : rh.base;
-    const key = rpValueKey(rh.base);
+    const key = field[0];
     if (!byBase.has(key)) byBase.set(key, { pretty, members: [] });
     byBase.get(key).members.push(col);
   });
@@ -394,28 +377,51 @@ function rpNumericCols(cols) {
     .map(({ col }) => rpNumStats(col));
 }
 
-function rpPickDate(cols) {
+// Nazwa kilku kolumn tego samego pola: „od, od2, od3”, a przy wielu grupach „od, od2 … od8”.
+function rpColNames(cols) {
+  const names = cols.map((c) => c.name);
+  return names.length > 4 ? `${names[0]}, ${names[1]} … ${names[names.length - 1]}` : names.join(", ");
+}
+
+// Kolumny tego samego pola ze wszystkich grup (jako kolumny z rpProfileColumns), także puste.
+function rpFieldCols(cols, col) {
+  return swbSameFieldCols(currentHeaders, col.c).map((c) => cols[c]).filter(Boolean);
+}
+
+// Kolumna z datą do osi czasu razem z odpowiednikami w dalszych grupach. Daty liczy to samo miejsce
+// co panel „Podsumowanie miesięczne” (swbEachMonthDate), więc liczby są te same.
+function rpPickDate(cols, rows) {
+  const usable = cols.filter((col) => col.dates.length >= 2 && (col.kind === "date"
+    || (col.dates.length / col.nonEmpty >= 0.6 && rpFieldCols(cols, col).length > 1)));
+  // Kwota „100 zł” w grupach też wygląda na datę z 1900 roku; wystarczy jedno pole grup z prawdziwymi datami.
+  const real = usable.filter(rpPlausibleDates);
+  const pool = real.some((col) => rpFieldCols(cols, col).length > 1) ? real : usable;
   let best = null;
-  cols.forEach((col) => {
-    if (col.kind !== "date" || col.dates.length < 2) return;
-    if (!best || col.dates.length > best.dates.length) best = col;
-  });
+  pool.forEach((col) => { if (!best || col.dates.length > best.dates.length) best = col; });
   if (!best) return null;
-  let min = best.dates[0];
-  let max = best.dates[0];
+  const field = rpFieldCols(cols, best).filter((col) => col.nonEmpty);
   const months = new Map();
-  best.dates.forEach((d) => {
-    if (d < min) min = d;
-    if (d > max) max = d;
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const seen = new Set();
+  const inRows = new Set();
+  let min = null;
+  let max = null;
+  let total = 0;
+  swbEachMonthDate(rows, field.map((col) => col.c), (d, key, row, c) => {
+    if (!min || d < min) min = d;
+    if (!max || d > max) max = d;
     months.set(key, (months.get(key) || 0) + 1);
+    total += 1;
+    seen.add(c);
+    inRows.add(row);
   });
+  if (!total) return null;
+  const used = field.filter((col) => seen.has(col.c));
   // Remis = wymieniamy wszystkie (do 3). Wybranie jednego z równych byłoby zmyśleniem.
   const peak = Math.max(...months.values());
   // Więcej niż 3 ex aequo = nie ma „najwięcej” — zdanie wtedy nie pada (pusta lista).
   const tied = Array.from(months.keys()).filter((k) => months.get(k) === peak).sort();
   const topMonths = tied.length <= 3 ? tied : [];
-  return { col: best, min, max, months, topMonths, peak };
+  return { col: best, cols: used, name: rpColNames(used), min, max, months, total, rows: inRows.size, topMonths, peak };
 }
 
 // Kolumna-identyfikator z powtórkami = możliwe duplikaty. Tylko gdy kolumna naprawdę
@@ -553,20 +559,23 @@ function rpScopeSuggestions() {
       });
     }
     // 2) Czas: ostatnie 30 dni (tylko przy świeżych danych) i najnowszy miesiąc w danych.
-    const dp = rpPickDate(cols);
-    const dh = dp ? rpQueryHeader(dp.col.c) : "";
+    const dp = rpPickDate(cols, baseRows);
+    const heads = dp ? dp.cols.map((col) => rpQueryHeader(col.c)) : [];
+    const dh = heads.every(Boolean) && dp ? dp.name : "";
+    // Wiersz pasuje, gdy data z KTÓREJKOLWIEK grupy jest w zakresie.
+    const between = (from, to) => heads.map((h) => `${h}:>>=${rpIsoDay(from)} && ${h}:<<=${rpIsoDay(to)}`).join(" || ");
     if (dh) {
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const from30 = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 30);
       const fresh = new Date(today.getFullYear(), today.getMonth(), today.getDate() - RP_SCOPE_FRESH_DAYS);
       if (dp.max >= fresh && dp.min < from30) {
-        add({ kind: "date", q: `${dh}:>>=${rpIsoDay(from30)} && ${dh}:<<=${rpIsoDay(today)}`, label: t("rpScopeLast30"), why: t("rpScopeWhyLast30", { col: dh }) });
+        add({ kind: "date", q: between(from30, today), label: t("rpScopeLast30"), why: t("rpScopeWhyLast30", { col: dh }) });
       }
       if (dp.months.size >= 2) {
         const lastKey = Array.from(dp.months.keys()).sort().pop();
         const [y, m] = lastKey.split("-").map(Number);
-        add({ kind: "date", q: `${dh}:>>=${rpIsoDay(new Date(y, m - 1, 1))} && ${dh}:<<=${rpIsoDay(new Date(y, m, 0))}`, label: rpMonthLabel(lastKey), why: t("rpScopeWhyMonth", { col: dh }) });
+        add({ kind: "date", q: between(new Date(y, m - 1, 1), new Date(y, m, 0)), label: rpMonthLabel(lastKey), why: t("rpScopeWhyMonth", { col: dh }) });
       }
     }
   }
@@ -779,7 +788,7 @@ function rpCollect() {
     otherCategories: cats.slice(1, 1 + RP_MAX_OTHER_CATS),
     numeric: numericCols[0] || null,
     numericCols: numericCols.slice(0, RP_MAX_NUM_COLS),
-    date: rpPickDate(cols),
+    date: rpPickDate(cols, rows),
     dups: rpPickDuplicates(cols),
     at: new Date(),
   };
@@ -874,6 +883,46 @@ function rpFmtKind(value, kind) {
   return rpNum(value);
 }
 
+// Wartości z wierszy zebrane wg głównej kategorii, tym samym kluczem co reszta raportu.
+function rpGroupByCategory(d, valuesOf) {
+  const groups = new Map();
+  d.rowsList.forEach((row) => {
+    const values = valuesOf(row);
+    if (!values.length) return;
+    const shown = String(getDisplayValue(row, d.category.col.c) ?? "").trim() || t("rpEmptyGroup");
+    const key = rpValueKey(shown);
+    let g = groups.get(key);
+    if (!g) { g = { spell: new Map(), values: [] }; groups.set(key, g); }
+    g.spell.set(shown, (g.spell.get(shown) || 0) + 1);
+    g.values.push(...values);
+  });
+  return Array.from(groups.values()).map((g) => {
+    const values = g.values.sort((a, b) => a - b);
+    const sum = values.reduce((s, v) => s + v, 0);
+    return {
+      label: Array.from(g.spell.entries()).sort((a, b) => b[1] - a[1])[0][0],
+      count: values.length,
+      sum,
+      average: sum / values.length,
+      median: rpMedian(values),
+      max: values[values.length - 1],
+    };
+  });
+}
+
+// Ta sama miara czasu we wszystkich grupach: od→do, od2→do2… albo Długość, Długość2…
+function rpSameDurations(measures, dur) {
+  const sameRole = (k) => new Set(swbSameFieldCols(currentHeaders, dur[k]));
+  if (dur.measureType === "column") {
+    const field = sameRole("colIdx");
+    return measures.filter((m) => m.measureType === "column" && m.kind === "duration" && field.has(m.colIdx));
+  }
+  const starts = sameRole("startIdx");
+  const ends = sameRole("endIdx");
+  return measures.filter((m) => m.measureType === "date_range" && starts.has(m.startIdx) && ends.has(m.endIdx)
+    && !Array.from(starts).some((c) => c > m.startIdx && c < m.endIdx)); // od3 bez do3 nie bierze do4
+}
+
 function rpAutoAggregations(d) {
   if (!rpAggAvailable() || !d.category || d.rows < 3) return [];
   const probe = rpAggProbe();
@@ -886,30 +935,10 @@ function rpAutoAggregations(d) {
   // suma bloków w wierszu, grupy po tym samym kluczu co reszta raportu.
   if (d.numeric && d.numeric.col.isFamily) {
     const fam = d.numeric.col;
-    const catC = d.category.col.c;
-    const groups = new Map();
-    d.rowsList.forEach((row) => {
-      let rowSum = 0;
-      let has = false;
-      fam.members.forEach((m) => {
-        const v = rpCellNum(row, m);
-        if (v != null) { rowSum += v; has = true; }
-      });
-      if (!has) return;
-      const shown = String(getDisplayValue(row, catC) ?? "").trim() || t("rpEmptyGroup");
-      const key = rpValueKey(shown);
-      let g = groups.get(key);
-      if (!g) { g = { spell: new Map(), count: 0, sum: 0 }; groups.set(key, g); }
-      g.spell.set(shown, (g.spell.get(shown) || 0) + 1);
-      g.count += 1;
-      g.sum += rowSum;
-    });
-    const entries = Array.from(groups.values()).map((g) => ({
-      label: Array.from(g.spell.entries()).sort((a, b) => b[1] - a[1])[0][0],
-      count: g.count,
-      sum: g.sum,
-      average: g.sum / g.count,
-    })).sort((a, b) => b.sum - a.sum);
+    const entries = rpGroupByCategory(d, (row) => {
+      const v = rpCellNum(row, fam);
+      return v == null ? [] : [v];
+    }).sort((a, b) => b.sum - a.sum);
     if (entries.length) {
       const total = entries.reduce((s2, e) => s2 + e.sum, 0);
       out.push({ type: "byGroup", title: t("rpAggByGroup", { measure: fam.name, group: d.category.col.name }), kind: fam.time ? "time" : "number", entries, total, measureName: fam.name });
@@ -925,7 +954,12 @@ function rpAutoAggregations(d) {
 
   // 2. Czas trwania start → koniec (para kolumn, którą wykrywa silnik) wg kategorii.
   const dur = probe.measures.find((x) => x.measureType === "date_range") || probe.measures.find((x) => x.kind === "duration" && x.measureType === "column");
-  if (dur) {
+  const durs = dur ? rpSameDurations(probe.measures, dur) : [];
+  if (durs.length > 1) {
+    const entries = rpGroupByCategory(d, (row) => durs.map((m) => m.getValue(row)).filter((v) => Number.isFinite(v)));
+    const measureName = rpAllGroupsName(dur.label.replace("->", "→"), durs.length);
+    if (entries.length) out.push({ type: "duration", title: t("rpAggDuration", { measure: measureName, group: d.category.col.name }), entries, measureName });
+  } else if (dur) {
     const res = rpAggRun({ groupBy: catHeader, measures: [dur.key], aggregation: "avg" });
     if (res && res.entries.some((e) => Number.isFinite(e.average))) {
       out.push({ type: "duration", title: t("rpAggDuration", { measure: dur.label.replace("->", "→"), group: d.category.col.name }), entries: res.entries.filter((e) => Number.isFinite(e.average)), measureName: dur.label.replace("->", "→") });
@@ -1018,7 +1052,7 @@ function rpFindings(d) {
   out.push(...rpAggFindings(d));
   if (d.date) {
     const dt = d.date;
-    let text = t("rpFindDates", { col: dt.col.name, from: rpDate(dt.min), to: rpDate(dt.max) });
+    let text = t("rpFindDates", { col: dt.name, from: rpDate(dt.min), to: rpDate(dt.max) });
     if (dt.months.size >= 2 && dt.topMonths.length && dt.topMonths.length < dt.months.size) {
       text += ` ${dt.topMonths.length > 1
         ? t("rpFindTopMonths", { months: dt.topMonths.map(rpMonthLabel).join(", "), n: dt.peak })
@@ -1095,13 +1129,13 @@ function rpDaysBetween(a, b) {
   return Math.round((b - a) / RP_DAY_MS);
 }
 
-// Data z komórki tylko wtedy, gdy UŻYTKOWNIK widzi datę (liczba 45123 to nie data — patrz rpClassifyCell).
+// Data z komórki tylko wtedy, gdy UŻYTKOWNIK widzi datę (liczba 45123 to nie data — patrz swbClassifyCell).
 function rpCellDate(row, c) {
   if (c == null || c < 0) return null;
   const shown = String(getDisplayValue(row, c) ?? "").trim();
   if (!shown) return null;
   const value = row.values ? row.values[c] : shown;
-  if (rpClassifyCell(value, shown) !== "date") return null;
+  if (swbClassifyCell(value, shown) !== "date") return null;
   const d = parseDateFlexible(value);
   return d instanceof Date && !Number.isNaN(d.getTime()) ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : null;
 }
@@ -1154,7 +1188,25 @@ function rpDateRoles(cols, rows) {
     }
   }
   if (start && end && start.c > end.c && !RP_START_RE.test(start.name)) [start, end] = [end, start];
-  return { start, end, due };
+  return { start, end, due, groups: rpRoleGroups(cols, start, end, due) };
+}
+
+// Start, koniec i termin z każdej powtórzonej grupy (od–do, od2–do2…); w zwykłej tabeli jedna pozycja.
+// Kolumna należy do tej grupy, w której leży względem startu tak samo jak w pierwszej: przed nim albo za nim.
+function rpRoleGroups(cols, start, end, due) {
+  if (!start) return [];
+  const starts = rpFieldCols(cols, start);
+  if (starts.length < 2) return [{ start, end, due }];
+  const partner = (col, i) => {
+    if (!col) return null;
+    const field = rpFieldCols(cols, col);
+    if (field.length < 2) return col; // jedna wspólna kolumna, np. termin całego wiersza
+    const after = starts.filter((s) => s.c < field[0].c).length > 0;
+    const from = after ? starts[i].c : i ? starts[i - 1].c : -1;
+    const to = after ? (starts[i + 1] ? starts[i + 1].c : Infinity) : starts[i].c;
+    return field.find((x) => x.c > from && x.c < to) || null;
+  };
+  return starts.map((s, i) => ({ start: s, end: partner(end, i), due: partner(due, i) }));
 }
 
 // Kolumna, po której człowiek rozpozna wiersz („Klient”, „Nazwa”, „Teren”…).
@@ -1195,6 +1247,7 @@ function rpStateModel(d) {
   const records = smart && smart.hasStateColumns && typeof buildSmartRecords === "function" ? smart : null;
   const mode = status ? "status" : records ? "records" : roles.start && roles.end ? "dates" : roles.start ? "activity" : null;
   if (!mode) return null;
+  const grouped = roles.groups.length > 1;
   const kindByKey = status ? new Map(status.groups.map((g) => [rpValueKey(g.label), g.kind])) : null;
   const today = rpToday();
   const labelCol = rpLabelCol(d.cols, [status && status.col, roles.start, roles.end, roles.due]);
@@ -1205,22 +1258,27 @@ function rpStateModel(d) {
   let last30 = 0;
   rows.forEach((row) => {
     let kind = "other";
+    const spans = roles.groups.map((g) => ({ g, start: rpCellDate(row, g.start.c), end: g.end ? rpCellDate(row, g.end.c) : null })).filter((x) => x.start || x.end);
+    // Wiersz z kilkoma grupami: liczy się ostatnia otwarta, a bez otwartej ostatnia wypełniona.
+    const span = spans.filter((x) => x.start && !x.end).pop() || spans[spans.length - 1] || null;
     if (mode === "status") {
       const shown = String(getDisplayValue(row, status.col.c) ?? "").trim();
       kind = shown ? kindByKey.get(rpValueKey(shown)) || "other" : "other";
     } else if (mode === "dates") {
-      const s = rpCellDate(row, roles.start.c);
-      const e = rpCellDate(row, roles.end.c);
-      kind = e ? "closed" : s ? "open" : "other";
+      kind = !span ? "other" : span.end ? "closed" : "open";
     }
-    let start = roles.start ? rpCellDate(row, roles.start.c) : null;
+    let start = span ? span.start : null;
     let who = "";
-    const seen = [start, roles.end ? rpCellDate(row, roles.end.c) : null];
+    let dueCol = grouped && span ? span.g.due : roles.due;
+    const seen = spans.flatMap((x) => [x.start, x.end]);
+    if (!roles.start && roles.end) seen.push(rpCellDate(row, roles.end.c));
     if (mode === "records") {
       const recs = buildSmartRecords(row, records).filter((r) => r.filled);
       const openRec = recs.filter((r) => r.state === "open").pop();
       kind = openRec ? "open" : recs.some((r) => r.state === "closed") ? "closed" : "other";
       start = openRec ? rpCellDate(row, openRec.startCol) : null;
+      const own = openRec && grouped ? roles.groups.find((g) => g.start.c === openRec.startCol) : null;
+      if (own) dueCol = own.due;
       // „Kto” z otwartego cyklu (kolumna osoby w bloku) — w arkuszu obiegu to najważniejsza informacja.
       if (openRec && records.entityIdx >= 0) who = String(getDisplayValue(row, openRec.blockStart + records.entityIdx) ?? "").trim();
       recs.forEach((r) => seen.push(rpCellDate(row, r.startCol), rpCellDate(row, r.endCol)));
@@ -1233,7 +1291,7 @@ function rpStateModel(d) {
     if (newest && newest <= today && rpDaysBetween(newest, today) <= 30) last30 += 1;
     if (kind === "open") {
       open.push({ row, start, who, age: start && start <= today ? rpDaysBetween(start, today) : null });
-      const due = roles.due ? rpCellDate(row, roles.due.c) : null;
+      const due = dueCol ? rpCellDate(row, dueCol.c) : null;
       if (due && due < today) overdue.push({ row, due, late: rpDaysBetween(due, today) });
     }
   });
@@ -1259,7 +1317,7 @@ function rpStateModel(d) {
     openList: open.filter((o) => o.age != null).sort((a, b) => b.age - a.age).slice(0, RP_STATE_MAX_ROWS),
     openCount: open.length,
     recent: mode === "activity"
-      ? rows.map((row) => ({ row, date: rpCellDate(row, roles.start.c) })).filter((o) => o.date && o.date <= today).sort((a, b) => b.date - a.date).slice(0, RP_STATE_MAX_ROWS)
+      ? rows.flatMap((row) => roles.groups.map((g) => ({ row, date: rpCellDate(row, g.start.c) }))).filter((o) => o.date && o.date <= today).sort((a, b) => b.date - a.date).slice(0, RP_STATE_MAX_ROWS)
       : [],
     ages,
     medianAge: ages.length ? Math.round(rpMedian(ages)) : null,
@@ -1282,9 +1340,9 @@ function rpStateRuleText(s) {
     if (s.closedLabels.length) parts.push(t("rpStateRuleClosed", { list: list(s.closedLabels) }));
     return t("rpStateRuleStatus", { col: s.status.col.name, parts: parts.join(" · ") });
   }
-  if (s.mode === "dates") return t("rpStateRuleDates", { start: s.roles.start.name, end: s.roles.end.name });
+  if (s.mode === "dates") return t("rpStateRuleDates", { start: rpColNames(s.roles.groups.map((g) => g.start)), end: rpColNames(s.roles.groups.map((g) => g.end).filter(Boolean)) });
   if (s.mode === "records") return t("rpStateRuleRecords", { start: s.roles.start ? s.roles.start.name : "—", end: s.recEndName || "—" });
-  return t("rpStateRuleActivity", { col: s.roles.start.name });
+  return t("rpStateRuleActivity", { col: rpColNames(s.roles.groups.map((g) => g.start)) });
 }
 
 function rpStateFindings(s) {
@@ -1328,6 +1386,11 @@ function rpCompareOptions(d) {
   return opts;
 }
 
+// „od → do (wszystkie grupy)”, gdy liczymy z więcej niż jednej grupy.
+function rpAllGroupsName(name, n) {
+  return n > 1 ? t("rpAllGroups", { name }) : name;
+}
+
 function rpCompareGroupStats(rows, d, ctx) {
   const n = rows.length;
   const stat = { n };
@@ -1338,9 +1401,11 @@ function rpCompareGroupStats(rows, d, ctx) {
   if (ctx.duration) {
     const days = [];
     rows.forEach((row) => {
-      const a = rpCellDate(row, ctx.duration.start.c);
-      const b = rpCellDate(row, ctx.duration.end.c);
-      if (a && b && b >= a) days.push(rpDaysBetween(a, b));
+      ctx.duration.groups.forEach((g) => {
+        const a = rpCellDate(row, g.start.c);
+        const b = g.end ? rpCellDate(row, g.end.c) : null;
+        if (a && b && b >= a) days.push(rpDaysBetween(a, b));
+      });
     });
     stat.duration = days.length ? { n: days.length, avg: days.reduce((x, y) => x + y, 0) / days.length } : null;
   }
@@ -1408,7 +1473,7 @@ function rpCompareModel(d) {
   // Miary: najwyżej 2 liczby + czas trwania + % otwartych + kompletność + najczęstsza wartość innej kategorii.
   const measures = d.numericCols.filter((s) => !groupCol || s.col.c !== groupCol.c).slice(0, 2).map((s) => ({ col: s.col, name: s.col.name }));
   const roles = d.roles;
-  const duration = roles.start && roles.end ? { start: roles.start, end: roles.end, name: `${roles.start.name} → ${roles.end.name}` } : null;
+  const duration = roles.start && roles.end ? { groups: roles.groups, name: rpAllGroupsName(`${roles.start.name} → ${roles.end.name}`, roles.groups.length) } : null;
   const st = d.state && d.state.mode === "status" && (!groupCol || d.state.status.col.c !== groupCol.c)
     ? { col: d.state.status.col, kindByKey: new Map(d.state.status.groups.map((g) => [rpValueKey(g.label), g.kind])) }
     : null;
@@ -1577,16 +1642,23 @@ function rpPeriodSources(d) {
   // Kolumny z datą (sensowne lata). Termin na końcu — bywa w przyszłości.
   const dateCols = d.cols.filter((c) => c.kind === "date" && c.dates.length >= 3 && rpPlausibleDates(c))
     .sort((a, b) => (/** @type {any} */ (RP_DUE_RE.test(a.name)) - /** @type {any} */ (RP_DUE_RE.test(b.name))) || (/** @type {any} */ (d.roles.start === b) - /** @type {any} */ (d.roles.start === a)) || (b.dates.length - a.dates.length));
+  // Starty cykli stoją już na liście jako „cykle”; pozostałe pola grup (od, od2…) to jedno źródło, nie kilka.
+  const listed = new Set(out.length ? smart.blocks.map((b) => b.startIndex + smart.startIdx) : []);
   dateCols.forEach((col) => {
-    const endCol = d.roles.start === col && d.roles.end ? d.roles.end : null;
+    if (listed.has(col.c)) return;
+    const field = rpFieldCols(d.cols, col).filter((x) => x.dates.length);
+    field.forEach((x) => listed.add(x.c));
+    const isStart = !!d.roles.start && field.includes(d.roles.start);
+    const ends = isStart ? d.roles.groups.map((g) => g.end).filter(Boolean) : [];
+    const datesIn = (list) => (row) => list.map((x) => rpCellDate(row, x.c)).filter(Boolean);
     out.push({
       id: `date:${col.c}`,
-      label: t("rpPerSrcCol", { col: col.name }),
-      what: "rows",
+      label: t("rpPerSrcCol", { col: rpColNames(field) }),
+      what: field.length > 1 ? "dates" : "rows",
       col,
-      datesOf: (row) => { const x = rpCellDate(row, col.c); return x ? [x] : []; },
-      endsOf: endCol ? (row) => { const x = rpCellDate(row, endCol.c); return x ? [x] : []; } : null,
-      endName: endCol ? endCol.name : "",
+      datesOf: datesIn(field),
+      endsOf: ends.length ? datesIn(ends) : null,
+      endName: rpColNames(ends),
     });
   });
   // Rok + Miesiąc w osobnych kolumnach.
@@ -1783,7 +1855,7 @@ function rpPeriodModel(d) {
   // Zakres raportu mógł obciąć przeszłość (np. zakres „maj 2026”) — wtedy mówimy o tym wprost.
   // Mówimy o tym zawsze, gdy arkusz ma dane SPRZED początku zakresu (nie tylko gdy poprzedni okres wyszedł pusty).
   let scopeCut = "";
-  if (d.filtering && src.what === "rows") {
+  if (d.filtering && src.what !== "cycles") {
     const firstInScope = Math.min(...ev.map((e) => e.date.getTime()));
     const earlier = baseRows.some((row) => src.datesOf(row).some((x) => x.getTime() < firstInScope));
     if (earlier) scopeCut = rpDate(new Date(firstInScope));
@@ -1875,7 +1947,7 @@ function rpChangeText(a, b, digits = 0, col = {}) {
 
 function rpPeriodFindings(m) {
   const out = [];
-  const what = t(m.src.what === "cycles" ? "rpPerWhatCycles" : "rpPerWhatRows");
+  const what = t({ cycles: "rpPerWhatCycles", dates: "rpPerWhatDates" }[m.src.what] || "rpPerWhatRows");
   if (m.partial) out.push({ text: t(m.partialByData ? "rpPerPartialData" : "rpPerPartial", { period: m.cur.label, day: m.partialDay }) });
   if (m.cur.n < 3 && m.prev.n < 3) {
     out.push({ text: t("rpPerTooFew", { a: m.cur.n, b: m.prev.n }) });
@@ -1949,7 +2021,7 @@ function rpTiles(d) {
   if (d.date) {
     const sameYear = d.date.min.getFullYear() === d.date.max.getFullYear();
     tiles.push({
-      label: t("rpTileDates", { col: d.date.col.name }),
+      label: t("rpTileDates", { col: d.date.name }),
       value: `${rpDate(d.date.min, !sameYear)} – ${rpDate(d.date.max)}`,
       sub: "",
       text: true,
@@ -2141,17 +2213,6 @@ function rpIsToken(text) {
   return s.length <= RP_TOKEN_CHARS || !/\s/.test(s);
 }
 
-// Aplikacja numeruje powtórzone nagłówki („od (2)”, makeHeadersUnique) — bez tego dopisku znów są takie same.
-function rpBareHeader(h) {
-  return String(h ?? "").replace(/ \(\d+\)$/, "");
-}
-// Bloki wykryte w arkuszu, a gdy nie ma nad nimi etykiet i nagłówki powtarzają się wprost, ten sam
-// wykrywacz na nagłówkach bez dopisanych numerów.
-function rpRepeatingGroup() {
-  return getActiveRepeatingGroup()
-    || detectSignatureRepeatingBlocks(currentHeaders.map(rpBareHeader), currentStartCol, new Map())[0] || null;
-}
-
 // Prawdziwe etykiety grup z wierszy nad nagłówkiem: scalone („1 Cykl” nad czterema kolumnami) albo
 // wpisane nad pierwszą kolumną bloku, gdy reszta wiersza nad blokiem jest pusta. Tytuł scalony nad
 // całą tabelą etykietą nie jest.
@@ -2183,7 +2244,7 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
     blocks: group.blocks,
     headers,
     labels,
-    base: (h) => parseRepeatedHeader(rpBareHeader(h))?.base || "",
+    base: (h) => parseRepeatedHeader(swbBareHeader(h))?.base || "",
     fallback: (n) => t(numbered, { n }),
     complete,
   }) : null;
@@ -2228,7 +2289,7 @@ function rpBuildGrid(d) {
       headers: model.headers,
       rows: model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS), // limit w pozycjach arkusza, nie w cyklach
       cols,
-      group: model.mode === "long" ? null : rpRepeatingGroup(),
+      group: model.mode === "long" ? null : swbRepeatingGroup(),
       smart: true,
     });
     return rpTableSpec.grid;
@@ -2238,7 +2299,7 @@ function rpBuildGrid(d) {
     headers: currentHeaders,
     rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
     cols: d.used.map((c) => c.c),
-    group: rpRepeatingGroup(),
+    group: swbRepeatingGroup(),
     complete: true,
     smart: rpScope.kind === "view",
   });
@@ -2734,7 +2795,7 @@ const RP_BUILDERS = {
       if (m.yoy) r.push(rpVal(col, get(m.yoy), digits));
       return r;
     };
-    const body = [rowOf(t(m.src.what === "cycles" ? "rpPerRowCycles" : "rpPerRowRows"), (x) => x.n)];
+    const body = [rowOf(t({ cycles: "rpPerRowCycles", dates: "rpPerRowDates" }[m.src.what] || "rpPerRowRows"), (x) => x.n)];
     if (m.cur.ends != null) body.push(rowOf(t("rpPerRowEnded", { col: m.src.endName || t("rpPerEndCycles") }), (x) => x.ends));
     m.measures.forEach((col, i) => body.push(rowOf(t("rpPerRowSum", { col: col.name }), (x) => x.sums[i], 2, col)));
     const box = rpEl("div", "rp-agg");
@@ -2812,13 +2873,21 @@ const RP_BUILDERS = {
   },
   months(d) {
     const dt = d.date;
-    const sec = rpSection(t("rpMonthsTitle", { col: dt.col.name }), "rp-chart");
-    let keys = Array.from(dt.months.keys()).sort();
-    if (keys.length > RP_MAX_MONTHS) {
-      keys = keys.slice(-RP_MAX_MONTHS);
-      sec.appendChild(rpEl("p", "rp-note", t("rpMonthsLast", { n: RP_MAX_MONTHS })));
+    const grouped = dt.cols.length > 1;
+    const sec = rpSection(t(grouped ? "rpMonthsTitleDates" : "rpMonthsTitle", { col: dt.name }), "rp-chart");
+    // Miesiące po kolei, od pierwszego do ostatniego z danymi: pusty w środku ma zero, a nie znika.
+    const known = Array.from(dt.months.keys()).sort();
+    // Okno liczymy w miesiącach z danymi, żeby zera nie wypychały starszych; RP_MAX_MONTH_ROWS chroni przed datą z 1900 roku.
+    const from = known[Math.max(0, known.length - RP_MAX_MONTHS)];
+    const keys = lastNMonthKeys(known[known.length - 1], RP_MAX_MONTH_ROWS).filter((k) => k >= from);
+    const notes = [];
+    if (grouped) notes.push(t("rpMonthsHow", { n: rpNum(dt.total, 0), rows: rpNum(dt.rows, 0) }));
+    if (known[0] < keys[0]) {
+      const before = known.filter((k) => k < keys[0]).reduce((sum, k) => sum + dt.months.get(k), 0);
+      notes.push(t("rpMonthsLast", { n: keys.length, before: rpNum(before, 0) }));
     }
-    rpBars(sec, keys.map((k) => [rpMonthLabel(k), dt.months.get(k)]), dt.dates ? dt.dates.length : dt.col.dates.length);
+    if (notes.length) sec.appendChild(rpEl("p", "rp-note", notes.join(" ")));
+    rpBars(sec, keys.map((k) => [rpMonthLabel(k), dt.months.get(k) || 0]), dt.total);
     return sec;
   },
   numbers(d) {
