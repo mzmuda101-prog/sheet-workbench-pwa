@@ -34,7 +34,7 @@ const RP_MAX_OTHER_CATS = 3;
 const RP_WIDE_COLS = 8;           // więcej kolumn = szeroka tabela: układ do wyboru zamiast ucinania
 const RP_MAX_DATA_ROWS = 500;
 const RP_MAX_MONTHS = 18;         // tyle miesięcy z danymi…
-const RP_MAX_MONTH_ROWS = { normal: 24, large: 20 }; // …i najwyżej tyle wierszy razem z pustymi: tyle mieści poziome A4
+const RP_MAX_MONTH_ROWS = { normal: 24, large: 20 }; // …i najwyżej tyle wierszy razem z pustymi: tyle mieści poziome A4 (szerokie marginesy: o 3 mniej)
 const RP_MAX_ZERO_MONTHS = 6;     // dłuższa przerwa to jeden wiersz „N miesięcy bez danych”
 
 // Sekcje raportu w stałej kolejności. „Zakres” (jaki to wycinek danych) NIE jest na
@@ -2193,7 +2193,8 @@ function rpMonthRows(months) {
   });
   for (let zeros = RP_MAX_ZERO_MONTHS; zeros >= 1; zeros--) {
     const items = build(zeros);
-    if (items.length <= (RP_MAX_MONTH_ROWS[rpPrefs.size] || RP_MAX_MONTH_ROWS.normal)) return { known, shown: keys.length, items, skipped: 0 };
+  const most = (RP_MAX_MONTH_ROWS[rpPrefs.size] || RP_MAX_MONTH_ROWS.normal) - (rpMargin() === RP_MARGINS.wide ? 3 : 0);
+    if (items.length <= most) return { known, shown: keys.length, items, skipped: 0 };
   }
   return { known, shown: keys.length, items: keys.map((k) => [rpMonthLabel(k), months.get(k)]), skipped: gaps.reduce((x, y) => x + y, 0) };
 }
