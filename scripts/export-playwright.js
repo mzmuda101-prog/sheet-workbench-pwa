@@ -174,7 +174,21 @@ async function run() {
   check("PDF: bez wyboru sekcji, tytuł „Tabela — …”", pdf.contentBtnHidden && /Tabela — zlecenia/.test(pdf.title), pdf);
   const pdfFile = await page.evaluate(async () => { const r = await window.__report.downloadPdf({ deliver: false }); return r ? { pages: r.pages, size: r.blob.size, head: await r.blob.slice(0, 8).text() } : null; });
   check("PDF: „Pobierz PDF” tworzy plik", pdfFile && pdfFile.pages >= 1 && pdfFile.head.startsWith("%PDF-1.4") && pdfFile.size > 10000, pdfFile);
+  // Orientacja druku: „Auto” + zwykła, nienazwana reguła @page (nazwane strony Safari pomijało).
+  const pageRule = () => page.evaluate(() => [document.getElementById("rpOrient").value, document.getElementById("rpPrintPage")?.textContent]);
+  const auto = await pageRule();
+  check("PDF: orientacja „Auto”, druk dostaje @page poziomo", auto[0] === "auto" && /@page \{ size: A4 landscape; margin: 20mm 0; \}/.test(auto[1]), auto);
+  await page.selectOption("#rpOrient", "portrait");
+  const manual = await pageRule();
+  check("PDF: ręczna „Pionowa” zmienia @page", manual[0] === "portrait" && /A4 portrait/.test(manual[1]), manual);
   await page.evaluate(() => window.__report.close());
+  check("po zamknięciu podglądu reguła @page znika", (await pageRule())[1] === undefined);
+
+  // Zwykłe ⌘P bez podglądu: drukuje bieżącą tabelę (kiedyś pusta kartka), potem wszystko wraca.
+  const cmdP = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
+  const after = await page.evaluate(() => ({ open: window.__report.isOpen(), cls: document.body.className, inert: !!document.querySelector(".app[inert]") }));
+  check("⌘P bez podglądu: tabela na A4 poziomo", /\/MediaBox\s*\[0 0 84\d[.\d]* 59\d/.test(cmdP), cmdP.match(/\/MediaBox[^\]]*/));
+  check("⌘P: po druku podgląd zamknięty, aplikacja działa", !after.open && !/rp-(printing|active)/.test(after.cls) && !after.inert, after);
 
   // ── 5./6. Zapamiętany format + zakres przy filtrze ───────────────────────
   await page.evaluate(() => {

@@ -6293,31 +6293,11 @@ html.low-power .loading-overlay.is-file {
   .export-format-desc { display: none; }
 }
 
-/* Druk / PDF — czysty raport tabeli. #printArea jest bezpośrednim dzieckiem <body>,
-   więc w druku chowamy całą resztę i pokazujemy tylko jego. */
-#printArea { display: none; }
+/* Druk — zawsze przez podgląd raportu (report.js, zdarzenie beforeprint; reguły w sekcji „Raport do druku”).
+   Bez wczytanego pliku drukuje się zwykła strona. */
 @media print {
-  /* Raport (body.rp-printing) ma własne reguły druku — patrz sekcja „Raport do druku”. */
-  body:not(.rp-printing) > *:not(#printArea) { display: none !important; }
-  #printArea {
-    display: block !important;
-    color: #000;
-    background: #fff;
-    padding: 0;
-  }
-  .print-title { font-size: 18px; margin: 0 0 4px; font-weight: 700; }
-  .print-meta { font-size: 11px; color: #444; margin: 0 0 12px; }
-  .print-table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  .print-table thead { display: table-header-group; } /* powtarzaj nagłówek na każdej stronie */
-  .print-table th, .print-table td {
-    border: 1px solid #999;
-    padding: 3px 6px;
-    text-align: left;
-    vertical-align: top;
-  }
-  .print-table th { background: #eee; font-weight: 600; }
-  .print-table tr { break-inside: avoid; }
-  @page { margin: 15mm; } /* bezpieczny margines — też dla przeglądarek bez nazwanych stron (raport) */
+  body:not(.rp-printing) #reportOverlay { display: none !important; }
+  @page { margin: 15mm; } /* podgląd wstawia własną regułę z orientacją (rpSetPrintPage) */
 }
 
 /* ######################################################################################################################### */
@@ -8619,17 +8599,8 @@ body.rp-active { overflow: hidden; }
 .rp-page[data-style="ink"] .rp-bar-fill { background: #777; border-radius: 0; }
 .rp-page[data-style="ink"] .rp-list li.is-warn::marker { color: #000; }
 
-/* ── Druk: tylko kartka, bez skali i cieni. Własna nazwana strona bez marginesów
-   (margines to padding kartki), więc wydruk = podgląd. Przeglądarki bez nazwanych
-   stron dostaną zwykły margines z @page wyżej — kartka wtedy jest tylko trochę węższa. */
-/* Góra/dół KAŻDEJ strony — z dala od martwej strefy drukarki. Trzy nazwane strony = trzy
-   opcje „Marginesy” (wartości = RP_MARGINS w report.js). Boki robi padding kartki. */
-@page rpA4-narrow { size: A4; margin: 12.7mm 0; }
-@page rpA4-normal { size: A4; margin: 20mm 0; }
-@page rpA4-wide { size: A4; margin: 25.4mm 0; }
-@page rpA4-narrow-l { size: A4 landscape; margin: 12.7mm 0; }
-@page rpA4-normal-l { size: A4 landscape; margin: 20mm 0; }
-@page rpA4-wide-l { size: A4 landscape; margin: 25.4mm 0; }
+/* ── Druk: tylko kartka, bez skali i cieni, więc wydruk = podgląd. Orientację i margines góra/dół
+   KAŻDEJ strony ustawia zwykła reguła @page z report.js (rpSetPrintPage), boki robi padding kartki. */
 @media print {
   body.rp-printing > *:not(#reportOverlay) { display: none !important; }
   body.rp-printing { overflow: visible !important; background: #fff !important; }
@@ -8645,7 +8616,6 @@ body.rp-active { overflow: hidden; }
   body.rp-printing .rp-stage { display: block !important; overflow: visible !important; padding: 0 !important; }
   body.rp-printing .rp-sheet-wrap { width: auto !important; height: auto !important; }
   body.rp-printing .rp-page {
-    page: rpA4-normal;
     position: static !important;
     transform: none !important;
     box-shadow: none !important;
@@ -8659,11 +8629,6 @@ body.rp-active { overflow: hidden; }
   body.rp-printing .rp-gap-row,
   body.rp-printing .rp-head-repeat,
   body.rp-printing .rp-sheet-band { display: none !important; }
-  body.rp-printing .rp-page[data-margin="narrow"] { page: rpA4-narrow; }
-  body.rp-printing .rp-page[data-margin="wide"] { page: rpA4-wide; }
-  body.rp-printing .rp-page[data-orient="landscape"] { page: rpA4-normal-l; }
-  body.rp-printing .rp-page[data-orient="landscape"][data-margin="narrow"] { page: rpA4-narrow-l; }
-  body.rp-printing .rp-page[data-orient="landscape"][data-margin="wide"] { page: rpA4-wide-l; }
   body.rp-printing .rp-title:focus { background: none; box-shadow: none; }
   @media (hover: hover) {
     body.rp-printing .rp-title:hover { background: none; box-shadow: none; }

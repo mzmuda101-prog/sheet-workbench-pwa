@@ -62,23 +62,31 @@ const RP_PRESETS = {
 };
 const RP_MAX_BARS = 6;
 // A4 w obu orientacjach. Pozioma przydaje się przy szerokich tabelach (tryb „tabela” z Eksportu).
-const RP_ORIENTS = ["portrait", "landscape"];
+const RP_ORIENTS = ["auto", "portrait", "landscape"];
 const RP_TABLE_MODE_MAX_ROWS = 3000; // wydruk tabeli: więcej = setki stron; pełne dane daje CSV/Excel
 let rpMode = "report";       // "report" | "table" (druk tabeli z okna Eksport)
 let rpTableSpec = null;      // { model, cols } w trybie tabeli
-let rpTableOrient = null;    // orientacja w trybie tabeli (na tę sesję, nie zmienia ustawień raportu)
+let rpTableOrient = "auto";  // orientacja w trybie tabeli (na tę sesję, nie zmienia ustawień raportu)
 let rpPageCount = 1;
 let rpBusy = false;
+// Wybór użytkownika („auto” też) i orientacja, która z niego wychodzi.
+function rpOrientChoice() {
+  return rpMode === "table" ? rpTableOrient : rpPrefs.orient;
+}
 function rpOrient() {
-  if (rpMode === "table") return rpTableOrient === "landscape" ? "landscape" : "portrait";
-  return rpPrefs.orient === "landscape" ? "landscape" : "portrait";
+  const choice = rpOrientChoice();
+  return choice === "auto" ? rpAutoOrient() : choice;
+}
+// Auto: szeroka tabela (> 6 kolumn) poziomo, reszta pionowo.
+function rpAutoOrient() {
+  return rpMode === "table" && rpTableSpec && rpTableSpec.cols.length > 6 ? "landscape" : "portrait";
 }
 function rpPageMm() {
   return rpOrient() === "landscape" ? { w: 297, h: 210 } : { w: 210, h: 297 };
 }
-// Bezpieczny margines druku (góra/dół KAŻDEJ strony) = @page rpA4 w app.css. Słabsze drukarki
+// Bezpieczny margines druku (góra/dół KAŻDEJ strony) = @page z rpSetPrintPage. Słabsze drukarki
 // nie drukują 5–6 mm od krawędzi; 15 mm to zapas z nawiązką. Boki = padding kartki (15 mm).
-// Marginesy jak w Wordzie — do wyboru. v = góra/dół KAŻDEJ strony (@page rpA4-*), h = boki
+// Marginesy jak w Wordzie — do wyboru. v = góra/dół KAŻDEJ strony (@page), h = boki
 // (padding kartki). Nawet „wąskie” (12,7 mm, jak w Wordzie) są ponad 2× szersze niż martwa
 // strefa słabszej drukarki (5–6 mm), więc nic nie zostanie ucięte.
 const RP_MARGINS = {
@@ -125,7 +133,7 @@ let rpIsOpen = false;
 let rpReturnFocusEl = null;
 let rpData = null;
 let rpTitle = "";
-let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "portrait", preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
+let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "auto", preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
 let rpDocTitleBefore = "";
 
 // ── Ustawienia wyglądu ──────────────────────────────────────────────────────
@@ -138,7 +146,7 @@ function rpLoadPrefs() {
       accent: RP_ACCENTS[p.accent] ? p.accent : "green",
       size: RP_SIZES.includes(p.size) ? p.size : "normal",
       margin: RP_MARGINS[p.margin] ? p.margin : "normal",
-      orient: RP_ORIENTS.includes(p.orient) ? p.orient : "portrait",
+      orient: RP_ORIENTS.includes(p.orient) ? p.orient : "auto",
       preset: RP_PRESETS[p.preset] || p.preset === "custom" ? p.preset : "short",
       angle: ["overview", "state", "compare", "periods"].includes(p.angle) ? p.angle : "overview",
       sections: Array.isArray(p.sections)
@@ -1959,6 +1967,7 @@ function rpRender() {
   rpPageEl.dataset.size = rpPrefs.size;
   rpPageEl.dataset.margin = RP_MARGINS[rpPrefs.margin] ? rpPrefs.margin : "normal";
   rpPageEl.dataset.orient = rpOrient();
+  rpSetPrintPage();
   rpPageEl.style.setProperty("--rp-pw", `${rpPageMm().w}mm`);
   rpPageEl.style.setProperty("--rp-mv", `${rpMargin().v}mm`);
   rpPageEl.style.setProperty("--rp-mh", `${rpMargin().h}mm`);
@@ -2683,9 +2692,10 @@ function rpFit() {
 // ── Tabele za szerokie na kartkę → pomniejszenie (jak „dopasuj do strony” w Excelu) ──
 // Słowa łamią się tylko na spacjach. Gdy tabela i tak nie mieści się w szerokości kartki
 // (dużo kolumn + szerokie marginesy + duży tekst), pomniejszamy czcionkę TEJ tabeli krokami
-// po 5% (min. 65%), zamiast łamać słowa w środku („Zakończon-e”). Dopiero gdy nawet to nie
-// pomoże (bardzo długie słowa/adresy), dopuszczamy łamanie w środku słowa (.is-tight).
-const RP_TABLE_MIN_SCALE = 0.65;
+// po 5% jej zwykłej czcionki, zamiast łamać słowa w środku („Zakończon-e”). Dopiero gdy nawet
+// najmniejsza (0,65 tekstu kartki, ok. 6,8 pt) nie pomoże (bardzo długie słowa/adresy),
+// dopuszczamy łamanie w środku słowa (.is-tight).
+const RP_TABLE_MIN_EM = 0.65;
 
 function rpFitTables() {
   rpPageEl.querySelectorAll("table.rp-table").forEach((/** @type {HTMLElement} */ table) => {
@@ -2695,10 +2705,13 @@ function rpFitTables() {
     table.style.fontSize = "";
     box.querySelectorAll(":scope > .rp-shrunk-note").forEach((n) => n.remove());
     if (!avail || table.offsetWidth <= avail + 0.5) return;
+    // Procent w notce liczymy od zwykłej czcionki tej tabeli, a nie od tekstu kartki.
+    const base = parseFloat(getComputedStyle(table).fontSize);
+    const minScale = Math.min(1, (parseFloat(getComputedStyle(box).fontSize) * RP_TABLE_MIN_EM) / base);
     let scale = 1;
-    while (table.offsetWidth > avail + 0.5 && scale > RP_TABLE_MIN_SCALE + 0.001) {
-      scale = Math.max(RP_TABLE_MIN_SCALE, scale - 0.05);
-      table.style.fontSize = `${scale}em`;
+    while (table.offsetWidth > avail + 0.5 && scale > minScale + 0.001) {
+      scale = Math.max(minScale, scale - 0.05);
+      table.style.fontSize = `${base * scale}px`;
     }
     if (table.offsetWidth > avail + 0.5) table.classList.add("is-tight");
     const note = document.createElement("p");
@@ -2710,7 +2723,7 @@ function rpFitTables() {
 
 // ── Podgląd stronami (= wydruk) ──
 // Drukarka nie drukuje przy samej krawędzi kartki (słabsze nawet 5–6 mm), więc każda
-// strona ma bezpieczny margines (rpMargin().v) u góry i u dołu (@page rpA4-*) oraz
+// strona ma bezpieczny margines (rpMargin().v) u góry i u dołu (@page) oraz
 // 15 mm po bokach (padding kartki). Podgląd pokazuje DOKŁADNIE te strony: łamiemy treść
 // tak, jak zrobi to przeglądarka przy druku, i w miejscach podziału wstawiamy przekładki
 // (tylko na ekranie) — koniec strony z marginesem, szara przerwa między kartkami,
@@ -2875,7 +2888,7 @@ function rpPaginate() {
 function rpSyncControls() {
   if (rpStyleEl) rpStyleEl.value = rpPrefs.style;
   if (rpMarginEl) rpMarginEl.value = rpPrefs.margin;
-  if (rpOrientEl) rpOrientEl.value = rpOrient();
+  if (rpOrientEl) rpOrientEl.value = rpOrientChoice();
   // W trybie tabeli nie ma sekcji do wybierania.
   if (rpContentBtn) rpContentBtn.classList.toggle("hidden", rpMode === "table");
   if (rpAccentsEl) {
@@ -2950,7 +2963,6 @@ function openReport() {
 }
 
 // Druk / PDF tabeli z okna Eksport: wybrane kolumny, wszystkie wiersze widoku.
-// Szeroka tabela (> 6 kolumn) startuje poziomo — i tak można przełączyć.
 function openReportTable({ cols } = /** @type {any} */ ({})) {
   if (!rpOverlayEl) return;
   const model = (typeof currentDisplayModel !== "undefined" && currentDisplayModel) || getDisplayModel();
@@ -2962,7 +2974,7 @@ function openReportTable({ cols } = /** @type {any} */ ({})) {
   rpLoadPrefs();
   rpMode = "table";
   rpTableSpec = { model, cols: useCols };
-  rpTableOrient = useCols.length > 6 ? "landscape" : "portrait";
+  rpTableOrient = "auto";
   rpData = rpCollectScope(model);
   const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
   rpTitle = t("rpTableTitleDefault", { name: base });
@@ -2983,7 +2995,9 @@ function closeReport() {
   if (!rpOverlayEl || !rpIsOpen) return;
   rpAfterPrint();
   rpToggleContentPanel(false);
+  rpOpenedForPrint = false;
   rpIsOpen = false;
+  document.getElementById("rpPrintPage")?.remove();
   rpOverlayEl.classList.add("hidden");
   document.body.classList.remove("rp-active");
   rpBackgroundInert(false);
@@ -2993,10 +3007,30 @@ function closeReport() {
   else if (reportBtn) reportBtn.focus();
 }
 
+// Orientacja i marginesy druku: jedna zwykła (nienazwana) reguła @page, podmieniana przy każdej
+// zmianie podglądu. Nazwane strony (page: …) Safari pomijało i wydruk poziomej tabeli wychodził
+// pionowo, ściśnięty. Po zamknięciu podglądu reguła znika — zostaje @page z app.css.
+function rpSetPrintPage() {
+  let el = document.getElementById("rpPrintPage");
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "rpPrintPage";
+    document.head.appendChild(el);
+  }
+  el.textContent = `@page { size: A4 ${rpOrient()}; margin: ${rpMargin().v}mm 0; }`;
+}
+
 function rpAfterPrint() {
   document.body.classList.remove("rp-printing");
   if (rpDocTitleBefore) document.title = rpDocTitleBefore;
   rpDocTitleBefore = "";
+}
+
+// Tytuł dokumentu = domyślna nazwa pliku PDF w dialogu „Zapisz jako PDF”.
+function rpPreparePrint() {
+  if (!rpDocTitleBefore) rpDocTitleBefore = document.title;
+  document.title = rpTitle || rpDefaultTitle();
+  document.body.classList.add("rp-printing");
 }
 
 // iPhone/iPad (iPadOS udaje Maca — stąd maxTouchPoints).
@@ -3006,17 +3040,26 @@ function rpIsIos() {
 }
 
 let rpPrintStarted = false;
-window.addEventListener("beforeprint", () => { rpPrintStarted = true; });
+// Zwykłe ⌘P / Ctrl+P (albo Plik → Drukuj): drukuje się to, co w podglądzie. Bez otwartego podglądu
+// najpierw otwieramy podgląd całej bieżącej tabeli i zamykamy go po druku. Bez pliku drukuje się strona.
+let rpOpenedForPrint = false;
+window.addEventListener("beforeprint", () => {
+  rpPrintStarted = true;
+  if (!rpIsOpen) {
+    const model = typeof currentDisplayModel !== "undefined" && currentDisplayModel;
+    if (!model || !model.headers?.length || !model.rows?.length) return;
+    openReportTable();
+    rpOpenedForPrint = rpIsOpen;
+  }
+  if (rpIsOpen) rpPreparePrint();
+});
 
 function printReport() {
   if (!rpIsOpen) return;
-  // Tytuł dokumentu = domyślna nazwa pliku PDF w dialogu „Zapisz jako PDF”.
-  if (!rpDocTitleBefore) rpDocTitleBefore = document.title;
-  document.title = rpTitle || rpDefaultTitle();
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
   // bez klasy szła pusta kartka. Na ekranie ta klasa nic nie zmienia (działa tylko w @media print).
-  document.body.classList.add("rp-printing");
+  rpPreparePrint();
   rpPrintStarted = false;
   window.print();
   // W apce dodanej do ekranu początkowego iOS potrafi zignorować print() — okno druku się
@@ -3254,7 +3297,10 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   }
 }
 
-window.addEventListener("afterprint", rpAfterPrint);
+window.addEventListener("afterprint", () => {
+  if (rpOpenedForPrint) closeReport();
+  else rpAfterPrint();
+});
 
 if (reportBtn) reportBtn.addEventListener("click", openReport);
 if (rpCloseBtn) rpCloseBtn.addEventListener("click", closeReport);
@@ -3262,7 +3308,7 @@ if (rpPrintBtn) rpPrintBtn.addEventListener("click", printReport);
 if (rpStyleEl) rpStyleEl.addEventListener("change", () => rpSetPref("style", RP_STYLES.includes(rpStyleEl.value) ? rpStyleEl.value : "modern"));
 if (rpOrientEl) {
   rpOrientEl.addEventListener("change", () => {
-    const v = RP_ORIENTS.includes(rpOrientEl.value) ? rpOrientEl.value : "portrait";
+    const v = RP_ORIENTS.includes(rpOrientEl.value) ? rpOrientEl.value : "auto";
     if (rpMode === "table") { rpTableOrient = v; rpRender(); } else rpSetPref("orient", v);
   });
 }

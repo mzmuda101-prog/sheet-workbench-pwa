@@ -653,7 +653,7 @@ const I18N = {
     rpFamilyName: "{base} ({n} kol.)",
     rpEmptyGroup: "(puste)",
     rpFindVariants: "W „{col}” ta sama wartość jest zapisana różnie: {list} — policzyłem razem. Ujednolicisz to w panelu: Edycja → „Ujednolić warianty”.",
-    rpTableShrunk: "Tabela pomniejszona do {pct}%, żeby zmieściła się na szerokość strony.",
+    rpTableShrunk: "Czcionka tabeli pomniejszona do {pct}%, żeby tabela zmieściła się na szerokość strony.",
     rpMonthsTitle: "Wiersze w miesiącach · {col}",
     rpMonthsLast: "Ostatnie {n} miesięcy.",
     rpNumbersTitle: "Statystyki kolumn liczbowych",
@@ -683,6 +683,7 @@ const I18N = {
     rpMarginLabel: "Marginesy",
     rpOrientLabel: "Strona",
     rpLookBtn: "Wygląd",
+    rpOrientAuto: "Auto",
     rpOrientPortrait: "Pionowa",
     rpOrientLandscape: "Pozioma",
     rpPdfBtn: "Pobierz PDF",
@@ -2771,7 +2772,7 @@ const I18N = {
     rpFamilyName: "{base} ({n} cols)",
     rpEmptyGroup: "(empty)",
     rpFindVariants: "In “{col}” the same value is written differently: {list} — counted together. Unify them in the panel: Edit → “Unify variants”.",
-    rpTableShrunk: "Table scaled to {pct}% to fit the page width.",
+    rpTableShrunk: "Table font reduced to {pct}% to fit the page width.",
     rpMonthsTitle: "Rows per month · {col}",
     rpMonthsLast: "Last {n} months.",
     rpNumbersTitle: "Numeric column statistics",
@@ -2801,6 +2802,7 @@ const I18N = {
     rpMarginLabel: "Margins",
     rpOrientLabel: "Page",
     rpLookBtn: "Look",
+    rpOrientAuto: "Auto",
     rpOrientPortrait: "Portrait",
     rpOrientLandscape: "Landscape",
     rpPdfBtn: "Download PDF",
@@ -5684,6 +5686,7 @@ function applyStaticTranslations() {
   setText("#rpMarginLabel", t("rpMarginLabel"));
   setText("#rpOrientLabel", t("rpOrientLabel"));
   setText("#rpLookBtn", t("rpLookBtn"));
+  setText('#rpOrient option[value="auto"]', t("rpOrientAuto"));
   setText('#rpOrient option[value="portrait"]', t("rpOrientPortrait"));
   setText('#rpOrient option[value="landscape"]', t("rpOrientLandscape"));
   setText("#rpPdfBtn", t("rpPdfBtn"));
