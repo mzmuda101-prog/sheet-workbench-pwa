@@ -1155,10 +1155,12 @@ async function readWorkbookFile(bytes, name, isCsv) {
   let wb, zip = null;
   try {
     if (isZip) zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    // SheetJS dostaje paczkę złożoną na nowo: na uszkodzonym spisie treści ZIP jego własny czytnik potrafi wisieć bez końca
+    const data = zip ? await zip.generateAsync({ type: "uint8array" }) : bytes;
     try {
-      wb = XLSX.read(bytes, { cellDates: true, cellStyles: true });
+      wb = XLSX.read(data, { cellDates: true, cellStyles: true });
     } catch {
-      wb = XLSX.read(bytes, { cellDates: true });
+      wb = XLSX.read(data, { cellDates: true });
     }
   } catch (e) {
     throw isZip ? fileLoadError("damaged", e && e.message) : e;
