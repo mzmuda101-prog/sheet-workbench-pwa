@@ -3034,15 +3034,20 @@ function swbGroups(headers) {
     // Jedno pole, które zostało obok sum („Data, Plan” przy „Plan1, Plan2”), też dotyczy całego wiersza.
     return (sums.length && group.size - sums.length < 2 ? bare : sums).map(([, c]) => c);
   }));
-  // Inny nagłówek w jednej grupie („Osba5”, „Pracownik” zamiast „Osoba”): to samo miejsce w grupie i ten sam numer albo rodzaj.
+  // Inny nagłówek w jednej grupie: „Osba5”, „Pracownik5” zamiast „Osoba5”. Musi stać na miejscu brakującego pola i mieć numer tej
+  // grupy albo literówkę. Bez numerów w nagłówkach wystarcza osoba wewnątrz grupy. „Data wpisu” obok uciętej grupy dotyczy całego
+  // wiersza, a „Zaliczka3” to inne pole niż „Długość”: w razie wątpliwości kolumna zostaje poza grupą.
   const model = groups.find((g) => g.size === fields.length);
   if (model) groups.forEach((group, i) => fields.filter((f) => !group.has(f)).forEach((f) => {
     const near = [...group.keys()].sort((p, q) => Math.abs(model.get(p) - model.get(f)) - Math.abs(model.get(q) - model.get(f)))[0];
     const c = near === undefined ? -1 : group.get(near) + model.get(f) - model.get(near);
     if (!all[c] || at.has(c) || all.some((x) => x.c !== c && x.field === all[c].field)) return;
     const kind = classifyAggregationHeader(headers[c]);
-    const sameNumber = found[i].num !== null && new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]);
-    if (!sameNumber && (kind === "other" || kind !== classifyAggregationHeader(headers[model.get(f)]))) return;
+    const numbered = found[i].num !== null;
+    const sameKind = kind !== "other" && kind === classifyAggregationHeader(headers[model.get(f)])
+      && (numbered ? new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]) && (kind !== "time" || swbTimeName(headers[c]))
+        : kind === "person" && c < Math.max(...group.values()));
+    if (!sameKind && !SimilarNames.oneEditApart(all[c].field, f)) return;
     group.set(f, c);
     at.set(c, { group, field: f });
   }));
@@ -3056,6 +3061,13 @@ function swbGroupFieldCols(headers, c) {
   const own = at.get(c);
   if (!own || totals.has(c)) return [c];
   return groups.map((g) => g.get(own.field)).filter((x) => x !== undefined && !totals.has(x)).sort((a, b) => a - b);
+}
+
+// Nazwa samej daty: „od”, „C2_od”, „Start”, „Data wpisu”. „Do zapłaty” i „Dopłata od klienta” mają „do” i „od”, ale to kwoty.
+function swbTimeName(header) {
+  const h = normalizeAnalysisKey(parseRepeatedHeader(swbBareHeader(header).replace(/^\p{L}{1,6}\d+[_\-. ](?=\D)/u, ""))?.base);
+  return classifyAggregationHeader(header) === "time" && !/\b(to|na) date\b/.test(h)
+    && (/\b(data|date|created|closed)\b/.test(h) || !h.replace(/\b(month|miesiac|week|tydzien|quarter|kwartal|year|rok|start|end|od|do)\b/g, "").trim());
 }
 
 // Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
