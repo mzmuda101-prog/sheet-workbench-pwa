@@ -31,7 +31,7 @@ const RP_SIZES = ["normal", "large"];
 const RP_MAX_FINDINGS = 6;        // w wersji krótkiej — ma się zmieścić na jednej kartce
 const RP_MAX_NUM_COLS = 8;
 const RP_MAX_OTHER_CATS = 3;
-const RP_MAX_DATA_COLS = 8;       // więcej kolumn na pionowym A4 = nieczytelne; resztę daje Eksport
+const RP_WIDE_COLS = 8;           // więcej kolumn = szeroka tabela: układ do wyboru zamiast ucinania
 const RP_MAX_DATA_ROWS = 500;
 const RP_MAX_MONTHS = 18;
 
@@ -62,23 +62,37 @@ const RP_PRESETS = {
 };
 const RP_MAX_BARS = 6;
 // A4 w obu orientacjach. Pozioma przydaje się przy szerokich tabelach (tryb „tabela” z Eksportu).
-const RP_ORIENTS = ["portrait", "landscape"];
+const RP_ORIENTS = ["auto", "portrait", "landscape"];
 const RP_TABLE_MODE_MAX_ROWS = 3000; // wydruk tabeli: więcej = setki stron; pełne dane daje CSV/Excel
 let rpMode = "report";       // "report" | "table" (druk tabeli z okna Eksport)
 let rpTableSpec = null;      // { model, cols } w trybie tabeli
-let rpTableOrient = null;    // orientacja w trybie tabeli (na tę sesję, nie zmienia ustawień raportu)
+let rpTableOrient = "auto";  // orientacja w trybie tabeli (na tę sesję, nie zmienia ustawień raportu)
+let rpTableLayout = "split";  // układ szerokiej tabeli w trybie tabeli (też na jedno otwarcie)
 let rpPageCount = 1;
 let rpBusy = false;
+let rpRenderNo = 0;          // rośnie przy każdej przebudowie i zamknięciu podglądu
+// Wybór użytkownika („auto” też) i orientacja, która z niego wychodzi.
+function rpOrientChoice() {
+  return rpMode === "table" ? rpTableOrient : rpPrefs.orient;
+}
 function rpOrient() {
-  if (rpMode === "table") return rpTableOrient === "landscape" ? "landscape" : "portrait";
-  return rpPrefs.orient === "landscape" ? "landscape" : "portrait";
+  const choice = rpOrientChoice();
+  return choice === "auto" ? rpAutoOrient() : choice;
+}
+// Auto: szeroka tabela poziomo, reszta (także wąski układ „jako wiersz”) pionowo.
+function rpAutoOrient() {
+  const narrow = rpMode === "table" ? 6 : RP_WIDE_COLS;
+  if (!rpGrid || (rpGrid.names.length <= narrow && rpGridFits(rpGrid, "portrait"))) return "portrait";
+  const asRows = rpMode === "table" ? rpTableLayout === "rows" : rpPrefs.layout !== "blocks";
+  if (rpGrid.repeating && asRows) return rpGridFits(rpLongGrid(), "portrait") ? "portrait" : "landscape";
+  return "landscape";
 }
 function rpPageMm() {
   return rpOrient() === "landscape" ? { w: 297, h: 210 } : { w: 210, h: 297 };
 }
-// Bezpieczny margines druku (góra/dół KAŻDEJ strony) = @page rpA4 w app.css. Słabsze drukarki
+// Bezpieczny margines druku (góra/dół KAŻDEJ strony) = @page z rpSetPrintPage. Słabsze drukarki
 // nie drukują 5–6 mm od krawędzi; 15 mm to zapas z nawiązką. Boki = padding kartki (15 mm).
-// Marginesy jak w Wordzie — do wyboru. v = góra/dół KAŻDEJ strony (@page rpA4-*), h = boki
+// Marginesy jak w Wordzie — do wyboru. v = góra/dół KAŻDEJ strony (@page), h = boki
 // (padding kartki). Nawet „wąskie” (12,7 mm, jak w Wordzie) są ponad 2× szersze niż martwa
 // strefa słabszej drukarki (5–6 mm), więc nic nie zostanie ucięte.
 const RP_MARGINS = {
@@ -110,6 +124,10 @@ const rpPageEl = document.getElementById("rpPage");
 const rpStyleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpStyle"));
 const rpMarginEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpMargin"));
 const rpOrientEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpOrient"));
+const rpLayoutEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("rpLayout"));
+const rpLayoutFieldEl = document.getElementById("rpLayoutField");
+const rpSkipEmptyEl = /** @type {HTMLInputElement | null} */ (document.getElementById("rpSkipEmpty"));
+const rpSkipFieldEl = document.getElementById("rpSkipField");
 const rpPdfBtn = document.getElementById("rpPdfBtn");
 const rpAccentsEl = document.getElementById("rpAccents");
 const rpSizeBtn = document.getElementById("rpSizeBtn");
@@ -125,7 +143,7 @@ let rpIsOpen = false;
 let rpReturnFocusEl = null;
 let rpData = null;
 let rpTitle = "";
-let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "portrait", preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
+let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "auto", layout: "rows", skipEmpty: true, preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
 let rpDocTitleBefore = "";
 
 // ── Ustawienia wyglądu ──────────────────────────────────────────────────────
@@ -138,7 +156,9 @@ function rpLoadPrefs() {
       accent: RP_ACCENTS[p.accent] ? p.accent : "green",
       size: RP_SIZES.includes(p.size) ? p.size : "normal",
       margin: RP_MARGINS[p.margin] ? p.margin : "normal",
-      orient: RP_ORIENTS.includes(p.orient) ? p.orient : "portrait",
+      orient: RP_ORIENTS.includes(p.orient) ? p.orient : "auto",
+      layout: ["rows", "blocks", "short"].includes(p.layout) ? p.layout : "rows",
+      skipEmpty: p.skipEmpty !== false,
       preset: RP_PRESETS[p.preset] || p.preset === "custom" ? p.preset : "short",
       angle: ["overview", "state", "compare", "periods"].includes(p.angle) ? p.angle : "overview",
       sections: Array.isArray(p.sections)
@@ -1954,11 +1974,16 @@ function rpDefaultTitle() {
 
 function rpRender() {
   if (!rpPageEl || !rpData) return;
+  rpRenderNo++;
   const d = rpData;
   rpPageEl.dataset.style = rpPrefs.style;
   rpPageEl.dataset.size = rpPrefs.size;
+  rpGrid = rpBuildGrid(d); // przed orientacją: „Auto” zależy od szerokości tabeli
+  rpSkipUseful = false;
+  rpSplit = null;
   rpPageEl.dataset.margin = RP_MARGINS[rpPrefs.margin] ? rpPrefs.margin : "normal";
   rpPageEl.dataset.orient = rpOrient();
+  rpSetPrintPage();
   rpPageEl.style.setProperty("--rp-pw", `${rpPageMm().w}mm`);
   rpPageEl.style.setProperty("--rp-mv", `${rpMargin().v}mm`);
   rpPageEl.style.setProperty("--rp-mh", `${rpMargin().h}mm`);
@@ -2013,6 +2038,7 @@ function rpRender() {
   });
   parts.push(rpEl("footer", "rp-foot", t("rpFooter")));
   rpPageEl.append(...parts);
+  rpCutPages();
   rpFitTables();
   rpSyncControls();
   rpRenderScopeBar();
@@ -2025,17 +2051,18 @@ function rpRender() {
 // informacji o filtrze. Teraz idzie przez ten sam podgląd co raport: te same marginesy,
 // łamanie stron, powtórzony nagłówek, dopasowanie szerokości i pobieranie PDF.
 function rpBuildTableModeSection() {
-  const { model, cols } = rpTableSpec;
   const sec = rpEl("section", "rp-block rp-data");
-  const rows = model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS);
-  if (model.rows.length > rows.length) {
-    sec.appendChild(rpEl("p", "rp-note", t("rpTableModeCut", { shown: rpNum(rows.length, 0), all: rpNum(model.rows.length, 0) })));
+  const shown = rpGrid.rows.length;
+  const all = rpTableSpec.model.rows.length;
+  if (all > shown) sec.appendChild(rpEl("p", "rp-note", t("rpTableModeCut", { shown: rpNum(shown, 0), all: rpNum(all, 0) })));
+  const layout = rpLayout();
+  if (layout === "rows") rpAppendLong(sec);
+  else if (layout === "split" && !rpGridFits(rpGrid, rpOrient())) rpAppendSplit(sec, rpGrid);
+  else {
+    const table = rpGridTable(rpGrid);
+    if (layout === "fit") table.dataset.fit = "1"; // świadomy wybór: rpFitTables może zejść niżej z czcionką
+    sec.appendChild(table);
   }
-  const label = (ci) => (typeof exportColLabel === "function" ? exportColLabel(model.headers[ci], ci) : String(model.headers[ci] ?? ""));
-  sec.appendChild(rpTable(
-    cols.map(label),
-    rows.map((row) => cols.map((ci) => String(getDisplayValue(row, ci) ?? ""))),
-  ));
   return sec;
 }
 
@@ -2092,14 +2119,399 @@ function rpTable(headers, rows, { numCols = [] } = {}) {
     cells.forEach((c, i) => {
       // Nierozdzielne: jedno słowo/data/kod albo krótka wartość („Klient 7”, „W toku”).
       // Dłuższe opisy zawijają się normalnie na spacjach.
-      const txt = String(c).trim();
-      const token = !/\s/.test(txt) || txt.length <= 20;
-      tr.appendChild(rpEl("td", [isNum(i) ? "is-num" : "", token ? "is-token" : ""].filter(Boolean).join(" "), c));
+      tr.appendChild(rpEl("td", [isNum(i) ? "is-num" : "", rpIsToken(c) ? "is-token" : ""].filter(Boolean).join(" "), c));
     });
     tbody.appendChild(tr);
   });
   table.append(thead, tbody);
   return table;
+}
+
+// ── Szeroka tabela: siatka, układy, tabele z ustalonymi szerokościami ───────
+// Podział na grupy i pasma liczy report-layout.js (czysta logika, test w Node); tu są pomiary
+// czcionki, etykiety z arkusza i budowa DOM.
+const RP_MIN_PT = 8;             // mniejszej czcionki sami nie wybieramy
+const RP_DATA_EM = 0.78;         // = .rp-data .rp-table w app.css
+const RP_TOKEN_CHARS = 20;       // krótsza wartość („18 sty 26”, „Klient 7”) nie łamie się wcale
+let rpGrid = null;               // siatka tabeli danych bieżącego podglądu (null = nie ma jej na kartce)
+let rpSkipUseful = false;        // czy „Pomijaj puste” coś zmienia w tym układzie
+
+function rpIsToken(text) {
+  const s = String(text ?? "").trim();
+  return s.length <= RP_TOKEN_CHARS || !/\s/.test(s);
+}
+
+// Aplikacja numeruje powtórzone nagłówki („od (2)”, makeHeadersUnique) — bez tego dopisku znów są takie same.
+function rpBareHeader(h) {
+  return String(h ?? "").replace(/ \(\d+\)$/, "");
+}
+// Bloki wykryte w arkuszu, a gdy nie ma nad nimi etykiet i nagłówki powtarzają się wprost, ten sam
+// wykrywacz na nagłówkach bez dopisanych numerów.
+function rpRepeatingGroup() {
+  return getActiveRepeatingGroup()
+    || detectSignatureRepeatingBlocks(currentHeaders.map(rpBareHeader), currentStartCol, new Map())[0] || null;
+}
+
+// Prawdziwe etykiety grup z wierszy nad nagłówkiem: scalone („1 Cykl” nad czterema kolumnami) albo
+// wpisane nad pierwszą kolumną bloku, gdy reszta wiersza nad blokiem jest pusta. Tytuł scalony nad
+// całą tabelą etykietą nie jest.
+function rpGroupLabels(group) {
+  const ws = workbook && workbook.Sheets[currentSheetName];
+  const top = (currentHeaderRow || 1) - 1;
+  const kept = new Set(SwbReportLayout.separateBlocks(group.blocks));
+  for (let r = top - 1; ws && r >= Math.max(0, top - 4); r--) {
+    const labels = group.blocks.map((b, i) => {
+      if (!kept.has(i)) return "";
+      const m = currentMerges.find((x) => x.s.r <= r && x.e.r >= r && x.s.c <= b.startAbs && x.e.c >= b.startAbs);
+      if (m && (m.s.c !== b.startAbs || m.e.c > b.endAbs)) return "";
+      // Reszta wiersza nad blokiem musi być pusta, inaczej to podtytuł części bloku, a nie jego nazwa.
+      for (let c = (m ? m.e.c : b.startAbs) + 1; c <= b.endAbs; c++) if (getCellDisplayText(ws, r, c)) return "";
+      return m ? getCellDisplayText(ws, m.s.r, m.s.c) : getCellDisplayText(ws, r, b.startAbs);
+    });
+    const real = labels.filter(Boolean);
+    if (real.length >= 2 && new Set(real).size === real.length) return labels;
+  }
+  return [];
+}
+
+function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = false }) {
+  const labels = group ? rpGroupLabels(group) : [];
+  // Bez etykiet nad grupami numerujemy je sami; „Cykl” tylko wtedy, gdy to słowo jest w arkuszu.
+  const numbered = [...headers, ...labels].some((h) => /cykl|cycle/i.test(String(h ?? ""))) ? "rpCycleN" : "rpGroupN";
+  const plan = group ? SwbReportLayout.planGroups({
+    cols,
+    blocks: group.blocks,
+    headers,
+    labels,
+    base: (h) => parseRepeatedHeader(rpBareHeader(h))?.base || "",
+    fallback: (n) => t(numbered, { n }),
+    complete,
+  }) : null;
+  const need = plan
+    ? [...plan.fixed, ...plan.groups.flatMap((g) => g.cols.filter((c) => c >= 0)), ...plan.rest].sort((a, b) => a - b)
+    : cols;
+  const at = new Map(need.map((c, i) => [c, i]));
+  const map = (list) => list.map((c) => (at.has(c) ? at.get(c) : -1));
+  const names = need.map((c) => (typeof exportColLabel === "function" ? exportColLabel(headers[c], c) : String(headers[c] ?? "")));
+  const short = names.slice(); // nazwa pod etykietą grupy: „od”, a nie „od3”
+  const groups = plan ? plan.groups.map((g) => ({ ...g, cols: map(g.cols) })) : null;
+  // Tylko przy powtarzającym się bloku: grupy z różnymi kolumnami („Osoba” / „Adres”) mają własne nazwy.
+  if (groups && plan.repeating) groups.forEach((g) => g.cols.forEach((c, i) => { if (c >= 0 && plan.fields[i]) short[c] = plan.fields[i]; }));
+  // Podsumowania („Razem”) to pojedyncze wiersze; gdy „jest nimi” spora część tabeli, to są zwykłe dane.
+  let totals = plan && typeof swbIsTotalRow === "function" ? rows.map((row) => swbIsTotalRow(row)) : [];
+  if (totals.filter(Boolean).length > Math.max(3, rows.length / 10)) totals = [];
+  const accept = smart && plan && typeof smartFilterIsActive === "function" && smartFilterIsActive()
+    ? (row, block) => smartRecordAccepted(row.source, block) : null;
+  return {
+    names,
+    short,
+    rows: rows.map((row, i) => ({
+      cells: need.map((c) => String(getDisplayValue(row, c) ?? "")),
+      no: String((row.rowIndex0 ?? i) + 1),
+      total: !!totals[i],
+      source: row,
+    })),
+    fixed: plan ? map(plan.fixed) : [],
+    rest: plan ? map(plan.rest) : [],
+    groups,
+    fields: plan ? plan.fields : [],
+    repeating: !!(plan && plan.repeating),
+    labelled: !!(plan && plan.labelled),
+    accept,
+  };
+}
+
+function rpBuildGrid(d) {
+  if (rpMode === "table") {
+    const { model, cols } = rpTableSpec;
+    rpTableSpec.grid = rpTableSpec.grid || rpMakeGrid({
+      headers: model.headers,
+      rows: model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS), // limit w pozycjach arkusza, nie w cyklach
+      cols,
+      group: model.mode === "long" ? null : rpRepeatingGroup(),
+      smart: true,
+    });
+    return rpTableSpec.grid;
+  }
+  if (!rpActiveSections().includes("data")) return null;
+  return rpMakeGrid({
+    headers: currentHeaders,
+    rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
+    cols: d.used.map((c) => c.c),
+    group: rpRepeatingGroup(),
+    complete: true,
+    smart: rpScope.kind === "view",
+  });
+}
+
+function rpGroupWord() {
+  return (rpGrid && rpGrid.groups && SwbReportLayout.groupWord(rpGrid.groups.map((g) => g.label))) || t("rpGroupWord");
+}
+
+// „Grupa jako wiersz” z bieżącej siatki (liczone raz na ustawienie „Pomijaj puste”).
+function rpLongGrid() {
+  if (!rpGrid.long || rpGrid.long.skip !== rpPrefs.skipEmpty) {
+    const long = SwbReportLayout.toLong(rpGrid, { word: rpGroupWord(), skipEmpty: rpPrefs.skipEmpty, accept: rpGrid.accept });
+    rpGrid.long = { ...long, short: long.names, skip: rpPrefs.skipEmpty };
+  }
+  return rpGrid.long;
+}
+
+// Szerokości kolumn mierzone tą samą czcionką, którą rysuje je kartka: min = najdłuższa wartość,
+// której nie wolno łamać, comfy = wygodna (długi opis zawija się w ok. 35–60 mm), pref = gdy jest miejsce.
+const rpMeasureCtx = document.createElement("canvas").getContext("2d");
+function rpDataPt() {
+  return (rpPrefs.size === "large" ? 12.5 : 10.5) * RP_DATA_EM;
+}
+function rpWidthOf(grid, scale = 1) {
+  const family = getComputedStyle(rpPageEl).fontFamily;
+  const px = (rpDataPt() * 96) / 72;
+  const key = `${px}|${family}`;
+  if (!grid.measured || grid.measured.key !== key) {
+    const textW = (s) => rpMeasureCtx.measureText(s).width;
+    const wordW = (s) => Math.max(0, ...String(s).split(/\s+/).map(textW));
+    rpMeasureCtx.font = `700 ${px}px ${family}`;
+    const cols = grid.names.map((name, c) => ({ min: Math.max(wordW(name), wordW(grid.short[c])), full: textW(name) }));
+    rpMeasureCtx.font = `400 ${px}px ${family}`;
+    cols.forEach((col, c) => {
+      new Set(grid.rows.map((row) => row.cells[c].trim())).forEach((s) => {
+        const w = textW(s);
+        col.full = Math.max(col.full, w);
+        col.min = Math.max(col.min, rpIsToken(s) ? w : wordW(s));
+      });
+    });
+    grid.measured = { key, cols, no: Math.max(textW("00000"), wordW(t("rpRowNo")) * 1.1) };
+  }
+  const mm = rpMmToPx;
+  const pad = mm(4) + 2;
+  return (c) => {
+    if (c < 0) { const w = grid.measured.no * scale + pad; return { min: w, comfy: w, pref: w }; }
+    const col = grid.measured.cols[c];
+    const min = col.min * scale + pad;
+    const full = col.full * scale + pad;
+    return { min, comfy: Math.max(min, Math.min(full, mm(full > mm(250) ? 60 : 35))), pref: Math.max(min, Math.min(full, mm(90))) };
+  };
+}
+function rpAvailPx(orient) {
+  return rpMmToPx((orient === "landscape" ? 297 : 210) - 2 * rpMargin().h);
+}
+// Czy cała szerokość mieści się czytelnie: bez łamania krótkich wartości i nie mniejszą czcionką niż 8 pt.
+function rpGridFits(grid, orient) {
+  const width = rpWidthOf(grid, Math.min(1, RP_MIN_PT / rpDataPt()));
+  return grid.names.reduce((sum, _, c) => sum + width(c).min, 0) <= rpAvailPx(orient);
+}
+
+// Układy do wyboru dla bieżącej tabeli; pusta lista = zwykła, wąska tabela i nic do wybierania.
+// Przy „Auto” kartkę obraca sam wybór układu, więc lista nie może zależeć od tego, jak leży teraz:
+// inaczej „Bloki pod spodem” obracały ją poziomo, tam wszystko się mieściło i wybór układu znikał.
+function rpWholeFits() {
+  return rpGridFits(rpGrid, rpOrientChoice() === "auto" ? "landscape" : rpOrient());
+}
+function rpLayouts() {
+  if (!rpGrid) return [];
+  const fits = rpWholeFits();
+  const asRows = rpGrid.repeating && (rpGrid.names.length > RP_WIDE_COLS
+    || !rpGridFits(rpGrid, rpOrientChoice() === "auto" ? "portrait" : rpOrient()));
+  if (rpMode === "table") {
+    if (fits) return asRows ? ["split", "rows"] : [];
+    return asRows ? ["split", "rows", "fit"] : ["split", "fit"];
+  }
+  if (asRows) return ["rows", "blocks"];
+  return fits ? [] : ["blocks", "short"];
+}
+function rpLayout() {
+  const list = rpLayouts();
+  const choice = rpMode === "table" ? rpTableLayout : rpPrefs.layout;
+  return list.includes(choice) ? choice : list[0] || "plain";
+}
+
+function rpColRange(a, b) {
+  return a === b ? t("rpColsOne", { a }) : t("rpColsRange", { a, b });
+}
+
+// Tabela z siatki. `band` = pasmo z planBands (ustalone szerokości) albo null = wszystkie kolumny
+// (szerokości dobiera przeglądarka, jak w zwykłej tabeli).
+function rpGridTable(grid, band = null, rowIdx = null) {
+  const parts = band ? band.parts : grid.groups && grid.labelled
+    ? rpWholeParts(grid)
+    : [{ label: "", cols: grid.names.map((_, c) => c) }];
+  const cols = [...(band ? band.repeat : []), ...parts.flatMap((p) => p.cols)];
+  const table = rpEl("table", `rp-table${band ? " is-sized" : ""}`);
+  if (band) {
+    const group = rpEl("colgroup");
+    band.widths.forEach((w) => { const col = rpEl("col"); col.style.width = `${w}px`; group.appendChild(col); });
+    table.style.width = `${band.widths.reduce((a, w) => a + w, 0)}px`;
+    table.appendChild(group);
+  }
+  const thead = rpEl("thead");
+  const grouped = parts.some((p) => p.label);
+  if (grouped) {
+    const top = rpEl("tr", "rp-group-head");
+    const cell = (label, span) => { const th = rpEl("th", label ? "rp-group" : "", label); th.colSpan = span; top.appendChild(th); };
+    if (band) cell("", band.repeat.length);
+    parts.forEach((p) => cell(p.label, p.cols.length));
+    thead.appendChild(top);
+  }
+  const hrow = rpEl("tr");
+  cols.forEach((c) => hrow.appendChild(rpEl("th", "", c < 0 ? t("rpRowNo") : (grouped ? grid.short : grid.names)[c])));
+  thead.appendChild(hrow);
+  const tight = new Set(band ? band.tight : []);
+  const own = new Set(grid.fixed);
+  const tbody = rpEl("tbody");
+  (rowIdx || grid.rows.map((_, i) => i)).forEach((i) => {
+    const row = grid.rows[i];
+    const tr = rpEl("tr", row.more ? "has-more" : "");
+    cols.forEach((c) => {
+      const text = c < 0 ? row.no : row.cells[c];
+      const cls = [tight.has(c) ? "is-break" : rpIsToken(text) ? "is-token" : ""];
+      if (c === grid.groupCol) cls.push("rp-grp");
+      else if (row.cont && own.has(c)) cls.push("rp-cont");
+      tr.appendChild(rpEl("td", cls.filter(Boolean).join(" "), text));
+    });
+    tbody.appendChild(tr);
+  });
+  table.append(thead, tbody);
+  return table;
+}
+// Cała szerokość z etykietami grup nad kolumnami; kolumny zostają w kolejności z arkusza.
+function rpWholeParts(grid) {
+  const of = new Map();
+  grid.groups.forEach((g) => g.cols.forEach((c) => of.set(c, g.label)));
+  const parts = [];
+  grid.names.forEach((_, c) => {
+    const label = of.get(c) || "";
+    if (parts.length && parts[parts.length - 1].label === label) parts[parts.length - 1].cols.push(c);
+    else parts.push({ label, cols: [c] });
+  });
+  return parts;
+}
+
+// „Bloki pod spodem”: kolejne sekcje z pełnymi grupami (albo kolejnymi kolumnami).
+function rpAppendBlocks(sec, grid, { onlyFirst = false } = {}) {
+  let bands = SwbReportLayout.planBands(grid, rpWidthOf(grid), rpAvailPx(rpOrient()));
+  if (onlyFirst) {
+    const shown = bands[0].cols.filter((c) => c >= 0).length;
+    sec.appendChild(rpEl("p", "rp-note", t("rpDataColsCut", { shown, all: grid.names.length })));
+    bands = bands.slice(0, 1);
+  }
+  const rows = SwbReportLayout.blockRows(grid, bands, rpPrefs.skipEmpty);
+  if (bands.length > 1) rpSkipUseful = true;
+  const skipped = [];
+  bands.forEach((band, b) => {
+    const label = SwbReportLayout.bandLabel(grid, band, rpColRange);
+    if (b > 0 && !rows[b].length) { skipped.push(label); return; }
+    if (bands.length > 1) {
+      const h = rpEl("h3", "rp-h3 rp-band-title", label);
+      if (rows[b].length < grid.rows.length) {
+        h.appendChild(rpEl("span", "rp-band-info", t("rpBlockRows", { shown: rpNum(rows[b].length, 0), all: rpNum(grid.rows.length, 0) })));
+      }
+      sec.appendChild(h);
+    }
+    sec.appendChild(rpGridTable(grid, band, rows[b]));
+  });
+  if (skipped.length) sec.appendChild(rpEl("p", "rp-note", t("rpBlocksSkipped", { list: skipped.join(", ") })));
+}
+
+// „Podziel na strony”: każda kartka to osobna tabela — jedno pasmo kolumn i jeden zakres wierszy.
+// Najpierw powstają pełne pasma (pomiar wysokości wierszy), potem rpCutPages tnie je na kartki.
+// Druk, podgląd i „Pobierz PDF” dostają te same kartki, więc nie mogą się rozjechać.
+let rpSplit = null; // { sec, grid, bands, note } — czeka na pocięcie po wstawieniu na kartkę
+function rpAppendSplit(sec, grid) {
+  const bands = SwbReportLayout.planBands(grid, rpWidthOf(grid), rpAvailPx(rpOrient()));
+  const note = rpEl("p", "rp-note", rpSplitNote(bands.length, 999));
+  sec.appendChild(note);
+  bands.forEach((band, b) => {
+    const page = rpEl("div", "rp-band-page");
+    const n = grid.rows.length;
+    const title = rpEl("p", "rp-band-title", SwbReportLayout.bandLabel(grid, band, rpColRange));
+    title.appendChild(rpEl("span", "rp-band-info", rpSplitInfo(b, bands.length, n, n, n)));
+    page.append(title, rpGridTable(grid, band));
+    sec.appendChild(page);
+  });
+  rpSkipUseful = bands.length > 1 || rpSkipUseful;
+  rpSplit = { sec, grid, bands, note };
+}
+function rpSplitNote(parts, skipped) {
+  return `${t("rpSplitParts", { parts })}${skipped ? ` ${t("rpSplitSkipped", { n: skipped })}` : ""}`;
+}
+function rpSplitInfo(band, parts, from, to, all) {
+  return t("rpSplitInfo", { part: band + 1, parts, from: rpNum(from, 0), to: rpNum(to, 0), all: rpNum(all, 0) });
+}
+
+function rpCutPages() {
+  if (!rpSplit) return;
+  const { sec, grid, bands, note } = rpSplit;
+  rpSplit = null;
+  const spare = rpMmToPx(1.5); // zapas: druk liczy ułamki pikseli trochę inaczej niż ekran
+  const P = rpMmToPx(rpPageMm().h);
+  const M = rpMmToPx(rpMargin().v);
+  const full = Array.from(sec.querySelectorAll(".rp-band-page")).map((page) => {
+    const table = page.querySelector("table");
+    const rows = Array.from(table.tBodies[0].rows);
+    return { page, table, rows, tall: rows.map(rpHeight), head: rows.length ? rpRelTop(rows[0]) - rpRelTop(page) : 0 };
+  });
+  // Wiersz ma tę samą wysokość w każdym paśmie, żeby kartki dało się położyć obok siebie.
+  const heights = grid.rows.map((_, i) => Math.max(...full.map((f) => f.tall[i])));
+  const head = Math.max(...full.map((f) => f.head));
+  const room = P - 2 * M - head - spare;
+  const chunks = SwbReportLayout.pageChunks(heights, P - M - rpRelTop(full[0].page) - head - spare, room);
+  const { pages, skipped } = SwbReportLayout.splitPages(grid, bands, chunks, rpPrefs.skipEmpty);
+  note.textContent = rpSplitNote(bands.length, skipped);
+  const cut = pages.flatMap(({ band, from, to }) => {
+    const { page, table, rows, tall } = full[band];
+    const sheet = (list) => {
+      const el = rpEl("div", "rp-band-page is-new");
+      const title = page.firstElementChild.cloneNode(true);
+      title.lastChild.textContent = rpSplitInfo(band, bands.length, from + 1, to, grid.rows.length);
+      const part = /** @type {HTMLTableElement} */ (table.cloneNode(false));
+      Array.from(table.children).forEach((ch) => { if (ch !== table.tBodies[0]) part.appendChild(ch.cloneNode(true)); });
+      const body = rpEl("tbody");
+      body.append(...list);
+      part.appendChild(body);
+      el.append(title, part);
+      return el;
+    };
+    // Wiersz wyższy niż kartka (olbrzymi opis) stoi sam: jego tekst dzielimy na kolejne kartki.
+    if (tall[from] > room) return rpSliceRow(rows[from], Math.ceil(tall[from] / (room * 0.9))).map((row) => sheet([row]));
+    // Wyrównanie do olbrzyma z innego pasma dałoby tu puste strony, więc taki wiersz zostaje przy swojej wysokości.
+    for (let r = from; r < to; r++) if (heights[r] <= room) rows[r].style.height = `${heights[r]}px`;
+    return [sheet(rows.slice(from, to))];
+  });
+  if (chunks[0][1] > 0) cut[0].classList.remove("is-new");
+  full.forEach((f) => f.page.remove());
+  note.after(...cut);
+}
+
+// Jeden wiersz tabeli jako `n` wierszy: komórki wyższe niż n-ta część wiersza cięte równo, na spacjach,
+// reszta tylko w pierwszym. Liczy się zmierzona wysokość, bo w wąskiej kolumnie i krótszy tekst jest wysoki.
+function rpSliceRow(row, n) {
+  const texts = Array.from(row.cells).map((c) => c.textContent);
+  const range = document.createRange();
+  const tall = Array.from(row.cells).map((c) => { range.selectNodeContents(c); return range.getBoundingClientRect().height; });
+  const part1 = Math.max(...tall) / n;
+  return Array.from({ length: n }, (_, k) => {
+    const part = row.cloneNode(true);
+    Array.from(part.cells).forEach((cell, c) => {
+      const text = texts[c];
+      const at = (i) => {
+        if (i <= 0 || i >= n) return i <= 0 ? 0 : text.length;
+        const raw = Math.round((text.length * i) / n);
+        const space = text.lastIndexOf(" ", raw);
+        return space > raw - 40 ? Math.max(0, space) : raw;
+      };
+      cell.textContent = tall[c] > part1 ? text.slice(at(k), at(k + 1)).trim() : k ? "" : text;
+    });
+    return part;
+  });
+}
+
+function rpAppendLong(sec) {
+  const long = rpLongGrid();
+  rpSkipUseful = true;
+  if (rpGridFits(long, rpOrient())) sec.appendChild(rpGridTable(long));
+  else if (rpMode === "table") rpAppendSplit(sec, long);
+  else rpAppendBlocks(sec, long);
+  long.totals.forEach((row) => sec.appendChild(rpEl("p", "rp-total-line", SwbReportLayout.totalLine(rpGrid, row))));
 }
 
 const RP_KIND_LABEL = { num: "rpKindNum", date: "rpKindDate", text: "rpKindText", empty: "rpKindEmpty" };
@@ -2451,16 +2863,12 @@ const RP_BUILDERS = {
   },
   data(d) {
     const sec = rpSection(t("rpDataTitle"), "rp-data");
-    const cols = d.used.slice(0, RP_MAX_DATA_COLS);
-    const rows = d.rowsList.slice(0, RP_MAX_DATA_ROWS);
-    const notes = [];
-    if (d.used.length > cols.length) notes.push(t("rpDataColsCut", { shown: cols.length, all: d.used.length }));
-    if (d.rowsList.length > rows.length) notes.push(t("rpDataRowsCut", { shown: rpNum(rows.length, 0), all: rpNum(d.rowsList.length, 0) }));
-    if (notes.length) sec.appendChild(rpEl("p", "rp-note", notes.join(" ")));
-    sec.appendChild(rpTable(
-      cols.map((c) => c.name),
-      rows.map((row) => cols.map((c) => String(getDisplayValue(row, c.c) ?? ""))),
-    ));
+    const shown = rpGrid.rows.length;
+    if (d.rowsList.length > shown) sec.appendChild(rpEl("p", "rp-note", t("rpDataRowsCut", { shown: rpNum(shown, 0), all: rpNum(d.rowsList.length, 0) })));
+    const layout = rpLayout();
+    if (layout === "rows") rpAppendLong(sec);
+    else if (layout === "plain") sec.appendChild(rpGridTable(rpGrid));
+    else rpAppendBlocks(sec, rpGrid, { onlyFirst: layout === "short" });
     return sec;
   },
 };
@@ -2683,9 +3091,11 @@ function rpFit() {
 // ── Tabele za szerokie na kartkę → pomniejszenie (jak „dopasuj do strony” w Excelu) ──
 // Słowa łamią się tylko na spacjach. Gdy tabela i tak nie mieści się w szerokości kartki
 // (dużo kolumn + szerokie marginesy + duży tekst), pomniejszamy czcionkę TEJ tabeli krokami
-// po 5% (min. 65%), zamiast łamać słowa w środku („Zakończon-e”). Dopiero gdy nawet to nie
-// pomoże (bardzo długie słowa/adresy), dopuszczamy łamanie w środku słowa (.is-tight).
-const RP_TABLE_MIN_SCALE = 0.65;
+// po 5% jej zwykłej czcionki, zamiast łamać słowa w środku („Zakończon-e”). Dopiero gdy nawet
+// najmniejsza (0,65 tekstu kartki, ok. 6,8 pt) nie pomoże (bardzo długie słowa/adresy),
+// dopuszczamy łamanie w środku słowa (.is-tight).
+const RP_TABLE_MIN_EM = 0.65;
+const RP_FIT_MIN_EM = 0.38; // „Zmieść na szerokość” w PDF: ok. 4 pt, bo to świadomy wybór całej szerokości
 
 function rpFitTables() {
   rpPageEl.querySelectorAll("table.rp-table").forEach((/** @type {HTMLElement} */ table) => {
@@ -2694,23 +3104,46 @@ function rpFitTables() {
     table.classList.remove("is-tight");
     table.style.fontSize = "";
     box.querySelectorAll(":scope > .rp-shrunk-note").forEach((n) => n.remove());
+    if (table.dataset.fit) { table.classList.remove("is-sized"); table.querySelector("colgroup")?.remove(); }
     if (!avail || table.offsetWidth <= avail + 0.5) return;
-    let scale = 1;
-    while (table.offsetWidth > avail + 0.5 && scale > RP_TABLE_MIN_SCALE + 0.001) {
-      scale = Math.max(RP_TABLE_MIN_SCALE, scale - 0.05);
-      table.style.fontSize = `${scale}em`;
+    // Procent w notce liczymy od zwykłej czcionki tej tabeli, a nie od tekstu kartki.
+    const base = parseFloat(getComputedStyle(table).fontSize);
+    const minScale = Math.min(1, (parseFloat(getComputedStyle(box).fontSize) * (table.dataset.fit ? RP_FIT_MIN_EM : RP_TABLE_MIN_EM)) / base);
+    // Szerokość maleje najwyżej proporcjonalnie do czcionki, więc większych kroków nie ma po co mierzyć.
+    let scale = Math.max(minScale, 1 - 0.05 * Math.floor((1 - avail / table.offsetWidth) / 0.05));
+    if (scale < 1) table.style.fontSize = `${base * scale}px`;
+    while (table.offsetWidth > avail + 0.5 && scale > minScale + 0.001) {
+      scale = Math.max(minScale, scale - 0.05);
+      table.style.fontSize = `${base * scale}px`;
     }
     if (table.offsetWidth > avail + 0.5) table.classList.add("is-tight");
     const note = document.createElement("p");
     note.className = "rp-note rp-shrunk-note";
     note.textContent = t("rpTableShrunk", { pct: Math.round(scale * 100) });
     table.after(note);
+    if (table.dataset.fit) rpFreezeCols(/** @type {HTMLTableElement} */ (table));
   });
+}
+
+// Zamraża zmierzone szerokości kolumn: bez tego każda przekładka strony liczyłaby od nowa
+// szerokości całej tabeli (563 wiersze × 33 kolumny = 10 s na podgląd).
+function rpFreezeCols(table) {
+  const row = table.tBodies[0]?.rows[0];
+  if (!row) return;
+  const total = row.getBoundingClientRect().width;
+  const group = document.createElement("colgroup");
+  Array.from(row.cells).forEach((cell) => {
+    const col = document.createElement("col");
+    col.style.width = `${(cell.getBoundingClientRect().width / total) * 100}%`;
+    group.appendChild(col);
+  });
+  table.prepend(group);
+  table.classList.add("is-sized");
 }
 
 // ── Podgląd stronami (= wydruk) ──
 // Drukarka nie drukuje przy samej krawędzi kartki (słabsze nawet 5–6 mm), więc każda
-// strona ma bezpieczny margines (rpMargin().v) u góry i u dołu (@page rpA4-*) oraz
+// strona ma bezpieczny margines (rpMargin().v) u góry i u dołu (@page) oraz
 // 15 mm po bokach (padding kartki). Podgląd pokazuje DOKŁADNIE te strony: łamiemy treść
 // tak, jak zrobi to przeglądarka przy druku, i w miejscach podziału wstawiamy przekładki
 // (tylko na ekranie) — koniec strony z marginesem, szara przerwa między kartkami,
@@ -2739,21 +3172,25 @@ function rpPrintUnits() {
     if (isGap(el)) return;
     if (!el.matches(".rp-aggs, .rp-data")) { units.push({ start: el, end: el }); return; }
     let lead = null;
+    let leadEnd = null;
     Array.from(el.children).forEach((ch) => {
       if (isGap(ch)) return;
-      if (ch.matches(".rp-h2, .rp-note")) { lead = lead || ch; return; }
+      if (ch.matches(".rp-h2, .rp-h3, .rp-note")) { lead = lead || ch; leadEnd = ch; return; }
       if (ch.matches("table") && el.matches(".rp-data") && ch.tBodies[0]) {
         Array.from(ch.tBodies[0].rows).forEach((tr, i) => {
           if (isGap(tr)) return;
           units.push(i === 0 ? { start: lead || ch, end: tr } : { start: tr, end: tr, row: tr, table: ch });
         });
       } else {
-        units.push({ start: lead || ch, end: ch });
+        const newPage = ch.classList.contains("is-new");
+        // Kartka wymuszona od nowej strony nie zabiera ze sobą notki: w druku notka zostaje przed nią.
+        if (newPage && lead) { units.push({ start: lead, end: leadEnd }); lead = null; }
+        units.push({ start: lead || ch, end: ch, newPage });
       }
       lead = null;
     });
     // Notka PO tabeli (np. „tabela pomniejszona…”) też musi zmieścić się na stronie.
-    if (lead) units.push({ start: lead, end: lead });
+    if (lead) units.push({ start: lead, end: leadEnd });
   });
   return units;
 }
@@ -2776,14 +3213,17 @@ function rpGapBand(boundary, gapH, nextPage) {
   return band;
 }
 
-// Ustaw wysokość przekładki tak, żeby `target` zaczynał się DOKŁADNIE na górze obszaru druku.
+// Ustaw wysokości przekładek tak, żeby każdy `target` zaczynał się DOKŁADNIE na górze obszaru druku.
 // Dwa przebiegi: pierwszy zgrubnie, drugi koryguje ułamki (zaokrąglenia układu, marginesy).
-function rpSettle(spacer, target, wantTop) {
-  let h = 0;
-  spacer.style.height = "0px";
+// Wszystkie naraz (najpierw pomiary, potem zapis): osobno każda przekładka przeliczała układ całej
+// tabeli i 3000 wierszy liczyło się pół minuty.
+function rpSettle(gaps) {
   for (let pass = 0; pass < 2; pass++) {
-    h = Math.max(0, h + (wantTop - rpRelTop(target)));
-    spacer.style.height = `${h}px`;
+    const miss = gaps.map((g) => g.want - rpRelTop(g.target));
+    gaps.forEach((g, i) => {
+      g.h = Math.max(0, g.h + miss[i] - (i ? miss[i - 1] : 0));
+      g.spacer.style.height = `${g.h}px`;
+    });
   }
 }
 
@@ -2799,12 +3239,18 @@ function rpPaginate() {
   const bands = [];
   const foot = rpPageEl.querySelector(".rp-foot");
   if (foot) foot.classList.remove("is-dropped");
-  rpPrintUnits().forEach((u) => {
-    const top = rpRelTop(u.start);
-    const bottom = rpRelTop(u.end) + rpHeight(u.end);
+  // Pomiary raz, przed wstawianiem; `shift` = o ile przekładki zsunęły dalszą treść.
+  const units = rpPrintUnits().map((u) => ({ u, top0: rpRelTop(u.start), bottom0: rpRelTop(u.end) + rpHeight(u.end) }));
+  const heads = new Map(units.filter((x) => x.u.table?.tHead).map((x) => [x.u.table, null]));
+  heads.forEach((_, table) => heads.set(table, { all: rpHeight(table.tHead), rows: Array.from(table.tHead.rows).map(rpHeight) }));
+  const gaps = [];
+  let shift = 0;
+  units.forEach(({ u, top0, bottom0 }) => {
+    const top = top0 + shift;
+    const bottom = bottom0 + shift;
     // Bez tolerancji „na plus”: blok kończący się ułamek piksela za granicą druk przenosi dalej
     // (tak wylądowała sama stopka na nowej stronie, choć podgląd mówił, że się mieści).
-    if (bottom <= pageEnd(k) - 0.5) return;
+    if (!u.newPage && bottom <= pageEnd(k) - 0.5) return;
     // Stopka (jedna linijka „raport policzony na tym urządzeniu”) nie jest warta osobnej
     // kartki papieru — gdy nie mieści się na ostatniej stronie, po prostu jej nie ma
     // (także w druku i w PDF: klasa działa wszędzie).
@@ -2812,7 +3258,7 @@ function rpPaginate() {
       foot.classList.add("is-dropped");
       return;
     }
-    if (top <= contentTop(k) + 1) {
+    if (!u.newPage && top <= contentTop(k) + 1) {
       // Blok wyższy niż strona, już stoi na górze strony — druk i tak go potnie.
       while (bottom > pageEnd(k) + 0.5) k += 1;
       return;
@@ -2832,36 +3278,41 @@ function rpPaginate() {
       td.appendChild(filler);
       gapRow.appendChild(td);
       u.row.parentNode.insertBefore(gapRow, u.row);
-      let first = u.row;
-      const headRow = u.table.tHead && u.table.tHead.rows[0];
-      if (headRow) {
+      const head = heads.get(u.table);
+      Array.from(u.table.tHead ? u.table.tHead.rows : []).forEach((headRow, i) => {
         // Kopia nagłówka ze ZWYKŁYCH komórek (td.rp-th): ogólne style apki dla <th> w <tbody>
         // (numery wierszy głównej tabeli) rozciągały kopię z <th> do ~47 px zamiast 28 px —
         // i podgląd mieścił na stronie o wiersz mniej niż druk. Wysokość = prawdziwy thead.
         const clone = document.createElement("tr");
-        clone.className = "rp-head-repeat";
+        clone.className = `rp-head-repeat ${headRow.className}`.trim();
         clone.setAttribute("aria-hidden", "true");
         Array.from(headRow.cells).forEach((th) => {
           const td = document.createElement("td");
-          td.className = `rp-th${th.classList.contains("is-num") ? " is-num" : ""}`;
+          td.className = `rp-th ${th.className}`.trim();
+          td.colSpan = th.colSpan;
           td.textContent = th.textContent;
           clone.appendChild(td);
         });
-        clone.style.height = `${rpHeight(u.table.tHead)}px`;
+        clone.style.height = `${head.rows[i]}px`;
         u.row.parentNode.insertBefore(clone, u.row);
-        first = clone;
-      }
-      rpSettle(filler, first, contentTop(k));
+      });
+      // Mierzymy do WIERSZA, nie do kopii nagłówka: kopie są o ułamek piksela wyższe od thead, a na
+      // stronie z 23 wierszami „na styk” ten ułamek wypychał ostatni wiersz inaczej niż w druku.
+      gaps.push({ spacer: filler, target: u.row, want: contentTop(k) + (head ? head.all : 0), h: 0 });
       bands.push(rpGapBand(boundary, G, k + 1));
     } else {
       const gap = document.createElement("div");
       gap.className = "rp-sheet-gap";
       gap.setAttribute("aria-hidden", "true");
       u.start.parentNode.insertBefore(gap, u.start);
-      rpSettle(gap, u.start, contentTop(k));
+      gaps.push({ spacer: gap, target: u.start, want: contentTop(k), h: 0 });
       bands.push(rpGapBand(boundary, G, k + 1));
     }
+    // Wyższy niż cała kartka (olbrzymi opis): druk potnie go na kolejne strony, więc liczymy je też tutaj.
+    shift = gaps[gaps.length - 1].want - top0;
+    while (bottom0 + shift > pageEnd(k) + 0.5) k += 1;
   });
+  rpSettle(gaps);
   // Warstwy dopiero na końcu — absolutne, nie ruszają układu, więc pomiary wyżej są czyste.
   bands.forEach((b) => rpPageEl.appendChild(b));
   const pages = k + 1;
@@ -2875,7 +3326,8 @@ function rpPaginate() {
 function rpSyncControls() {
   if (rpStyleEl) rpStyleEl.value = rpPrefs.style;
   if (rpMarginEl) rpMarginEl.value = rpPrefs.margin;
-  if (rpOrientEl) rpOrientEl.value = rpOrient();
+  if (rpOrientEl) rpOrientEl.value = rpOrientChoice();
+  rpSyncLayoutControls();
   // W trybie tabeli nie ma sekcji do wybierania.
   if (rpContentBtn) rpContentBtn.classList.toggle("hidden", rpMode === "table");
   if (rpAccentsEl) {
@@ -2891,6 +3343,25 @@ function rpSyncControls() {
     rpSizeBtn.textContent = rpPrefs.size === "large" ? "A+" : "A";
     rpSizeBtn.setAttribute("aria-pressed", rpPrefs.size === "large" ? "true" : "false");
   }
+}
+
+// „Układ” i „Pomijaj puste” widać tylko wtedy, gdy mają co zmieniać (szeroka tabela na kartce).
+function rpSyncLayoutControls() {
+  const list = rpLayouts();
+  const labels = {
+    rows: () => t("rpLayoutRows", { word: rpGroupWord() }),
+    blocks: () => t("rpLayoutBlocks"),
+    split: () => t(rpWholeFits() ? "rpLayoutWhole" : "rpLayoutSplit"),
+    fit: () => t("rpLayoutFit"),
+    short: () => t("rpLayoutShort"),
+  };
+  if (rpLayoutEl) {
+    rpLayoutEl.replaceChildren(...list.map((id) => new Option(labels[id](), id)));
+    rpLayoutEl.value = rpLayout();
+  }
+  if (rpLayoutFieldEl) rpLayoutFieldEl.classList.toggle("hidden", !list.length);
+  if (rpSkipEmptyEl) rpSkipEmptyEl.checked = rpPrefs.skipEmpty;
+  if (rpSkipFieldEl) rpSkipFieldEl.classList.toggle("hidden", !rpSkipUseful);
 }
 
 // Nasłuchy przycisków paska — rejestrowane RAZ. Dawniej stały w środku rpSyncControls
@@ -2950,7 +3421,6 @@ function openReport() {
 }
 
 // Druk / PDF tabeli z okna Eksport: wybrane kolumny, wszystkie wiersze widoku.
-// Szeroka tabela (> 6 kolumn) startuje poziomo — i tak można przełączyć.
 function openReportTable({ cols } = /** @type {any} */ ({})) {
   if (!rpOverlayEl) return;
   const model = (typeof currentDisplayModel !== "undefined" && currentDisplayModel) || getDisplayModel();
@@ -2962,7 +3432,8 @@ function openReportTable({ cols } = /** @type {any} */ ({})) {
   rpLoadPrefs();
   rpMode = "table";
   rpTableSpec = { model, cols: useCols };
-  rpTableOrient = useCols.length > 6 ? "landscape" : "portrait";
+  rpTableOrient = "auto";
+  rpTableLayout = "split";
   rpData = rpCollectScope(model);
   const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
   rpTitle = t("rpTableTitleDefault", { name: base });
@@ -2983,7 +3454,10 @@ function closeReport() {
   if (!rpOverlayEl || !rpIsOpen) return;
   rpAfterPrint();
   rpToggleContentPanel(false);
+  rpOpenedForPrint = false;
   rpIsOpen = false;
+  rpRenderNo++;
+  document.getElementById("rpPrintPage")?.remove();
   rpOverlayEl.classList.add("hidden");
   document.body.classList.remove("rp-active");
   rpBackgroundInert(false);
@@ -2993,10 +3467,30 @@ function closeReport() {
   else if (reportBtn) reportBtn.focus();
 }
 
+// Orientacja i marginesy druku: jedna zwykła (nienazwana) reguła @page, podmieniana przy każdej
+// zmianie podglądu. Nazwane strony (page: …) Safari pomijało i wydruk poziomej tabeli wychodził
+// pionowo, ściśnięty. Po zamknięciu podglądu reguła znika — zostaje @page z app.css.
+function rpSetPrintPage() {
+  let el = document.getElementById("rpPrintPage");
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "rpPrintPage";
+    document.head.appendChild(el);
+  }
+  el.textContent = `@page { size: A4 ${rpOrient()}; margin: ${rpMargin().v}mm 0; }`;
+}
+
 function rpAfterPrint() {
   document.body.classList.remove("rp-printing");
   if (rpDocTitleBefore) document.title = rpDocTitleBefore;
   rpDocTitleBefore = "";
+}
+
+// Tytuł dokumentu = domyślna nazwa pliku PDF w dialogu „Zapisz jako PDF”.
+function rpPreparePrint() {
+  if (!rpDocTitleBefore) rpDocTitleBefore = document.title;
+  document.title = rpTitle || rpDefaultTitle();
+  document.body.classList.add("rp-printing");
 }
 
 // iPhone/iPad (iPadOS udaje Maca — stąd maxTouchPoints).
@@ -3006,17 +3500,26 @@ function rpIsIos() {
 }
 
 let rpPrintStarted = false;
-window.addEventListener("beforeprint", () => { rpPrintStarted = true; });
+// Zwykłe ⌘P / Ctrl+P (albo Plik → Drukuj): drukuje się to, co w podglądzie. Bez otwartego podglądu
+// najpierw otwieramy podgląd całej bieżącej tabeli i zamykamy go po druku. Bez pliku drukuje się strona.
+let rpOpenedForPrint = false;
+window.addEventListener("beforeprint", () => {
+  rpPrintStarted = true;
+  if (!rpIsOpen) {
+    const model = typeof currentDisplayModel !== "undefined" && currentDisplayModel;
+    if (!model || !model.headers?.length || !model.rows?.length) return;
+    openReportTable();
+    rpOpenedForPrint = rpIsOpen;
+  }
+  if (rpIsOpen) rpPreparePrint();
+});
 
 function printReport() {
   if (!rpIsOpen) return;
-  // Tytuł dokumentu = domyślna nazwa pliku PDF w dialogu „Zapisz jako PDF”.
-  if (!rpDocTitleBefore) rpDocTitleBefore = document.title;
-  document.title = rpTitle || rpDefaultTitle();
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
   // bez klasy szła pusta kartka. Na ekranie ta klasa nic nie zmienia (działa tylko w @media print).
-  document.body.classList.add("rp-printing");
+  rpPreparePrint();
   rpPrintStarted = false;
   window.print();
   // W apce dodanej do ekranu początkowego iOS potrafi zignorować print() — okno druku się
@@ -3041,6 +3544,8 @@ function printReport() {
 // tekstem zostaje „Drukuj / PDF” → „Zapisz jako PDF”.
 const RP_PDF_SCALE = 2;          // ~190 dpi na A4 — ostro na wydruku, rozsądny rozmiar pliku
 const RP_PDF_JPEG_QUALITY = 0.9;
+const RP_PDF_ASK_PAGES = 60;     // więcej stron-obrazów = długo i dużo pamięci: najpierw pytamy
+const RP_PDF_ASK_PAGES_IOS = 30; // iPad potrafi zamknąć kartę przeglądarki, gdy zabraknie pamięci
 let rpH2cPromise = null;
 
 function rpEnsureHtml2canvas() {
@@ -3198,11 +3703,34 @@ async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})
 
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
   if (!rpIsOpen || rpBusy) return null;
+  if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
+    const how = await appDialog({
+      title: t(rpPluralKey("rpPdfBigTitle", rpPageCount), { n: rpNum(rpPageCount, 0) }),
+      message: t("rpPdfBigText"),
+      actions: [
+        // Gdy PDF jest zastępstwem za okno druku, które się nie otworzyło, nie odsyłamy z powrotem do niego.
+        ...(intent === "print" ? [] : [{ label: t("exportActionPrint"), value: "print", kind: "primary" }]),
+        { label: t("rpPdfBigGo"), value: "pdf", kind: "secondary" },
+        { label: t("dlgCancel"), value: null, kind: "secondary" },
+      ],
+    });
+    if (how === "print") printReport();
+    if (how !== "pdf" || !rpIsOpen || rpBusy) return null;
+  }
   rpBusy = true;
   const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });
-  const noteBefore = rpFitNoteEl ? rpFitNoteEl.textContent : "";
+  // Strony powstają po kolei z podglądu, więc do końca zapisu nie wolno go przebudować. Zostaje tylko
+  // „Zamknij” (i Esc): przerywa zapis.
+  const locked = [rpContentBtn, document.getElementById("rpLook"), rpScopeBarEl, rpContentPanelEl].filter(Boolean);
+  locked.forEach((el) => { el.inert = true; });
+  const render = rpRenderNo;
   const transformBefore = rpPageEl.style.transform;
+  // Kartki z „Podziel na strony”: przy obrazie jednej strony treść pozostałych pomijamy (stała wysokość
+  // trzyma układ). Bez tego każda strona kopiowała całą tabelę i czas rósł z kwadratem liczby stron.
+  const sheets = /** @type {HTMLElement[]} */ (Array.from(rpPageEl.querySelectorAll(".rp-band-page")))
+    .map((el) => ({ el, top: rpRelTop(el), h: rpHeight(el) }));
+  sheets.forEach((s) => { s.el.style.height = `${s.h}px`; });
   try {
     if (rpFitNoteEl) rpFitNoteEl.textContent = t("rpPdfLoading");
     await rpEnsureHtml2canvas();
@@ -3220,20 +3748,24 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     for (let k = 0; k < rpPageCount; k++) {
       if (rpFitNoteEl) rpFitNoteEl.textContent = t("rpPdfProgress", { n: k + 1, all: rpPageCount });
       await new Promise((r) => setTimeout(r, 0)); // oddaj wątek — pasek postępu ma się odświeżyć
+      if (!rpIsOpen || render !== rpRenderNo) return null;
+      const from = k * (P + G);
+      const away = new Set(sheets.filter((s) => s.top + s.h <= from || s.top >= from + P).map((s) => s.el));
       const canvas = await window.html2canvas(rpPageEl, {
         scale: RP_PDF_SCALE,
         backgroundColor: "#ffffff",
         x: 0,
-        y: Math.round(k * (P + G)),
+        y: Math.round(from),
         width: Math.round(W),
         height: Math.round(P),
         logging: false,
-        ignoreElements: (el) => !keep(el) || el.classList?.contains("rp-sheet-band") || el.classList?.contains("rp-screen-only"),
+        ignoreElements: (el) => !keep(el) || away.has(el.parentElement) || el.classList?.contains("rp-sheet-band") || el.classList?.contains("rp-screen-only"),
       });
       images.push({ bytes: await rpCanvasToJpeg(canvas), w: canvas.width, h: canvas.height });
       canvas.width = 0; // zwolnij pamięć od razu (iPad)
       canvas.height = 0;
     }
+    if (!rpIsOpen || render !== rpRenderNo) return null;
     const mmToPt = (mm) => (mm / 25.4) * 72;
     const blob = rpBuildPdf(images, mmToPt(w), mmToPt(h));
     const name = rpSafeFileName(rpTitle || rpDefaultTitle(), "pdf");
@@ -3243,18 +3775,24 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     }
     return { blob, name, pages: images.length };
   } catch (e) {
+    if (!rpIsOpen || render !== rpRenderNo) return null; // zamknięty w trakcie: to nie jest błąd
     console.warn("PDF", e);
     toast(t("rpPdfFailed"), "error", { details: e?.message });
     return null;
   } finally {
-    rpPageEl.style.transform = transformBefore;
-    if (rpFitNoteEl) rpFitNoteEl.textContent = noteBefore;
+    rpPageEl.style.transform = transformBefore; // zgodnie z rpMeasureScale, także gdy podgląd już zamknięto
+    sheets.forEach((s) => { s.el.style.height = ""; });
+    locked.forEach((el) => { el.inert = false; });
     buttons.forEach((b) => { b.disabled = false; });
     rpBusy = false;
+    rpFit(); // skala i liczba stron od nowa, bo w trakcie mógł zmienić się rozmiar okna
   }
 }
 
-window.addEventListener("afterprint", rpAfterPrint);
+window.addEventListener("afterprint", () => {
+  if (rpOpenedForPrint) closeReport();
+  else rpAfterPrint();
+});
 
 if (reportBtn) reportBtn.addEventListener("click", openReport);
 if (rpCloseBtn) rpCloseBtn.addEventListener("click", closeReport);
@@ -3262,10 +3800,16 @@ if (rpPrintBtn) rpPrintBtn.addEventListener("click", printReport);
 if (rpStyleEl) rpStyleEl.addEventListener("change", () => rpSetPref("style", RP_STYLES.includes(rpStyleEl.value) ? rpStyleEl.value : "modern"));
 if (rpOrientEl) {
   rpOrientEl.addEventListener("change", () => {
-    const v = RP_ORIENTS.includes(rpOrientEl.value) ? rpOrientEl.value : "portrait";
+    const v = RP_ORIENTS.includes(rpOrientEl.value) ? rpOrientEl.value : "auto";
     if (rpMode === "table") { rpTableOrient = v; rpRender(); } else rpSetPref("orient", v);
   });
 }
+if (rpLayoutEl) {
+  rpLayoutEl.addEventListener("change", () => {
+    if (rpMode === "table") { rpTableLayout = rpLayoutEl.value; rpRender(); } else rpSetPref("layout", rpLayoutEl.value);
+  });
+}
+if (rpSkipEmptyEl) rpSkipEmptyEl.addEventListener("change", () => rpSetPref("skipEmpty", rpSkipEmptyEl.checked));
 if (rpPdfBtn) rpPdfBtn.addEventListener("click", () => rpDownloadPdf());
 if (rpMarginEl) rpMarginEl.addEventListener("change", () => rpSetPref("margin", RP_MARGINS[rpMarginEl.value] ? rpMarginEl.value : "normal"));
 if (rpSizeBtn) rpSizeBtn.addEventListener("click", () => rpSetPref("size", rpPrefs.size === "large" ? "normal" : "large"));
@@ -3279,7 +3823,7 @@ if (rpOverlayEl) {
   // Capture: Esc nie może dotrzeć do globalnych skrótów tabeli pod spodem. Esc w trakcie
   // edycji tytułu tylko kończy edycję.
   document.addEventListener("keydown", (e) => {
-    if (!rpIsOpen || e.key !== "Escape") return;
+    if (!rpIsOpen || e.key !== "Escape" || appDialogStack.length) return; // Esc najpierw zamyka okno nad podglądem
     e.preventDefault();
     e.stopPropagation();
     if (document.activeElement && document.activeElement.classList?.contains("rp-title")) {
@@ -3294,7 +3838,7 @@ if (rpOverlayEl) {
     closeReport();
   }, true);
 }
-window.addEventListener("resize", () => { if (rpIsOpen) rpFit(); });
+window.addEventListener("resize", () => { if (rpIsOpen && !rpBusy) rpFit(); });
 
 // Hook testowy.
 window.__report = {
@@ -3319,7 +3863,7 @@ window.__report = {
     const P = rpMmToPx(rpPageMm().h);
     const G = rpMmToPx(RP_SHEET_GAP_MM);
     const M = rpMmToPx(rpMargin().v);
-    return rpPrintUnits().map((u) => {
+    return rpPrintUnits().filter((u) => !u.start.classList.contains("is-dropped")).map((u) => {
       const top = rpRelTop(u.start);
       const bottom = rpRelTop(u.end) + rpHeight(u.end);
       const k = Math.floor(top / (P + G));

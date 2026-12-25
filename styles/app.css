@@ -6293,31 +6293,11 @@ html.low-power .loading-overlay.is-file {
   .export-format-desc { display: none; }
 }
 
-/* Druk / PDF — czysty raport tabeli. #printArea jest bezpośrednim dzieckiem <body>,
-   więc w druku chowamy całą resztę i pokazujemy tylko jego. */
-#printArea { display: none; }
+/* Druk — zawsze przez podgląd raportu (report.js, zdarzenie beforeprint; reguły w sekcji „Raport do druku”).
+   Bez wczytanego pliku drukuje się zwykła strona. */
 @media print {
-  /* Raport (body.rp-printing) ma własne reguły druku — patrz sekcja „Raport do druku”. */
-  body:not(.rp-printing) > *:not(#printArea) { display: none !important; }
-  #printArea {
-    display: block !important;
-    color: #000;
-    background: #fff;
-    padding: 0;
-  }
-  .print-title { font-size: 18px; margin: 0 0 4px; font-weight: 700; }
-  .print-meta { font-size: 11px; color: #444; margin: 0 0 12px; }
-  .print-table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  .print-table thead { display: table-header-group; } /* powtarzaj nagłówek na każdej stronie */
-  .print-table th, .print-table td {
-    border: 1px solid #999;
-    padding: 3px 6px;
-    text-align: left;
-    vertical-align: top;
-  }
-  .print-table th { background: #eee; font-weight: 600; }
-  .print-table tr { break-inside: avoid; }
-  @page { margin: 15mm; } /* bezpieczny margines — też dla przeglądarek bez nazwanych stron (raport) */
+  body:not(.rp-printing) #reportOverlay { display: none !important; }
+  @page { margin: 15mm; } /* podgląd wstawia własną regułę z orientacją (rpSetPrintPage) */
 }
 
 /* ######################################################################################################################### */
@@ -8231,10 +8211,20 @@ body.rp-active { overflow: hidden; }
   .rp-look-btn { display: inline-flex; }
   .rp-look { display: none; }
   .rp-overlay.look-open .rp-look {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    order: 10; flex-basis: 100%; justify-content: flex-end;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 10px 12px;
+    order: 10; flex-basis: 100%;
   }
+  /* Szuflada: dwie równe kolumny, podpis nad listą, kolory w ostatnim rzędzie. */
+  .rp-look > .rp-field:not(.rp-check, .hidden) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  /* Nazwa grupy z arkusza bywa długa: „Układ” ma cały rząd, a w ostateczności skraca się w liście. */
+  .rp-look > #rpLayoutField { grid-column: 1 / -1; }
+  .rp-toolbar-tools, .rp-look > .rp-field, .rp-look select { min-width: 0; max-width: 100%; }
+  .rp-look select { width: 100%; text-overflow: ellipsis; }
+  .rp-look > .rp-check { min-height: 40px; font-size: 14px; color: var(--ink); }
+  .rp-look > .rp-accents { order: 1; grid-column: 1 / -1; }
+  .rp-look > .btn { justify-self: start; min-width: 44px; min-height: 40px; }
 }
+.rp-overlay .btn[inert], .rp-look[inert] > *, .rp-scope-bar[inert], .rp-content-panel[inert] { opacity: 0.45; } /* trwa zapis PDF */
 .rp-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted-strong); }
 /* Selecty z kolorami motywu — natywny select w ciemnym motywie miał białe tło i jasny tekst. */
 .rp-field select,
@@ -8249,6 +8239,22 @@ body.rp-active { overflow: hidden; }
 }
 [data-theme="dark"] .rp-field select,
 [data-theme="dark"] .export-opt select { color-scheme: dark; }
+
+.rp-field.hidden { display: none; }
+.rp-check { cursor: pointer; }
+.rp-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+/* Palec: cele co najmniej 40 px, a czcionka 16 px, bo przy mniejszej iPhone przybliża stronę przy wyborze. */
+@media (pointer: coarse) {
+  .rp-field { min-height: 40px; }
+  #rpSizeBtn { min-width: 44px; min-height: 40px; }
+  /* bez własnego wyglądu Safari pomija min-height (jak .en-select); strzałkę rysujemy sami */
+  .rp-field select {
+    -webkit-appearance: none; appearance: none;
+    min-height: 40px; font-size: 16px; padding: 4px 32px 4px 10px;
+    background-repeat: no-repeat; background-size: 6px 6px; background-position: right 18px center, right 12px center;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  }
+}
 
 .rp-accents { display: inline-flex; gap: 6px; }
 .rp-swatch {
@@ -8542,12 +8548,27 @@ body.rp-active { overflow: hidden; }
 /* Ostateczność, gdy nawet 65% nie wystarcza: łamanie gdziekolwiek. */
 .rp-table.is-tight th, .rp-table.is-tight td { overflow-wrap: anywhere; }
 .rp-table.is-tight .is-token { white-space: normal; }
+/* Szeroka tabela w pasmach (report-layout.js): szerokości kolumn policzone z góry, te same w podglądzie i w druku. */
+.rp-table.is-sized { table-layout: fixed; }
+.rp-table .is-break { overflow-wrap: anywhere; }
+.rp-table tr.rp-group-head > * { border-bottom: 0; padding-bottom: 0; }
+.rp-table tr.rp-group-head > .rp-group { color: var(--rp-accent); }
+/* „Grupa jako wiersz”: kreska dopiero pod ostatnim wierszem pozycji, powtórzone opisy wyszarzone. */
+.rp-table tr.has-more td { border-bottom-color: transparent; }
+.rp-table td.rp-cont { color: var(--rp-muted); }
+.rp-table td.rp-grp { color: var(--rp-accent); font-weight: 600; }
+.rp-band-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3mm; }
+.rp-table + .rp-band-title { margin-top: 5mm; }
+p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
+.rp-band-info { font-weight: 400; font-size: 0.85em; color: var(--rp-muted); }
+.rp-total-line { margin: 2mm 0 0; font-size: 0.8em; font-weight: 600; }
 .rp-shrunk-note { margin: 1.5mm 0 0; }
 .rp-table th, .rp-table td.rp-th { background: #f4f3ef; }
 .rp-page[data-style="classic"] .rp-table th, .rp-page[data-style="classic"] .rp-table td.rp-th,
 .rp-page[data-style="ink"] .rp-table th, .rp-page[data-style="ink"] .rp-table td.rp-th { background: none; }
 .rp-table thead { display: table-header-group; } /* nagłówek powtarzany na każdej stronie */
 .rp-table th, .rp-table td { padding: 1.2mm 2mm; border-bottom: 0.25mm solid var(--rp-line); text-align: left; vertical-align: top; }
+.rp-table[data-fit] th, .rp-table[data-fit] td { padding: 0.35em 0.5em; } /* odstępy maleją razem z czcionką */
 .rp-table th, .rp-table td.rp-th { font-weight: 700; color: var(--rp-muted); border-bottom: 0.4mm solid var(--rp-accent); }
 .rp-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .rp-table td { color: var(--rp-ink); }
@@ -8555,6 +8576,9 @@ body.rp-active { overflow: hidden; }
 /* Nagłówki (np. imiona i nazwiska w tabeli krzyżowej) zawijają się zamiast nachodzić na siebie. */
 .rp-table th { hyphens: manual; } /* bez dzielenia wyrazów („(pu-ste)”) — zawijanie tylko na spacjach */
 .rp-table tr { break-inside: avoid; }
+/* „Podziel na strony”: jedna kartka = jeden taki blok (rpCutPages). */
+.rp-band-page { break-inside: avoid; }
+.rp-band-page.is-new { break-before: page; }
 .rp-data .rp-table { font-size: 0.78em; }
 /* Tylko tabela DANYCH może przechodzić przez strony (bywa długa). Małe tabele (statystyki,
    przegląd kolumn) trzymają się razem z nagłówkiem — inaczej tytuł zostaje sam na dole strony. */
@@ -8619,17 +8643,8 @@ body.rp-active { overflow: hidden; }
 .rp-page[data-style="ink"] .rp-bar-fill { background: #777; border-radius: 0; }
 .rp-page[data-style="ink"] .rp-list li.is-warn::marker { color: #000; }
 
-/* ── Druk: tylko kartka, bez skali i cieni. Własna nazwana strona bez marginesów
-   (margines to padding kartki), więc wydruk = podgląd. Przeglądarki bez nazwanych
-   stron dostaną zwykły margines z @page wyżej — kartka wtedy jest tylko trochę węższa. */
-/* Góra/dół KAŻDEJ strony — z dala od martwej strefy drukarki. Trzy nazwane strony = trzy
-   opcje „Marginesy” (wartości = RP_MARGINS w report.js). Boki robi padding kartki. */
-@page rpA4-narrow { size: A4; margin: 12.7mm 0; }
-@page rpA4-normal { size: A4; margin: 20mm 0; }
-@page rpA4-wide { size: A4; margin: 25.4mm 0; }
-@page rpA4-narrow-l { size: A4 landscape; margin: 12.7mm 0; }
-@page rpA4-normal-l { size: A4 landscape; margin: 20mm 0; }
-@page rpA4-wide-l { size: A4 landscape; margin: 25.4mm 0; }
+/* ── Druk: tylko kartka, bez skali i cieni, więc wydruk = podgląd. Orientację i margines góra/dół
+   KAŻDEJ strony ustawia zwykła reguła @page z report.js (rpSetPrintPage), boki robi padding kartki. */
 @media print {
   body.rp-printing > *:not(#reportOverlay) { display: none !important; }
   body.rp-printing { overflow: visible !important; background: #fff !important; }
@@ -8645,7 +8660,6 @@ body.rp-active { overflow: hidden; }
   body.rp-printing .rp-stage { display: block !important; overflow: visible !important; padding: 0 !important; }
   body.rp-printing .rp-sheet-wrap { width: auto !important; height: auto !important; }
   body.rp-printing .rp-page {
-    page: rpA4-normal;
     position: static !important;
     transform: none !important;
     box-shadow: none !important;
@@ -8659,11 +8673,6 @@ body.rp-active { overflow: hidden; }
   body.rp-printing .rp-gap-row,
   body.rp-printing .rp-head-repeat,
   body.rp-printing .rp-sheet-band { display: none !important; }
-  body.rp-printing .rp-page[data-margin="narrow"] { page: rpA4-narrow; }
-  body.rp-printing .rp-page[data-margin="wide"] { page: rpA4-wide; }
-  body.rp-printing .rp-page[data-orient="landscape"] { page: rpA4-normal-l; }
-  body.rp-printing .rp-page[data-orient="landscape"][data-margin="narrow"] { page: rpA4-narrow-l; }
-  body.rp-printing .rp-page[data-orient="landscape"][data-margin="wide"] { page: rpA4-wide-l; }
   body.rp-printing .rp-title:focus { background: none; box-shadow: none; }
   @media (hover: hover) {
     body.rp-printing .rp-title:hover { background: none; box-shadow: none; }

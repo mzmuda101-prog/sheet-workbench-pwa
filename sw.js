@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.42";
+const CACHE_VERSION = "v1.16.45";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -105,6 +105,7 @@ const SHELL_ASSETS = [
   `./app/local-ai.js?v=${ASSET_V}`,
   `./app/local-ai-worker.js?v=${ASSET_V}`,
   `./app/nl-query.js?v=${ASSET_V}`,
+  `./app/report-layout.js?v=${ASSET_V}`,
   `./app/report.js?v=${ASSET_V}`,
   `./app/freeze-pane.js?v=${ASSET_V}`,
   `./app/app-frame.js?v=${ASSET_V}`,

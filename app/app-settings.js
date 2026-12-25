@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.45", pl: [
+    "Raport pokazuje całą szeroką tabelę, a nie tylko pierwsze 8 kolumn. Powtarzające się grupy, na przykład cykle albo kwartały, układa w wierszach. Możesz też wybrać „Bloki pod spodem”.",
+    "Szeroka tabela w PDF i na wydruku dzieli się na czytelne strony. Na każdej są nazwy kolumn i kolumna, po której poznasz wiersz, a puste strony znikają.",
+    "W „Układ” wybierasz, czy tabelę podzielić na strony, ułożyć grupy w wierszach, czy zmieścić ją na szerokość jednej strony.",
+    "Orientacja „Auto” sama dobiera kartkę pionową albo poziomą, a wydruk wychodzi taki jak w podglądzie. ⌘P (Ctrl+P w Windows) od razu drukuje tabelę.",
+  ], en: [
+    "The report shows the whole wide table, not just the first 8 columns. Repeating groups, such as cycles or quarters, are laid out as rows. You can also choose “Blocks below each other”.",
+    "A wide table in PDF and print is split into readable pages. Each one has the column names and the column that identifies the row, and empty pages are left out.",
+    "In “Layout” you choose whether to split the table into pages, lay the groups out as rows, or fit it to the width of one page.",
+    "The “Auto” orientation picks portrait or landscape for you, and the printout matches the preview. ⌘P (Ctrl+P on Windows) prints the table right away.",
+  ] },
   { v: "v1.16.42", pl: [
     "Tab na zaznaczonej komórce przechodzi do komórki obok, a Shift+Tab wraca, także bez wpisywania. Z tabeli wychodzisz klawiaturą tak: Esc, potem Tab.",
     "Zakres, który dotyka scalonej komórki, obejmuje ją całą. Delete czyści też taką komórkę, a nigdy niczego, co nie jest podświetlone.",
