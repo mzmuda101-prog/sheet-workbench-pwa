@@ -581,7 +581,15 @@ var sheetEditUi = (() => {
   });
   // Zamknięty edytor (Esc / zatwierdzenie) → pasek wraca do stanu komórki. Woła to edytor (ui-controls.js), bo Safari
   // przy usunięciu pola nie wysyła focusout i pasek trzymał porzucony tekst.
-  const entryClosed = () => setTimeout(() => { fxCellKey = ""; sync(); }, 0);
+  // Kto w tej chwili już pisze w pasku, temu nie podmieniamy tekstu na starą treść komórki.
+  const entryClosed = () => {
+    const before = fxInput?.value;
+    setTimeout(() => {
+      if (fxInput && document.activeElement === fxInput && fxInput.value !== before) return;
+      fxCellKey = "";
+      sync();
+    }, 0);
+  };
 
   // ── pole nazwy: skok do adresu ─────────────────────────────────────────────
   function goToRef(text) {
