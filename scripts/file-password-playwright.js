@@ -17,6 +17,8 @@ const VIEW = process.env.VIEW || "desktop";
 const LABEL = `plik z hasłem (${ENGINE}, ${VIEW})`;
 const PASS = "Zażółć gęślą 1 "; // polskie znaki i spacja na końcu
 const TEXT = "Brzęczyszczykiewicz";
+const SHEET = "ZwolnieniaPoufne"; // nazwa arkusza też jest treścią pliku
+const RULE = "KowalskiTajny"; // nazwisko wpisane w regułach anonimizacji
 const fails = [];
 const ok = (name, got, want = true) => {
   const good = JSON.stringify(got) === JSON.stringify(want);
@@ -39,26 +41,26 @@ const server = http.createServer((q, r) => {
 (async () => {
   const { loadOfficeCrypt } = await import("../rust/office-crypt/office-crypt.mjs");
   const crypt = await loadOfficeCrypt(fs.readFileSync(path.join(ROOT, "rust/office-crypt/office-crypt.wasm")));
-  const book = (rows) => {
+  const book = (rows, sheet = "Dane") => {
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows, { cellDates: true }), "Dane");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows, { cellDates: true }), sheet);
     return new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
   };
   const b64 = (bytes) => Buffer.from(bytes).toString("base64");
   const names = ["Osoba", TEXT, "Nowak", "Kowalska", "Lis", "Wilk"];
-  const PLAIN = book(names.map((n, i) => (i ? [n, i * 10, new Date(2026, 2, i)] : [n, "Kwota", "Data"])));
+  const PLAIN = book(names.map((n, i) => (i ? [n, i * 10, new Date(2026, 2, i)] : [n, "Kwota", "Data"])), SHEET);
   const LOCKED = await crypt.encrypt(PLAIN, PASS);
   const OTHER = book([["Inny", "Plik"], ["jawny", 70]]);
   const STANDARD = fs.readFileSync(path.join(ROOT, "rust/office-crypt/fixtures/protect.xlsx"));
   const broken = Uint8Array.from(LOCKED);
   broken[Math.floor(broken.length / 2)] ^= 0xff;
   // co naprawdę jest w zapisanym pliku: [otwiera się hasłem, B2]
-  const inside = async (bytes) => {
+  const inside = async (bytes, sheet = SHEET) => {
     if (bytes[0] !== 0xd0) return ["JAWNY"];
     const zip = await crypt.decrypt(Uint8Array.from(bytes), PASS).catch((e) => e.code);
     if (typeof zip === "string") return [zip];
     await JSZip.loadAsync(zip, { checkCRC32: true });
-    return ["z hasłem", XLSX.read(zip).Sheets.Dane.B2?.v];
+    return ["z hasłem", XLSX.read(zip).Sheets[sheet].B2?.v];
   };
 
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -69,7 +71,9 @@ const server = http.createServer((q, r) => {
   const context = await browser.newContext({ locale: "pl-PL", acceptDownloads: true, viewport: size, ...(VIEW === "desktop" ? {} : { hasTouch: true, ...(VIEW === "phone" && { isMobile: true }) }) });
   await context.addInitScript(() => {
     localStorage.setItem("introPlayed", "true");
-    const D = window.D = { files: {}, shared: [] };
+    const interval = window.setInterval; // licznik czasu Workera (co 1 s) test potrafi też popchnąć sam
+    window.setInterval = /** @type {any} */ ((f, ms, ...a) => { if (ms === 1000) window.tick = (n) => { while (n--) f(); }; return interval(f, ms, ...a); });
+    const D = window.D = { files: {}, shared: [], writes: 0 };
     // klasa, bo „Ostatnio otwierane” i szkic zapisują uchwyt w IndexedDB, a ta nie przyjmie obiektu z funkcjami
     class Handle {
       constructor(name) { this.kind = "file"; this.name = name; }
@@ -79,8 +83,10 @@ const server = http.createServer((q, r) => {
       async getFile() { return new File([D.files[this.name]], this.name); }
       async createWritable() {
         if (D.failWrite) throw new DOMException("dysk", "NotAllowedError");
-        const parts = [];
-        return { write: async (x) => { parts.push(x); }, close: async () => { D.files[this.name] = new Uint8Array(await new Blob(parts).arrayBuffer()); } };
+        if (D.lock && D.writing) throw new DOMException("zajęty", "NoModificationAllowedError");
+        const parts = [], wait = ++D.writes === 1 && D.slowFirst ? 500 : 20;
+        D.writing = true;
+        return { write: async (x) => { parts.push(x); }, close: async () => { await new Promise((r) => setTimeout(r, wait)); D.writing = false; D.files[this.name] = new Uint8Array(await new Blob(parts).arrayBuffer()); } };
       }
     }
     D.handle = (name) => new Handle(name);
@@ -91,7 +97,13 @@ const server = http.createServer((q, r) => {
         if (handle) D.files[name] = T.bytes(b);
         window.opening = handleFile(new File([T.bytes(b)], name, { lastModified: 1 }), handle ? D.handle(name) : null).then((r) => { if (r) openDefaultSheet(); return !!r; });
       },
-      edit(v) { workbook.Sheets.Dane.B2 = { t: "n", v, w: String(v) }; pendingSheetEdits("Dane").B2 = { t: "n", v }; pendingSheetEdits("Dane").C2 = { t: "d", v: new Date(2026, 4, 5, 6, 7) }; setDirtyState(true); },
+      edit(v) { const n = workbook.SheetNames[0]; workbook.Sheets[n].B2 = { t: "n", v, w: String(v) }; pendingSheetEdits(n).B2 = { t: "n", v }; pendingSheetEdits(n).C2 = { t: "d", v: new Date(2026, 4, 5, 6, 7) }; setDirtyState(true); },
+      async drafts() {
+        const db = await new Promise((r) => { const q = indexedDB.open("swb-drafts"); q.onsuccess = () => r(q.result); });
+        const n = await new Promise((r) => { const q = db.transaction("drafts").objectStore("drafts").count(); q.onsuccess = () => r(q.result); });
+        db.close();
+        return n;
+      },
       toasts: () => [...document.querySelectorAll(".toast")].map((x) => x.textContent).join(" | "),
     };
   });
@@ -117,7 +129,7 @@ const server = http.createServer((q, r) => {
     if (r) { await page.waitForFunction(() => baseRows.length > 0); await settled(page); }
     return r;
   };
-  const isOpen = (page) => page.evaluate(() => [currentFileName, workbook?.Sheets.Dane?.A2?.v, workbook?.Sheets.Dane?.B2?.v, hasUnsavedChanges]);
+  const isOpen = (page) => page.evaluate(() => [currentFileName, workbook?.Sheets[workbook.SheetNames[0]]?.A2?.v, workbook?.Sheets[workbook.SheetNames[0]]?.B2?.v, hasUnsavedChanges]);
   // zapis przyciskiem „Zapisz”; zwraca zapisane bajty z „dysku” albo z pobrania, null = nic nie wyszło
   const save = async (page, name, { as = false } = {}) => {
     const had = downloads.length;
@@ -177,6 +189,7 @@ const server = http.createServer((q, r) => {
     return { found: [...found].sort(), looked: looked > 100 };
   }, words);
 
+  const SECRETS = [TEXT, PASS.trim(), SHEET, RULE];
   let page = await start();
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload(); // od tej chwili stronę obsługuje service worker
@@ -194,7 +207,28 @@ const server = http.createServer((q, r) => {
   ok("zwykły plik zapisuje się jak dotąd, bez hasła", [plainSaved[0], plainSaved[1]], [0x50, 0x4b]);
 
   // jawna kopia zwykłego pliku na liście „Ostatnio otwierane” jest w porządku; dalej liczy się tylko plik z hasłem
-  await page.locator("#recentFiles").evaluate(() => new Promise((r) => { const q = indexedDB.open("swb-recent"); q.onsuccess = () => { const x = q.result.transaction(["meta", "bytes"], "readwrite"); x.objectStore("meta").clear(); x.objectStore("bytes").clear(); x.oncomplete = () => { q.result.close(); r(); }; }; }));
+  const clearRecent = () => new Promise((r) => { const q = indexedDB.open("swb-recent"); q.onsuccess = () => { const x = q.result.transaction(["meta", "bytes"], "readwrite"); x.objectStore("meta").clear(); x.objectStore("bytes").clear(); x.oncomplete = () => { q.result.close(); r(null); }; }; });
+  await page.locator("#recentFiles").evaluate(clearRecent);
+
+  // ── okno anonimizacji otwarte jeszcze przy zwykłym pliku ──
+  await page.evaluate(() => { window.confirmDiscardChanges = async () => true; swbAnon.open({ scope: "sheet" }); });
+  await open(page, LOCKED, "wczesniej.xlsx");
+  await page.locator("#anonScanBtn").click();
+  await page.locator("#anonModal .anon-rules summary").click();
+  await page.locator("#anonModal textarea").first().fill(RULE);
+  const profileAsked = async () => { // true = pojawiło się pytanie o nazwę profilu, czyli zapis szedłby dalej
+    await page.locator("#anonProfileSave").click();
+    await page.waitForTimeout(100);
+    const asked = await page.locator(".app-dialog").count() > 0;
+    if (asked) { await click(page, "Anuluj"); await closed(page); }
+    return asked;
+  };
+  ok("reguły i profil: plik z hasłem otwarty pod oknem anonimizacji", [await profileAsked(), (await leaks(page, SECRETS)).found], [false, []]);
+  await open(page, OTHER, "zwykly.xlsx", { password: null });
+  await page.locator("#anonModal").getByText("Cały plik", { exact: true }).click(); // zapis ustawień okna już przy zwykłym pliku
+  ok("…reguły z pliku z hasłem nie zapisują się też później, przy zwykłym pliku", [await profileAsked(), (await leaks(page, SECRETS)).found.filter((x) => !x.endsWith("jawny plik"))], [false, []]);
+  await page.evaluate(() => { swbAnon.close(); T.edit(5); });
+  await page.locator("#recentFiles").evaluate(clearRecent);
 
   // ── złe hasło i druga próba w tym samym oknie ──
   await page.evaluate((b) => T.open(b, "tajne.xlsx"), b64(LOCKED));
@@ -210,10 +244,29 @@ const server = http.createServer((q, r) => {
   await field(page).press("Enter");
   await page.waitForFunction(() => /Złe hasło/.test(document.querySelector(".app-dialog-error:not([hidden])")?.textContent || ""));
   await shot(page, "zle-haslo");
+  ok("po złym haśle pole jest puste, ma fokus i jest powiązane z komunikatem", await page.evaluate(() => {
+    const f = window.__field = /** @type {HTMLInputElement} */ (document.querySelector(".app-dialog-password input"));
+    return [f.value, document.activeElement === f, document.getElementById(f.getAttribute("aria-describedby") || "")?.textContent.includes("Złe hasło")];
+  }), ["", true, true]);
+  const keyboard = (height, top) => page.evaluate(async ([h, y]) => { // klawiatura ekranowa; zmierzone w Safari na iOS 18: innerHeight maleje razem z nią (436 przy 390 widocznych z 659)
+    const vv = window.visualViewport;
+    if (h) { Object.defineProperty(vv, "height", { configurable: true, get: () => h }); Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => y }); window.__inner ||= Object.getOwnPropertyDescriptor(window, "innerHeight"); Object.defineProperty(window, "innerHeight", { configurable: true, get: () => h + 46 }); } else { delete vv.height; delete vv.offsetTop; if (window.__inner) Object.defineProperty(window, "innerHeight", window.__inner); }
+    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    const box = document.querySelector(".app-dialog-password");
+    const parts = ["input", ".app-dialog-error", ".btn[data-kind=primary]", ".btn[data-kind=secondary]"].map((q) => box.querySelector(q).getBoundingClientRect());
+    return { visible: parts.every((x) => x.height > 0 && x.top >= y && x.bottom <= y + (h || innerHeight)), style: box.getAttribute("style") || "", close: box.querySelector(".modal-close").getBoundingClientRect().height };
+  }, [height, top]);
+  if (VIEW !== "desktop") {
+    const flat = await keyboard(0, 0);
+    ok("okno hasła nad klawiaturą ekranową: pole, komunikat i oba przyciski", [(await keyboard(size.height - 340, 0)).visible, (await keyboard(size.height - 340, 90)).visible], [true, true]);
+    await shot(page, "klawiatura");
+    ok("po schowaniu klawiatury okno wraca na miejsce, a ✕ ma co najmniej 36 px", [await keyboard(0, 0), flat.close >= 36], [flat, true]);
+  }
   ok("złe hasło: to samo okno, dokument obok nietknięty", [await page.locator(".app-dialog").count(), (await isOpen(page))[0]], [1, "zwykly.xlsx"]);
   await field(page).fill(PASS);
   await field(page).press("Enter");
   ok("dobre hasło z polskimi znakami i spacją otwiera plik", [await page.evaluate(() => window.opening), await isOpen(page)], [true, ["tajne.xlsx", TEXT, 10, false]]);
+  ok("hasło nie zostaje w polu zamkniętego okna", await page.evaluate(() => __field.value), "");
   await page.waitForFunction(() => baseRows.length > 0); await settled(page);
 
   // ── codzienna praca: szukanie, widok, Wpisywanie, Spisywanie, szkic ──
@@ -230,17 +283,24 @@ const server = http.createServer((q, r) => {
     const again = trDone.size; closeTranscribe();
     return [done, again, said];
   }, note), [2, 2, true]);
+  ok("blokada kolumn i ręczne kolumny cyklu działają do zamknięcia karty", await page.evaluate(() => {
+    setSheetFrozenCols(1); smartWriteOverride({ startIdx: "1" }); setFocusedCell("wide:1", 0); swbSessionResume.saveNow();
+    freezeFirstColEl.checked = false; restoreSheetFreeze(currentSheetName);
+    return [freezeFirstColEl.checked, smartReadOverride()?.startIdx];
+  }), [true, "1"]);
+  await page.evaluate(() => { smartClearOverride(); smartWriteOverride({ endIdx: "2" }); });
   await page.evaluate(() => swbEntry.open());
   await page.locator("#enTargetInput").fill(TEXT);
   await page.waitForTimeout(450); // zapis kartki po 300 ms
   await page.evaluate(() => swbEntry.close());
   await page.evaluate(async () => { swbAnon.open({ scope: "sheet" }); });
   await page.locator("#anonScanBtn").click();
-  await page.locator("#anonModal .anon-rules summary").click();
+  await page.locator("#anonModal .anon-rules").evaluate((d) => { /** @type {HTMLDetailsElement} */ (d).open = true; });
   await page.locator("#anonModal textarea").first().fill(TEXT); // „zawsze zasłaniaj” z nazwiskiem z pliku
   await page.evaluate(() => swbAnon.close());
   await page.evaluate(async () => { T.edit(99); swbDrafts.saveImmediately(); await swbDrafts._flush(); });
-  const afterWork = await leaks(page, [TEXT, PASS.trim()]);
+  const afterWork = await leaks(page, SECRETS);
+  ok("„Kopia ustawień”: bez nazw arkuszy, haseł i reguł z pliku z hasłem", await page.evaluate((words) => words.filter((w) => JSON.stringify(swbBackupCollect()).includes(w)), SECRETS), []);
   ok("po pracy, z żywym szkicem: ani treści, ani hasła w pamięci przeglądarki", afterWork, { found: [], looked: true });
   ok("szkic jest, zaszyfrowany", await page.evaluate(async () => { const db = await new Promise((r) => { const q = indexedDB.open("swb-drafts"); q.onsuccess = () => r(q.result); }); const recs = await new Promise((r) => { const q = db.transaction("drafts").objectStore("drafts").getAll(); q.onsuccess = () => r(q.result); }); db.close(); return recs.map((x) => [x.fileName, Object.keys(x.data), x.locked[0]]); }), [["tajne.xlsx", ["changes"], 0xd0]]);
 
@@ -261,12 +321,12 @@ const server = http.createServer((q, r) => {
   await field(page).fill(PASS);
   await click(page, "Otwórz");
   await page.waitForFunction(() => workbook && hasUnsavedChanges && baseRows.length > 0); await settled(page);
-  ok("Przywróć: wraca zmiana, data i hasło", await page.evaluate(() => [workbook.Sheets.Dane.B2.v, pendingEdits.Dane.C2.v instanceof Date && pendingEdits.Dane.C2.v.getHours(), typeof swbFilePassword]), [99, 6, "string"]);
+  ok("Przywróć: wraca zmiana, data i hasło", await page.evaluate(() => [workbook.Sheets.ZwolnieniaPoufne.B2.v, pendingEdits.ZwolnieniaPoufne.C2.v instanceof Date && pendingEdits.ZwolnieniaPoufne.C2.v.getHours(), typeof swbFilePassword]), [99, 6, "string"]);
 
   // ── zapis ──
   ok("zapis po przywróceniu: dalej z hasłem i ze zmianą", await inside(await save(page, "tajne.xlsx", { as: true })), ["z hasłem", 99]);
   await page.waitForTimeout(300);
-  ok("po zapisie: pamięć przeglądarki czysta, szkicu nie ma", [await leaks(page, [TEXT, PASS.trim()]), await page.evaluate(async () => (await swbRecent._list()).length > 0)], [{ found: [], looked: true }, true]);
+  ok("po zapisie: pamięć przeglądarki czysta, szkicu nie ma", [await leaks(page, SECRETS), await page.evaluate(async () => (await swbRecent._list()).length > 0)], [{ found: [], looked: true }, true]);
 
   // ── „Ostatnio otwierane”: kopia jest zapisaną wersją i pyta o hasło ──
   await page.evaluate(() => { window.confirmDiscardChanges = async () => true; });
@@ -283,10 +343,10 @@ const server = http.createServer((q, r) => {
   await page.evaluate(() => T.edit(7));
   ok("Zapisz w miejscu nadpisuje oryginał zaszyfrowanym plikiem", [await inside(await save(page, "umowa.xlsx")), await page.evaluate(() => hasUnsavedChanges)], [["z hasłem", 7], false]);
   await page.evaluate(async () => { sheetEditUi.setMode("edit"); setFocusedCell("wide:1", 0); await swbRowOpsUi.run("ins", "row", "before"); });
-  await page.waitForFunction(() => workbook.Sheets.Dane.B3?.v === 7 && !swbSheetOpsUi.isBusy()); await settled(page);
+  await page.waitForFunction(() => workbook.Sheets.ZwolnieniaPoufne.B3?.v === 7 && !swbSheetOpsUi.isBusy()); await settled(page);
   ok("wstawiony wiersz: zapis dalej z hasłem", (await inside(await save(page, "umowa.xlsx")))[0], "z hasłem");
   await page.evaluate(() => undoLast());
-  await page.waitForFunction(() => workbook.Sheets.Dane.B2?.v === 7 && !swbSheetOpsUi.isBusy()); await settled(page);
+  await page.waitForFunction(() => workbook.Sheets.ZwolnieniaPoufne.B2?.v === 7 && !swbSheetOpsUi.isBusy()); await settled(page);
   ok("Cofnij wstawienia i zapis: dalej z hasłem", await inside(await save(page, "umowa.xlsx")), ["z hasłem", 7]);
 
   const failSeal = (on) => page.evaluate((x) => { if (x) { window.__run = swbOfficeCrypt.run; swbOfficeCrypt.run = async (op, ...a) => { if (op === "encrypt") throw Object.assign(new Error("test"), { code: "failed" }); return window.__run(op, ...a); }; } else swbOfficeCrypt.run = window.__run; }, on);
@@ -294,11 +354,117 @@ const server = http.createServer((q, r) => {
   await failSeal(true);
   let had = downloads.length;
   await save(page, "umowa.xlsx"); await save(page, "umowa.xlsx", { as: true });
-  ok("błąd szyfrowania: nic zapisane, nic pobrane, zmiany zostają", [downloads.length - had, await page.evaluate(() => [JSON.stringify(D.before) === JSON.stringify(Array.from(D.files["umowa.xlsx"])), hasUnsavedChanges, workbook.Sheets.Dane.B2.v, T.toasts().includes("nic nie zapisano")])], [0, [true, true, 8, true]]);
+  ok("błąd szyfrowania: nic zapisane, nic pobrane, zmiany zostają", [downloads.length - had, await page.evaluate(() => [JSON.stringify(D.before) === JSON.stringify(Array.from(D.files["umowa.xlsx"])), hasUnsavedChanges, workbook.Sheets.ZwolnieniaPoufne.B2.v, T.toasts().includes("nic nie zapisano")])], [0, [true, true, 8, true]]);
   await page.evaluate(() => { T.edit(8); swbDrafts.saveImmediately(); return swbDrafts._flush(); });
-  ok("błąd szyfrowania: szkic też nie wychodzi jawnie", (await leaks(page, [TEXT, PASS.trim()])).found, []);
+  ok("błąd szyfrowania: szkic też nie wychodzi jawnie", (await leaks(page, SECRETS)).found, []);
+  // „Odśwież” → „Nie zapisuj”: obiecuje, że zmiany zostaną w szkicu
+  const reload = async () => {
+    await page.evaluate(() => { window.leave = confirmReloadWithUnsaved(); });
+    await click(page, "Nie zapisuj");
+    const how = await page.evaluate(() => Promise.race([window.leave.then((r) => (r ? "odświeża" : "zostaje")), new Promise((r) => { const i = setInterval(() => { if (/przepadną/.test(document.querySelector(".app-dialog-unsaved")?.textContent || "")) { clearInterval(i); r("pyta drugi raz"); } }, 50); })]));
+    if (how === "pyta drugi raz") { await click(page, "Anuluj"); await page.evaluate(() => window.leave); }
+    return [how, await page.evaluate(() => { const was = reloadConfirmed; reloadConfirmed = false; return was; })];
+  };
+  ok("odświeżenie, gdy szkicu nie da się zaszyfrować: ostrzega, że zmiany przepadną", await reload(), ["pyta drugi raz", false]);
   await failSeal(false);
+  ok("odświeżenie z dobrym szkicem: bez drugiego pytania", await reload(), ["odświeża", true]);
   ok("następna próba zapisuje", await inside(await save(page, "umowa.xlsx")), ["z hasłem", 8]);
+  // ── dwa zapisy naraz ──
+  // Pierwszy zapis kończyłby się po drugim (wolne szyfrowanie albo dysk). Wynik: [niezapisane?, szkice, B2 na „dysku”, pobrania]
+  const quickSaves = async (name, steps, { failSecond = false, lock = false } = {}) => {
+    const before = downloads.length;
+    const state = await page.evaluate(async ([list, fails, locked]) => {
+      const run = swbOfficeCrypt.run;
+      let n = 0;
+      swbOfficeCrypt.run = async (op, ...a) => {
+        if (op !== "encrypt") return run(op, ...a);
+        const me = ++n;
+        if (me === 1) await new Promise((r) => setTimeout(r, 500));
+        if (fails && me === 2) throw Object.assign(new Error("test"), { code: "failed" });
+        return run(op, ...a);
+      };
+      Object.assign(D, { writes: 0, slowFirst: swbFilePassword === null, lock: locked });
+      const jobs = [];
+      for (const [value, how] of list) {
+        if (value) T.edit(value);
+        jobs.push(how === "as" ? saveWorkbookAs() : saveWorkbook());
+        await new Promise((r) => setTimeout(r, locked ? 0 : 120));
+      }
+      await Promise.all(jobs);
+      Object.assign(D, { slowFirst: false, lock: false });
+      swbOfficeCrypt.run = run;
+      swbDrafts.saveImmediately(); await swbDrafts._flush();
+      return [hasUnsavedChanges, await T.drafts()];
+    }, [steps, failSecond, lock]);
+    await page.waitForTimeout(150);
+    const disk = Uint8Array.from(await page.evaluate((x) => Array.from(D.files[x]), name));
+    const value = disk[0] === 0x50 ? XLSX.read(disk).Sheets.Dane.B2.v : (await inside(disk))[1];
+    return [...state, value, downloads.length - before];
+  };
+  ok("dwa szybkie zapisy: na dysku zostaje nowsza zmiana", await quickSaves("umowa.xlsx", [[20], [21]]), [false, 0, 21, 0]);
+  ok("dwa szybkie zapisy, drugi bez szyfrowania: nowsza zmiana jest niezapisana i ma szkic", await quickSaves("umowa.xlsx", [[22], [23]], { failSecond: true }), [true, 1, 22, 0]);
+  ok("podwójne ⌘S: jeden zapis, bez kopii ratunkowej", [await quickSaves("umowa.xlsx", [[24], [0]], { lock: true }), await page.evaluate(() => D.writes)], [[false, 0, 24, 0], 1]);
+  if (await page.evaluate(() => canFSA)) ok("Zapisz i zaraz Zapisz jako: wygrywa nowsza zmiana", await quickSaves("umowa.xlsx", [[25], [26, "as"]]), [false, 0, 26, 0]);
+  ok("dwa zapisy szkicu naraz: czekanie obejmuje oba", await page.evaluate(async () => {
+    const run = swbOfficeCrypt.run;
+    let busy = 0, n = 0;
+    swbOfficeCrypt.run = async (...a) => { busy++; try { await new Promise((r) => setTimeout(r, ++n === 1 ? 50 : 400)); return await run(...a); } finally { busy--; } };
+    T.edit(27); swbDrafts.saveImmediately(); T.edit(28); swbDrafts.saveImmediately();
+    while (n < 2 || busy > 1) await new Promise((r) => setTimeout(r, 10)); // pierwszy szkic gotowy, drugi jeszcze się szyfruje
+    await new Promise((r) => setTimeout(r, 60));
+    await swbDrafts._flush();
+    const left = busy;
+    swbOfficeCrypt.run = run;
+    return left;
+  }), 0);
+
+  ok("edycja cofnięta w czasie szyfrowania szkicu nie wraca w szkicu", await page.evaluate(async () => {
+    const run = swbOfficeCrypt.run;
+    await swbDrafts._flush();
+    swbOfficeCrypt.run = async (...a) => { await new Promise((r) => setTimeout(r, 300)); return run(...a); };
+    T.edit(29); swbDrafts.saveImmediately();
+    await new Promise((r) => setTimeout(r, 30));
+    const kept = pendingEdits, over = swbSavedOver;
+    pendingEdits = {}; swbSavedOver = false; // cofnięte do stanu z pliku
+    swbDrafts.saveImmediately(); await swbDrafts._flush();
+    swbOfficeCrypt.run = run;
+    pendingEdits = kept; swbSavedOver = over;
+    return T.drafts();
+  }), 0);
+  ok("„Usuń zapamiętane” w Spisywaniu czyści też pamięć karty, gdy localStorage jest zablokowany", await page.evaluate(() => {
+    const real = Storage.prototype.removeItem;
+    trSecret.take({ ["x" + trSecret.mark()]: 1 });
+    const before = Object.keys(trSecret.join({})).length > 0;
+    Storage.prototype.removeItem = () => { throw new Error("zablokowane"); };
+    try { trClearAllScopes(); } finally { Storage.prototype.removeItem = real; }
+    return [before, Object.keys(trSecret.join({})).length];
+  }), [true, 0]);
+  await page.evaluate(() => { // Worker, który milczy; zegar aplikacji przesuwa test
+    window.__Worker = Worker;
+    window.Worker = /** @type {any} */ (class { postMessage(m) { window.asked = m; } terminate() { window.ended = true; } });
+    T.edit(30); D.before = Array.from(D.files["umowa.xlsx"]);
+  });
+  await page.evaluate(() => swbOfficeCrypt._drop());
+  had = downloads.length;
+  ok("Worker milczy: jasny komunikat, nic nie zapisane, zmiana zostaje", await page.evaluate(async () => {
+    window.saving = saveWorkbook();
+    while (!window.asked) await new Promise((r) => setTimeout(r, 20));
+    tick(50); const early = !!window.ended; tick(20);
+    await window.saving;
+    return [early, window.ended, hasUnsavedChanges, JSON.stringify(D.before) === JSON.stringify(Array.from(D.files["umowa.xlsx"])), T.toasts().includes("nie odpowiada")];
+  }), [false, true, true, true, true]);
+  ok("duży plik dostaje więcej czasu", await page.evaluate(async () => {
+    swbOfficeCrypt._drop();
+    window.asked = window.ended = null;
+    const job = swbOfficeCrypt.run("decrypt", new Uint8Array(30e6), "x").catch((e) => e.code);
+    tick(180);
+    const early = !!window.ended;
+    tick(60);
+    return [early, await job];
+  }), [false, "timeout"]);
+  await page.evaluate(() => { window.Worker = window.__Worker; swbOfficeCrypt._drop(); });
+  ok("po przerwaniu następny zapis dostaje nowego Workera", [downloads.length - had, await inside(await save(page, "umowa.xlsx"))], [0, ["z hasłem", 30]]);
+
   await page.evaluate(() => { T.edit(9); D.failWrite = true; });
   had = downloads.length;
   const rescue = await save(page, "umowa.xlsx");
@@ -319,6 +485,17 @@ const server = http.createServer((q, r) => {
   await click(page, "Utwórz bez hasła");
   ok("po zgodzie CSV powstaje", /\.csv$/.test((await csv).suggestedFilename()));
 
+  // ── druk przeglądarki (⌘P): z jego okna też powstaje PDF ──
+  await page.evaluate(() => { window.printed = 0; window.print = () => { printed++; dispatchEvent(new Event("beforeprint")); dispatchEvent(new Event("afterprint")); }; });
+  const pressPrint = () => page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "p", metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })));
+  ok("⌘P przy pliku z hasłem najpierw pyta", [await pressPrint(), await box(page).locator(".modal-title").textContent()], [false, "Kopia bez hasła"]);
+  await click(page, "Anuluj"); await closed(page);
+  await pressPrint(); await click(page, "Utwórz bez hasła"); await closed(page);
+  await page.waitForFunction(() => printed > 0);
+  ok("Anuluj nie drukuje, zgoda drukuje raz i bez drugiej uwagi", await page.evaluate(() => [printed, T.toasts().includes("bez hasła")]), [1, false]);
+  await page.evaluate(() => window.print()); // Plik → Drukuj: okna aplikacji pokazać się nie da
+  ok("druk z menu przeglądarki: uwaga, że wydruk i PDF są bez hasła", await page.evaluate(() => T.toasts().includes("bez hasła")));
+
   // ── stary format, dwie karty, następny plik ──
   ok("stary format Standard otwiera się", await open(page, STANDARD, "stary.xlsx", { password: "VelvetSweatshop" }));
   const old = await save(page, "stary.xlsx", { as: true });
@@ -329,9 +506,31 @@ const server = http.createServer((q, r) => {
   const other = await save(page2, "zwykly2.xlsx", { as: true });
   ok("druga karta ze zwykłym plikiem nie dostaje hasła", [other[0], await page2.evaluate(() => swbFilePassword)], [0x50, null]);
   await page2.close();
+  // tuż po podmianie pliku, zanim wczyta się arkusz, nazwa arkusza jest jeszcze stara
+  await open(page, LOCKED, "tajne.xlsx");
+  await page.evaluate(async (b) => { await handleFile(new File([T.bytes(b)], "zwykly3.xlsx")); swbSessionResume.saveNow(); setSheetFrozenCols(1); smartWriteOverride({ startIdx: "1" }); }, b64(OTHER));
+  ok("zmiana pliku: stara nazwa arkusza nie trafia do pamięci pod zwykłym plikiem", (await leaks(page, SECRETS)).found.filter((x) => !x.endsWith("jawny plik")), []);
   await open(page, OTHER, "zwykly3.xlsx", { password: null });
+  ok("zwykły plik: ⌘P jak dotąd należy do przeglądarki", await pressPrint());
   ok("zwykły plik po pliku z hasłem: bez hasła, eksport bez pytania", [(await save(page, "zwykly3.xlsx", { as: true }))[0], await page.evaluate(async () => [swbFilePassword, await swbConfirmPlainCopy()])], [0x50, [null, true]]);
   ok("skaner wycieków widzi zwykły plik (kontrola samego testu)", (await leaks(page, [TEXT])).found.some((x) => x.endsWith("jawny plik")));
+
+  // ── inny plik otwarty w czasie pytania o hasło szkicu ──
+  await open(page, OTHER, "zwykly4.xlsx", { password: null, handle: true });
+  await save(page, "zwykly4.xlsx"); // pierwszy zapis w miejscu pyta o zgodę na nadpisanie
+  ok("plik bez hasła, dwa szybkie zapisy: też zostaje nowsza zmiana", await quickSaves("zwykly4.xlsx", [[60], [61]]), [false, 0, 61, 0]);
+  await open(page, LOCKED, "szkic.xlsx");
+  await page.evaluate(async () => { T.edit(70); swbDrafts.saveImmediately(); await swbDrafts._flush(); reloadConfirmed = true; });
+  await page.reload();
+  await page.locator(".draft-card").getByRole("button", { name: "Przywróć" }).click();
+  await field(page).waitFor();
+  await page.evaluate(async (b) => { await T.open(b, "inny.xlsx"); await opening; T.edit(71); }, b64(OTHER));
+  await field(page).fill(PASS);
+  await click(page, "Otwórz");
+  await page.locator(".app-dialog-unsaved").waitFor({ timeout: 3000 }).catch(() => {});
+  const asked = await page.locator(".app-dialog-unsaved").count();
+  if (asked) await click(page, "Anuluj");
+  ok("„Przywróć” pyta, zanim podmieni plik otwarty w międzyczasie", [asked, (await isOpen(page)).slice(0, 3)], [1, ["inny.xlsx", "jawny", 71]]);
 
   // ── bez internetu ──
   await page.evaluate(() => setDirtyState(false));
