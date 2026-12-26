@@ -8,6 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.16.48", pl: [
+    "Gdy pliku nie da się zapisać bez ryzyka, aplikacja nie nadpisuje go po cichu. Zatrzymuje zapis, mówi, co może zniknąć (na przykład wykresy, obrazy albo listy wyboru), i proponuje kopię z dopiskiem „_kopia”. Możesz też wybrać „Zapisz mimo to” albo „Anuluj”, a do tego czasu oryginał zostaje nietknięty.",
+    "Na iPhonie, iPadzie oraz w Safari i Firefoksie aplikacja nie ma dostępu do Twojego pliku, tylko pobiera nowy. Tam zobaczysz takie samo ostrzeżenie przed pobraniem kopii.",
+    "Stare pliki .xls zawsze zapisują się w ten awaryjny sposób, więc przy nich też pojawi się to pytanie.",
+    "Kwoty zaokrąglają się na ekranie i w =TEKST() tak jak w Excelu: 1,005 to 1,01, a 8,575 to 8,58. Wcześniej część takich kwot była pokazywana o grosz za nisko. Same liczby w pliku się nie zmieniły.",
+    "Bardzo mała liczba ujemna pokazuje się jako 0,00, a nie -0,00. Działa też format # ##0,##.",
+    "Pliki z innych programów, które trzymają teksty w nietypowym miejscu, otwierają się z tekstami, a nie z pustymi komórkami.",
+  ], en: [
+    "When a file cannot be saved without risk, the app no longer overwrites it silently. It stops, tells you what may disappear (such as charts, images or drop-down lists) and offers a copy with “_kopia” added to its name. You can also choose “Save anyway” or “Cancel”, and until then the original stays untouched.",
+    "On iPhone, iPad, and in Safari and Firefox, the app has no access to your file and only downloads a new one. There you will see the same warning before the copy is downloaded.",
+    "Old .xls files are always saved in this emergency way, so you will see the question for them too.",
+    "Amounts are rounded on screen and in =TEXT() the same way as in Excel: 1.005 is 1.01 and 8.575 is 8.58. Some of these amounts used to be shown one cent too low. The numbers stored in the file have not changed.",
+    "A very small negative number shows as 0.00, not -0.00. The #,##0.## format works too.",
+    "Files from other programs that keep their texts in an unusual place now open with those texts instead of empty cells.",
+  ] },
   { v: "v1.16.47", pl: [
     "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: gdy grupy kolumn mają nagłówki jak od, od2, od3 albo takie same, bierze daty ze wszystkich, a nie tylko z pierwszej. Grupy nie muszą być równe: w jednej może brakować kolumny albo być literówka w nagłówku. Tytuł mówi, z których kolumn są daty.",
     "Krótka przerwa zostaje na wykresie miesięcy jako zera, a długa jako jeden wiersz, na przykład „9 miesięcy bez danych”.",

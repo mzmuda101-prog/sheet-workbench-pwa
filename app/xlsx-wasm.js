@@ -411,19 +411,6 @@
     return out;
   }
 
-  /** Grupuje cyfry całkowite co 3 przecinkiem (jak SSF: "1234567" -> "1,234,567"). */
-  function groupIntStr(s) {
-    const len = s.length;
-    if (len <= 3) return s;
-    let first = len % 3;
-    if (first === 0) first = 3;
-    let out = s.slice(0, first);
-    for (let i = first; i < len; i += 3) {
-      out += "," + s.slice(i, i + 3);
-    }
-    return out;
-  }
-
   /**
    * Kompiluje szybki formater daty dla popularnych masek Excela (100% zgodny z SSF / swbEscapeFormatDots).
    * Zwraca funkcję `(y, m, d, H, M, S) => string` albo `null` (wtedy fallback na SSF).
@@ -463,65 +450,6 @@
       case "h:mm:ss": return (_y, _m, _d, H, M, S) => H + ":" + PAD2[M] + ":" + PAD2[S];
       default: return null;
     }
-  }
-
-  /**
-   * Kompiluje szybki formater liczb dla najczęstszych masek (0, 0.00, #,##0, #,##0.00, 0%, 0.00%,
-   * opcjonalny sufiks w cudzysłowie typu `#,##0.00 "zł"`). Zwraca `null` dla nietypowych masek lub brzegów.
-   * @param {string|undefined} code
-   * @returns {((v:number)=>string|null)|null}
-   */
-  function compileNumFormatter(code) {
-    if (!code || code === "General" || code === "@") return null;
-    if (code === "0") {
-      return (v) => {
-        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
-        const r = Math.round(v);
-        return r === 0 ? "0" : String(r);
-      };
-    }
-    if (code === "0.00") {
-      return (v) => {
-        if (!Number.isFinite(v) || v < 0 || v >= 1e12) return null;
-        const n = Math.floor(v * 100 + 0.5);
-        return Math.floor(n / 100) + "." + PAD2[n % 100];
-      };
-    }
-    if (code === "0%") {
-      return (v) => {
-        if (!Number.isFinite(v) || v < 0 || v >= 1e10) return null;
-        return Math.floor(v * 100 + 0.5) + "%";
-      };
-    }
-    if (code === "0.00%") {
-      return (v) => {
-        if (!Number.isFinite(v) || v <= -1e10 || v >= 1e10) return null;
-        const n = Math.floor(Math.abs(v) * 10000 + 0.5);
-        if (v < 0 && n === 0) return null;
-        return (v < 0 ? "-" : "") + Math.floor(n / 100) + "." + PAD2[n % 100] + "%";
-      };
-    }
-    const m = /^(#,##0(?:\.00)?)(\s*)"([^";\\[\]]*)"$/.exec(code);
-    const core = m ? m[1] : code;
-    const suffix = m ? m[2] + m[3] : "";
-    if (core === "#,##0") {
-      return (v) => {
-        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
-        const n = Math.floor(Math.abs(v) + 0.5);
-        if (v < 0 && n === 0) return null;
-        return (v < 0 ? "-" : "") + groupIntStr(String(n)) + suffix;
-      };
-    }
-    if (core === "#,##0.00") {
-      return (v) => {
-        if (!Number.isFinite(v) || v <= -1e12 || v >= 1e12) return null;
-        const s = Math.abs(v).toFixed(2);
-        if (v < 0 && s === "0.00") return null;
-        const cut = s.length - 3;
-        return (v < 0 ? "-" : "") + groupIntStr(s.slice(0, cut)) + s.slice(cut) + suffix;
-      };
-    }
-    return null;
   }
 
   /** Serial Excela → Date w czasie UTC (tak jak SheetJS { cellDates: true }, przed swbLocalizeFileDates). */
@@ -641,6 +569,7 @@
       sharedStrings[i] = slen === 0 ? "" : utf8.decode(stringsBuf.subarray(off, off + slen));
     }
 
+    const numFormat = typeof SwbNumberFormat !== "undefined" ? SwbNumberFormat : require("./number-format.js"); // tu, a nie na górze: wątek czytający plik go nie ładuje
     const styles = meta.Styles || { NumberFmt: {}, Fonts: [], Fills: [], Borders: [], CellXf: [] };
     const customNumFmt = styles.NumberFmt || {};
     const fills = styles.Fills || [];
@@ -657,7 +586,7 @@
       const code = customNumFmt[fid] !== undefined ? customNumFmt[fid] : BUILTIN_NUM_FMT[fid];
       xfFmt[i] = code;
       xfDateFast[i] = compileDateFormatter(code);
-      xfNumFast[i] = compileNumFormatter(code);
+      xfNumFast[i] = numFormat.compile(code);
       xfSafeSsf[i] = undefined;
       const fill = fills[xf.fillId || 0];
       xfFill[i] = fill && (fill.patternType || fill.gradient) ? fill : undefined;

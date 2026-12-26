@@ -841,7 +841,7 @@ function formatAggregationMetricValue(value, kind = "number") {
       day: "2-digit",
     }).format(date);
   }
-  const rounded = Math.round(value * 100) / 100;
+  const rounded = SwbNumberFormat.round(value, 2);
   return String(rounded).replace(".", ",");
 }
 
@@ -2941,7 +2941,7 @@ function formatMonthlyValue(val, metric, measureType) {
   if (measureType === "date" && (metric === "avg" || metric === "min" || metric === "max")) return formatMonthlyDate(val);
   if (measureType === "duration") return formatMonthlyDuration(val);
   if (measureType === "time") return swbTimeText(val);
-  const rounded = Math.round(val * 100) / 100;
+  const rounded = SwbNumberFormat.round(val, 2);
   return (typeof formatStatNumber === "function") ? formatStatNumber(rounded) : String(rounded);
 }
 

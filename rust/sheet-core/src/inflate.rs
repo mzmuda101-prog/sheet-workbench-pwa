@@ -289,6 +289,9 @@ pub fn inflate_raw(input: &[u8], expected_size: usize) -> Result<Vec<u8>, String
         input.len().saturating_mul(3).min(16 * 1024 * 1024)
     };
     let mut out = Vec::with_capacity(cap);
+    // „Bomba zip”: Deflate potrafi spuchnąć ok. 1000 razy, a arkusze Excela kurczą się kilkanaście, więc
+    // powyżej 200 razy (i 128 MB) to nie jest dokument, tylko zapełnianie pamięci karty.
+    let max_out = input.len().saturating_mul(200).max(128 * 1024 * 1024);
 
     loop {
         let bfinal = br.read_bits(1)?;
@@ -324,6 +327,9 @@ pub fn inflate_raw(input: &[u8], expected_size: usize) -> Result<Vec<u8>, String
                         let dist = (DIST_BASE[dsym] as usize) + (br.read_bits(DIST_EXTRA[dsym] as u32)? as usize);
                         if dist == 0 || dist > out.len() {
                             return Err("Odległość LZ77 wykracza poza zdekodowany bufor".into());
+                        }
+                        if out.len() > max_out {
+                            return Err("dane rozpakowują się do nienaturalnie dużego rozmiaru".into());
                         }
                         let start = out.len() - dist;
                         if dist >= length {

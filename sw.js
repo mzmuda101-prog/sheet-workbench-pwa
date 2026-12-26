@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.47";
+const CACHE_VERSION = "v1.16.48";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -46,6 +46,7 @@ const SHELL_ASSETS = [
   `./app/row-grow.js?v=${ASSET_V}`,
   `./app/shortcuts.js?v=${ASSET_V}`,
   `./app/app-settings.js?v=${ASSET_V}`,
+  `./app/number-format.js?v=${ASSET_V}`,
   `./app/excel-date-format.js?v=${ASSET_V}`,
   `./app/excel-fonts.js?v=${ASSET_V}`,
   `./app/workbook.js?v=${ASSET_V}`,

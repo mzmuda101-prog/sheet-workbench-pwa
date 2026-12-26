@@ -764,6 +764,7 @@ fn parse_sheet_xml(
     let mut in_f = false;
     let mut in_is = false;
     let mut in_is_t = false;
+    let mut in_is_phonetic = false;
     let mut v_text = String::new();
     let mut f_text = String::new();
     let mut f_shared_si: Option<u32> = None;
@@ -1012,7 +1013,8 @@ fn parse_sheet_xml(
                         }
                     }
                     b"is" if in_cell => in_is = true,
-                    b"t" if in_is => in_is_t = true,
+                    b"rPh" if in_is => in_is_phonetic = true,
+                    b"t" if in_is && !in_is_phonetic => in_is_t = true,
                     b"row" => {
                         let r1 = attr_raw(attrs, b"r").and_then(parse_u32_ascii);
                         if let Some(r) = r1 {
@@ -1166,6 +1168,7 @@ fn parse_sheet_xml(
                     b"v" => in_v = false,
                     b"f" => in_f = false,
                     b"t" if in_is => in_is_t = false,
+                    b"rPh" => in_is_phonetic = false,
                     b"is" => in_is = false,
                     b"c" if in_cell => {
                         in_cell = false;
@@ -1284,6 +1287,12 @@ fn handle_hyperlink(
     }
 }
 
+/// Ścieżka części, na którą skoroszyt wskazuje typem relacji (np. `/styles`). Nazwa pliku jest dowolna,
+/// więc czytanie na sztywno `xl/sharedStrings.xml` gubiło teksty z plików innych programów.
+fn part_path_by_type(rels: &HashMap<String, (String, String)>, type_suffix: &str) -> Option<String> {
+    rels.values().find(|(_, t)| t.ends_with(type_suffix)).map(|(target, _)| resolve_rel_path("xl", target))
+}
+
 /// Czy XML ma znacznik zamykający korzeń (urwany plik czyta się bez błędu, tylko z częścią komórek).
 fn xml_is_complete(xml: &[u8]) -> bool {
     let mut scanner = XmlScanner::new(xml);
@@ -1319,7 +1328,9 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
     }
 
     // Style i motywy (+ lekki wycinek <dxfs> dla formatowania warunkowego bez drugiego ZIP)
-    let (styles, dxfs_xml) = match zip.read_checked("xl/styles.xml")? {
+    let styles_path = part_path_by_type(&wb_rels, "/styles").unwrap_or_else(|| "xl/styles.xml".into());
+    let (styles, dxfs_xml) = match zip.read_checked(&styles_path)? {
+        Some(b) if !xml_is_complete(&b) => return Err(format!("{DAMAGED}: urwany {styles_path}")),
         Some(b) => {
             let dxfs = extract_dxfs_xml(&b);
             (parse_styles(&b), dxfs)
@@ -1344,9 +1355,13 @@ pub fn parse_xlsx(data: &[u8]) -> Result<ParsedWorkbook, String> {
 
     // Wspólne bufory dla stringów i komórek
     let mut strings_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
-    let shared_offsets = match zip.read_checked("xl/sharedStrings.xml")? {
-        Some(b) if !xml_is_complete(&b) => return Err(format!("{DAMAGED}: urwany xl/sharedStrings.xml")),
+    let sst_named = part_path_by_type(&wb_rels, "/sharedStrings");
+    let sst_path = sst_named.as_deref().unwrap_or("xl/sharedStrings.xml");
+    let shared_offsets = match zip.read_checked(sst_path)? {
+        Some(b) if !xml_is_complete(&b) => return Err(format!("{DAMAGED}: urwany {sst_path}")),
         Some(b) => parse_shared_strings(&b, &mut strings_buf),
+        // wskazana, ale nieobecna: komórki tekstowe byłyby po cichu puste
+        None if sst_named.is_some() => return Err(format!("{DAMAGED}: brak {sst_path}")),
         None => Vec::new(),
     };
     let mut cells_bin: Vec<u8> = Vec::with_capacity(128 * 1024);
