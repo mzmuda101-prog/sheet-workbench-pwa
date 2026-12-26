@@ -54,7 +54,8 @@
 
   // Liczba zaokrąglona jak w Excelu (podsumowania, które nie mają formatu komórki).
   function round(/** @type {number} */ v, /** @type {number} */ places) {
-    if (!Number.isFinite(v) || v === 0) return v;
+    if (v === 0) return 0; // -0 wypisałoby się jako „-0”
+    if (!Number.isFinite(v)) return v;
     return Number(`${v < 0 ? "-" : ""}${digitsAt(v, 0, places) || 0}e${-places}`) || 0;
   }
 
@@ -111,7 +112,7 @@
         if (tag[0] === "$") {
           if (/-(?:sysdate|systime|f[48]00)$/i.test(tag)) return null;
           tagsOnly = false;
-          toks.push({ k: "t", v: tag.slice(1).replace(/-[^-]*$/, "") });
+          toks.push({ k: "t", v: tag.slice(1).replace(/-.*$/, "") }); // język bywa z myślnikiem: [$€-de-DE]
         }
         i = j;
         continue;

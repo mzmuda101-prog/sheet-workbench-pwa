@@ -44,12 +44,14 @@ const book = async (rows) => {
       if (!withFsa) { delete Window.prototype.showSaveFilePicker; delete window.showSaveFilePicker; return; }
       // Dysk w pamięci. Okno zapisu opróżnia wskazany plik od razu, tak jak Chrome.
       const D = window.D = { files: {}, opened: [], picks: [], next: null };
-      D.handle = (name) => ({
+      // readOnly: uchwyt z okna otwierania ma sam odczyt, a uchwyt z okna zapisu także zapis
+      D.handle = (name, picked) => ({
         kind: "file", name,
         queryPermission: async () => "granted", requestPermission: async () => "granted",
         isSameEntry: async (h) => h.name === name,
         getFile: async () => new File([D.files[name]], name),
         createWritable: async () => {
+          if (D.failWrite || (D.readOnly && !picked)) throw new DOMException("brak zgody", "NotAllowedError");
           D.opened.push(name);
           const parts = [];
           return { write: async (x) => { parts.push(x); }, close: async () => { D.files[name] = new Uint8Array(await new Blob(parts).arrayBuffer()); } };
@@ -59,9 +61,10 @@ const book = async (rows) => {
         D.picks.push(o.suggestedName);
         const name = D.next || o.suggestedName;
         D.next = null;
+        if (name === "błąd") throw new DOMException("brak kliknięcia", "SecurityError");
         if (name === "anuluj") throw new DOMException("x", "AbortError");
         D.files[name] = new Uint8Array(0);
-        return D.handle(name);
+        return D.handle(name, true);
       };
     }, fsa);
     await page.goto(APP_URL);
@@ -164,6 +167,59 @@ const book = async (rows) => {
     await click(page, answer); await finished(page);
     ok(`inny plik w trakcie pytania, „${answer}”: nic nie zapisano`, await page.evaluate(([a, b]) => [T.same("umowa.xlsx", a), T.same("drugi.xlsx", b), D.opened.length, D.picks.length, currentFileName, hasUnsavedChanges], [A, B]), [true, true, 0, 0, "drugi.xlsx", true]);
   }
+
+  // inny plik otwarty przy każdym innym pytaniu na drodze zapisu
+  const other = () => page.evaluate(async (b) => { setDirtyState(false); await T.load(b, "drugi.xlsx", true); setDirtyState(true); }, B);
+  const untouched = (name) => page.evaluate(([n, a, b]) => [T.same(n, a), T.same("drugi.xlsx", b), D.opened.length, D.picks.length, hasUnsavedChanges, T.toast().includes("nic nie zapisano")], [name, A, B]);
+  const NOTHING = [true, true, 0, 0, true, true];
+  const start = (fn) => page.evaluate((f) => { document.querySelectorAll(".toast").forEach((x) => x.remove()); window.saving = window[f]().then(() => { window.saving = null; }); }, fn);
+  await page.evaluate(() => T.fixZip());
+  await fresh(page);
+  await start("saveWorkbook"); await dialog(page); await other(); await click(page, "Nadpisz"); await finished(page);
+  ok("inny plik przy pytaniu o nadpisanie: oba pliki nietknięte, zapis przerwany", await untouched("umowa.xlsx"), NOTHING);
+
+  const macro = async () => { await page.evaluate(() => { D.opened = []; D.picks = []; setDirtyState(false); }); await page.evaluate((b) => T.load(b, "makra.xlsm", true), A); await page.evaluate(() => { T.edit(); saveInPlaceConfirmedHandle = currentFileHandle; }); };
+  for (const fn of ["saveWorkbook", "saveWorkbookAs"]) {
+    await macro();
+    await start(fn); await dialog(page); await other(); await click(page, "Zapisz"); await finished(page);
+    ok(`inny plik przy pytaniu o makra (${fn}): nic nie zapisano`, await untouched("makra.xlsm"), NOTHING);
+  }
+
+  await fresh(page);
+  await page.evaluate(() => Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } }));
+  await start("saveWorkbookAs"); await dialog(page); await other(); await click(page, "Wybierz miejsce"); await finished(page);
+  ok("inny plik przy „Plik jest gotowy”: okno wyboru się nie otwiera", await untouched("umowa.xlsx"), NOTHING);
+  await page.evaluate(() => { delete navigator.userActivation; });
+
+  // zapis padł, a w tym czasie otwarto inny plik: ratunkowa kopia nie może oznaczyć go jako zapisanego
+  await fresh(page);
+  await page.evaluate(() => { saveInPlaceConfirmedHandle = currentFileHandle; const h = currentFileHandle; h.createWritable = async () => { await new Promise((go) => { window.failNow = go; }); throw new Error("test"); }; });
+  const rescue = page.waitForEvent("download");
+  await start("saveWorkbook"); await page.waitForFunction(() => window.failNow); await other(); await page.evaluate(() => window.failNow());
+  ok("nieudany zapis po otwarciu innego pliku: ratunkowa kopia ma nazwę pierwszego", (await rescue).suggestedFilename(), "umowa.xlsx");
+  await finished(page);
+  ok("nieudany zapis po otwarciu innego pliku: drugi dalej niezapisany", await page.evaluate(() => hasUnsavedChanges));
+
+  // oryginał otwarty tylko do odczytu: treść przywraca uchwyt z okna zapisu
+  await page.evaluate(() => { T.breakZip(); D.readOnly = true; });
+  await fresh(page);
+  await page.evaluate(() => { D.next = "umowa.xlsx"; });
+  await start("saveWorkbookAs"); await dialog(page); await click(page, "Zapisz jako kopię");
+  await page.waitForFunction(() => D.picks.length === 1 && document.querySelector(".app-dialog-lossy") && document.querySelector(".toast"));
+  ok("oryginał tylko do odczytu wskazany jako kopia: treść wraca", await page.evaluate((b) => [T.same("umowa.xlsx", b), D.opened], A), [true, ["umowa.xlsx"]]);
+  await click(page, "Anuluj"); await finished(page);
+  await page.evaluate(() => { D.readOnly = false; });
+
+  // plik z makrami, a okno wyboru miejsca zawodzi: pobiera się kopia .xlsx, nie treść .xlsm
+  await macro();
+  await page.evaluate(() => { D.next = "błąd"; });
+  await start("saveWorkbook"); await click(page, "Zapisz"); await dialog(page);
+  const copy = page.waitForEvent("download");
+  await click(page, "Zapisz jako kopię");
+  const file = await copy;
+  const inside = await JSZip.loadAsync(require("node:fs").readFileSync(await file.path()));
+  ok("kopia pliku z makrami, okno wyboru zawodzi: pobrany prawdziwy .xlsx", [file.suggestedFilename(), (await inside.file("[Content_Types].xml").async("string")).includes("sheet.macroEnabled.main+xml")], ["makra_kopia.xlsx", false]);
+  await finished(page);
 
   await page.evaluate(() => { currentLang = "en"; });
   await fresh(page);

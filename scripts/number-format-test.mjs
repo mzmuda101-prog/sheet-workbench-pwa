@@ -19,6 +19,11 @@ for (const part of ["numbers", "dates", "conditions"]) {
   for (const [code, ...pairs] of gold[part]) for (let i = 0; i < pairs.length; i += 2) same(`${code} dla ${pairs[i]}`, show(code, pairs[i]), pairs[i + 1]);
 }
 
+// Waluta z językiem zapisanym słownie ([$€-de-DE]) i -0 bez minusa; wyrocznia: Excel 16 PL
+for (const [code, want] of [["[$€-de-DE]#,##0.00", "€1,234.56"], ["[$zł-pl-PL]#,##0.00", "zł1,234.56"], ["[$PLN-pl-PL]#,##0.00", "PLN1,234.56"],
+  ["[$$-en-US]#,##0.00", "$1,234.56"], ["[$-pl-PL]#,##0.00", "1,234.56"], ["[$€-407]#,##0.00", "€1,234.56"], ["#,##0.00 [$zł-pl-PL]", "1,234.56 zł"]]) same(code, show(code, 1234.56), want);
+for (const v of [-0, -0.001]) same(`zaokrąglenie ${v}`, Object.is(NF.round(v, 2), 0), true);
+
 // Trudne kwoty: 0,005–99,995 co grosz. Wynik liczymy na liczbach całkowitych, bez ułamków dwójkowych.
 const money = (cents) => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 for (let k = 0; k < 10000; k++) {
@@ -43,6 +48,7 @@ const calc = (src) => { const v = FE.evaluate(FE.parse(src, { lang: "pl" }), ctx
 for (const [src, want] of [
   ['=TEKST(1,005;"0,00")', "1,01"], ['=TEKST(8,575;"0,00")', "8,58"], ['=TEKST(1,005;"# ##0,00 zł")', "1,01 zł"], ['=TEKST(5;"# ##0,##")', "5,"],
   ['=TEKST(0,5;"#,##")', ",5"], ['=TEKST(1234,5;"# ##0,##")', "1\u00a0234,5"], ['=TEKST(-0,004;"0,00")', "0,00"], ['=TEKST(-2,5;"0")', "-3"],
+  ['=TEKST(1234,56;"[$€-de-DE]# ##0,00")', "€1\u00a0234,56"], ['=TEKST(1234,56;"# ##0,00 [$zł-pl-PL]")', "1\u00a0234,56 zł"],
   ['=ZAOKR(1,005;2)', 1.01], ['=ZAOKR(-8,575;2)', -8.58], ['=ZAOKR(2,5;0)', 3],
 ]) same(src, calc(src), want);
 for (let k = 0; k < 10000; k += 7) {

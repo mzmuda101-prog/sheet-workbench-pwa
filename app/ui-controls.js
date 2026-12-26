@@ -2528,6 +2528,14 @@ function buildSheetFormulaMaps() {
 const lossyBytes = new WeakSet();
 const hasPartsToLose = (b) => (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0xd0 && b[1] === 0xcf); // xlsx albo stary .xls; CSV nie ma czego stracić
 
+// Każde okno i każde czekanie na drodze zapisu to chwila, w której mógł się otworzyć inny plik (np. z systemu).
+// true = tak się stało, a zapis trzeba przerwać: składa się zawsze plik otwarty teraz.
+function saveFileSwitched(file) {
+  if (file === swbFileId) return false;
+  toast(t("lossySaveFileChanged"), "warning");
+  return true;
+}
+
 async function buildOutputBytes(ext) {
   const file = swbFileId;
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
@@ -2550,10 +2558,7 @@ async function buildOutputBytes(ext) {
   if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true }));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
-  if (file !== swbFileId) { // mógł się już złożyć nowo otwarty plik, a zapis dotyczył poprzedniego
-    toast(t("lossySaveFileChanged"), "warning");
-    throw new DOMException("W trakcie zapisu otwarto inny plik", "AbortError");
-  }
+  if (saveFileSwitched(file)) throw new DOMException("W trakcie zapisu otwarto inny plik", "AbortError");
   if (lossy) lossyBytes.add(bytes);
   return bytes;
 }
@@ -2576,11 +2581,7 @@ async function askLossySave(kind, name, file) {
       { label: t("dlgCancel"), value: null, kind: "secondary" },
     ],
   });
-  if (choice && file !== swbFileId) {
-    toast(t("lossySaveFileChanged"), "warning");
-    return null;
-  }
-  return choice;
+  return choice && !saveFileSwitched(file) ? choice : null;
 }
 
 // Zapis awaryjny kopii w wybranym miejscu. false = wskazano oryginał, trzeba zapytać jeszcze raz.
@@ -2595,11 +2596,18 @@ async function saveLossyCopy(data, ext, name, file) {
     // treść z dysku, bo Chrome opróżnia plik już przy wskazaniu go w oknie zapisu
     if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => originalFileBytes) });
   }
-  const handle = await window.showSaveFilePicker({ suggestedName: name, types: fsaSaveTypes("xlsx") });
+  let handle;
+  try {
+    handle = await window.showSaveFilePicker({ suggestedName: name, types: fsaSaveTypes("xlsx") });
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+    await tryDownloadFallback(name, "xlsx", data, file); // np. za długo od kliknięcia
+    return true;
+  }
   for (const { h, bytes } of own) {
     if (!(await handle.isSameEntry(h))) continue;
     try {
-      await writeBytesToHandle(h, bytes);
+      await writeBytesToHandle(handle, bytes); // nie `h`: uchwyt z okna otwierania może mieć sam odczyt
       toast(t("lossySaveSameFile"), "warning");
     } catch (err) {
       triggerDownload(h.name, bytes);
@@ -2607,7 +2615,12 @@ async function saveLossyCopy(data, ext, name, file) {
     }
     return false;
   }
-  await writeBytesToHandle(handle, data);
+  try {
+    await writeBytesToHandle(handle, data);
+  } catch {
+    await tryDownloadFallback(name, "xlsx", data, file);
+    return true;
+  }
   toast(t("lossySaveCopied", { name: handle.name || name }), "success");
   if (file !== swbFileId) return true;
   if (currentFileHandle && lossyOriginal?.file !== file) lossyOriginal = { file, handle: currentFileHandle };
@@ -2641,7 +2654,7 @@ async function writeBytesToHandle(handle, data) {
 // opts.toastKey / opts.toastType pozwalają dać inny komunikat, gdy pobranie jest
 // ratunkiem po nieudanym zapisie w miejscu (a nie zwykłym "Zapisz jako…"); opts.data = plik już złożony.
 async function downloadWorkbook(name, ext, opts = {}) {
-  const file = swbFileId;
+  const file = opts.file ?? swbFileId;
   let data = opts.data || await buildOutputBytes(ext);
   if (!opts.data && lossyBytes.has(data)) {
     if (!(await askLossySave("download", name, file))) return;
@@ -2650,7 +2663,7 @@ async function downloadWorkbook(name, ext, opts = {}) {
   }
   triggerDownload(name, data);
   if (typeof swbRecent !== "undefined") swbRecent.noteSaved(name, data, null);
-  markSavedAfterBuild();
+  if (file === swbFileId) markSavedAfterBuild();
   toast(t(opts.toastKey || "fileSaved"), opts.toastType || "success");
   log(`Zapisano plik: ${name}`, "success");
 }
@@ -2680,10 +2693,13 @@ function workbookBaseName() {
 // więc użytkownik dostaje działający plik zamiast błędu. Bez regresji na Chrome/iPad
 // (uruchamia się tylko w gałęzi błędu zapisu w miejscu).
 // data: plik złożony przed błędem — bez drugiego składania i drugiego pytania o ślady po anonimizacji.
-async function tryDownloadFallback(ext, data = null) {
+// name i file: z chwili kliknięcia „Zapisz”, bo w międzyczasie mógł się otworzyć inny plik.
+async function tryDownloadFallback(name, ext, data, file) {
+  if (!data && saveFileSwitched(file)) return;
   try {
     log("Zapis w miejscu nie powiódł się — pobieram kopię pliku.", "warning");
-    await downloadWorkbook(`${workbookBaseName()}.${ext}`, ext, {
+    await downloadWorkbook(name, ext, {
+      file,
       toastKey: "saveFellBackToDownload",
       toastType: "warning",
       data,
@@ -2711,6 +2727,7 @@ async function saveWorkbook() {
     const handle = currentFileHandle; // plik, którego dotyczy ten zapis, także gdy w trakcie otworzy się inny
     const file = swbFileId;
     const handleName = handle.name || currentFileName || "";
+    const base = workbookBaseName();
     const ext = handleName.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
     if (handle !== saveInPlaceConfirmedHandle) {
       if (!(await appConfirm(t("saveInPlaceWarn"), { title: t("saveInPlaceTitle"), okLabel: t("saveInPlaceOk") }))) return;
@@ -2723,18 +2740,20 @@ async function saveWorkbook() {
         toast(t("savePermissionDenied"), "warning");
         return;
       }
+      if (saveFileSwitched(file)) return;
       data = await buildOutputBytes(ext);
       if (lossyBytes.has(data) && handle !== lossyAcceptedHandle) {
         if (!(await resolveLossySave("overwrite", data, ext, handleName, file))) return;
         lossyAcceptedHandle = handle;
       }
+      if (saveFileSwitched(file)) return;
       await writeBytesToHandle(handle, data);
       if (file === swbFileId) markSavedAfterBuild();
       toast(t("fileSaved"), "success");
       log(`Zapisano plik: ${handleName}`, "success");
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      await tryDownloadFallback(ext, data); // np. Samsung Internet: ratuj pobraniem kopii
+      await tryDownloadFallback(`${base}.${ext}`, ext, data, file); // np. Samsung Internet: ratuj pobraniem kopii
     }
     return;
   }
@@ -2828,14 +2847,15 @@ async function saveWorkbookAs() {
     toast(t("noFileToSave"), "warning");
     return;
   }
+  const file = swbFileId;
   const base = workbookBaseName();
   const defaultExt = currentFileName && currentFileName.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
 
   if (canFSA) {
     // pytanie o makra przed wyborem miejsca: Chrome opróżnia wskazany plik już przy wyborze, więc „Anuluj” po nim zostawiało pusty plik
     if (defaultExt === "xlsm" && !(await confirmXlsmSave())) return;
+    if (saveFileSwitched(file)) return;
     let data = null;
-    const file = swbFileId;
     try {
       // Składanie potrafi się nie udać (zapis awaryjny, czyszczenie po anonimizacji), a wskazany plik jest już wtedy pusty,
       // więc składamy przed wyborem. Okno wyboru wymaga świeżego kliknięcia, więc po długim składaniu prosimy o nie.
@@ -2845,6 +2865,7 @@ async function saveWorkbookAs() {
         return;
       }
       if (navigator.userActivation && !navigator.userActivation.isActive && !(await appConfirm(t("saveReadyMsg"), { title: t("saveReadyTitle"), okLabel: t("saveReadyOk") }))) return;
+      if (saveFileSwitched(file)) return;
       const handle = await window.showSaveFilePicker({
         suggestedName: `${base}.${defaultExt}`,
         types: fsaSaveTypes(defaultExt),
@@ -2862,7 +2883,7 @@ async function saveWorkbookAs() {
     } catch (err) {
       if (err && err.name === "AbortError") return;
       // np. Samsung Internet: ratuj pobraniem
-      await tryDownloadFallback(defaultExt, data);
+      await tryDownloadFallback(`${base}.${defaultExt}`, defaultExt, data, file);
     }
     return;
   }
@@ -2877,6 +2898,7 @@ async function saveWorkbookAs() {
   }
   const ext = name.toLowerCase().endsWith(".xlsm") ? "xlsm" : "xlsx";
   if (ext === "xlsm" && !(await confirmXlsmSave())) return;
+  if (saveFileSwitched(file)) return;
   try {
     await downloadWorkbook(name, ext);
   } catch (err) {
