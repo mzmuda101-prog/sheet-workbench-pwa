@@ -2563,12 +2563,40 @@ function saveFileSwitched(file) {
   return true;
 }
 
+// Zapisy idą po kolei. Dwa naraz kończyły się w dowolnej kolejności: starsza wersja potrafiła nadpisać nowszą, a aplikacja
+// uznawała nowszą za zapisaną; dysk odrzucał też drugi równoległy zapis i pobierała się zbędna kopia ratunkowa.
+// Każdy zapis składa plik dopiero, gdy przyjdzie jego kolej, więc ostatni ma zawsze najnowszy stan.
+/** @typedef {{ kind: "save" | "as", file: number, epoch: number | null, done: Promise<void> }} SaveRun epoch = która zmiana jest w złożonym pliku */
+/** @type {SaveRun | null} */
+let saveLast = null; // ostatni w kolejce
+/** @type {SaveRun | null} */
+let saveActive = null; // ten, który właśnie trwa
+/** @param {"save" | "as"} kind @param {() => Promise<void>} work @returns {Promise<void>} */
+function queueSave(kind, work) {
+  const last = saveLast;
+  // podwójne ⌘S bez zmiany pomiędzy: poprzedni zapis ma już wszystko (albo dopiero to zbierze), drugi nic by nie dodał
+  if (last && last.kind === kind && last.file === swbFileId && (last.epoch === null || last.epoch === dirtyEpoch)) return last.done;
+  /** @type {SaveRun} */
+  const run = { kind, file: swbFileId, epoch: null, done: Promise.resolve() };
+  const start = async () => {
+    saveActive = run;
+    try { await work(); } finally {
+      saveActive = null;
+      if (saveLast === run) saveLast = null;
+    }
+  };
+  saveLast = run;
+  run.done = last ? last.done.then(start, start) : start();
+  return run.done;
+}
+
 async function buildOutputBytes(ext) {
   const file = swbFileId;
   const password = swbFilePassword;
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
+  if (saveActive) saveActive.epoch = dirtyEpoch;
   if (typeof swbChangedBuilt === "function") swbChangedBuilt();
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
@@ -2755,7 +2783,8 @@ async function tryDownloadFallback(name, ext, data, file) {
 // Ostrzeżenie o nadpisaniu w miejscu pokazujemy raz na uchwyt pliku w tej sesji
 // (nie przy każdym Ctrl/⌘+S) — śledzimy to przez saveInPlaceConfirmedHandle.
 let saveInPlaceConfirmedHandle = null;
-async function saveWorkbook() {
+function saveWorkbook() { return queueSave("save", saveWorkbookNow); }
+async function saveWorkbookNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
@@ -2798,7 +2827,7 @@ async function saveWorkbook() {
   }
   // Brak uchwytu, ale FSA dostępne → picker zapisu (zapamiętaj uchwyt do kolejnych zapisów).
   if (canFSA) {
-    await saveWorkbookAs();
+    await saveWorkbookAsNow(); // bez kolejki: to dalszy ciąg tego samego zapisu
     return;
   }
   // Brak FSA → pobranie kopii.
@@ -2880,7 +2909,8 @@ if (saveAsModalEl) {
 }
 
 // "Zapisz jako…": z FSA otwiera picker (i zapamiętuje uchwyt); bez FSA — pobranie kopii.
-async function saveWorkbookAs() {
+function saveWorkbookAs() { return queueSave("as", saveWorkbookAsNow); }
+async function saveWorkbookAsNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
