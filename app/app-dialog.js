@@ -101,6 +101,7 @@ function appDialog(opts = {}) {
       label.appendChild(field);
       err = document.createElement("div");
       err.className = "app-dialog-error";
+      err.id = `${uid}E`;
       err.setAttribute("role", "alert");
       err.hidden = true;
       body.append(label, err);
@@ -132,6 +133,7 @@ function appDialog(opts = {}) {
       window.removeEventListener("keydown", onKey, true);
       const i = appDialogStack.indexOf(entry);
       if (i >= 0) appDialogStack.splice(i, 1);
+      if (field && input.type === "password") field.value = ""; // inaczej przeglądarka proponuje zapisanie hasła pliku jako hasła strony
       overlay.remove();
       if (returnTo && returnTo.isConnected && typeof /** @type {HTMLElement} */ (returnTo).focus === "function") {
         try { /** @type {HTMLElement} */ (returnTo).focus({ preventScroll: true }); } catch { /* element zniknął */ }
@@ -155,8 +157,9 @@ function appDialog(opts = {}) {
           err.textContent = problem;
           err.hidden = false;
           field.setAttribute("aria-invalid", "true");
-          if (appDialogWantsFocus()) field.focus();
-          if (input.type === "password" && document.activeElement === field) field.select(); // kropek nie da się poprawić, wpisuje się od nowa
+          field.setAttribute("aria-describedby", err.id);
+          if (input.type === "password") field.value = ""; // kropek nie da się poprawić, wpisuje się od nowa
+          if (input.type === "password" || appDialogWantsFocus()) field.focus();
           return;
         }
         finish(text);
@@ -164,7 +167,30 @@ function appDialog(opts = {}) {
       }
       finish(a.value === undefined ? null : a.value);
     }
-    if (field) field.addEventListener("input", () => { if (!err.hidden) { err.hidden = true; field.removeAttribute("aria-invalid"); } });
+    if (field) field.addEventListener("input", () => {
+      if (err.hidden) return;
+      err.hidden = true;
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
+
+    // Klawiatura ekranowa nie zmniejsza okna position:fixed, tylko je zasłania (na telefonie całe, bo stoi przy dole).
+    // Póki jest otwarta, okno zajmuje tylko widoczny kawałek ekranu (position:fixed liczy się od całego okna, stąd offsetTop). iOS nie zawsze daje
+    // o tym zdarzenie, więc patrzymy co klatkę. Bez klawiatury nic się nie zmienia.
+    const vv = window.visualViewport;
+    let fitted = "";
+    function followKeyboard() {
+      if (done) return;
+      const open = document.documentElement.clientHeight - vv.height > 120; // innerHeight w Safari na iOS maleje razem z klawiaturą (zmierzone: 436 przy 390 widocznych z 659)
+      const next = open ? `${Math.round(vv.offsetTop)}px ${Math.round(vv.height)}px` : "";
+      if (next !== fitted) {
+        fitted = next;
+        overlay.classList.toggle("over-keyboard", open);
+        [overlay.style.top, overlay.style.height] = open ? next.split(" ") : ["", ""];
+      }
+      requestAnimationFrame(followKeyboard);
+    }
+    if (field && vv && window.matchMedia("(pointer: coarse)").matches) requestAnimationFrame(followKeyboard);
 
     x.addEventListener("click", () => finish(null));
     overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(null); });

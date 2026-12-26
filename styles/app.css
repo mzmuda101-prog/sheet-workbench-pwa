@@ -5615,6 +5615,12 @@ kbd {
   .app-dialog-actions .btn { width: 100%; min-height: 44px; }
 }
 /* Lista w oknie (Co nowego, kopia ustawień, skróty). */
+/* Otwarta klawiatura ekranowa (app-dialog.js ustawia górę i wysokość widocznego kawałka) */
+.modal.app-dialog.over-keyboard { bottom: auto; padding-bottom: 12px; }
+.over-keyboard .app-dialog-box { max-height: 100%; }
+@media (pointer: coarse) {
+  .app-dialog .modal-close { width: 36px; height: 36px; }
+}
 .app-dialog-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
 .app-dialog-whatsnew { display: grid; gap: 8px; }
 .app-dialog-ver { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: var(--muted-strong); font-variant-numeric: tabular-nums; }
