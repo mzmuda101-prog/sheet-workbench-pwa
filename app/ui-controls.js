@@ -978,6 +978,9 @@ function initIntroSplash() {
   // trwało dłużej, zostaje ostatnia klatka aż do gotowości.
   const INTRO_MS = 2000;
   const introRate = () => (vid?.duration > 0 && Number.isFinite(vid.duration) ? Math.min(4, Math.max(1, (vid.duration * 1000) / INTRO_MS)) : 2.8);
+  // Film, który się zaciął (słabe łącze, zapchany procesor, brak kodeka), nie przytrzymuje gotowej aplikacji.
+  // Nie czekamy wtedy też na „load”: przeglądarka wstrzymuje go do wczytania filmu. Wystarczą wykonane skrypty.
+  const INTRO_LATE_MS = 4000;
   const INTRO_MAX_MS = 15000; // bezpiecznik: nigdy nie wisi na intro
   let videoDone = !vid;
   let appReady = false;
@@ -1002,6 +1005,8 @@ function initIntroSplash() {
   };
   if (document.readyState === "complete") markReady();
   else window.addEventListener("load", markReady, { once: true });
+  const scriptsRun = new Promise((r) => document.addEventListener("DOMContentLoaded", r, { once: true })); // ten plik jest „defer”, więc to dopiero nastąpi
+  setTimeout(() => scriptsRun.then(hideSplash), INTRO_LATE_MS);
   maxTimer = setTimeout(hideSplash, INTRO_MAX_MS);
 
   if (vid) {
