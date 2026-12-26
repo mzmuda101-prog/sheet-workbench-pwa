@@ -259,7 +259,7 @@ async function run() {
   check("druk: kartka bez skali i cienia", printView.transform === "none" && printView.shadow === "none", printView);
   await page.emulateMedia({ media: "screen" });
   await page.evaluate(() => document.body.classList.remove("rp-printing"));
-  // Zwykły eksport tabeli (bez klasy raportu) nadal drukuje #printArea.
+  // Bez klasy raportu nakładka nie trafia na papier.
   await page.emulateMedia({ media: "print" });
   const tablePrint = await page.evaluate(() => getComputedStyle(document.getElementById("reportOverlay")).display);
   check("druk tabeli (bez raportu) chowa nakładkę raportu", tablePrint === "none", tablePrint);

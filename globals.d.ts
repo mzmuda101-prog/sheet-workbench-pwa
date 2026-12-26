@@ -7,6 +7,7 @@ declare var JSZip: any;
 declare var LanguageModel: any;
 // Globalne funkcje/obiekty z innych plików app/*.js (osobne <script>), których TS nie widzi.
 declare var FormulaEngine: any;
+declare var SwbNumberFormat: any;
 declare var SwbFormulaBackend: any;
 declare var swbLayout: any;
 declare var buildRowsCore: any;
@@ -39,6 +40,7 @@ declare var swbIsKnownExcelFont: any;
 declare var swbExcelMonthDate: any;
 interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any }
 declare var SwbEntryCore: any;
+declare var SwbReportLayout: any;
 declare var SPREADSHEETML_NS: string;
 declare var OOXML_REL_NS: string;
 declare var patchCommentsXml: any;

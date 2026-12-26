@@ -18,6 +18,7 @@
 
 (function (root) {
   "use strict";
+  const NUM = typeof SwbNumberFormat !== "undefined" ? SwbNumberFormat : require("./number-format.js");
 
   // ── błędy ──────────────────────────────────────────────────────────────────
   const ERR = {};
@@ -780,22 +781,8 @@
     if (typeof left !== "number" || typeof result !== "number" || result === 0 || left === 0) return result;
     return Math.abs(result) < Math.pow(2, binExp(left) - 49) ? 0 : result;
   }
-  // Liczba jako 15 cyfr znaczących (tak Excel ją „widzi” w ZAOKR): { neg, d: "15 cyfr", x: wykładnik }.
-  // Remis na 16. cyfrze idzie w stronę zera (ZAOKR(1234567890123,375;2) = …,37).
-  function decimal15(v) {
-    const a = Math.abs(v);
-    const exact = a.toExponential(99);
-    const m = exact.match(/^(\d)\.(\d+)e([+-]\d+)$/);
-    const digits = m[1] + m[2];
-    let x = Number(m[3]);
-    const tail = digits.slice(15);
-    let d = digits.slice(0, 15);
-    if (tail[0] > "5" || (tail[0] === "5" && /[1-9]/.test(tail.slice(1)))) {
-      const up = (BigInt(d) + 1n).toString();
-      if (up.length > 15) { d = up.slice(0, 15); x += 1; } else d = up;
-    }
-    return { neg: v < 0, d, x };
-  }
+  // 15 cyfr znaczących, jak Excel „widzi” liczbę w ZAOKR (ZAOKR(1234567890123,375;2) = …,37) — wspólne z formatami liczb
+  const { decimal15 } = NUM;
   function roundExcel(v, digits, mode) {
     if (v === 0 || !Number.isFinite(v)) return v;
     let k = Number(Number(digits).toPrecision(15));
@@ -1918,7 +1905,7 @@
   }
   function plTextResult(str, isDate) {
     let r = String(str);
-    if (!isDate) r = r.replace(/(\d),(?=\d{3})/g, "$1\u00a0").replace(/(\d)\.(\d)/g, "$1,$2"); // 1,234.5 → 1 234,5
+    if (!isDate) r = r.replace(/(\d),(?=\d{3})/g, "$1\u00a0").replace(/\./g, ","); // 1,234.5 → 1 234,5; „5.” z 0,## → „5,” (kropki z tekstu formatu to DOT)
     return r.replace(new RegExp(DOT, "g"), ".").replace(new RegExp(COMMA, "g"), ",");
   }
   // Tłumaczy polski kod formatu TEKST() (rrrr, gg, przecinek dziesiętny, spacja tysięcy, polskie kolory)

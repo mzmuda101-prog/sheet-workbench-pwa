@@ -491,8 +491,10 @@
       if (isDateFormatCode(cell.z)) return localizeDateWords(shown, cell.z);
     }
     // data w kolumnie 0,00 to też liczba na ekranie (46361,00); data bez formatu zostaje datą
-    if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/\d[.,]\d/.test(shown)) return shown;
-    return shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
+    if ((t !== "n" && !(t === "d" && cell.z && cell.z !== "General")) || !/[.,]/.test(shown)) return shown;
+    const out = shown.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+/g, (tok) => tok.replace(/,/g, "\u00a0").replace(".", ","));
+    // „5” w formacie 0.## to w Excelu „5.”, po polsku „5,”; samo „.” to zero w #.###
+    return /[0#?]\.[#?]/.test(cell.z || "") ? out.replace(/(^|\d)\.(?!\d)/, "$1,") : out;
   }
 
   function buildRowsCore(sheet, headerRow, wb, options) {

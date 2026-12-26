@@ -1,6 +1,6 @@
 // file-ops-safety-playwright.js — wstawianie wiersza, Cofnij i inne operacje wczytują plik od nowa. Nieudane wczytanie nic nie zmienia,
 // w trakcie nie da się pisać, inny plik czeka na swoją kolej, anonimizacja dalej czyści ślady, „niezapisane” mówi prawdę.
-//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | czyszczenie | niezapisane | zapis | podmiana
+//   node scripts/file-ops-safety-playwright.js     ENGINE=webkit …     PART=blad | pisanie | inny-plik | anonim | czyszczenie | niezapisane | zapis | podmiana | podmiana-haslo
 
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
@@ -438,47 +438,56 @@ const peopleBook = async () => {
   }
 
   // ── w trakcie zapisu pliku A wczytuje się plik B (albo ktoś coś wpisuje), po kolei w każdym miejscu, w którym zapis czeka ──
-  if (part("podmiana")) {
+  if (part("podmiana") || part("podmiana-haslo")) {
     const fsa = await page.evaluate(() => canFSA);
     const file = (tag) => { const ws = grid(8); ws.G1 = { t: "s", v: tag }; ws["!ref"] = "A1:G9"; return book({ Dane: ws }); };
     const [A, B] = [file("A"), file("B")].map((x) => x.toString("base64"));
     await page.evaluate(({ A, B }) => {
-      const real = { buildOutputBytes, swbFormulaWhenIdle, buildPatchedXlsx, swbAnonCleanZip, appConfirm };
-      const P = window.P = { at: "", act: null, disk: {}, down: [] };
+      const real = { buildOutputBytes, swbFormulaWhenIdle, buildPatchedXlsx, swbAnonCleanZip, appConfirm, crypt: swbOfficeCrypt.run };
+      // pass: hasła plików A i B (null = plik jawny); noted: co trafia na listę „Ostatnio otwierane”
+      const P = window.P = { at: "", act: null, disk: {}, down: [], pass: { A: null, B: null }, noted: [] };
       // `at` = miejsce czekania; tam raz dzieje się `act`
       const wait = async (/** @type {string} */ at) => { if (P.at !== at) return; P.at = ""; P.hit = true; await P.act(); };
       window.buildOutputBytes = async (...a) => { await wait("znak pracy"); return real.buildOutputBytes(...a); };
       window.swbFormulaWhenIdle = async (...a) => { const r = await real.swbFormulaWhenIdle(...a); await wait("formuły"); return r; };
       window.buildPatchedXlsx = async (...a) => { const r = await real.buildPatchedXlsx(...a); await wait("składanie"); if (P.badPatch) throw new Error("patch"); return r; };
       window.swbAnonCleanZip = async (...a) => { const r = await real.swbAnonCleanZip(...a); await wait("czyszczenie"); return r; };
-      window.appConfirm = async () => { await wait("pytanie"); return true; };
-      const tagOf = async (/** @type {Blob} */ b) => { const s = XLSX.read(new Uint8Array(await b.arrayBuffer()), { type: "array" }).Sheets.Dane; return `${s.G1?.v} C3=${s.C3?.v}`; };
+      window.appConfirm = async () => { await wait("pytanie"); return P.answer !== false; };
+      swbOfficeCrypt.run = async (op, ...a) => { if (op !== "encrypt" || !P.live) return real.crypt(op, ...a); const r = await real.crypt(op, ...a); await wait("szyfrowanie"); if (P.badSeal) throw new Error("test"); return r; };
+      swbRecent.noteSaved = async (name) => { P.noted.push(`${name} w ${currentFileName}`); };
+      const tagOf = async (/** @type {Blob} */ b) => { let u8 = new Uint8Array(await b.arrayBuffer()), lock = "";
+        if (swbIsEncryptedOffice(u8)) for (const pw of ["hasło A", "hasło B"]) { const open = await real.crypt("decrypt", u8.slice(), pw).catch(() => null); if (open) { u8 = open; lock = `, ${pw}`; break; } }
+        const s = XLSX.read(u8, { type: "array" }).Sheets.Dane; return `${s.G1?.v} C3=${s.C3?.v}${lock}`; };
       P.handle = (/** @type {string} */ name) => ({ name, queryPermission: async () => { await wait("zgoda"); return "granted"; }, requestPermission: async () => "granted",
+        isSameEntry: async (/** @type {any} */ h) => h.name === name, getFile: async () => { await wait("odczyt oryginału"); throw new Error("brak zgody"); },
         createWritable: async () => { let b; await wait("otwarcie strumienia"); return { write: async (/** @type {Blob} */ x) => { b = x; await wait("pisanie"); }, abort: async () => {}, close: async () => { P.disk[name] = await tagOf(b); await wait("zamknięcie"); } }; } });
       if (canFSA) window.showSaveFilePicker = async () => { const h = P.handle("wybrany.xlsx"); P.disk["wybrany.xlsx"] = "pusty"; await wait("wybór miejsca"); return h; };
       const url = URL.createObjectURL.bind(URL);
       HTMLAnchorElement.prototype.click = function () {};
       URL.createObjectURL = (b) => { P.down.push(b); return url(b); };
       P.put = (/** @type {number} */ v) => { workbook.Sheets.Dane.C3 = { t: "n", v }; recordPendingEdit("Dane", "C3", { t: "n", v }); setDirtyState(true); };
-      P.load = async (/** @type {string} */ n) => { setDirtyState(false); await handleFile(T.file(n === "A" ? A : B, `${n}.xlsx`), P.handle(`${n}.xlsx`)); P.put(n === "A" ? 111 : 222); };
+      P.load = async (/** @type {string} */ n) => { setDirtyState(false); const pw = P.pass[n], live = P.live; P.live = false;
+        const plain = T.file(n === "A" ? A : B, `${n}.xlsx`), file = pw === null ? plain : new File([await swbSeal(new Uint8Array(await plain.arrayBuffer()), pw)], `${n}.xlsx`);
+        await handleFile(file, P.handle(`${n}.xlsx`), pw === null ? {} : { password: pw }); P.live = live; P.put(n === "A" ? 111 : 222); };
       // jeden zapis; how: zapisz | jako | pobierz
       P.run = async (/** @type {string} */ how, /** @type {string} */ at, /** @type {string} */ act, /** @type {any} */ o = {}) => {
         await P.load("A");
         if (o.anon) swbAnon.restoreDraftState({ methods: {}, opts: {} });
-        Object.assign(P, { at, hit: false, disk: { "A.xlsx": "stary A", "B.xlsx": "stary B" }, down: [], badPatch: !!o.badPatch, act: act === "plik" ? () => P.load("B") : () => P.put(333) });
+        Object.assign(P, { at, hit: false, live: true, noted: [], badSeal: !!o.badSeal, answer: o.answer, disk: { "A.xlsx": "stary A", "B.xlsx": "stary B" }, down: [], badPatch: !!o.badPatch, act: act === "plik" ? () => P.load("B") : () => P.put(333) });
         if (how !== "zapisz") currentFileHandle = null;
         if (!o.ask) saveInPlaceConfirmedHandle = currentFileHandle;
         document.querySelectorAll(".toast").forEach((x) => x.remove());
         const p = how === "zapisz" ? saveWorkbook() : how === "jako" ? saveWorkbookAs() : downloadWorkbook("pobrany.xlsx", "xlsx");
         await p.catch((e) => { if (e.name !== "AbortError") throw e; });
         return { hit: P.hit, disk: P.disk, down: await Promise.all(P.down.map(tagOf)), open: currentFileName, handle: currentFileHandle?.name ?? null, dirty: hasUnsavedChanges,
-          said: [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("saveFileChanged", { name: "A.xlsx" }))) };
+          said: [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("saveFileChanged"))) };
       };
     }, { A, B });
     const run = (...a) => page.evaluate((x) => P.run(...x), a);
     const stopped = { hit: true, disk: { "A.xlsx": "stary A", "B.xlsx": "stary B" }, down: [], open: "B.xlsx", handle: "B.xlsx", dirty: true, said: true };
     const build = [["znak pracy"], ["formuły"], ["składanie"], ["składanie", { badPatch: true }], ["czyszczenie", { anon: true }]];
     const note = ([at, o]) => `${at}${o?.badPatch ? " (droga zapasowa)" : ""}`;
+    if (part("podmiana")) {
     for (const x of [["pytanie", { ask: true }], ["zgoda"], ...build, ["otwarcie strumienia"], ["pisanie"]]) ok(`Zapisz, inny plik (${note(x)}): nic na dysku, B dalej niezapisany`, await run("zapisz", x[0], "plik", x[1]), stopped);
     for (const x of build) {
       ok(`pobieranie, inny plik (${note(x)}): nic nie pobrane`, await run("pobierz", x[0], "plik", x[1]), stopped);
@@ -492,29 +501,92 @@ const peopleBook = async () => {
       const r = await run("zapisz", at, "wpis");
       ok(`Zapisz, wpis w trakcie (${at})`, [r.hit, r.disk["A.xlsx"], r.dirty], [true, `A C3=${value}`, dirty]);
     }
-    ok("dwa zapisy naraz: pierwszy nie gasi „niezapisane” za wpis, którego w nim nie ma; gasi dopiero drugi", await page.evaluate(async () => {
-      let second, go;
-      const hold = new Promise((r) => { go = r; });
+    ok("drugi zapis w trakcie pierwszego: czeka w kolejce, a pierwszy nie gasi „niezapisane” za wpis, którego w nim nie ma", await page.evaluate(async () => {
+      let second, first;
       await P.load("A");
       saveInPlaceConfirmedHandle = currentFileHandle;
-      Object.assign(P, { at: "pisanie", act: async () => { P.put(333); P.at = "otwarcie strumienia"; let there; const reached = new Promise((r) => { there = r; }); P.act = () => { there(); return hold; }; second = saveWorkbook(); await reached; } });
-      await saveWorkbook();
-      const first = [P.disk["A.xlsx"], hasUnsavedChanges];
-      go(); await second;
+      Object.assign(P, { at: "pisanie", act: async () => { P.put(333); P.at = "zgoda"; P.act = async () => { first = [P.disk["A.xlsx"], hasUnsavedChanges]; }; second = saveWorkbook(); } });
+      await saveWorkbook(); await second;
       return [first, P.disk["A.xlsx"], hasUnsavedChanges];
     }), [["A C3=111", true], "A C3=333", false]);
+    ok("zapis A czeka w kolejce, a otwiera się B: B nietknięty i dalej niezapisany", await page.evaluate(async () => {
+      let second;
+      await P.load("A");
+      saveInPlaceConfirmedHandle = currentFileHandle;
+      Object.assign(P, { disk: { "A.xlsx": "stary A", "B.xlsx": "stary B" }, at: "zamknięcie", act: async () => { P.put(333); second = saveWorkbook(); await P.load("B"); saveInPlaceConfirmedHandle = currentFileHandle; } });
+      await saveWorkbook(); await second;
+      return [P.disk, hasUnsavedChanges, [...document.querySelectorAll(".toast")].some((x) => x.textContent.includes(t("saveFileChanged")))];
+    }), [{ "A.xlsx": "A C3=111", "B.xlsx": "stary B" }, true, true]);
     if (fsa) ok("drugie ⌘S przy otwartym wyborze miejsca: jedno okno, bez kopii do pobrania", await page.evaluate(async () => {
+      let second;
+      const pick = window.showSaveFilePicker;
       await P.load("A"); currentFileHandle = null;
-      Object.assign(P, { at: "wybór miejsca", down: [], act: async () => { window.showSaveFilePicker = async () => { P.twice = true; throw new DOMException("zajęte", "NotAllowedError"); }; await saveWorkbook(); } });
-      await saveWorkbook();
+      Object.assign(P, { at: "wybór miejsca", down: [], act: async () => { window.showSaveFilePicker = async () => { P.twice = true; throw new DOMException("zajęte", "NotAllowedError"); }; second = saveWorkbook(); } });
+      await saveWorkbook(); await second;
+      window.showSaveFilePicker = pick;
       return [!!P.twice, P.down.length, hasUnsavedChanges];
     }), [false, 0, false]);
+    ok("lista „Ostatnio otwierane”: plik A zapisany po otwarciu B nie trafia do wpisu B", (await run("zapisz", "zamknięcie", "plik"), await page.evaluate(() => P.noted)), []);
+    ok("…a zwykły zapis trafia do swojego wpisu", (await run("zapisz", "", "plik"), await page.evaluate(() => P.noted)), ["A.xlsx w A.xlsx"]);
     // kopia po anonimizacji: nie może powstać z drugiego, nietkniętego pliku
     ok("kopia bez nazwisk, inny plik w trakcie: zatrzymana", await page.evaluate(async () => {
       await P.load("A");
       Object.assign(P, { at: "formuły", act: () => P.load("B") });
       return swbAnon.buildCopyBytes({ changes: [], session: null }, {}, true).then(() => "kopia", (e) => e.name);
     }), "AbortError");
+    }
+
+    // ── to samo z hasłem: A nie może trafić do B ani jawnie, ani z cudzym hasłem ──
+    if (part("podmiana-haslo")) for (const [label, pass] of [["A z hasłem, B jawny", { A: "hasło A", B: null }], ["A i B z różnymi hasłami", { A: "hasło A", B: "hasło B" }], ["A jawny, B z hasłem", { A: null, B: "hasło B" }]]) {
+      await page.evaluate((p) => { P.pass = p; }, pass);
+      const locked = !!pass.A, mine = `A C3=111${locked ? ", hasło A" : ""}`;
+      const seal = locked ? [["szyfrowanie"], ["szyfrowanie", { badPatch: true }]] : [];
+      const kept = async () => page.evaluate(() => swbFilePassword);
+      for (const x of [["pytanie", { ask: true }], ["zgoda"], ["formuły"], ["składanie"], ...seal, ["otwarcie strumienia"], ["pisanie"]]) ok(`${label}; Zapisz, inny plik (${note(x)}): nic na dysku`, [await run("zapisz", x[0], "plik", x[1]), await kept()], [stopped, pass.B]);
+      for (const x of [["formuły"], ["składanie"], ...seal]) {
+        ok(`${label}; pobieranie, inny plik (${note(x)}): nic nie pobrane`, await run("pobierz", x[0], "plik", x[1]), stopped);
+        if (fsa) ok(`${label}; Zapisz jako, inny plik (${note(x)}): bez wyboru miejsca`, await run("jako", x[0], "plik", x[1]), stopped);
+      }
+      ok(`${label}; Zapisz, inny plik tuż po zapisie: A ze swoim hasłem`, await run("zapisz", "zamknięcie", "plik"), { ...stopped, disk: { "A.xlsx": mine, "B.xlsx": "stary B" }, said: false });
+      if (fsa) for (const at of ["wybór miejsca", "pisanie"]) ok(`${label}; Zapisz jako, inny plik (${at}): A w wybranym miejscu ze swoim hasłem`, await run("jako", at, "plik"), { ...stopped, disk: { ...stopped.disk, "wybrany.xlsx": mine }, said: false });
+      // bez podmiany
+      const same = { hit: false, disk: { "A.xlsx": mine, "B.xlsx": "stary B" }, down: [], open: "A.xlsx", handle: "A.xlsx", dirty: false, said: false };
+      ok(`${label}; zwykły Zapisz`, await run("zapisz", "", "plik"), same);
+      ok(`${label}; zwykłe pobranie`, await run("pobierz", "", "plik"), { ...same, disk: stopped.disk, down: [mine], handle: null });
+      // zapis awaryjny (auto-odpowiedź „Zapisz jako kopię”): kopia ma hasło oryginału, a oryginał zostaje
+      ok(`${label}; zapis awaryjny, kopia`, await run("zapisz", "", "plik", { badPatch: true }), fsa ? { ...same, disk: { ...stopped.disk, "wybrany.xlsx": mine }, handle: "wybrany.xlsx" } : { ...same, disk: stopped.disk, down: [mine] });
+      if (fsa) ok(`${label}; zapis awaryjny, inny plik przy odczycie oryginału: bez wyboru miejsca`, await run("zapisz", "odczyt oryginału", "plik", { badPatch: true }), stopped);
+      const nothing = { ...same, hit: true, disk: stopped.disk, dirty: true };
+      ok(`${label}; Anuluj przy pytaniu`, await run("zapisz", "pytanie", "wpis", { ask: true, answer: false }), nothing);
+      if (locked) {
+        const r = await run("zapisz", "szyfrowanie", "wpis");
+        ok(`${label}; wpis w trakcie szyfrowania: w pliku go nie ma, więc „niezapisane” zostaje`, [r.disk["A.xlsx"], r.dirty], [mine, true]);
+        for (const [how, act] of [["zapisz", "wpis"], ["pobierz", "wpis"], ...(fsa ? [["jako", "wpis"]] : []), ["zapisz", "plik"], ["pobierz", "plik"]]) {
+          const b = await run(how, "szyfrowanie", act, { badSeal: true });
+          ok(`${label}; błąd szyfrowania (${how}${act === "plik" ? ", w trakcie otwarto B" : ""}): nic na dysku ani w pobranych`, [b.hit, b.disk, b.down, b.dirty], [true, stopped.disk, [], true]);
+        }
+      }
+      // okno z hasłem B otwarte w trakcie zapisu A: do podania hasła otwarty jest dalej A
+      if (pass.B) ok(`${label}; pytanie o hasło B w trakcie zapisu A, hasło podane po zapisie`, await page.evaluate(async () => {
+        const ask = window.swbAskPassword;
+        let answer, opening;
+        const hold = new Promise((r) => { answer = r; });
+        await P.load("B"); const bytes = originalFileBytes;
+        await P.load("A"); saveInPlaceConfirmedHandle = currentFileHandle;
+        const file = new File([await swbSeal(bytes, "hasło B")], "B.xlsx");
+        window.swbAskPassword = async (_m, open) => { await hold; return { password: "hasło B", value: await open("hasło B") }; };
+        Object.assign(P, { badSeal: false, disk: {}, at: "zgoda", act: async () => { opening = handleFile(file, P.handle("B.xlsx")); } });
+        await saveWorkbook();
+        const after = [P.disk["A.xlsx"], currentFileName, hasUnsavedChanges];
+        answer(); await opening; window.swbAskPassword = ask;
+        return [after, P.disk["B.xlsx"] ?? "nietknięty", currentFileName, swbFilePassword];
+      }), [[mine, "A.xlsx", false], "nietknięty", "B.xlsx", "hasło B"]);
+      ok(`${label}; kopia bez nazwisk, inny plik w trakcie: zatrzymana`, await page.evaluate(async () => {
+        await P.load("A");
+        Object.assign(P, { at: "formuły", act: () => P.load("B") });
+        return swbAnon.buildCopyBytes({ changes: [], session: null }, {}, true).then(() => "kopia", (e) => e.name);
+      }), "AbortError");
+    }
   }
 
   // ── „niezapisane” i szkic pracy przy przechodzeniu między arkuszami ──

@@ -908,7 +908,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.16.43";
+const APP_BUILD_VERSION = "v1.17.01";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1273,7 +1273,7 @@ function syncDocumentTitle() {
 // dalej edytować. Bez niego „Zapisano” gasiło też zmiany wpisane PO zbudowaniu pliku
 // (brak ostrzeżenia przy zamknięciu, a drafts.js kasował szkic z tymi zmianami).
 let dirtyEpoch = 0;
-/** Złożony plik → stan zmian z chwili składania. Przy każdym pliku osobno, bo dwa zapisy mogą się nakładać. @type {WeakMap<object, { epoch: number, changed: any }>} */
+/** Złożony plik → stan zmian z chwili składania. Przy każdym pliku osobno, bo zapis awaryjny .xlsm składa plik dwa razy, a na dysk może trafić ten starszy. @type {WeakMap<object, { epoch: number, changed: any }>} */
 const savedBuilds = new WeakMap();
 function setDirtyState(isDirty) {
   if (isDirty) dirtyEpoch++;

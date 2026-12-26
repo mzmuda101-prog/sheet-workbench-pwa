@@ -1,6 +1,6 @@
 {
 	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-	"files": { "includes": ["app/**/*.js", "sw.js"] },
+	"files": { "includes": ["app/**/*.js", "!app/office-crypt.js", "sw.js"] },
 	"formatter": { "enabled": false },
 	"assist": { "enabled": false },
 	"linter": {

@@ -38,6 +38,7 @@ Ten sam arkusz na telefonie (390 × 844): osobny układ z paskiem narzędzi pod 
 
 ### File handling
 - Open `.xlsx` and `.xlsm` files in the browser — no upload, no backend
+- Password-protected `.xlsx` and `.xlsm`: open, edit and save with the same password, also offline; the password is never stored
 - Drag and drop or file picker
 - Auto-detect header rows, choose any sheet, configure starting column
 - Save modified workbooks back to `.xlsx` or export to CSV
@@ -186,5 +187,7 @@ Plany: [ROADMAP.md](./ROADMAP.md). Zgłoszenia błędów i przypadki brzegowe z 
 ## Licencja
 
 Kod źródłowy na licencji `MIT`.
+
+Obsługa plików z hasłem (`rust/office-crypt/`, `app/wasm/office-crypt.wasm`) korzysta z cudzych bibliotek na licencjach MIT, Apache-2.0 i Unicode-3.0; ich teksty są w [assets/licenses/office-crypt.txt](./assets/licenses/office-crypt.txt).
 
 Wyjątek: logo, elementy marki, zrzuty ekranu, tożsamość wizualna i inne materiały prezentacyjne pozostają własnością Mateusza Zmudy i bez wyraźnej zgody nie służą do ponownego użycia jako gotowa marka czy materiały produktowe.

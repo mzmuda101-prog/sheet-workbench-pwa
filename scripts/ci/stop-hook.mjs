@@ -1,5 +1,5 @@
 // Pilnuje haka Stop (.claude/hooks/on-stop.sh): ma pomijać check.sh tylko dla kodu, który już przeszedł
-// (tutaj albo w CI) albo w którym agent nic nie zmienił.
+// (tutaj albo w CI), który CI właśnie sprawdza, albo w którym agent nic nie zmienił.
 // Działa w tymczasowym repo z udawanym check.sh, więc trwa około sekundy i nie dotyka tego repo.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'stop-hook-'));
 const repo = join(tmp, 'repo');
 const calls = join(tmp, 'calls');
-const bin = join(tmp, 'bin'); // udawane gh: zielone CI tylko dla commita z GREEN
+const bin = join(tmp, 'bin'); // udawane gh: przebieg CI tylko dla commita z GREEN; CI = stan, wynik i wiek w minutach
 const env = { ...process.env, TMPDIR: tmp, CLAUDE_PROJECT_DIR: repo, PATH: `${bin}:${process.env.PATH}` };
 for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k];
 
@@ -28,7 +28,18 @@ try {
   mkdirSync(join(repo, '.claude/hooks'), { recursive: true });
   mkdirSync(join(repo, 'scripts'));
   mkdirSync(bin);
-  writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\ncase " $* " in *" run list --workflow check.yml --commit ${GREEN:-brak} --status success "*) echo "$GREEN" ;; esac\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash
+printf x >>"${tmp}/gh-calls"
+[ -n "\${GH_DOWN:-}" ] && exit 1
+[ "$1 $2 $3 $4" = "run list --workflow check.yml" ] || exit 1
+while [ $# -gt 0 ]; do case "$1" in --commit) C="$2" ;; --jq) Q="$2" ;; esac; shift; done
+read -r STATUS WYNIK WIEK <<<"\${CI:-completed success 5}"
+[ -n "\${LATE:-}" ] && [ "$(wc -c <"${tmp}/gh-calls")" -lt "$LATE" ] && C=brak
+if [ "$C" = "\${GREEN:-}" ]; then
+  jq -n --arg s "$C" --arg st "$STATUS" --arg w "$WYNIK" --argjson m "$WIEK" '[{headSha: $s, status: $st, conclusion: ($w | if . == "-" then "" else . end), createdAt: (now - $m * 60 | floor | todate)}]'
+else echo '[]'; fi | jq -r "$Q"
+`, { mode: 0o755 });
+  writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\n', { mode: 0o755 }); // bez prawdziwego czekania
   cpSync(new URL('../../.claude/hooks/on-stop.sh', import.meta.url), join(repo, '.claude/hooks/on-stop.sh'));
   writeFileSync(join(repo, 'scripts/check.sh'), `#!/usr/bin/env bash\nprintf x >>"${calls}"\n[ -n "\${EDIT:-}" ] && echo zmiana >>a.txt\nexit "\${RC:-0}"\n`, { mode: 0o755 });
   writeFileSync(join(repo, 'a.txt'), 'a\n');
@@ -67,6 +78,19 @@ try {
   push();
   hook('wypchnięty własny commit bez CI: sprawdza', { ran: true, code: 2, extra: { RC: '1' } });
   hook('zielone CI: pomija', { ran: false, code: 0, extra: { GREEN: sha() } });
+  hook('CI właśnie sprawdza: pomija', { ran: false, code: 0, extra: { GREEN: sha(), CI: 'in_progress - 3' } });
+  hook('CI czeka w kolejce: pomija', { ran: false, code: 0, extra: { GREEN: sha(), CI: 'queued - 1' } });
+  rmSync(join(tmp, 'gh-calls'));
+  hook('przebieg pojawia się chwilę po pushu: pomija', { ran: false, code: 0, extra: { GREEN: sha(), CI: 'queued - 0', LATE: '3' } });
+  for (const [name, extra] of [
+    ['CI stoi ponad 30 min', { CI: 'queued - 31' }],
+    ['CI padło', { CI: 'completed failure 5' }],
+    ['CI przerwane', { CI: 'completed cancelled 5' }],
+    ['GitHub nie odpowiada', { CI: 'in_progress - 3', GH_DOWN: '1' }],
+  ]) {
+    hook(`${name}: sprawdza`, { ran: true, code: 2, extra: { GREEN: sha(), RC: '1', ...extra } });
+    hook('zielone CI zeruje licznik porażek', { ran: false, code: 0, extra: { GREEN: sha() } });
+  }
   writeFileSync(join(repo, 'notatki.md'), 'n\n');
   hook('zielone CI i nowa notatka .md: pomija', { ran: false, code: 0, extra: { GREEN: sha() } });
   writeFileSync(join(repo, 'nowy.js'), 'n\n');

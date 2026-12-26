@@ -29,7 +29,8 @@ const swbSessionResume = (() => {
   }
   function saveNow() {
     clearTimeout(timer);
-    if (!fileKey || !workbook || !currentSheetName) return;
+    // Nazwa arkusza z pliku z hasłem to treść, więc jej nie pamiętamy. Tuż po podmianie pliku nazwa bywa jeszcze ze starego.
+    if (!fileKey || !workbook?.Sheets[currentSheetName] || swbFilePassword !== null) return;
     const ref = currentRef();
     const map = load();
     map[fileKey] = { sheet: currentSheetName, ref, at: Date.now() };

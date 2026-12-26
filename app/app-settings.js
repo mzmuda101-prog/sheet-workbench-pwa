@@ -8,22 +8,83 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
-  { v: "v1.16.43", pl: [
-    "„Zapisz jako…” najpierw przygotowuje plik, a dopiero potem pyta o miejsce. Gdy przygotowanie się nie uda, wskazany plik na dysku zostaje nietknięty, zamiast zrobić się pusty.",
-    "Gdy w trakcie zapisu otworzysz inny plik, aplikacja przerwie zapis i powie o tym, więc nic nie trafi do złego pliku. Zmiana wpisana w trakcie zapisu dalej liczy się jako niezapisana.",
+  { v: "v1.17.01", pl: [
+    "Gdy w trakcie zapisu otworzysz inny plik, drugi plik zostaje nietknięty. Zapis, który czekał w kolejce, już go nie nadpisze, a „Ostatnio otwierane” nie pokaże pod jego nazwą treści pierwszego. Dotyczy to też plików z hasłem.",
     "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",
     "Na telefonie i tablecie zmiana wysokości jednego wiersza nie ściska już całego arkusza po powrocie z innej karty. Tak samo plik, w którym własne ustawienie ma tylko ukryty wiersz, ma teraz zwykłą wysokość wierszy.",
     "Wysokość wiersza ustawiona palcem albo myszką zostaje taka, jaką widzisz, także przy powiększeniu. Samo kliknięcie krawędzi wiersza niczego już nie zmienia w pliku.",
     "Po zmianie gęstości zaznaczony wiersz zostaje w tym samym miejscu ekranu także na górze tabeli. Przy przejściu na niższe wiersze może się przesunąć, gdy nad nim nie ma już czego przewinąć.",
     "Filtr „tylko niezapisane zmiany” nadąża za Cofnij i Ponów, a klawisz Tab po kliknięciu w tło listy filtra już jej nie zamyka.",
   ], en: [
-    "“Save as…” now prepares the file first and only then asks for the location. If preparing it fails, the file you would have picked stays untouched instead of ending up empty.",
-    "If you open another file while saving, the app stops the save and tells you, so nothing ends up in the wrong file. A change you type while saving still counts as unsaved.",
+    "If you open another file while saving, the second file stays untouched. A save waiting in the queue no longer overwrites it, and “Recently opened” no longer shows the first file’s content under its name. This also covers password-protected files.",
     "While a large file is being saved you see “Saving file...”, so you know the app is working.",
     "On a phone or tablet, changing the height of one row no longer squeezes the whole sheet when you come back from another tab. A file where only a hidden row has its own setting now gets the usual row height too.",
     "A row height you set by finger or mouse stays as you see it, also when zoomed in. Just clicking a row edge no longer changes anything in the file.",
     "After you change the density, the selected row stays in the same place on the screen at the top of the table too. With shorter rows it may still move when there is nothing left to scroll above it.",
     "The “unsaved changes only” filter keeps up with Undo and Redo, and Tab no longer closes the filter list after you click its background.",
+  ] },
+  { v: "v1.17.00", pl: [
+    "Pliki .xlsx i .xlsm z hasłem otwierają się w aplikacji. Wpisujesz hasło, pracujesz jak zwykle, a zapisany plik dalej ma to samo hasło. Działa też bez internetu, na telefonie i iPadzie.",
+    "Aplikacja nie zapisuje hasła nigdzie. Pamięta je tylko do zamknięcia karty albo odświeżenia strony, potem pyta o nie ponownie.",
+    "Kopia bezpieczeństwa niezapisanej pracy jest zaszyfrowana tym samym hasłem, więc „Przywróć” o nie zapyta. „Ostatnio otwierane” też trzyma plik zaszyfrowany.",
+    "Gdy pliku nie uda się zaszyfrować, nic się nie zapisze ani nie pobierze, a zmiany zostaną w karcie. Przed eksportem do CSV, Excela lub PDF, przed drukowaniem raportu i przed kopią zanonimizowaną zobaczysz ostrzeżenie, że powstaje kopia bez hasła.",
+    "W pliku z hasłem postęp Wpisywania i Spisywania zostaje tylko do zamknięcia karty, a szukane słowa, widoki, układy sortowania, reguły anonimizacji i ostatnie miejsce w arkuszu nie są zapamiętywane.",
+    "Kilka szybkich zapisów pod rząd idzie teraz po kolei, więc w pliku zawsze zostaje najnowsza wersja. Dotyczy to także plików bez hasła.",
+    "Film powitalny, który się zatnie, nie zasłania już gotowej aplikacji dłużej niż kilka sekund.",
+    "Nadawania, zmiany i usuwania hasła na razie nie ma. Zapomnianego hasła nie da się odzyskać.",
+  ], en: [
+    "Password-protected .xlsx and .xlsm files now open in the app. Enter the password, work as usual, and the saved file keeps the same password. It also works offline, on phones and on iPad.",
+    "The app never stores the password. It remembers it only until you close the tab or refresh the page, then asks again.",
+    "The backup copy of unsaved work is encrypted with the same password, so “Restore” will ask for it. “Recently opened” keeps the file encrypted too.",
+    "If the file can't be encrypted, nothing is saved or downloaded and your changes stay in the tab. Before exporting to CSV, Excel or PDF, printing a report or making an anonymized copy, you'll see a warning that the copy has no password.",
+    "In a password-protected file, Data entry and Transcription progress is kept only until you close the tab, and searches, views, sort layouts, anonymization rules and your last position in the sheet are not remembered.",
+    "Several quick saves in a row now run one after another, so the file always keeps the newest version. This also applies to files without a password.",
+    "If the intro video stalls, it no longer covers the ready app for more than a few seconds.",
+    "Setting, changing and removing a password isn't available yet. A forgotten password can't be recovered.",
+  ] },
+  { v: "v1.16.48", pl: [
+    "Gdy pliku nie da się zapisać bez ryzyka, aplikacja nie nadpisuje go po cichu. Zatrzymuje zapis, mówi, co może zniknąć (na przykład wykresy, obrazy albo listy wyboru), i proponuje kopię z dopiskiem „_kopia”. Możesz też wybrać „Zapisz mimo to” albo „Anuluj”, a do tego czasu oryginał zostaje nietknięty.",
+    "Na iPhonie, iPadzie oraz w Safari i Firefoksie aplikacja nie ma dostępu do Twojego pliku, tylko pobiera nowy. Tam zobaczysz takie samo ostrzeżenie przed pobraniem kopii.",
+    "Stare pliki .xls zawsze zapisują się w ten awaryjny sposób, więc przy nich też pojawi się to pytanie.",
+    "Kwoty zaokrąglają się na ekranie i w =TEKST() tak jak w Excelu: 1,005 to 1,01, a 8,575 to 8,58. Wcześniej część takich kwot była pokazywana o grosz za nisko. Same liczby w pliku się nie zmieniły.",
+    "Bardzo mała liczba ujemna pokazuje się jako 0,00, a nie -0,00. Działa też format # ##0,##.",
+    "Pliki z innych programów, które trzymają teksty w nietypowym miejscu, otwierają się z tekstami, a nie z pustymi komórkami.",
+  ], en: [
+    "When a file cannot be saved without risk, the app no longer overwrites it silently. It stops, tells you what may disappear (such as charts, images or drop-down lists) and offers a copy with “_kopia” added to its name. You can also choose “Save anyway” or “Cancel”, and until then the original stays untouched.",
+    "On iPhone, iPad, and in Safari and Firefox, the app has no access to your file and only downloads a new one. There you will see the same warning before the copy is downloaded.",
+    "Old .xls files are always saved in this emergency way, so you will see the question for them too.",
+    "Amounts are rounded on screen and in =TEXT() the same way as in Excel: 1.005 is 1.01 and 8.575 is 8.58. Some of these amounts used to be shown one cent too low. The numbers stored in the file have not changed.",
+    "A very small negative number shows as 0.00, not -0.00. The #,##0.## format works too.",
+    "Files from other programs that keep their texts in an unusual place now open with those texts instead of empty cells.",
+  ] },
+  { v: "v1.16.47", pl: [
+    "Raport liczy miesiące tak samo jak panel „Podsumowanie miesięczne”: gdy grupy kolumn mają nagłówki jak od, od2, od3 albo takie same, bierze daty ze wszystkich, a nie tylko z pierwszej. Grupy nie muszą być równe: w jednej może brakować kolumny albo być literówka w nagłówku. Tytuł mówi, z których kolumn są daty.",
+    "Krótka przerwa zostaje na wykresie miesięcy jako zera, a długa jako jeden wiersz, na przykład „9 miesięcy bez danych”.",
+    "Czas trwania i długość w Raporcie obejmują wszystkie takie grupy i trafiają do osoby z tej samej grupy.",
+    "Raport rozpoznaje też daty zapisane jako tekst z dniem, miesiącem i rokiem, na przykład „5 maj 26” albo „05.05.2026”. Kwoty takie jak „100 zł” nie są już brane za daty.",
+    "Pasek formuły nie wraca do starej treści, gdy zaczniesz w nim pisać zaraz po zamknięciu pola w komórce.",
+  ], en: [
+    "The report counts months the same way as the “Monthly summary” panel: when column groups have headers like from, from2, from3 or identical ones, it uses dates from all of them, not just the first. Groups do not have to be equal: one may lack a column or have a typo in a header. The title says which columns the dates come from.",
+    "A short break stays on the month chart as zeros, and a long one as a single line, such as “9 months without data”.",
+    "Durations and lengths in the report cover all such groups and go to the person from the same group.",
+    "The report also recognizes dates stored as text with a day, month and year, such as “5 May 26” or “05.05.2026”. Amounts such as “100 zł” are no longer taken for dates.",
+    "The formula bar no longer goes back to the old text when you start typing in it right after closing the cell editor.",
+  ] },
+  { v: "v1.16.46", pl: [
+    "Na telefonie podgląd raportu i PDF pokazuje więcej kartki. „Pomijaj puste” i rozmiar tekstu masz od razu na pasku, a „Wygląd” zajmuje mniej miejsca.",
+  ], en: [
+    "On a phone, the report and PDF preview shows more of the page. “Skip empty” and text size are right on the bar, and “Look” takes up less space.",
+  ] },
+  { v: "v1.16.45", pl: [
+    "Raport pokazuje całą szeroką tabelę, a nie tylko pierwsze 8 kolumn. Powtarzające się grupy, na przykład cykle albo kwartały, układa w wierszach. Możesz też wybrać „Bloki pod spodem”.",
+    "Szeroka tabela w PDF i na wydruku dzieli się na czytelne strony. Na każdej są nazwy kolumn i kolumna, po której poznasz wiersz, a puste strony znikają.",
+    "W „Układ” wybierasz, czy tabelę podzielić na strony, ułożyć grupy w wierszach, czy zmieścić ją na szerokość jednej strony.",
+    "Orientacja „Auto” sama dobiera kartkę pionową albo poziomą, a wydruk wychodzi taki jak w podglądzie. ⌘P (Ctrl+P w Windows) od razu drukuje tabelę.",
+  ], en: [
+    "The report shows the whole wide table, not just the first 8 columns. Repeating groups, such as cycles or quarters, are laid out as rows. You can also choose “Blocks below each other”.",
+    "A wide table in PDF and print is split into readable pages. Each one has the column names and the column that identifies the row, and empty pages are left out.",
+    "In “Layout” you choose whether to split the table into pages, lay the groups out as rows, or fit it to the width of one page.",
+    "The “Auto” orientation picks portrait or landscape for you, and the printout matches the preview. ⌘P (Ctrl+P on Windows) prints the table right away.",
   ] },
   { v: "v1.16.42", pl: [
     "Tab na zaznaczonej komórce przechodzi do komórki obok, a Shift+Tab wraca, także bez wpisywania. Z tabeli wychodzisz klawiaturą tak: Esc, potem Tab.",
