@@ -361,9 +361,12 @@ function applyExcelStartView(sheetName, attempt = 0, epoch = excelStartViewUserE
 // Arkusz bez zapisu: to, co zablokował autor w Excelu (Widok → Zablokuj okienka), inaczej wył.
 const FREEZE_MEMORY_KEY = "swb-freeze-by-sheet-v1";
 const FREEZE_MEMORY_MAX = 300;
-const freezeMemoryKey = (sheetName) => `${currentFileName || ""}|${sheetName || ""}`;
+const freezeMemoryKey = (sheetName) => `${currentFileName || ""}|${sheetName || ""}${freezeSecret.mark()}`;
+const freezeSecret = swbSecretScopes("|"); // nazwa arkusza z pliku z hasłem zostaje w tej karcie przeglądarki
 function readFreezeMemory() {
-  try { return JSON.parse(localStorage.getItem(FREEZE_MEMORY_KEY) || "{}") || {}; } catch { return {}; }
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(FREEZE_MEMORY_KEY) || "{}") || {}; } catch { /* bez pamięci */ }
+  return freezeSecret.join(all);
 }
 // startCol = pierwsza kolumna tabeli w arkuszu (0 = A): xSplit liczy kolumny od A,
 // a tabela może zaczynać się dalej.
@@ -395,11 +398,13 @@ function setSheetFrozenCols(n) {
   if (!rememberSheetFreeze() && typeof saveCellStylePreferences === "function") saveCellStylePreferences();
 }
 function rememberSheetFreeze() {
-  if (!currentSheetName || typeof workbook === "undefined" || !workbook) return false;
-  const all = readFreezeMemory();
+  // bez arkusza o tej nazwie: plik już podmieniony, a nazwa jeszcze ze starego (może z hasłem)
+  if (!currentSheetName || typeof workbook === "undefined" || !workbook?.Sheets[currentSheetName]) return false;
+  let all = readFreezeMemory();
   const k = freezeMemoryKey(currentSheetName);
   delete all[k]; // na koniec = najświeższy (przy limicie wypadają najstarsze)
   all[k] = { h: !!(freezeHeadersEl && freezeHeadersEl.checked), c: freezeFirstColEl && freezeFirstColEl.checked ? frozenColCount : 0 };
+  all = freezeSecret.take(all);
   const keys = Object.keys(all);
   keys.slice(0, Math.max(0, keys.length - FREEZE_MEMORY_MAX)).forEach((x) => delete all[x]);
   try { localStorage.setItem(FREEZE_MEMORY_KEY, JSON.stringify(all)); } catch { /* prywatne okno — tylko na tę sesję */ }
@@ -978,6 +983,9 @@ function initIntroSplash() {
   // trwało dłużej, zostaje ostatnia klatka aż do gotowości.
   const INTRO_MS = 2000;
   const introRate = () => (vid?.duration > 0 && Number.isFinite(vid.duration) ? Math.min(4, Math.max(1, (vid.duration * 1000) / INTRO_MS)) : 2.8);
+  // Film, który się zaciął (słabe łącze, zapchany procesor, brak kodeka), nie przytrzymuje gotowej aplikacji.
+  // Nie czekamy wtedy też na „load”: przeglądarka wstrzymuje go do wczytania filmu. Wystarczą wykonane skrypty.
+  const INTRO_LATE_MS = 4000;
   const INTRO_MAX_MS = 15000; // bezpiecznik: nigdy nie wisi na intro
   let videoDone = !vid;
   let appReady = false;
@@ -1002,6 +1010,8 @@ function initIntroSplash() {
   };
   if (document.readyState === "complete") markReady();
   else window.addEventListener("load", markReady, { once: true });
+  const scriptsRun = new Promise((r) => document.addEventListener("DOMContentLoaded", r, { once: true })); // ten plik jest „defer”, więc to dopiero nastąpi
+  setTimeout(() => scriptsRun.then(hideSplash), INTRO_LATE_MS);
   maxTimer = setTimeout(hideSplash, INTRO_MAX_MS);
 
   if (vid) {
@@ -1044,9 +1054,8 @@ function updateNetworkBadge() {
 // straszy utratą pracy: zmiany i tak zostają w szkicu (drafts.js) — zapisujemy go TERAZ, przed
 // przeładowaniem, i po starcie wracają z karty „Niezapisana praca”.
 let reloadConfirmed = false;
-async function confirmReloadWithUnsaved() {
+async function confirmReloadWithUnsaved(draftsOn = typeof swbDrafts !== "undefined" && !!originalFileBytes) {
   if (!hasUnsavedChanges || reloadConfirmed) return true;
-  const draftsOn = typeof swbDrafts !== "undefined" && !!originalFileBytes;
   const choice = await appDialog({
     title: t("reloadUnsavedTitle"),
     message: t(draftsOn ? "reloadUnsavedDraftMsg" : "reloadUnsavedMsg"),
@@ -1060,7 +1069,9 @@ async function confirmReloadWithUnsaved() {
   if (choice === "save" && !(await appSaveBeforeLeaving())) return false;
   if (choice === null) return false;
   if (choice === "discard" && draftsOn) {
-    try { swbDrafts.saveImmediately(); await swbDrafts._flush(); } catch { /* szkic to zabezpieczenie, nie warunek */ }
+    swbDrafts.saveImmediately();
+    // szkicu nie ma (szyfrowanie, brak miejsca): pytamy jeszcze raz, już bez obietnicy, że zmiany zostaną
+    if (!(await swbDrafts._flush().catch(() => false))) return confirmReloadWithUnsaved(false);
   }
   reloadConfirmed = true;
   return true;
@@ -1118,7 +1129,12 @@ function describeFileLoadError(err, file) {
 
   if (file && file.size === 0) return t("fileLoadFailedEmpty");
   if (err && err.swbLoad === "notExcel") return t("fileLoadFailedNotExcel");
-  if (err && err.swbLoad === "damaged") return t("fileLoadFailedCorrupt");
+  if (err && (err.swbLoad === "damaged" || err.code === "damaged")) return t("fileLoadFailedCorrupt");
+  // powody z klocka haseł (office-password.js)
+  if (err && err.code === "load") return t("passwordModuleFailed");
+  if (err && err.code === "timeout") return t("passwordTimeout");
+  if (err && err.code === "unsupported") return t("passwordUnsupported");
+  if (err && err.code === "too-large") return t("passwordTooLarge");
   if (lower.includes("password") || lower.includes("encrypt")) return t("fileLoadFailedPassword");
   if (ext === "xls" || lower.includes("cfb") || lower.includes("ole compound")) return t("fileLoadFailedOldFormat");
   return msg ? t("fileLoadFailedDetail", { detail: msg }) : t("fileLoadFailed");
@@ -1183,7 +1199,23 @@ async function handleFile(file, fileHandle = null, opts = {}) {
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
     setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    let password = null;
+    if (swbIsEncryptedOffice(bytes)) {
+      // Dalej idą jawne bajty, a `file` zostaje zaszyfrowany: z niego robi kopię „Ostatnio otwierane”.
+      const sealed = bytes;
+      if (typeof opts.password === "string") { // szkic: hasło podano już przy „Przywróć”
+        password = opts.password;
+        bytes = await swbUnseal(sealed, password);
+      } else {
+        setLoading(false); // zasłona wczytywania przykryłaby okno
+        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw));
+        if (!opened) return false; // Anuluj: nic się nie zmieniło, więc i bez dymka
+        setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+        password = opened.password;
+        bytes = opened.value;
+      }
+    }
     // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
     const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(bytes[0] === 0x50 && bytes[1] === 0x4b);
     const { wb, wasmParsed } = await readWorkbookFile(bytes, file.name, isCsv);
@@ -1214,6 +1246,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
+    if (!opts.reopen) swbFilePassword = password; // operacja na arkuszu wczytuje jawne bajty tego samego pliku
     if (activeCellEditor) activeCellEditor.close(); // wpis zaczęty w poprzednim pliku nie może trafić do nowego
     swbHeldRedraw = null;
     workbook = wb;
@@ -1852,7 +1885,8 @@ function exportBaseName(model) {
   return `${base}_${sheet}${model.mode === "long" ? "_long" : ""}`;
 }
 
-function deliverExportFile(blob, name) {
+async function deliverExportFile(blob, name) {
+  if (!(await swbConfirmPlainCopy())) return "aborted";
   if (typeof rpDeliverFile === "function") return rpDeliverFile(blob, name);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -1862,7 +1896,7 @@ function deliverExportFile(blob, name) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return Promise.resolve("downloaded");
+  return "downloaded";
 }
 
 function runCsvExport(cols) {
@@ -1907,13 +1941,14 @@ function exportXlsxCell(row, ci) {
 }
 
 async function runXlsxExport(cols) {
-  const model = exportModelOrNull();
-  if (!model) return;
+  if (!exportModelOrNull()) return;
   const ok = await ensureXlsxLibs(true).then(() => true, () => false);
   if (!ok || typeof XLSX === "undefined") {
     toast(t("exportXlsxFailed"), "error");
     return;
   }
+  const model = exportModelOrNull(); // po czekaniu: stąd do pytania „kopia bez hasła” plik nie może się już zmienić
+  if (!model) return;
   const useCols = cols && cols.length ? cols : model.headers.map((_, i) => i);
   const ws = {};
   const widths = useCols.map(() => 8);
@@ -2536,11 +2571,40 @@ function saveFileSwitched(file) {
   return true;
 }
 
+// Zapisy idą po kolei. Dwa naraz kończyły się w dowolnej kolejności: starsza wersja potrafiła nadpisać nowszą, a aplikacja
+// uznawała nowszą za zapisaną; dysk odrzucał też drugi równoległy zapis i pobierała się zbędna kopia ratunkowa.
+// Każdy zapis składa plik dopiero, gdy przyjdzie jego kolej, więc ostatni ma zawsze najnowszy stan.
+/** @typedef {{ kind: "save" | "as", file: number, epoch: number | null, done: Promise<void> }} SaveRun epoch = która zmiana jest w złożonym pliku */
+/** @type {SaveRun | null} */
+let saveLast = null; // ostatni w kolejce
+/** @type {SaveRun | null} */
+let saveActive = null; // ten, który właśnie trwa
+/** @param {"save" | "as"} kind @param {() => Promise<void>} work @returns {Promise<void>} */
+function queueSave(kind, work) {
+  const last = saveLast;
+  // podwójne ⌘S bez zmiany pomiędzy: poprzedni zapis ma już wszystko (albo dopiero to zbierze), drugi nic by nie dodał
+  if (last && last.kind === kind && last.file === swbFileId && (last.epoch === null || last.epoch === dirtyEpoch)) return last.done;
+  /** @type {SaveRun} */
+  const run = { kind, file: swbFileId, epoch: null, done: Promise.resolve() };
+  const start = async () => {
+    saveActive = run;
+    try { await work(); } finally {
+      saveActive = null;
+      if (saveLast === run) saveLast = null;
+    }
+  };
+  saveLast = run;
+  run.done = last ? last.done.then(start, start) : start();
+  return run.done;
+}
+
 async function buildOutputBytes(ext) {
   const file = swbFileId;
+  const password = swbFilePassword;
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
+  if (saveActive) saveActive.epoch = dirtyEpoch;
   if (typeof swbChangedBuilt === "function") swbChangedBuilt();
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
@@ -2558,6 +2622,16 @@ async function buildOutputBytes(ext) {
   if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true }));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
+  // Hasło na samym końcu. AbortError, bo każdy inny błąd uruchomiłby zapis awaryjny, a ten pobrałby jawną kopię.
+  if (password !== null) {
+    try {
+      bytes = await swbSeal(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), password);
+    } catch (err) {
+      toast(t("passwordSaveFailed"), "error", { details: err?.message });
+      log(`Szyfrowanie nie powiodło się, nic nie zapisano: ${err?.message}`, "error");
+      throw new DOMException("Nie udało się zaszyfrować pliku", "AbortError");
+    }
+  }
   if (saveFileSwitched(file)) throw new DOMException("W trakcie zapisu otwarto inny plik", "AbortError");
   if (lossy) lossyBytes.add(bytes);
   return bytes;
@@ -2592,9 +2666,10 @@ async function saveLossyCopy(data, ext, name, file) {
     return true;
   }
   const own = [];
+  const password = swbFilePassword;
   for (const h of new Set([currentFileHandle, lossyOriginal?.file === file ? lossyOriginal.handle : null])) {
     // treść z dysku, bo Chrome opróżnia plik już przy wskazaniu go w oknie zapisu
-    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => originalFileBytes) });
+    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => (password === null ? originalFileBytes : swbSeal(originalFileBytes, password))) });
   }
   let handle;
   try {
@@ -2716,7 +2791,8 @@ async function tryDownloadFallback(name, ext, data, file) {
 // Ostrzeżenie o nadpisaniu w miejscu pokazujemy raz na uchwyt pliku w tej sesji
 // (nie przy każdym Ctrl/⌘+S) — śledzimy to przez saveInPlaceConfirmedHandle.
 let saveInPlaceConfirmedHandle = null;
-async function saveWorkbook() {
+function saveWorkbook() { return queueSave("save", saveWorkbookNow); }
+async function saveWorkbookNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
@@ -2759,7 +2835,7 @@ async function saveWorkbook() {
   }
   // Brak uchwytu, ale FSA dostępne → picker zapisu (zapamiętaj uchwyt do kolejnych zapisów).
   if (canFSA) {
-    await saveWorkbookAs();
+    await saveWorkbookAsNow(); // bez kolejki: to dalszy ciąg tego samego zapisu
     return;
   }
   // Brak FSA → pobranie kopii.
@@ -2841,7 +2917,8 @@ if (saveAsModalEl) {
 }
 
 // "Zapisz jako…": z FSA otwiera picker (i zapamiętuje uchwyt); bez FSA — pobranie kopii.
-async function saveWorkbookAs() {
+function saveWorkbookAs() { return queueSave("as", saveWorkbookAsNow); }
+async function saveWorkbookAsNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
@@ -4681,11 +4758,13 @@ if (saveSortPresetBtn) {
       toast(t("noSortsToSave"), "warning");
       return;
     }
+    if (swbBlockedByPassword()) return;
+    const rules = multiSortState.map((rule) => ({ ...rule })); // przed pytaniem o nazwę: w tym czasie może się otworzyć plik z hasłem
     const name = await appPrompt(t("presetNamePrompt"), "", { title: t("presetSaveTitle"), maxLength: 60, validate: (v) => (v ? "" : t("dlgNameEmpty")) });
     if (!name || !name.trim()) return;
     const trimmed = name.trim();
     const presets = loadSortPresets().filter((preset) => preset.name !== trimmed);
-    presets.push({ name: trimmed, rules: multiSortState.map((rule) => ({ ...rule })) });
+    presets.push({ name: trimmed, rules });
     presets.sort((a, b) => a.name.localeCompare(b.name, "pl"));
     saveSortPresets(presets);
     renderSortPresets();

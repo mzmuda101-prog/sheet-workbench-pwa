@@ -142,6 +142,7 @@ const rpSectionListEl = document.getElementById("rpSectionList");
 let rpIsOpen = false;
 let rpReturnFocusEl = null;
 let rpData = null;
+let rpSecret = false; // podgląd zrobiony z pliku z hasłem; zostaje otwarty także po wczytaniu innego pliku
 let rpTitle = "";
 let rpPrefs = { style: "modern", accent: "green", size: "normal", margin: "normal", orient: "auto", layout: "rows", skipEmpty: true, preset: "short", angle: "overview", sections: RP_PRESETS.short.slice() };
 let rpDocTitleBefore = "";
@@ -3581,6 +3582,7 @@ function rpShowOverlay() {
   document.body.classList.add("rp-active");
   rpBackgroundInert(true);
   rpIsOpen = true;
+  rpSecret = swbFilePassword !== null;
   rpRender();
   if (rpPrintBtn) rpPrintBtn.focus();
 }
@@ -3638,6 +3640,17 @@ let rpPrintStarted = false;
 // Zwykłe ⌘P / Ctrl+P (albo Plik → Drukuj): drukuje się to, co w podglądzie. Bez otwartego podglądu
 // najpierw otwieramy podgląd całej bieżącej tabeli i zamykamy go po druku. Bez pliku drukuje się strona.
 let rpOpenedForPrint = false;
+// Z okna druku też zapisuje się PDF bez hasła. ⌘P da się zatrzymać i najpierw zapytać; „Plik → Drukuj” w przeglądarce
+// nie, bo okna aplikacji już się wtedy nie pokażą, więc zostaje uwaga widoczna po zamknięciu druku.
+let rpPlainAgreed = false;
+const rpFromSecret = () => (rpIsOpen && rpSecret) || swbFilePassword !== null;
+window.addEventListener("keydown", async (e) => {
+  if (!swbMod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "p" || !rpFromSecret()) return;
+  e.preventDefault();
+  if (document.querySelector(".app-dialog") || !(await swbConfirmPlainCopy(true))) return;
+  rpPlainAgreed = true;
+  window.print();
+}, true);
 window.addEventListener("beforeprint", () => {
   rpPrintStarted = true;
   if (!rpIsOpen) {
@@ -3647,15 +3660,18 @@ window.addEventListener("beforeprint", () => {
     rpOpenedForPrint = rpIsOpen;
   }
   if (rpIsOpen) rpPreparePrint();
+  if (rpFromSecret() && !rpPlainAgreed) toast(t("plainPrintNote"), "warning", { duration: 12000 });
+  rpPlainAgreed = false;
 });
 
-function printReport() {
-  if (!rpIsOpen) return;
+async function printReport() {
+  if (!rpIsOpen || !(await swbConfirmPlainCopy(rpSecret)) || !rpIsOpen) return; // z okna druku też zapisuje się PDF
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
   // bez klasy szła pusta kartka. Na ekranie ta klasa nic nie zmienia (działa tylko w @media print).
   rpPreparePrint();
   rpPrintStarted = false;
+  rpPlainAgreed = true;
   window.print();
   // W apce dodanej do ekranu początkowego iOS potrafi zignorować print() — okno druku się
   // nie otwiera i „nic się nie dzieje”. Wtedy robimy PDF i dajemy arkusz „Udostępnij”
@@ -3852,6 +3868,8 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     if (how === "print") printReport();
     if (how !== "pdf" || !rpIsOpen || rpBusy) return null;
   }
+  // PDF zamiast okna druku: pytanie padło już przy „Drukuj”
+  if (deliver && intent !== "print" && (!(await swbConfirmPlainCopy(rpSecret)) || !rpIsOpen || rpBusy)) return null;
   rpBusy = true;
   const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });

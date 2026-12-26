@@ -9,6 +9,8 @@
 //   appDialog({ title, message, actions: [{ label, value, kind }], input?, content? })
 //     → Promise<value | null>   (Esc, ✕, klik w tło = null)
 //     kind: "primary" | "danger" | "secondary"; z `input` akcja primary zwraca wpisany tekst
+//     input.type "password": tekst zostaje co do znaku (spacja na końcu też jest hasłem);
+//     input.validate może zwrócić Promise: okno czeka na wynik i przy błędzie zostaje otwarte
 //   appConfirm(message, { title, okLabel, cancelLabel, danger }) → Promise<boolean>
 //   appPrompt(message, defaultValue, { title, okLabel, placeholder, validate }) → Promise<string|null>
 //   appAskUnsaved({ title, message }) → Promise<"save" | "discard" | null>
@@ -87,7 +89,7 @@ function appDialog(opts = {}) {
       const cap = document.createElement("span");
       cap.textContent = input.label || "";
       field = document.createElement("input");
-      field.type = "text";
+      field.type = input.type || "text";
       field.autocomplete = "off";
       field.spellcheck = false;
       field.value = input.value != null ? String(input.value) : "";
@@ -99,6 +101,7 @@ function appDialog(opts = {}) {
       label.appendChild(field);
       err = document.createElement("div");
       err.className = "app-dialog-error";
+      err.id = `${uid}E`;
       err.setAttribute("role", "alert");
       err.hidden = true;
       body.append(label, err);
@@ -123,27 +126,40 @@ function appDialog(opts = {}) {
     overlay.appendChild(box);
 
     let done = false;
+    let checking = false;
     function finish(value) {
       if (done) return;
       done = true;
       window.removeEventListener("keydown", onKey, true);
       const i = appDialogStack.indexOf(entry);
       if (i >= 0) appDialogStack.splice(i, 1);
+      if (field && input.type === "password") field.value = ""; // inaczej przeglądarka proponuje zapisanie hasła pliku jako hasła strony
       overlay.remove();
       if (returnTo && returnTo.isConnected && typeof /** @type {HTMLElement} */ (returnTo).focus === "function") {
         try { /** @type {HTMLElement} */ (returnTo).focus({ preventScroll: true }); } catch { /* element zniknął */ }
       }
       resolve(value);
     }
-    function choose(a) {
+    async function choose(a) {
       if (field && a.kind === "primary") {
-        const text = field.value.trim();
-        const problem = typeof input.validate === "function" ? input.validate(text) : "";
+        if (checking) return;
+        const text = input.type === "password" ? field.value : field.value.trim();
+        let problem = typeof input.validate === "function" ? input.validate(text) : "";
+        if (problem instanceof Promise) {
+          checking = true;
+          box.setAttribute("aria-busy", "true");
+          problem = await problem;
+          checking = false;
+          box.removeAttribute("aria-busy");
+          if (done) return; // w trakcie sprawdzania człowiek zamknął okno
+        }
         if (problem) {
           err.textContent = problem;
           err.hidden = false;
           field.setAttribute("aria-invalid", "true");
-          if (appDialogWantsFocus()) field.focus();
+          field.setAttribute("aria-describedby", err.id);
+          if (input.type === "password") field.value = ""; // kropek nie da się poprawić, wpisuje się od nowa
+          if (input.type === "password" || appDialogWantsFocus()) field.focus();
           return;
         }
         finish(text);
@@ -151,7 +167,30 @@ function appDialog(opts = {}) {
       }
       finish(a.value === undefined ? null : a.value);
     }
-    if (field) field.addEventListener("input", () => { if (!err.hidden) { err.hidden = true; field.removeAttribute("aria-invalid"); } });
+    if (field) field.addEventListener("input", () => {
+      if (err.hidden) return;
+      err.hidden = true;
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
+
+    // Klawiatura ekranowa nie zmniejsza okna position:fixed, tylko je zasłania (na telefonie całe, bo stoi przy dole).
+    // Póki jest otwarta, okno zajmuje tylko widoczny kawałek ekranu (position:fixed liczy się od całego okna, stąd offsetTop). iOS nie zawsze daje
+    // o tym zdarzenie, więc patrzymy co klatkę. Bez klawiatury nic się nie zmienia.
+    const vv = window.visualViewport;
+    let fitted = "";
+    function followKeyboard() {
+      if (done) return;
+      const open = document.documentElement.clientHeight - vv.height > 120; // innerHeight w Safari na iOS maleje razem z klawiaturą (zmierzone: 436 przy 390 widocznych z 659)
+      const next = open ? `${Math.round(vv.offsetTop)}px ${Math.round(vv.height)}px` : "";
+      if (next !== fitted) {
+        fitted = next;
+        overlay.classList.toggle("over-keyboard", open);
+        [overlay.style.top, overlay.style.height] = open ? next.split(" ") : ["", ""];
+      }
+      requestAnimationFrame(followKeyboard);
+    }
+    if (field && vv && window.matchMedia("(pointer: coarse)").matches) requestAnimationFrame(followKeyboard);
 
     x.addEventListener("click", () => finish(null));
     overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(null); });

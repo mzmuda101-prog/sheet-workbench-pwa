@@ -135,18 +135,20 @@ let trUndoTimer = 0;
 // Jeden klucz, w środku mapa „zakresów” (plik + arkusz + tryb widoku). Dzięki temu
 // wracasz do tego samego pliku i zastajesz swoje ✓ oraz swój układ pól.
 
+const trSecret = swbSecretScopes("::"); // plik z hasłem: ✓ i podglądy wierszy zostają w tej karcie przeglądarki
+
 function trLoadStore() {
+  let store = {};
   try {
     const parsed = JSON.parse(localStorage.getItem(TR_STORE_KEY) || "{}");
-    if (!parsed || typeof parsed !== "object") return { scopes: {} };
-    if (!parsed.scopes || typeof parsed.scopes !== "object") parsed.scopes = {};
-    return parsed;
-  } catch {
-    return { scopes: {} };
-  }
+    if (parsed && typeof parsed === "object") store = parsed;
+  } catch { /* bez pamięci */ }
+  store.scopes = trSecret.join(store.scopes && typeof store.scopes === "object" ? store.scopes : {});
+  return store;
 }
 
 function trSaveStore(store) {
+  store.scopes = trSecret.take(store.scopes || {});
   try {
     const scopes = store.scopes || {};
     const keys = Object.keys(scopes);
@@ -226,7 +228,7 @@ function trPersist() {
 function trScopeKey(model) {
   const file = currentFileName || "?";
   const sheet = (typeof sheetSelect !== "undefined" && sheetSelect?.value) || "?";
-  return `${file}::${sheet}::${model.mode || "wide"}`;
+  return `${file}::${sheet}::${model.mode || "wide"}${trSecret.mark()}`;
 }
 
 // ── Odciski: „czy to nadal ten sam arkusz?" ─────────────────────────────────
@@ -2103,6 +2105,7 @@ function trViewProgressLine() {
 function trDeleteScope(key) {
   const store = trLoadStore();
   if (store.scopes) delete store.scopes[key];
+  trSecret.forget(key);
   trSaveStore(store);
   if (key === trScope) {
     // Skasowaliśmy zapis otwartego arkusza — stan w pamięci musi za tym pójść,
@@ -2126,6 +2129,7 @@ function trDeleteScope(key) {
 }
 
 function trClearAllScopes() {
+  trSecret.forget();
   try {
     localStorage.removeItem(TR_STORE_KEY);
   } catch { /* prywatne okno — i tak nie było czego kasować */ }
@@ -2449,6 +2453,7 @@ function openTranscribe() {
   trRenderCard();
   trRequestWakeLock();
   if (trMarkBtn) trMarkBtn.focus();
+  trSecret.tell();
   // Przy twardej zmianie pliku mówi baner — i to on ma przyciski decyzji. Toast tylko
   // zasłaniałby te przyciski przez pierwsze sekundy, czyli dokładnie wtedy, gdy są potrzebne.
   if (trChangeInfo?.level !== "hard" && trDoneInView()) {
