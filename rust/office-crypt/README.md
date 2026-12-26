@@ -1,6 +1,6 @@
 # office-crypt
 
-Otwieranie i zapisywanie plików Office z hasłem (.docx, .xlsx, .pptx) w WebAssembly, w całości offline. Wejście i wyjście to bajty i hasło, bez wiedzy o Wordzie czy Excelu, więc ten sam katalog pasuje do Documents i Sheet. **Próba: aplikacja jeszcze z tego nie korzysta.**
+Otwieranie i zapisywanie plików Office z hasłem (.docx, .xlsx, .pptx) w WebAssembly, w całości offline. Wejście i wyjście to bajty i hasło, bez wiedzy o Wordzie czy Excelu, więc ten sam katalog pasuje do Documents i Sheet.
 
 ```js
 import { loadOfficeCrypt } from "./office-crypt.mjs";

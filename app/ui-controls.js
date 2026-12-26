@@ -1132,6 +1132,7 @@ function describeFileLoadError(err, file) {
   if (err && (err.swbLoad === "damaged" || err.code === "damaged")) return t("fileLoadFailedCorrupt");
   // powody z klocka haseł (office-password.js)
   if (err && err.code === "load") return t("passwordModuleFailed");
+  if (err && err.code === "timeout") return t("passwordTimeout");
   if (err && err.code === "unsupported") return t("passwordUnsupported");
   if (err && err.code === "too-large") return t("passwordTooLarge");
   if (lower.includes("password") || lower.includes("encrypt")) return t("fileLoadFailedPassword");

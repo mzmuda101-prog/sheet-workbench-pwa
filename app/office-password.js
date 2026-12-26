@@ -20,20 +20,31 @@ const swbOfficeCrypt = (() => {
   /** @type {Worker | null} */
   let worker = null;
   let lastId = 0;
-  /** @type {Map<number, { resolve: (bytes: Uint8Array) => void, reject: (e: Error) => void }>} */
+  /** @type {Map<number, { resolve: (bytes: Uint8Array) => void, reject: (e: Error) => void, limit: number }>} */
   const waiting = new Map();
+  // Worker, który zamilkł bez błędu, zostawiłby „Zapisz” bez końca i bez słowa. Mac szyfruje 100 MB w kilka sekund,
+  // więc minuta + 5 s na każdy MB to zapas także dla starego telefonu. Liczymy tyknięcia, a nie godzinę: gdy system
+  // uśpi kartę, stoi i Worker, i licznik. Zlecenia idą po kolei, więc czas biegnie od ostatniej odpowiedzi.
+  let silent = 0;
+  let watch = 0;
+  const limitSeconds = (/** @type {Uint8Array} */ bytes) => 60 + 5 * Math.ceil(bytes.length / 1e6);
+  function tick() {
+    const first = waiting.values().next().value;
+    if (!first) { clearInterval(watch); watch = 0; } else if (++silent > first.limit) drop(t("passwordTimeout"), "timeout");
+  }
   const failure = (/** @type {string} */ code, /** @type {string} */ detail) => Object.assign(new Error(detail || code), { code });
 
   // Worker, który się nie wczytał, zostałby zepsuty do końca sesji: następna próba dostaje nowy.
-  function drop(/** @type {string} */ detail) {
+  function drop(/** @type {string} */ detail, code = "load") {
     worker?.terminate();
     worker = null;
-    waiting.forEach((w) => w.reject(failure("load", detail)));
+    waiting.forEach((w) => w.reject(failure(code, detail)));
     waiting.clear();
   }
   function start() {
     const w = new Worker(`app/office-crypt-worker.js?v=${encodeURIComponent(APP_BUILD_VERSION)}`, { type: "module", name: "office-crypt" });
     w.onmessage = ({ data }) => {
+      silent = 0;
       const job = waiting.get(data.id);
       if (!job) return;
       if (data.code === "load") { drop(data.error); return; }
@@ -48,13 +59,15 @@ const swbOfficeCrypt = (() => {
     try {
       worker ||= start();
       const id = ++lastId;
-      waiting.set(id, { resolve, reject });
+      if (!waiting.size) silent = 0;
+      watch ||= window.setInterval(tick, 1000);
+      waiting.set(id, { resolve, reject, limit: limitSeconds(bytes) });
       worker.postMessage({ id, op, bytes, password });
     } catch (e) {
       reject(failure("load", e?.message));
     }
   });
-  return { run };
+  return { run, _drop: drop };
 })();
 
 /** Plik Office z hasłem: opakowanie OLE ze strumieniem „EncryptedPackage”. Zwykły .xls ma to samo opakowanie, ale bez niego.
@@ -129,9 +142,10 @@ async function swbAskPassword(message, open) {
   return opened;
 }
 
-/** Przed plikiem, który wyjdzie bez hasła. true = można go zrobić (także zawsze przy pliku bez hasła). */
-async function swbConfirmPlainCopy() {
-  return swbFilePassword === null || appConfirm(t("plainCopyMsg"), { title: t("plainCopyTitle"), okLabel: t("plainCopyOk") });
+/** Przed plikiem, który wyjdzie bez hasła. true = można go zrobić (także zawsze przy pliku bez hasła).
+ * @param {boolean} [secret] treść pochodzi z pliku z hasłem, choć otwarty może już być inny (podgląd raportu) */
+async function swbConfirmPlainCopy(secret = false) {
+  return (!secret && swbFilePassword === null) || appConfirm(t("plainCopyMsg"), { title: t("plainCopyTitle"), okLabel: t("plainCopyOk") });
 }
 
 /** Zapamiętanie treści na stałe (widok, sortowanie, profil), którego przy pliku z hasłem nie robimy. true = zatrzymane. */
