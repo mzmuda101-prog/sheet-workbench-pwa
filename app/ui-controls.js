@@ -361,9 +361,12 @@ function applyExcelStartView(sheetName, attempt = 0, epoch = excelStartViewUserE
 // Arkusz bez zapisu: to, co zablokował autor w Excelu (Widok → Zablokuj okienka), inaczej wył.
 const FREEZE_MEMORY_KEY = "swb-freeze-by-sheet-v1";
 const FREEZE_MEMORY_MAX = 300;
-const freezeMemoryKey = (sheetName) => `${currentFileName || ""}|${sheetName || ""}`;
+const freezeMemoryKey = (sheetName) => `${currentFileName || ""}|${sheetName || ""}${freezeSecret.mark()}`;
+const freezeSecret = swbSecretScopes("|"); // nazwa arkusza z pliku z hasłem zostaje w tej karcie przeglądarki
 function readFreezeMemory() {
-  try { return JSON.parse(localStorage.getItem(FREEZE_MEMORY_KEY) || "{}") || {}; } catch { return {}; }
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(FREEZE_MEMORY_KEY) || "{}") || {}; } catch { /* bez pamięci */ }
+  return freezeSecret.join(all);
 }
 // startCol = pierwsza kolumna tabeli w arkuszu (0 = A): xSplit liczy kolumny od A,
 // a tabela może zaczynać się dalej.
@@ -395,11 +398,13 @@ function setSheetFrozenCols(n) {
   if (!rememberSheetFreeze() && typeof saveCellStylePreferences === "function") saveCellStylePreferences();
 }
 function rememberSheetFreeze() {
-  if (!currentSheetName || typeof workbook === "undefined" || !workbook) return false;
-  const all = readFreezeMemory();
+  // bez arkusza o tej nazwie: plik już podmieniony, a nazwa jeszcze ze starego (może z hasłem)
+  if (!currentSheetName || typeof workbook === "undefined" || !workbook?.Sheets[currentSheetName]) return false;
+  let all = readFreezeMemory();
   const k = freezeMemoryKey(currentSheetName);
   delete all[k]; // na koniec = najświeższy (przy limicie wypadają najstarsze)
   all[k] = { h: !!(freezeHeadersEl && freezeHeadersEl.checked), c: freezeFirstColEl && freezeFirstColEl.checked ? frozenColCount : 0 };
+  all = freezeSecret.take(all);
   const keys = Object.keys(all);
   keys.slice(0, Math.max(0, keys.length - FREEZE_MEMORY_MAX)).forEach((x) => delete all[x]);
   try { localStorage.setItem(FREEZE_MEMORY_KEY, JSON.stringify(all)); } catch { /* prywatne okno — tylko na tę sesję */ }
@@ -4751,11 +4756,12 @@ if (saveSortPresetBtn) {
       return;
     }
     if (swbBlockedByPassword()) return;
+    const rules = multiSortState.map((rule) => ({ ...rule })); // przed pytaniem o nazwę: w tym czasie może się otworzyć plik z hasłem
     const name = await appPrompt(t("presetNamePrompt"), "", { title: t("presetSaveTitle"), maxLength: 60, validate: (v) => (v ? "" : t("dlgNameEmpty")) });
     if (!name || !name.trim()) return;
     const trimmed = name.trim();
     const presets = loadSortPresets().filter((preset) => preset.name !== trimmed);
-    presets.push({ name: trimmed, rules: multiSortState.map((rule) => ({ ...rule })) });
+    presets.push({ name: trimmed, rules });
     presets.sort((a, b) => a.name.localeCompare(b.name, "pl"));
     saveSortPresets(presets);
     renderSortPresets();

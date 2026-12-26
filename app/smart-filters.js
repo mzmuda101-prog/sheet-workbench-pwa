@@ -46,17 +46,18 @@ let _smartManualVersion = 0;
 
 // ── Model: bloki + role kolumn ─────────────────────────────────────────────────
 
+const smartSecret = swbSecretScopes(""); // nazwa arkusza z pliku z hasłem zostaje w tej karcie przeglądarki
+
 function smartManualOverrides() {
+  let all = {};
   try {
-    const raw = localStorage.getItem(SMART_COLS_STORE_KEY);
-    return raw ? (JSON.parse(raw) || {}) : {};
-  } catch {
-    return {};
-  }
+    all = JSON.parse(localStorage.getItem(SMART_COLS_STORE_KEY) || "{}") || {};
+  } catch { /* bez pamięci */ }
+  return smartSecret.join(all);
 }
 
 function smartOverrideKey() {
-  return `${currentFileName || ""}${currentSheetName || ""}${currentHeaderRow || 0}`;
+  return `${currentFileName || ""}${currentSheetName || ""}${currentHeaderRow || 0}${smartSecret.mark()}`;
 }
 
 function smartReadOverride() {
@@ -66,6 +67,7 @@ function smartReadOverride() {
 }
 
 function smartWriteOverride(patch) {
+  if (!workbook?.Sheets[currentSheetName]) return; // plik już podmieniony, a nazwa arkusza jeszcze ze starego
   const all = smartManualOverrides();
   const key = smartOverrideKey();
   const next = { ...(all[key] || {}), ...patch };
@@ -73,9 +75,9 @@ function smartWriteOverride(patch) {
     if (next[k] === null || next[k] === undefined || next[k] === "") delete next[k];
   });
   if (Object.keys(next).length) all[key] = next;
-  else delete all[key];
+  else { delete all[key]; smartSecret.forget(key); }
   try {
-    localStorage.setItem(SMART_COLS_STORE_KEY, JSON.stringify(all));
+    localStorage.setItem(SMART_COLS_STORE_KEY, JSON.stringify(smartSecret.take(all)));
   } catch {
     // brak miejsca / tryb prywatny — nadpisanie zadziała tylko w tej sesji
   }
@@ -86,8 +88,9 @@ function smartWriteOverride(patch) {
 function smartClearOverride() {
   const all = smartManualOverrides();
   delete all[smartOverrideKey()];
+  smartSecret.forget(smartOverrideKey());
   try {
-    localStorage.setItem(SMART_COLS_STORE_KEY, JSON.stringify(all));
+    localStorage.setItem(SMART_COLS_STORE_KEY, JSON.stringify(smartSecret.take(all)));
   } catch {
     // jak wyżej
   }

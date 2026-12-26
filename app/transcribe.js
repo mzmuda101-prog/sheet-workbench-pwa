@@ -2129,9 +2129,9 @@ function trDeleteScope(key) {
 }
 
 function trClearAllScopes() {
+  trSecret.forget();
   try {
     localStorage.removeItem(TR_STORE_KEY);
-    trSecret.forget();
   } catch { /* prywatne okno — i tak nie było czego kasować */ }
   trWithoutPersist(() => {
     trDone.clear();
