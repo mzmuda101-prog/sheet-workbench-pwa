@@ -289,7 +289,7 @@ const swbDrafts = (() => {
     }
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     // W czasie pytania o hasło albo o zgodę na plik mógł się otworzyć inny plik, a niżej pytanie o jego zmiany jest wyłączone.
-    if (!(await confirmDiscardChanges())) { renderRecovery(); return false; }
+    if (id !== sessionId && !(await confirmDiscardChanges())) { renderRecovery(); return false; }
     suspended++;
     try {
       if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew, password }))) return false;
