@@ -3649,8 +3649,8 @@ window.addEventListener("beforeprint", () => {
   if (rpIsOpen) rpPreparePrint();
 });
 
-function printReport() {
-  if (!rpIsOpen) return;
+async function printReport() {
+  if (!rpIsOpen || !(await swbConfirmPlainCopy()) || !rpIsOpen) return; // z okna druku też zapisuje się PDF
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
   // bez klasy szła pusta kartka. Na ekranie ta klasa nic nie zmienia (działa tylko w @media print).
@@ -3852,6 +3852,8 @@ async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
     if (how === "print") printReport();
     if (how !== "pdf" || !rpIsOpen || rpBusy) return null;
   }
+  // PDF zamiast okna druku: pytanie padło już przy „Drukuj”
+  if (deliver && intent !== "print" && (!(await swbConfirmPlainCopy()) || !rpIsOpen || rpBusy)) return null;
   rpBusy = true;
   const buttons = /** @type {HTMLButtonElement[]} */ ([rpPdfBtn, rpPrintBtn].filter(Boolean));
   buttons.forEach((b) => { b.disabled = true; });

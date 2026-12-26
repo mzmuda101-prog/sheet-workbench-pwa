@@ -365,8 +365,13 @@ const swbAnon = (() => {
       if (p.dateGeneralize === "month" || p.dateGeneralize === "year") st.dateGeneralize = p.dateGeneralize;
     } catch { /* brak pamięci — domyślne */ }
   }
+  // Reguły to nazwiska i słowa z pliku. Okno pamięta je do końca sesji, więc raz użyte przy pliku z hasłem
+  // nie trafiają już do pamięci przeglądarki, także po otwarciu zwykłego pliku.
+  let secretRules = false;
   function savePrefs() {
-    try { localStorage.setItem(PREF_KEY, JSON.stringify({ methods: st.methods, rules: st.rules, output: st.output, traces: st.traces, scope: st.scope, dateGeneralize: st.dateGeneralize })); } catch { /* bez pamięci */ }
+    let rules = st.rules;
+    if (secretRules) try { rules = JSON.parse(localStorage.getItem(PREF_KEY) || "{}").rules; } catch { rules = undefined; }
+    try { localStorage.setItem(PREF_KEY, JSON.stringify({ methods: st.methods, rules, output: st.output, traces: st.traces, scope: st.scope, dateGeneralize: st.dateGeneralize })); } catch { /* bez pamięci */ }
   }
   const lines = (s) => String(s || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   const labels = () => {
@@ -891,6 +896,7 @@ const swbAnon = (() => {
     toast(tx("profileApplied", { name: p.name }), "success");
   }
   async function saveAsProfile() {
+    if (secretRules) { toast(t("passwordNotRemembered"), "info"); return; }
     const name = String(await appPrompt(tx("profileNamePrompt"), "", { title: tx("profileSave"), maxLength: 80, validate: (v) => (v ? "" : t("dlgNameEmpty")) }) || "").trim().slice(0, 80);
     if (!name) return;
     const list = loadProfiles().filter((p) => p.name !== name);
@@ -1728,6 +1734,7 @@ const swbAnon = (() => {
       return;
     }
     if (!originalFileBytes || typeof buildPatchedXlsx !== "function") { toast(tx("noBytes"), "warning"); return; }
+    if (!(await swbConfirmPlainCopy())) return;
     R.run.disabled = true;
     R.status.textContent = tx("working");
     try {
@@ -1753,6 +1760,7 @@ const swbAnon = (() => {
   function open(opts = {}) {
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     if (!modal) buildModal();
+    if (swbFilePassword !== null) secretRules = true;
     if (opts.scope) st.scope = opts.scope;
     else if (typeof getSelectionRectangle === "function" && getSelectionRectangle() && getSelectionRectangle().colCount * getSelectionRectangle().rowCount > 1) st.scope = "selection";
     st.scan = null; st.plan = null; st.seed = null; R.report = null;

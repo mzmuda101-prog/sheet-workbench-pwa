@@ -9,6 +9,8 @@
 //   appDialog({ title, message, actions: [{ label, value, kind }], input?, content? })
 //     → Promise<value | null>   (Esc, ✕, klik w tło = null)
 //     kind: "primary" | "danger" | "secondary"; z `input` akcja primary zwraca wpisany tekst
+//     input.type "password": tekst zostaje co do znaku (spacja na końcu też jest hasłem);
+//     input.validate może zwrócić Promise: okno czeka na wynik i przy błędzie zostaje otwarte
 //   appConfirm(message, { title, okLabel, cancelLabel, danger }) → Promise<boolean>
 //   appPrompt(message, defaultValue, { title, okLabel, placeholder, validate }) → Promise<string|null>
 //   appAskUnsaved({ title, message }) → Promise<"save" | "discard" | null>
@@ -87,7 +89,7 @@ function appDialog(opts = {}) {
       const cap = document.createElement("span");
       cap.textContent = input.label || "";
       field = document.createElement("input");
-      field.type = "text";
+      field.type = input.type || "text";
       field.autocomplete = "off";
       field.spellcheck = false;
       field.value = input.value != null ? String(input.value) : "";
@@ -123,6 +125,7 @@ function appDialog(opts = {}) {
     overlay.appendChild(box);
 
     let done = false;
+    let checking = false;
     function finish(value) {
       if (done) return;
       done = true;
@@ -135,15 +138,25 @@ function appDialog(opts = {}) {
       }
       resolve(value);
     }
-    function choose(a) {
+    async function choose(a) {
       if (field && a.kind === "primary") {
-        const text = field.value.trim();
-        const problem = typeof input.validate === "function" ? input.validate(text) : "";
+        if (checking) return;
+        const text = input.type === "password" ? field.value : field.value.trim();
+        let problem = typeof input.validate === "function" ? input.validate(text) : "";
+        if (problem instanceof Promise) {
+          checking = true;
+          box.setAttribute("aria-busy", "true");
+          problem = await problem;
+          checking = false;
+          box.removeAttribute("aria-busy");
+          if (done) return; // w trakcie sprawdzania człowiek zamknął okno
+        }
         if (problem) {
           err.textContent = problem;
           err.hidden = false;
           field.setAttribute("aria-invalid", "true");
           if (appDialogWantsFocus()) field.focus();
+          if (input.type === "password" && document.activeElement === field) field.select(); // kropek nie da się poprawić, wpisuje się od nowa
           return;
         }
         finish(text);

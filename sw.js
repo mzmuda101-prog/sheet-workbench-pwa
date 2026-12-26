@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.16.48";
+const CACHE_VERSION = "v1.17.00";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -30,6 +30,7 @@ const SHELL_ASSETS = [
   `./app/nf-bridge.js?v=${ASSET_V}`,
   `./app/language.js?v=${ASSET_V}`,
   `./app/app-dialog.js?v=${ASSET_V}`,
+  `./app/office-password.js?v=${ASSET_V}`,
   `./app/theme-early.js?v=${ASSET_V}`,
   `./app/similar-names.js?v=${ASSET_V}`,
   `./app/analysis.js?v=${ASSET_V}`,
@@ -53,6 +54,9 @@ const SHELL_ASSETS = [
   `./app/xlsx-wasm.js?v=${ASSET_V}`,
   `./app/xlsx-read-worker.js?v=${ASSET_V}`,
   `./app/wasm/sheet-core.wasm?v=${ASSET_V}`,
+  `./app/office-crypt-worker.js?v=${ASSET_V}`, // pliki z hasłem: leniwe, ale mają działać offline od razu po instalacji
+  `./app/office-crypt.js?v=${ASSET_V}`,
+  `./app/wasm/office-crypt.wasm?v=${ASSET_V}`,
   `./app/xlsx-patch.js?v=${ASSET_V}`,
   `./app/xlsx-grow.js?v=${ASSET_V}`,
   `./app/xlsx-layout.js?v=${ASSET_V}`,

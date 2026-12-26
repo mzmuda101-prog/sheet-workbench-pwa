@@ -448,16 +448,22 @@ const swbEntry = (() => {
   // Opcje są wspólne dla wszystkich plików; reszta per arkusz. Brak localStorage = działa bez pamięci.
   const STORE_KEY = "excel-workbench-entry";
   const MAX_SCOPES = 30;
-  const loadStore = () => { try { const x = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); return x && typeof x === "object" ? x : {}; } catch { return {}; } };
+  const secret = swbSecretScopes("\t"); // plik z hasłem: kartki i kolejka zostają w tej karcie przeglądarki
+  function loadStore() {
+    let store = {};
+    try { const x = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); if (x && typeof x === "object") store = x; } catch { /* bez pamięci */ }
+    store.scopes = secret.join(store.scopes || {});
+    return store;
+  }
   function saveStore(store) {
     try {
-      const scopes = store.scopes || {};
+      const scopes = store.scopes = secret.take(store.scopes || {});
       const keys = Object.keys(scopes);
       if (keys.length > MAX_SCOPES) keys.sort((a, b) => (scopes[a]?.at || 0) - (scopes[b]?.at || 0)).slice(0, keys.length - MAX_SCOPES).forEach((k) => delete scopes[k]);
       localStorage.setItem(STORE_KEY, JSON.stringify(store));
     } catch { /* brak miejsca / tryb prywatny — karta działa dalej, bez pamięci */ }
   }
-  const scopeKey = () => `${typeof currentFileName !== "undefined" && currentFileName ? currentFileName : ""}\t${currentSheetName || ""}`;
+  const scopeKey = (sheet = currentSheetName) => `${typeof currentFileName !== "undefined" && currentFileName ? currentFileName : ""}\t${sheet || ""}${secret.mark()}`;
   function cleanFields(obj) {
     const out = {};
     Object.keys(obj || {}).forEach((k) => { const v = obj[k]; if (v != null && String(v) !== "") out[k] = String(v); });
@@ -2947,6 +2953,7 @@ const swbEntry = (() => {
     // dymek sprzed otwarcia stał na telefonie u góry i układał się w dół: tu miejsce jest nad paskiem, więc układamy stos od nowa
     new ResizeObserver(() => { document.body.style.setProperty("--en-bar", `${bar.offsetHeight}px`); layoutToasts(); }).observe(bar);
     ui.panel = null;
+    secret.tell();
     render();
     return true;
   }
@@ -2985,15 +2992,15 @@ const swbEntry = (() => {
   // before = skoroszyt sprzed operacji — inny niż nasz oznacza, że numery i tak trzeba sprawdzić po treści.
   swbEntry.moved = (before, sheet, ops, renamed) => {
     if (renamed) {
-      const store = loadStore(), from = `${currentFileName}\t${renamed}`, to = `${currentFileName}\t${sheet}`;
-      if (store.scopes && store.scopes[from]) { store.scopes[to] = store.scopes[from]; delete store.scopes[from]; saveStore(store); }
+      const store = loadStore(), from = scopeKey(renamed), to = scopeKey(sheet);
+      if (store.scopes[from]) { store.scopes[to] = store.scopes[from]; delete store.scopes[from]; secret.forget(from); saveStore(store); }
       if (ui.scope === from) { ui.scope = to; ui.sheet = sheet; }
       ui.live.delete(from); ui.live.delete(to); // pod nową nazwą przesunięć nie śledziliśmy: sprawdzimy po treści
     }
     ui.live.forEach((x, scope) => {
       if (x.wb !== before) return;
       x.wb = workbook;
-      if (scope === `${currentFileName}\t${sheet}`) x.ops.push(...(ops || []));
+      if (scope === scopeKey(sheet)) x.ops.push(...(ops || []));
     });
     if (written.wb === before) {
       written.wb = workbook;

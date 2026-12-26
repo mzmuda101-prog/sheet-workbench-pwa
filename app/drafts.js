@@ -16,6 +16,9 @@
 // własny szkic; żyjące okna odpowiadają na BroadcastChannel i nie są pokazywane jako zgubiona
 // praca. Uchwyt pliku (Chrome/Edge) też trafia do szkicu — chyba że oryginał na dysku zmienił
 // się od czasu szkicu (wtedy „Zapisz” utworzy kopię).
+//
+// Plik z hasłem (office-password.js): bajty i całe `data` (zmiany, arkusz, widok) leżą zaszyfrowane tym samym hasłem,
+// jawne są tylko nazwa, czas i liczba zmian. „Przywróć” pyta o hasło. Gdy szyfrowanie zawiedzie, szkicu nie ma.
 
 const DRAFT_DB = "swb-drafts";
 const DRAFT_STORE = "drafts"; // opis + zmienione komórki (małe, zapisywane często)
@@ -32,6 +35,8 @@ const swbDrafts = (() => {
   let stamp = null; // { size, lastModified } oryginału na dysku, gdy szkic powstał
   let persistAsked = false;
   let entryInDraft = false;
+  let sealing = 0; // numer ostatniego szyfrowanego szkicu: starszy, który skończył się później, nie może go nadpisać
+  let sealWarned = 0;
   let suspended = 0; // >0 = trwa przywracanie (handleFile nie kasuje szkicu)
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("swb-drafts") : null;
 
@@ -94,6 +99,7 @@ const swbDrafts = (() => {
     const count = editCount(withEntry || pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
     if (!count && !swbStructureDirty && !swbSavedOver) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
+    const password = swbFilePassword;
     const wb = workbook;
     const id = sessionId;
     if (!stamp && currentFileHandle) {
@@ -106,6 +112,7 @@ const swbDrafts = (() => {
     // „Przywróć” dopiero wczytuje arkusz: jego nazwa i widok są na razie tylko w poprzednim szkicu
     const wait = restoring && restoring.wb === workbook && sheetViewSeq < restoring.seq ? restoring.data : null;
     if (!wait) restoring = null;
+    /** @type {any} */
     const rec = {
       id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
@@ -119,9 +126,25 @@ const swbDrafts = (() => {
       handle: currentFileHandle || null,
     };
     const writeBytes = storedBytes !== bytes;
+    let fileBytes = bytes;
+    if (password !== null) {
+      const job = ++sealing;
+      const plain = swbPackData(rec.data); // od razu: zmiany w trakcie szyfrowania należą do następnego szkicu
+      rec.data = { changes: count };
+      try {
+        rec.locked = await swbSeal(plain, password);
+        if (writeBytes) fileBytes = await swbSeal(bytes, password);
+      } catch (e) {
+        log(`Szkic niezapisany, szyfrowanie nie powiodło się: ${e?.message || e}`, "warning");
+        if (sealWarned !== swbFileId) toast(t("passwordDraftFailed"), "warning");
+        sealWarned = swbFileId;
+        return;
+      }
+      if (job !== sealing) return; // nowszy szkic, zapis pliku albo inny plik
+    }
     try {
       await tx("readwrite", (s, b) => {
-        if (writeBytes) b.put(bytes, id);
+        if (writeBytes) b.put(fileBytes, id);
         try { s.put(rec); } catch (_) { s.put({ ...rec, handle: null }); } // uchwytu nie da się zapisać — bez niego
       });
       storedBytes = bytes;
@@ -153,6 +176,7 @@ const swbDrafts = (() => {
     const id = sessionId; // po otwarciu innego pliku sesja dostaje nowy numer, zanim skończy się czekanie
     clearTimeout(timer);
     timer = 0;
+    sealing++;
     if (saving) await saving.catch(() => {});
     storedBytes = null;
     stamp = null;
@@ -236,6 +260,13 @@ const swbDrafts = (() => {
     const rec = await getRec(id);
     if (!rec?.bytes) { toast(t("draftGone"), "info"); renderRecovery(); return false; }
     if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
+    let password;
+    if (rec.locked) {
+      const opened = await swbAskPassword(t("draftPasswordAsk", { name: rec.fileName }), (pw) => swbOfficeCrypt.run("decrypt", rec.locked, pw));
+      if (!opened) { renderRecovery(); return false; } // szkic zostaje na liście
+      password = opened.password;
+      rec.data = swbUnpackData(opened.value);
+    }
     let handle = null;
     if (rec.handle && typeof rec.handle.requestPermission === "function") {
       try {
@@ -250,7 +281,7 @@ const swbDrafts = (() => {
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     suspended++;
     try {
-      if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew }))) return false;
+      if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew, password }))) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);
       if (rec.data?.anon && typeof swbAnon !== "undefined") swbAnon.restoreDraftState(rec.data.anon);

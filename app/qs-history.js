@@ -33,7 +33,7 @@ function qsHistoryKey(e) {
 
 function rememberQsQuery(query) {
   const q = String(query || "").trim();
-  if (!q || q.length > 500) return;
+  if (!q || q.length > 500 || swbFilePassword !== null) return; // szukane słowo to zwykle treść pliku
   const flags = typeof getQuickSearchFlags === "function" ? getQuickSearchFlags() : { mode: "contains", negated: false };
   const entry = { q, mode: flags.mode, neg: !!flags.negated, ops: !!quickSearchOperatorsEnabled };
   const key = qsHistoryKey(entry);
@@ -118,6 +118,7 @@ async function swbSaveCurrentView() {
   if (!currentHeaders.length) return false;
   const vs = captureViewState();
   if (!swbViewHasContent(vs)) { toast(t("viewsNothing"), "info"); return false; }
+  if (swbBlockedByPassword()) return false;
   // własne okno zamiast prompt() (kontrakt UX) — domyślna nazwa = opis widoku
   const name = String(await appPrompt(t("viewsNamePrompt"), afShort(describeViewState(vs), 40), {
     title: t("viewsSaveTitle"), maxLength: 60, validate: (v) => (v ? "" : t("dlgNameEmpty")),

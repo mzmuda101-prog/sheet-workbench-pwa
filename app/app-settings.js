@@ -8,6 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.00", pl: [
+    "Pliki .xlsx i .xlsm z hasłem otwierają się w aplikacji. Wpisujesz hasło, pracujesz jak zwykle, a zapisany plik dalej ma to samo hasło. Działa też bez internetu, na telefonie i iPadzie.",
+    "Aplikacja nie zapisuje hasła nigdzie. Pamięta je tylko do zamknięcia karty albo odświeżenia strony, potem pyta o nie ponownie.",
+    "Kopia bezpieczeństwa niezapisanej pracy jest zaszyfrowana tym samym hasłem, więc „Przywróć” o nie zapyta. „Ostatnio otwierane” też trzyma plik zaszyfrowany.",
+    "Gdy pliku nie uda się zaszyfrować, nic się nie zapisze ani nie pobierze, a zmiany zostaną w karcie. Przed eksportem do CSV, Excela lub PDF i przed kopią zanonimizowaną zobaczysz ostrzeżenie, że powstaje kopia bez hasła.",
+    "W pliku z hasłem postęp Wpisywania i Spisywania zostaje tylko do zamknięcia karty, a szukane słowa, widoki i układy sortowania nie są zapamiętywane.",
+    "Nadawania, zmiany i usuwania hasła na razie nie ma. Zapomnianego hasła nie da się odzyskać.",
+  ], en: [
+    "Password-protected .xlsx and .xlsm files now open in the app. Enter the password, work as usual, and the saved file keeps the same password. It also works offline, on phones and on iPad.",
+    "The app never stores the password. It remembers it only until you close the tab or refresh the page, then asks again.",
+    "The backup copy of unsaved work is encrypted with the same password, so “Restore” will ask for it. “Recently opened” keeps the file encrypted too.",
+    "If the file can't be encrypted, nothing is saved or downloaded and your changes stay in the tab. Before exporting to CSV, Excel or PDF, and before an anonymized copy, you'll see a warning that the copy has no password.",
+    "In a password-protected file, Data entry and Transcription progress is kept only until you close the tab, and searches, views and sort layouts are not remembered.",
+    "Setting, changing and removing a password isn't available yet. A forgotten password can't be recovered.",
+  ] },
   { v: "v1.16.48", pl: [
     "Gdy pliku nie da się zapisać bez ryzyka, aplikacja nie nadpisuje go po cichu. Zatrzymuje zapis, mówi, co może zniknąć (na przykład wykresy, obrazy albo listy wyboru), i proponuje kopię z dopiskiem „_kopia”. Możesz też wybrać „Zapisz mimo to” albo „Anuluj”, a do tego czasu oryginał zostaje nietknięty.",
     "Na iPhonie, iPadzie oraz w Safari i Firefoksie aplikacja nie ma dostępu do Twojego pliku, tylko pobiera nowy. Tam zobaczysz takie samo ostrzeżenie przed pobraniem kopii.",

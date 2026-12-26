@@ -1118,7 +1118,11 @@ function describeFileLoadError(err, file) {
 
   if (file && file.size === 0) return t("fileLoadFailedEmpty");
   if (err && err.swbLoad === "notExcel") return t("fileLoadFailedNotExcel");
-  if (err && err.swbLoad === "damaged") return t("fileLoadFailedCorrupt");
+  if (err && (err.swbLoad === "damaged" || err.code === "damaged")) return t("fileLoadFailedCorrupt");
+  // powody z klocka haseł (office-password.js)
+  if (err && err.code === "load") return t("passwordModuleFailed");
+  if (err && err.code === "unsupported") return t("passwordUnsupported");
+  if (err && err.code === "too-large") return t("passwordTooLarge");
   if (lower.includes("password") || lower.includes("encrypt")) return t("fileLoadFailedPassword");
   if (ext === "xls" || lower.includes("cfb") || lower.includes("ole compound")) return t("fileLoadFailedOldFormat");
   return msg ? t("fileLoadFailedDetail", { detail: msg }) : t("fileLoadFailed");
@@ -1183,7 +1187,23 @@ async function handleFile(file, fileHandle = null, opts = {}) {
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
     setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    let password = null;
+    if (swbIsEncryptedOffice(bytes)) {
+      // Dalej idą jawne bajty, a `file` zostaje zaszyfrowany: z niego robi kopię „Ostatnio otwierane”.
+      const sealed = bytes;
+      if (typeof opts.password === "string") { // szkic: hasło podano już przy „Przywróć”
+        password = opts.password;
+        bytes = await swbUnseal(sealed, password);
+      } else {
+        setLoading(false); // zasłona wczytywania przykryłaby okno
+        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw));
+        if (!opened) return false; // Anuluj: nic się nie zmieniło, więc i bez dymka
+        setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+        password = opened.password;
+        bytes = opened.value;
+      }
+    }
     // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
     const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(bytes[0] === 0x50 && bytes[1] === 0x4b);
     const { wb, wasmParsed } = await readWorkbookFile(bytes, file.name, isCsv);
@@ -1214,6 +1234,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
+    if (!opts.reopen) swbFilePassword = password; // operacja na arkuszu wczytuje jawne bajty tego samego pliku
     if (activeCellEditor) activeCellEditor.close(); // wpis zaczęty w poprzednim pliku nie może trafić do nowego
     swbHeldRedraw = null;
     workbook = wb;
@@ -1852,7 +1873,8 @@ function exportBaseName(model) {
   return `${base}_${sheet}${model.mode === "long" ? "_long" : ""}`;
 }
 
-function deliverExportFile(blob, name) {
+async function deliverExportFile(blob, name) {
+  if (!(await swbConfirmPlainCopy())) return "aborted";
   if (typeof rpDeliverFile === "function") return rpDeliverFile(blob, name);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -1862,7 +1884,7 @@ function deliverExportFile(blob, name) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return Promise.resolve("downloaded");
+  return "downloaded";
 }
 
 function runCsvExport(cols) {
@@ -2538,6 +2560,7 @@ function saveFileSwitched(file) {
 
 async function buildOutputBytes(ext) {
   const file = swbFileId;
+  const password = swbFilePassword;
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
   savedBuildEpoch = dirtyEpoch; // stan, który trafia do pliku (markSavedAfterBuild)
@@ -2558,6 +2581,16 @@ async function buildOutputBytes(ext) {
   if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true }));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (typeof swbAnon !== "undefined" && swbAnonPendingCleanup) bytes = await swbAnon.cleanOnSave(bytes);
+  // Hasło na samym końcu. AbortError, bo każdy inny błąd uruchomiłby zapis awaryjny, a ten pobrałby jawną kopię.
+  if (password !== null) {
+    try {
+      bytes = await swbSeal(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), password);
+    } catch (err) {
+      toast(t("passwordSaveFailed"), "error", { details: err?.message });
+      log(`Szyfrowanie nie powiodło się, nic nie zapisano: ${err?.message}`, "error");
+      throw new DOMException("Nie udało się zaszyfrować pliku", "AbortError");
+    }
+  }
   if (saveFileSwitched(file)) throw new DOMException("W trakcie zapisu otwarto inny plik", "AbortError");
   if (lossy) lossyBytes.add(bytes);
   return bytes;
@@ -2592,9 +2625,10 @@ async function saveLossyCopy(data, ext, name, file) {
     return true;
   }
   const own = [];
+  const password = swbFilePassword;
   for (const h of new Set([currentFileHandle, lossyOriginal?.file === file ? lossyOriginal.handle : null])) {
     // treść z dysku, bo Chrome opróżnia plik już przy wskazaniu go w oknie zapisu
-    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => originalFileBytes) });
+    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => (password === null ? originalFileBytes : swbSeal(originalFileBytes, password))) });
   }
   let handle;
   try {
@@ -4681,6 +4715,7 @@ if (saveSortPresetBtn) {
       toast(t("noSortsToSave"), "warning");
       return;
     }
+    if (swbBlockedByPassword()) return;
     const name = await appPrompt(t("presetNamePrompt"), "", { title: t("presetSaveTitle"), maxLength: 60, validate: (v) => (v ? "" : t("dlgNameEmpty")) });
     if (!name || !name.trim()) return;
     const trimmed = name.trim();
