@@ -368,9 +368,11 @@ const swbAnon = (() => {
   // Reguły to nazwiska i słowa z pliku. Okno pamięta je do końca sesji, więc raz użyte przy pliku z hasłem
   // nie trafiają już do pamięci przeglądarki, także po otwarciu zwykłego pliku.
   let secretRules = false;
+  // Okno nie zamyka się przy otwieraniu pliku, więc pytamy o to przy każdym odczycie i zapisie, a nie tylko przy otwarciu okna.
+  const isSecret = () => (secretRules ||= swbFilePassword !== null);
   function savePrefs() {
     let rules = st.rules;
-    if (secretRules) try { rules = JSON.parse(localStorage.getItem(PREF_KEY) || "{}").rules; } catch { rules = undefined; }
+    if (isSecret()) try { rules = JSON.parse(localStorage.getItem(PREF_KEY) || "{}").rules; } catch { rules = undefined; }
     try { localStorage.setItem(PREF_KEY, JSON.stringify({ methods: st.methods, rules, output: st.output, traces: st.traces, scope: st.scope, dateGeneralize: st.dateGeneralize })); } catch { /* bez pamięci */ }
   }
   const lines = (s) => String(s || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
@@ -896,9 +898,9 @@ const swbAnon = (() => {
     toast(tx("profileApplied", { name: p.name }), "success");
   }
   async function saveAsProfile() {
-    if (secretRules) { toast(t("passwordNotRemembered"), "info"); return; }
+    if (isSecret()) { toast(t("passwordNotRemembered"), "info"); return; }
     const name = String(await appPrompt(tx("profileNamePrompt"), "", { title: tx("profileSave"), maxLength: 80, validate: (v) => (v ? "" : t("dlgNameEmpty")) }) || "").trim().slice(0, 80);
-    if (!name) return;
+    if (!name || isSecret()) return; // w czasie pytania mógł się otworzyć plik z hasłem
     const list = loadProfiles().filter((p) => p.name !== name);
     list.push(currentAsProfile(name));
     saveProfiles(list);
@@ -1341,6 +1343,7 @@ const swbAnon = (() => {
   }
 
   async function doScan() {
+    isSecret(); // skan bierze z pliku nagłówki, a te trafiają do profilu
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     R.status.textContent = tx("scanning", { done: 0, total: "…" });
     const res = await scan((done, total) => { R.status.textContent = tx("scanning", { done: fmtN(done), total: fmtN(total) }); });
@@ -1734,12 +1737,14 @@ const swbAnon = (() => {
       return;
     }
     if (!originalFileBytes || typeof buildPatchedXlsx !== "function") { toast(tx("noBytes"), "warning"); return; }
-    if (!(await swbConfirmPlainCopy())) return;
+    const file = swbFileId;
+    if (!(await swbConfirmPlainCopy()) || saveFileSwitched(file)) return;
     R.run.disabled = true;
     R.status.textContent = tx("working");
     try {
       if (typeof ensureXlsxLibs === "function") await ensureXlsxLibs(false);
       const { bytes, report } = await buildCopyBytes(plan);
+      if (saveFileSwitched(file)) { R.status.textContent = ""; return; } // kopia mogła powstać już z innego pliku, na przykład z hasłem
       report.partsChecked = report.partsChecked || 0;
       const savedName = await saveCopy(bytes);
       swbAnon.lastBytes = bytes;
@@ -1760,7 +1765,7 @@ const swbAnon = (() => {
   function open(opts = {}) {
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     if (!modal) buildModal();
-    if (swbFilePassword !== null) secretRules = true;
+    isSecret();
     if (opts.scope) st.scope = opts.scope;
     else if (typeof getSelectionRectangle === "function" && getSelectionRectangle() && getSelectionRectangle().colCount * getSelectionRectangle().rowCount > 1) st.scope = "selection";
     st.scan = null; st.plan = null; st.seed = null; R.report = null;

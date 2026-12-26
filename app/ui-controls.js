@@ -1939,13 +1939,14 @@ function exportXlsxCell(row, ci) {
 }
 
 async function runXlsxExport(cols) {
-  const model = exportModelOrNull();
-  if (!model) return;
+  if (!exportModelOrNull()) return;
   const ok = await ensureXlsxLibs(true).then(() => true, () => false);
   if (!ok || typeof XLSX === "undefined") {
     toast(t("exportXlsxFailed"), "error");
     return;
   }
+  const model = exportModelOrNull(); // po czekaniu: stąd do pytania „kopia bez hasła” plik nie może się już zmienić
+  if (!model) return;
   const useCols = cols && cols.length ? cols : model.headers.map((_, i) => i);
   const ws = {};
   const widths = useCols.map(() => 8);
