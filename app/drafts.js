@@ -37,6 +37,7 @@ const swbDrafts = (() => {
   let entryInDraft = false;
   let sealing = 0; // numer ostatniego szyfrowanego szkicu: starszy, który skończył się później, nie może go nadpisać
   let sealWarned = 0;
+  let failed = false; // ostatni szkic się nie zapisał
   let suspended = 0; // >0 = trwa przywracanie (handleFile nie kasuje szkicu)
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("swb-drafts") : null;
 
@@ -91,13 +92,14 @@ const swbDrafts = (() => {
   async function writeNow(leaving = document.visibilityState === "hidden") {
     clearTimeout(timer);
     timer = 0;
+    failed = false;
     if (!originalFileBytes || !workbook) return;
     let withEntry = null; // edycje razem z niedokończonym wpisem w komórce (ui-controls.js)
     if (leaving) try { withEntry = swbOpenEntryEdits(); } catch (e) { console.error("Szkic bez otwartego wpisu", e); } // reszta zmian i tak idzie do szkicu
     if (withEntry) entryInDraft = true;
     if (!hasUnsavedChanges && !withEntry) return;
     const count = editCount(withEntry || pendingEdits) + (typeof swbLayoutEdit !== "undefined" ? swbLayoutEdit.count() : 0);
-    if (!count && !swbStructureDirty && !swbSavedOver) { await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
+    if (!count && !swbStructureDirty && !swbSavedOver) { sealing++; await delRec(sessionId); storedBytes = null; return; } // np. cofnięte do stanu z pliku
     const bytes = originalFileBytes;
     const password = swbFilePassword;
     const wb = workbook;
@@ -138,6 +140,7 @@ const swbDrafts = (() => {
         log(`Szkic niezapisany, szyfrowanie nie powiodło się: ${e?.message || e}`, "warning");
         if (sealWarned !== swbFileId) toast(t("passwordDraftFailed"), "warning");
         sealWarned = swbFileId;
+        if (job === sealing) failed = true;
         return;
       }
       if (job !== sealing) return; // nowszy szkic, zapis pliku albo inny plik
@@ -153,18 +156,24 @@ const swbDrafts = (() => {
         navigator.storage?.persisted?.().then((p) => { if (!p) navigator.storage.persist?.(); }).catch(() => {});
       }
     } catch (e) {
+      failed = true;
       if (typeof log === "function") log(`Szkic niezapisany: ${e?.message || e}`, "warning");
     }
   }
 
+  // Dwa zapisy szkicu mogą trwać naraz (szyfrowanie). Czekanie na `saving` ma objąć oba, a nie skończyć się z pierwszym.
+  function track(/** @type {Promise<any>} */ write) {
+    const all = Promise.all([saving, write]).finally(() => { if (saving === all) saving = null; });
+    saving = all;
+  }
   function save(delay = DRAFT_DEBOUNCE_MS) {
     if (suspended) return;
     clearTimeout(timer);
-    timer = setTimeout(() => { saving = writeNow().finally(() => { saving = null; }); }, delay);
+    timer = setTimeout(() => track(writeNow()), delay);
   }
   function saveImmediately() {
     if (suspended) return;
-    saving = writeNow(true).finally(() => { saving = null; });
+    track(writeNow(true));
   }
   // Pole w komórce zamknięte: szkic zapisany w tle może mieć wpis porzucony przez Esc.
   function entryClosed() {
@@ -279,6 +288,8 @@ const swbDrafts = (() => {
       } catch (_) { handle = null; }
     }
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+    // W czasie pytania o hasło albo o zgodę na plik mógł się otworzyć inny plik, a niżej pytanie o jego zmiany jest wyłączone.
+    if (!(await confirmDiscardChanges())) { renderRecovery(); return false; }
     suspended++;
     try {
       if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew, password }))) return false;
@@ -398,7 +409,9 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _flush: () => (saving || Promise.resolve()) };
+  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, 
+    /** Czeka na trwające zapisy szkicu. false = ostatni się nie udał, więc zmian w szkicu nie ma. */
+    _flush: () => Promise.resolve(saving).then(() => !failed) };
 })();
 
 // Inny plik przy niezapisanych zmianach: pytamy (dawniej Sheet podmieniał plik bez słowa —

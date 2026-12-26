@@ -1054,9 +1054,8 @@ function updateNetworkBadge() {
 // straszy utratą pracy: zmiany i tak zostają w szkicu (drafts.js) — zapisujemy go TERAZ, przed
 // przeładowaniem, i po starcie wracają z karty „Niezapisana praca”.
 let reloadConfirmed = false;
-async function confirmReloadWithUnsaved() {
+async function confirmReloadWithUnsaved(draftsOn = typeof swbDrafts !== "undefined" && !!originalFileBytes) {
   if (!hasUnsavedChanges || reloadConfirmed) return true;
-  const draftsOn = typeof swbDrafts !== "undefined" && !!originalFileBytes;
   const choice = await appDialog({
     title: t("reloadUnsavedTitle"),
     message: t(draftsOn ? "reloadUnsavedDraftMsg" : "reloadUnsavedMsg"),
@@ -1070,7 +1069,9 @@ async function confirmReloadWithUnsaved() {
   if (choice === "save" && !(await appSaveBeforeLeaving())) return false;
   if (choice === null) return false;
   if (choice === "discard" && draftsOn) {
-    try { swbDrafts.saveImmediately(); await swbDrafts._flush(); } catch { /* szkic to zabezpieczenie, nie warunek */ }
+    swbDrafts.saveImmediately();
+    // szkicu nie ma (szyfrowanie, brak miejsca): pytamy jeszcze raz, już bez obietnicy, że zmiany zostaną
+    if (!(await swbDrafts._flush().catch(() => false))) return confirmReloadWithUnsaved(false);
   }
   reloadConfirmed = true;
   return true;
