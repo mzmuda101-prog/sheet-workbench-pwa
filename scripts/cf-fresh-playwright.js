@@ -100,6 +100,31 @@ async function book() {
   await page.evaluate(() => { tableWrapEl.scrollTop = 0; });
   await same("z powrotem na górze");
 
+  // wpisy ciągiem (Shift+strzałka od razu otwiera następną komórkę), Escape: dawne najwyższe kwoty tracą kolor,
+  // także wiersz, który był już narysowany i wraca na ekran przy przewijaniu
+  const OLD = 628; // 899, najwyższa kwota z pliku
+  const goTo = async (r) => { await page.evaluate((r) => { swbVirt.ensureRowRendered(`wide:${r}`); }, r); await settled(page); };
+  const red = (r) => page.evaluate((r) => { const td = /** @type {HTMLElement | null} */ (document.querySelector(`#dataTable tbody tr[data-row-key="wide:${r}"] td[data-col-index="0"]`)); return td ? td.style.background : null; }, r);
+  await goTo(OLD);
+  ok("najwyższa kwota z pliku ma kolor", (await red(OLD)) === "rgb(255, 0, 0)", await red(OLD));
+  await page.evaluate(() => { tableWrapEl.scrollTop = 0; });
+  await settled(page);
+  await pick(2, 0);
+  await page.keyboard.press("F2");
+  for (const v of ["3001", "3002", "3003"]) {
+    await page.waitForSelector("input.cell-editor, textarea.cell-editor");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(v);
+    await page.keyboard.press("Shift+ArrowDown");
+  }
+  await page.keyboard.press("Escape");
+  await same("po wpisach ciągiem i Escape", (x) => x.top === 3);
+  await goTo(OLD);
+  ok("dawna najwyższa kwota bez koloru po przewinięciu", (await red(OLD)) === "", await red(OLD));
+  await same("przewinięte do dawnej najwyższej kwoty");
+  await page.evaluate(() => { tableWrapEl.scrollTop = 0; });
+  await settled(page);
+
   // prawdziwy wpis: nowa największa wartość zmienia próg i skalę także w innych wierszach
   await pick(2, 0);
   await page.keyboard.press("F2");
