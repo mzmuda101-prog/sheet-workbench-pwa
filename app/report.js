@@ -2314,6 +2314,30 @@ function rpGroupLabels(group) {
   return [];
 }
 
+// Bloki do tabeli danych. Gdy jedna grupa ma skrót w nagłówku („Prac. 6”), wykrywacz bloków jej nie widzi i jej kolumny stałyby
+// przy wierszu innej grupy, więc bloki bierzemy z grup, z których liczy Raport. `nameOf` daje wtedy wspólną nazwę pola.
+function rpDataGroup() {
+  const group = swbRepeatingGroup();
+  const { groups, at, totals } = swbGroups(currentHeaders);
+  const base = (/** @type {number} */ c) => parseRepeatedHeader(swbBareHeader(currentHeaders[c]))?.base || "";
+  const first = (/** @type {string} */ f) => groups.find((g) => g.has(f))?.get(f) ?? -1;
+  const renamed = [...at].filter(([c, { field }]) => rpValueKey(base(c)) !== rpValueKey(base(first(field)))).map(([c]) => c);
+  const missed = renamed.some((c) => !group?.blocks.some((b) => (b.valueIndexes?.length ? b.valueIndexes.includes(c) : c >= b.startIndex && c <= b.endIndex)))
+    && !renamed.some((c) => classifyAggregationHeader(currentHeaders[c]) === "time"); // „do2” w grupie bez „od2” zostaje pod swoją nazwą
+  // Filtr cykli wskazuje bloki po numerach z wykrywacza.
+  if (!missed || totals.size || (typeof smartFilterIsActive === "function" && smartFilterIsActive())) return group;
+  const fields = [...new Set(groups.flatMap((g) => [...g.keys()]))];
+  const names = new Map([...at].map(([c, { field }]) => [currentHeaders[c], base(first(field))]));
+  return {
+    nameOf: (/** @type {string} */ h) => names.get(h),
+    blocks: groups.filter((g) => g.size).map((g) => {
+      const startIndex = Math.min(...g.values());
+      const endIndex = Math.max(...g.values());
+      return { startIndex, endIndex, startAbs: currentStartCol + startIndex, endAbs: currentStartCol + endIndex, valueIndexes: fields.map((f) => g.get(f) ?? -1) };
+    }),
+  };
+}
+
 function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = false }) {
   const labels = group ? rpGroupLabels(group) : [];
   // Bez etykiet nad grupami numerujemy je sami; „Cykl” tylko wtedy, gdy to słowo jest w arkuszu.
@@ -2323,7 +2347,7 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
     blocks: group.blocks,
     headers,
     labels,
-    base: (h) => parseRepeatedHeader(swbBareHeader(h))?.base || "",
+    base: (h) => group.nameOf?.(h) || parseRepeatedHeader(swbBareHeader(h))?.base || "",
     fallback: (n) => t(numbered, { n }),
     complete,
   }) : null;
@@ -2368,7 +2392,7 @@ function rpBuildGrid(d) {
       headers: model.headers,
       rows: model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS), // limit w pozycjach arkusza, nie w cyklach
       cols,
-      group: model.mode === "long" ? null : swbRepeatingGroup(),
+      group: model.mode === "long" ? null : rpDataGroup(),
       smart: true,
     });
     return rpTableSpec.grid;
@@ -2378,7 +2402,7 @@ function rpBuildGrid(d) {
     headers: currentHeaders,
     rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
     cols: d.used.map((c) => c.c),
-    group: swbRepeatingGroup(),
+    group: rpDataGroup(),
     complete: true,
     smart: rpScope.kind === "view",
   });
