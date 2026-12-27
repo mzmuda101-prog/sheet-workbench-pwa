@@ -2,7 +2,7 @@
 // i scripts/cf-rules-move-test.js). Każdy arkusz „<zestaw>-<operacja>” to jeden przypadek, więc Excel robi
 // wszystkie operacje w jednym otwartym skoroszycie.
 //   node scripts/row-ops-oracle/cf-ranges.js plik.xlsx      zapisuje plik testowy
-//   node scripts/row-ops-oracle/cf-ranges.js --script       polecenia AppleScript dla Excela
+//   node scripts/row-ops-oracle/cf-ranges.js --script plik.xlsx   polecenia AppleScript dla Excela
 //   node scripts/row-ops-oracle/cf-ranges.js --dump plik    reguły z pliku zapisanego przez Excela (cf-ranges.json)
 const fs = require("fs");
 const path = require("path");
@@ -32,17 +32,29 @@ const SETS = {
   x14: ext(x14cf("V6:V25 P6:P31", "P6=Inne!$A$1", 1, ID(1))),
   x14wzgl: ext(x14cf("H6:H20 D6:D20", "D6=Inne!A1", 1, ID(2))),
   lista: dv("V6:V25 P6:P31", 'P6<>"x"'),
+  // całe kolumny i całe wiersze: zakres zostaje cały, a przesuwają się jego komórki
+  kolumna: cf("A1:A1048576", expr('$B1="x"', 1)),
+  kolumny: cf("D1:D1048576 A1:A1048576", expr('$B1="x"', 1)),
+  wiersz: cf("A1:XFD1", expr('A2="x"', 1)),
+  kwyzej: cf("A1:A1048576", expr('A1048576="x"', 1)), // „wiersz wyżej”
+  knizej: cf("A1:A1048576", expr('A2="x"', 1)), // „wiersz niżej”
+  kx14: ext(x14cf("A1:A1048576", "B1=Inne!$A$1", 1, ID(3))),
+  klista: dv("A1:A1048576", 'COUNTIF($A$1:$A$30,A1)=1'),
+  koniec: cf("A1", expr('XFD1="x"', 1)) + cf("A3", expr('A1048576="x"', 2, 1)), // prawdziwa komórka na końcu arkusza
 };
 const OPS = {
   ic3: ["col", "ins", 3, 1], ic17: ["col", "ins", 17, 1], ic18: ["col", "ins", 18, 2], ic22: ["col", "ins", 22, 1], dc16: ["col", "del", 16, 1], dc18: ["col", "del", 18, 1],
-  ic5: ["col", "ins", 5, 1], ic6: ["col", "ins", 6, 1], dc3: ["col", "del", 3, 1], dc5: ["col", "del", 5, 1], dc4: ["col", "del", 4, 1],
+  ic4: ["col", "ins", 4, 1], ir2: ["row", "ins", 2, 1], ic5: ["col", "ins", 5, 1], ic6: ["col", "ins", 6, 1], dc3: ["col", "del", 3, 1], dc5: ["col", "del", 5, 1], dc4: ["col", "del", 4, 1],
   ir6: ["row", "ins", 6, 1], ir10: ["row", "ins", 10, 1], ir28: ["row", "ins", 28, 1], dr6: ["row", "del", 6, 1], dr27: ["row", "del", 27, 1], dr3: ["row", "del", 3, 1], ir3: ["row", "ins", 3, 1],
+  ir5: ["row", "ins", 5, 2], dr5: ["row", "del", 5, 1], ir1: ["row", "ins", 1, 1], dr1: ["row", "del", 1, 1], ic1: ["col", "ins", 1, 1], dc1: ["col", "del", 1, 1], ic2: ["col", "ins", 2, 1], dc2: ["col", "del", 2, 1], dr2: ["row", "del", 2, 1],
 };
 const PV = ["ic3", "ic17", "ic18", "ic22", "dc16", "dc18", "ir6", "ir10", "ir28", "dr6", "dr27"];
 const PLAN = {
   kilka: PV, dolar: PV, x14: PV, lista: PV, obok: ["ic18", "ic17", "dc18"],
   rog: ["ic5", "ic6", "dc5", "ir3", "dr3", "ir6"], lewo: ["ic3", "ic5", "dc3", "dc4", "ir10", "ir6", "dr6"],
   brzeg: ["ir6", "ir3", "dr3", "ic3"], razem: ["ic6", "ic5", "ir10", "dc5"], x14wzgl: ["ic6", "ic5", "ir10", "dc5"],
+  kolumna: ["ir5", "dr5", "ir1", "dr1", "ic2", "dc1"], kolumny: ["ir5", "dr5", "ic2", "dc1", "ic4"], wiersz: ["ic3", "dc3", "ic1", "dc1", "ir2"],
+  kwyzej: ["ir5", "dr5", "ir1", "dr1"], knizej: ["ir5", "dr5"], kx14: ["ir5", "dr5"], klista: ["ir5", "dr5"], koniec: ["dc2", "dr2"],
 };
 const CASES = Object.entries(PLAN).flatMap(([set, ops]) => ops.map((op) => ({ name: `${set}-${op}`, set, op, axis: OPS[op][0], kind: OPS[op][1], at: OPS[op][2], count: OPS[op][3] })));
 
@@ -67,10 +79,10 @@ async function book(sheets) {
   all.forEach((s, i) => z.file(`xl/worksheets/sheet${i + 1}.xml`, `${H}<worksheet ${NS}>${s.data || cells()}${s.tail}</worksheet>`));
   return z.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
-const fixture = () => book(CASES.map((c) => ({ name: c.name, tail: SETS[c.set] })));
+const fixture = (cases = CASES) => book(cases.map((c) => ({ name: c.name, tail: SETS[c.set] })));
 
-function script(file) {
-  return CASES.map((c) => {
+function script(file, cases = CASES) {
+  return cases.map((c) => {
     const a = c.axis === "row" ? `${c.at}:${c.at + c.count - 1}` : `${colName(c.at)}:${colName(c.at + c.count - 1)}`;
     const cmd = c.kind === "ins" ? `insert into range rg shift shift ${c.axis === "row" ? "down" : "to right"}` : `delete range rg shift shift ${c.axis === "row" ? "up" : "to left"}`;
     return `set rg to range "${a}" of worksheet "${c.name}" of workbook "${file}"\n${cmd}`;
@@ -89,7 +101,7 @@ async function dump(file) {
   return out;
 }
 
-module.exports = { SETS, OPS, CASES, book, fixture, cells, isX, colName, tailOf };
+module.exports = { SETS, OPS, CASES, book, fixture, script, dump, cells, isX, colName, tailOf };
 if (require.main === module) {
   const [a, b] = process.argv.slice(2);
   if (a === "--script") console.log(script(b));

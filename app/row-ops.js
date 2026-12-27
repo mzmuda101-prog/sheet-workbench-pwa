@@ -24,6 +24,8 @@
 //   • formuła reguły i listy wyboru stoi względem lewego górnego rogu CAŁEGO obszaru (wszystkich zakresów),
 //     także x14, a odwołanie za krawędzią arkusza zawija się (A1048576 w regule od A1 = „wiersz wyżej”);
 //     pusty <x14:conditionalFormattings> = Excel nie otwiera pliku (2026-12-27, row-ops-oracle/cf-ranges.js);
+//   • reguła na całej kolumnie albo całym wierszu zostaje cała, ale jej komórki przesuwają się jak inne
+//     (A:A z =$B1="x", wstaw 5 → dalej A:A z =$B1="x"); 2026-12-28, tamże;
 //   • scalenia rosną/kurczą się, notatki, hiperłącza, ukryte wiersze i wysokości jadą z komórkami;
 //   • zablokowane okienka: wstawienie WEWNĄTRZ zablokowanego obszaru go powiększa (kolumna A przy
 //     blokadzie B2 → C2), tuż za nim — bez zmian;
@@ -296,22 +298,29 @@ const swbRowOps = (() => {
       if (op.row ? q.kind === "cols" : q.kind === "rows") return null;
       const n = { ...q };
       const ends = axisEnds(q, op);
-      if (cell && ends.some(([v, abs]) => !abs && Math.abs(v - cell.from) > op.MAX / 2)) {
-        // za krawędzią arkusza jest pusto: odwołanie trzyma odległość, póki trafia za krawędź albo w nowe puste miejsce
-        // (Excel psuje tu całą regułę: #REF!)
-        const [a, b] = ends.map(([v, abs]) => {
-          const to = cell.to + ruleDist(v - cell.from, op.MAX);
-          return abs ? op.idx(v) ?? v : to < 1 || to > op.MAX || (op.kind === "ins" && to >= op.at && to <= op.end) ? wrap(to, op.MAX) : v;
-        });
-        if (op.row) { n.r1 = a; n.r2 = b; } else { n.c1 = a; n.c2 = b; }
-        return fmtRef(n);
+      if (cell) {
+        // Za krawędzią arkusza jest pusto, więc takie odwołanie trzyma odległość (Excel psuje tu całą regułę: #REF!).
+        // Gdy na końcu arkusza są dane (ctx.farData), to zwykłe odwołanie do prawdziwej komórki.
+        const above = (/** @type {any[]} */ [v, abs]) => !abs && !ctx.farData && v - cell.from > op.MAX / 2;
+        const below = (/** @type {any[]} */ [v, abs]) => !abs && op.kind === "ins" && op.idx(v) == null && (q.kind === "cell" || !ctx.farData); // spycha je za ostatni wiersz
+        if (ends.some((e) => above(e) || below(e))) {
+          const [a, b] = ends.map((e, i) => {
+            const [v] = e, to = cell.to + ruleDist(v - cell.from, op.MAX);
+            if (above(e)) return to < 1 || (op.kind === "ins" && to >= op.at && to <= op.end) ? wrap(to, op.MAX) : v;
+            // drugi koniec zakresu jest zwykły: jedzie z komórką, a usunięty cofa się do najbliższej, która została
+            return below(e) ? wrap(to, op.MAX) : op.idx(v) ?? (op.kind === "ins" ? op.MAX : wrap(i ? op.at - 1 : op.at, op.MAX));
+          });
+          if (op.row) { n.r1 = a; n.r2 = b; } else { n.c1 = a; n.c2 = b; }
+          return fmtRef(n);
+        }
       }
       if (q.kind === "cell") {
         const v = op.idx(op.row ? q.r1 : q.c1);
         if (v == null) return "#REF!";
         if (op.row) n.r1 = n.r2 = v; else n.c1 = n.c2 = v;
       } else {
-        const sp = op.row ? op.span(q.r1, q.r2) : op.span(q.c1, q.c2);
+        const [[a], [b]] = ends;
+        const sp = a > b ? op.span(b, a)?.reverse() : op.span(a, b); // reguła może mieć zakres zapisany od końca (A5:A$2)
         if (!sp) return "#REF!";
         if (op.row) { n.r1 = sp[0]; n.r2 = sp[1]; } else { n.c1 = sp[0]; n.c2 = sp[1]; }
       }
@@ -342,9 +351,9 @@ const swbRowOps = (() => {
         if (!hitsTarget(q, own, ctx) || (op.row ? q.kind === "cols" : q.kind === "rows")) return null;
         for (const [v, abs] of axisEnds(q, op)) {
           if (abs) continue;
-          const d = ruleDist(v - (op.row ? from.r : from.c), op.MAX);
-          cuts.add(op.at - d).add(1 - d).add(op.MAX + 1 - d); // dwa ostatnie: skąd odwołanie zawija się za krawędź
-          if (op.kind === "del") cuts.add(op.end + 1 - d);
+          const d = v - (op.row ? from.r : from.c);
+          // skąd odwołanie: mija miejsce operacji, zawija się za krawędź, wypada za ostatni wiersz (także już zawinięte: ±MAX)
+          for (const e of [d - op.MAX, d, d + op.MAX]) cuts.add(op.at - e).add(op.end + 1 - e).add(1 - e).add(op.MAX + 1 - op.count - e);
         }
         return null;
       });
@@ -352,7 +361,7 @@ const swbRowOps = (() => {
     const groups = new Map();
     rects.forEach((q, src) => {
       const lo = op.row ? q.r1 : q.c1, hi = op.row ? q.r2 : q.c2;
-      const whole = lo === 1 && hi === op.MAX; // cała kolumna (A1:A1048576) zostaje cała
+      const mine = [];
       const pts = [...cuts].filter((p) => p > lo && p <= hi).sort((x, y) => x - y);
       let s = lo;
       for (const p of [...pts, hi + 1]) {
@@ -360,7 +369,7 @@ const swbRowOps = (() => {
         const segLo = s;
         s = p;
         let nlo = segLo, nhi = e;
-        if (moves && !whole) {
+        if (moves) {
           if (op.kind === "ins") {
             if (segLo >= op.at) { if (segLo + op.count > op.MAX) continue; nlo = segLo + op.count; nhi = Math.min(op.MAX, e + op.count); }
             if (inherit && e === op.at - 1) nhi = Math.min(op.MAX, e + op.count);
@@ -373,9 +382,13 @@ const swbRowOps = (() => {
         const at = { r: op.row ? nlo : q.r1, c: op.row ? q.c1 : nlo };
         const fs = formulas.map((f) => rewrite(shiftRel(f, oldR - from.r, oldC - from.c, true), own, ctx, { from: segLo, to: nlo }));
         const sig = fs.map((f) => relSig(f, at.r, at.c)).join("\u0001");
-        const rect = op.row ? { r1: nlo, r2: nhi, c1: q.c1, c2: q.c2, src } : { r1: q.r1, r2: q.r2, c1: nlo, c2: nhi, src };
+        mine.push({ nlo, nhi, sig, at, formulas: fs });
+      }
+      // cała kolumna (A1:A1048576) zostaje cała: nowe wiersze na początku i na końcu należą do skrajnych kawałków
+      if (moves && lo === 1 && hi === op.MAX && mine.length) { mine[0].nlo = 1; mine[mine.length - 1].nhi = op.MAX; }
+      for (const { nlo, nhi, sig, at, formulas: fs } of mine) {
         if (!groups.has(sig)) groups.set(sig, { rects: [], formulas: fs, at });
-        groups.get(sig).rects.push(rect);
+        groups.get(sig).rects.push(op.row ? { r1: nlo, r2: nhi, c1: q.c1, c2: q.c2, src } : { r1: q.r1, r2: q.r2, c1: nlo, c2: nhi, src });
       }
     });
     return [...groups.values()].map((g) => {
@@ -400,12 +413,10 @@ const swbRowOps = (() => {
 
   // Element z formułami (<formula>, <formula1>, <xm:f>…) i zakresem → [{ xml, sqref }]: 0..n części.
   // formulaRe: elementy z formułą (grupa 1 otwarcie, 2 treść, 3 zamknięcie). Bez zmian = tekst z pliku co do znaku.
-  function transformRule(xml, sqref, formulaRe, own, ctx, inherit, split = true) {
+  function transformRule(xml, sqref, formulaRe, own, ctx, inherit) {
     const rects = parseSqref(sqref);
     const formulas = [...xml.matchAll(formulaRe)].map((m) => decodeXml(m[2]));
-    let groups = transformBlock(rects, formulas, own, ctx, inherit);
-    if (groups.length > 1 && !split) groups = [{ rects: groups.flatMap((g) => g.rects), formulas: groups[0].formulas }];
-    return groups.map((g) => {
+    return transformBlock(rects, formulas, own, ctx, inherit).map((g) => {
       let k = 0;
       const same = sqrefText(g.rects) === sqrefText(rects);
       return {
@@ -421,12 +432,14 @@ const swbRowOps = (() => {
     const rules = [...el.matchAll(ruleRe)];
     if (!rules.length) return el;
     for (const [rule] of rules) {
-      transformRule(rule, sqref, formulaRe, own, ctx, inherit, !/<extLst/.test(rule)).forEach((part, i) => {
-        // część podzielonej reguły dostaje kolejność tuż za nią (numery nadaje rewriteRules)
-        const xml = i ? part.xml.replace(/(\spriority="\d+)(")/, `$1+${i}$2`) : part.xml;
+      // paski, ikony i skale (progi <x14:cfvo>) nie dzielą się: ich odwołania nie zależą od komórki
+      transformRule(rule, sqref, /<x14:cfvo\b/.test(rule) ? /(?!)/g : formulaRe, own, ctx, inherit).forEach((part, i) => {
+        // część podzielonej reguły dostaje kolejność tuż za nią (numery nadaje rewriteRules), a rozszerzenie zostaje w pierwszej
+        const xml = i ? part.xml.replace(/(\spriority="\d+)(")/, `$1+${i}$2`).replace(/<extLst>[\s\S]*?<\/extLst>/, "") : part.xml;
         blocks.set(part.sqref, (blocks.get(part.sqref) || "") + xml);
       });
     }
+    if (blocks.size === 1 && blocks.get(sqref) === rules.map(([rule]) => rule).join("")) return el; // co do znaku, z odstępami między regułami
     const head = el.slice(0, rules[0].index), end = rules[rules.length - 1], foot = el.slice(end.index + end[0].length);
     return [...blocks].map(([sq, body]) => {
       const out = head + body + foot;
@@ -736,28 +749,30 @@ const swbRowOps = (() => {
       // wartości progów skal/pasków (<cfvo val="$A$1">) — formuły bez względnych przesunięć
       el = el.replace(/(<cfvo\b[^>]*\sval=")([^"]*)(")/g, (m, a, v, b) => { const f = decodeXml(v), n = rewrite(f, own, ctx); return n === f ? m : a + escAttr(n) + b; });
       return transformCF(el, attr(el.match(/^<conditionalFormatting\b[^>]*>/)[0], "sqref") || "", tagSq("conditionalFormatting"),
-        /<cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/cfRule>)/g, /(<formula>)([\s\S]*?)(<\/formula>)/g, own, ctx, isTarget);
+        /<cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/cfRule>)/g, /(<formula(?:\s[^>]*)?>)([\s\S]*?)(<\/formula>)/g, own, ctx, isTarget);
     });
     // <dataValidations><dataValidation sqref=…>
     out = out.replace(/<dataValidations\b([^>]*)>([\s\S]*?)<\/dataValidations>/, (m, a, body) => {
       const nb = body.replace(/<dataValidation\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidation>)/g, (el) => dvParts(el,
-        attr(el.match(/^<dataValidation\b[^>]*>/)[0], "sqref") || "", tagSq("dataValidation"), /(<formula[12]>)([\s\S]*?)(<\/formula[12]>)/g));
+        attr(el.match(/^<dataValidation\b[^>]*>/)[0], "sqref") || "", tagSq("dataValidation"), /(<formula[12](?:\s[^>]*)?>)([\s\S]*?)(<\/formula[12]>)/g));
       const n = (nb.match(/<dataValidation\b/g) || []).length;
       return n ? `<dataValidations${setAttr(a, "count", String(n))}>${nb}</dataValidations>` : "";
     });
     // x14 (extLst): listy wyboru z innego arkusza, formatowanie warunkowe z paskami/ikonami, wykresy przebiegu
     const xmSq = (e) => (e.match(/<xm:sqref>([\s\S]*?)<\/xm:sqref>/) || [])[1] || "";
     const setXmSq = (e, sq) => e.replace(/<xm:sqref>[\s\S]*?<\/xm:sqref>/, `<xm:sqref>${sq}</xm:sqref>`);
-    const XMF = /(<xm:f>)([\s\S]*?)(<\/xm:f>)/g;
+    const XMF = /(<xm:f(?:\s[^>]*)?>)([\s\S]*?)(<\/xm:f>)/g;
+    const plainF = (x) => x.replace(XMF, (m, o, f, c) => { const t = decodeXml(f), n = rewrite(t, own, ctx); return n === t ? m : o + escText(n) + c; });
     out = out.replace(/<x14:dataValidations\b([^>]*)>([\s\S]*?)<\/x14:dataValidations>/, (m, a, body) => {
       const nb = body.replace(/<x14:dataValidation\b[^>]*?(?:\/>|>[\s\S]*?<\/x14:dataValidation>)/g, (el) => dvParts(el, xmSq(el), setXmSq, XMF));
       const n = (nb.match(/<x14:dataValidation\b/g) || []).length;
       return n ? `<x14:dataValidations${setAttr(a, "count", String(n))}>${nb}</x14:dataValidations>` : "";
     });
-    // podzielona reguła x14 zachowuje id w obu częściach (tak zapisuje Excel); paski i ikony nie mają odwołań względnych
-    out = out.replace(/<x14:conditionalFormatting\b[^>]*>[\s\S]*?<\/x14:conditionalFormatting>/g, (el) => transformCF(el, xmSq(el), setXmSq,
+    // podzielona reguła x14 zachowuje id w obu częściach (tak zapisuje Excel)
+    out = out.replace(/<x14:conditionalFormatting\b[^>]*>[\s\S]*?<\/x14:conditionalFormatting>/g, (el) => transformCF(
+      el.replace(/<x14:cfvo\b[^>]*>[\s\S]*?<\/x14:cfvo>/g, plainF), xmSq(el), setXmSq, // progi jak <cfvo val> wyżej
       /<x14:cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/x14:cfRule>)/g, XMF, own, ctx, isTarget));
-    out = numberSplitRules(out);
+    out = numberSplitRules(out, ctx, own);
     out = out.replace(/<x14:sparkline>([\s\S]*?)<\/x14:sparkline>/g, (m, body) => {
       let nb = body.replace(XMF, (fm, o, f, c) => o + escText(rewrite(decodeXml(f), own, ctx)) + c);
       if (isTarget) {
@@ -767,15 +782,17 @@ const swbRowOps = (() => {
       }
       return `<x14:sparkline>${nb}</x14:sparkline>`;
     });
+    // grupa wykresów przebiegu bez wykresów ma jeszcze kolory (<x14:colorSeries>…), więc nie jest pusta
+    if (out !== xml) out = out.replace(/<x14:sparklineGroup\b[^>]*>[\s\S]*?<\/x14:sparklineGroup>/g, (g) => (/<x14:sparkline>/.test(g) ? g : ""));
     // pustych pojemników x14 Excel nie przyjmuje (nie otwiera pliku)
-    for (const tag of ["x14:sparklines", "x14:sparklineGroup", "x14:sparklineGroups", "x14:conditionalFormattings", "ext", "extLst"]) {
+    for (const tag of ["x14:sparklineGroups", "x14:conditionalFormattings", "ext", "extLst"]) {
       if (out !== xml) out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>\\s*</${tag}>`, "g"), "");
     }
     return out;
   }
   // Części podzielonych reguł (priority="5+1") dostają numery tuż za swoją regułą; dalsze reguły przesuwają się tylko
   // wtedy, gdy brakuje miejsca. Powtórzonego numeru Excel nie szanuje, a numer na końcu listy zmieniłby kolory.
-  function numberSplitRules(xml) {
+  function numberSplitRules(xml, ctx, own) {
     const RE = /(<(?:x14:)?cfRule\b[^>]*?\spriority=")(\d+)(?:\+(\d+))?(")/g;
     const all = [...xml.matchAll(RE)].map((m) => [+m[2], +(m[3] || 0)]);
     if (!all.some(([, part]) => part)) return xml;
@@ -785,7 +802,18 @@ const swbRowOps = (() => {
       const key = `${p}+${part}`;
       if (!next.has(key)) next.set(key, last = Math.max(p, last + 1));
     }
+    ctx.priorities.set(own, next);
     return xml.replace(RE, (m, a, p, part, b) => a + next.get(`${p}+${part || 0}`) + b);
+  }
+  // Tabela przestawna wskazuje swoje reguły numerem (<conditionalFormat priority>), więc dostaje te same nowe numery.
+  async function renumberPivots(zip, sheet, ctx, writes) {
+    const next = ctx.priorities.get(sheet.name);
+    if (!next) return;
+    for (const r of relsOf(await read(zip, relsPathOf(sheet.path)))) {
+      const p = r.external || !/\/pivotTable$/.test(r.type) ? null : resolveTarget(dirOf(sheet.path), r.target);
+      const xml = p && (writes.get(p) ?? await read(zip, p));
+      if (xml) writes.set(p, xml.replace(/(<conditionalFormat\b[^>]*?\spriority=")(\d+)(")/g, (m, a, n, b) => a + (next.get(`${n}+0`) ?? n) + b));
+    }
   }
 
   // Cały arkusz. extras: komórki do wpisania (kolumna wyliczana tabeli, nagłówki nowych kolumn tabeli).
@@ -796,6 +824,7 @@ const swbRowOps = (() => {
     if (sd) { head = xml.slice(0, sd.index); tail = xml.slice(sd.index + sd[0].length); inner = sd[1] || ""; }
     const rows = parseRows(inner);
     if (isTarget) {
+      ctx.farData = rows.some((row) => row.cells.some((cell) => cell.inner && (op.row ? row.r : cell.c) > op.MAX / 2));
       // odmowy (przed jakąkolwiek zmianą)
       for (const row of rows) {
         for (const cell of row.cells) {
@@ -976,6 +1005,8 @@ const swbRowOps = (() => {
       op, sheetName: target.name, sheetLower: lower(target.name),
       nameXmlLower: lower(escText(target.name)), nameQuotedLower: lower(escText(target.name.replace(/'/g, "''"))),
       deadTables: new Set(),
+      priorities: new Map(), // arkusz → nowe numery reguł po podziale
+      farData: false, // czy na końcu arkusza (druga połowa osi) są dane
     };
     const writes = new Map();
     const removes = new Set();
@@ -1024,6 +1055,7 @@ const swbRowOps = (() => {
         return n ? `<tableParts${setAttr(a, "count", String(n))}>${body}</tableParts>` : "";
       });
       writes.set(target.path, processSheet(sheetXml, target.name, ctx, true, extras));
+      await renumberPivots(zip, target, ctx, writes);
       if (relsXml !== (await read(zip, relsPath))) writes.set(relsPath, relsXml);
 
       // 2. pozostałe arkusze: odwołania z nazwą arkusza operacji
@@ -1033,6 +1065,7 @@ const swbRowOps = (() => {
         if (!xml || !mentions(xml, ctx)) continue;
         const next = processSheet(xml, s.name, ctx, false, { fills: [], headers: [] });
         if (next !== xml) writes.set(s.path, next);
+        await renumberPivots(zip, s, ctx, writes);
       }
       // 3. nazwy, wykresy, tabele innych arkuszy, źródła tabel przestawnych, przeliczenie przy otwarciu
       let wb = info.wb.replace(/(<definedName\b[^>]*>)([^<]*)(<\/definedName>)/g, (m, o, f, c) => o + escText(rewrite(decodeXml(f), null, ctx)) + c);

@@ -611,6 +611,10 @@
         if (!n.cols) { if (!n.ar1) m.r1 = wr(n.r1 + dr); if (!n.ar2) m.r2 = wr(n.r2 + dr); }
         if (!n.rows) { if (!n.ac1) m.c1 = wc(n.c1 + dc); if (!n.ac2) m.c2 = wc(n.c2 + dc); }
         if (out(m.r1, m.c1) || out(m.r2, m.c2)) return { t: "err", v: "#REF!" };
+        // Zakres, którego jeden koniec się zawinął (A1048576:A1), to w Excelu prawie cała kolumna. Czytamy go tylko do
+        // końca danych, jak A:A: 17 miliardów komórek zawiesiłoby kartę (wyrocznia 2026-12-28).
+        if (wrapped && m.r1 - m.r2 > 524288) { m.r1 = m.r2; m.r2 = Infinity; }
+        if (wrapped && m.c1 - m.c2 > 8192) { m.c1 = m.c2; m.c2 = Infinity; }
         return m;
       }
       if (n.t === "call") return { ...n, args: n.args.map(walk) };
