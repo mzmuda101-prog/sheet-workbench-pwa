@@ -32,7 +32,7 @@ let bad = 0;
 for (const x of tables) {
   const got = describe(recognize(x.head, x.rows, { labels: x.labels }));
   const s = sets[x.set] ||= { dobrze: 0, pyta: 0, źle: 0 };
-  s[got !== x.want ? "źle" : got.startsWith("pyta") ? "pyta" : "dobrze"]++;
+  s[got !== x.want ? "źle" : got.startsWith("pyta ") ? "pyta" : "dobrze"]++;
   if (got !== x.want) { bad++; console.log(`✗ [${x.set}] ${x.name}: ${x.head.join(", ")}\n    ma być: ${x.want}\n    jest:   ${got}`); }
 }
 for (const [name, s] of Object.entries(sets)) console.log(`${s.źle ? "✗" : "✓"} ${name}: ${s.dobrze} rozpoznanych, ${s.pyta} pyta, ${s.źle} inaczej niż w zestawie`);
