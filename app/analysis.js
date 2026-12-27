@@ -3031,6 +3031,9 @@ function swbGroups(headers) {
       return parts.length && !goesOn(own) && ![...group].some(([f, c]) => parts.some((g) => hasNumber(g, f))
         && (all[c].num !== null || (own[0] !== 1 && goesOn(numbers(f)))));
     });
+    // Numery od 1 („od, od_1, od_2”) nie mówią, czy goła nazwa to pierwsza grupa, czy całość. Rozstrzygają dane.
+    if (sums.length && numbers(sums[0][0])[0] === 1
+      && !swbIsWhole(headers, group, groups.filter((g) => [...g].some(([f, c]) => group.has(f) && all[c].num !== null)))) return [];
     // Jedno pole, które zostało obok sum („Data, Plan” przy „Plan1, Plan2”), też dotyczy całego wiersza.
     return (sums.length && group.size - sums.length < 2 ? bare : sums).map(([, c]) => c);
   }));
@@ -3053,6 +3056,42 @@ function swbGroups(headers) {
   }));
   if (!_groupsMemo) queueMicrotask(() => { _groupsMemo = null; });
   return _groupsMemo = { headers, groups, at, totals };
+}
+
+// Czy grupa bez numeru to całość swoich części: liczby są ich sumą (Kwota = Kwota_1 + Kwota_2) albo okres je obejmuje (projekt
+// i etapy). Gdy dane nic nie mówią, „_1” i „.1” to numery dopisane powtórzonym nagłówkom przez program, a „Kwota1” to część.
+function swbIsWhole(headers, group, parts) {
+  const rows = headers.length === currentHeaders.length && headers.every((h, i) => h === currentHeaders[i]) ? baseRows : [];
+  let sums = 0;
+  let sumRows = 0;
+  let covers = 0;
+  let dateRows = 0;
+  for (const row of rows) {
+    if (sumRows + dateRows >= 400) break; // tyle wierszy wystarcza, a duży arkusz się nie zacina
+    const own = [];
+    const others = [];
+    let summed = null;
+    group.forEach((c, f) => {
+      const inParts = parts.map((g) => g.get(f) ?? -1);
+      const day = swbDateIn(row, c);
+      if (day) {
+        own.push(day.getTime());
+        inParts.forEach((x, i) => { const d = x < 0 ? null : swbDateIn(row, x); if (d) (others[i] ||= []).push(d.getTime()); });
+        return;
+      }
+      const nums = inParts.map((x) => row.values?.[x]).filter((v) => typeof v === "number");
+      if (typeof row.values?.[c] === "number" && nums.length > 1) summed = summed || Math.abs(nums.reduce((a, b) => a + b, 0) - row.values[c]) < 0.01;
+    });
+    if (summed !== null) { sumRows += 1; sums += Number(summed); }
+    const spans = others.filter(Boolean).map((list) => [Math.min(...list), Math.max(...list)]);
+    const [from, to] = [Math.min(...own), Math.max(...own)];
+    if (!spans.some(([a, b]) => a !== from || b !== to)) continue; // te same dni nic nie mówią
+    dateRows += 1;
+    covers += Number(spans.every(([a, b]) => from <= a && to >= b));
+  }
+  if (sumRows && sums * 2 >= sumRows) return true;
+  if (dateRows) return covers * 2 >= dateRows;
+  return !parts.every((g) => [...g].every(([f, c]) => !group.has(f) || /[_.]\d+$/.test(swbBareHeader(headers[c]).trim())));
 }
 
 // Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami i dla kolumny „razem” sama kolumna c.
