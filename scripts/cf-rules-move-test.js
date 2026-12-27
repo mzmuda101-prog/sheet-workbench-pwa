@@ -17,6 +17,7 @@ global.swbSheetOps = require("../app/sheet-ops.js");
 const R = require("../app/row-ops.js");
 const O = require("./row-ops-oracle/cf-ranges.js");
 const EXCEL = require("./row-ops-oracle/cf-ranges.json");
+const { DOMParser } = require("./mini-dom.js");
 
 const fails = [];
 const check = (name, ok, got) => { if (!ok) fails.push(name); console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : ` — ${typeof got === "string" ? got : JSON.stringify(got)}`}`); };
@@ -125,27 +126,11 @@ async function untouched() {
 }
 
 // ── 6. losowo: niezależny wzorzec i czytnik aplikacji ────────────────────────
-// Tyle DOM, ile potrzebuje parseSheetCF (conditional-formatting.js).
-class El {
-  constructor(name, attrs) { this.localName = name.replace(/^.*:/, ""); this.attrs = attrs; this.children = []; this.text = ""; }
-  get textContent() { return un(this.text) + this.children.map((x) => x.textContent).join(""); }
-  hasAttribute(n) { return n in this.attrs; }
-  getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
-  getElementsByTagNameNS(_, n) { return this.children.flatMap((x) => [...(x.localName === n ? [x] : []), ...x.getElementsByTagNameNS(_, n)]); }
-}
-function parseXml(xml) {
-  const top = new El("#", {}), stack = [top];
-  for (const m of xml.matchAll(/<\/([\w:]+)>|<([\w:]+)((?:\s+[\w:]+="[^"]*")*)\s*(\/?)>|([^<]+)/g)) {
-    if (m[1]) stack.pop();
-    else if (m[2]) { const e = new El(m[2], Object.fromEntries([...m[3].matchAll(/([\w:]+)="([^"]*)"/g)].map((a) => [a[1], un(a[2])]))); stack[stack.length - 1].children.push(e); if (!m[4]) stack.push(e); } else stack[stack.length - 1].text += m[5];
-  }
-  return top;
-}
 const FE = global.FormulaEngine;
 const cellAt = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return { r: +m[2] - 1, c: colNum(m[1]) - 1 }; };
 const app = vm.createContext({
   console, XLSX: { utils: { encode_cell: ({ r, c }) => O.colName(c + 1) + (r + 1), decode_range: (ref) => { const [a, b] = ref.split(":"); return { s: cellAt(a), e: cellAt(b || a) }; } } },
-  DOMParser: class { parseFromString(x) { return parseXml(x); } }, FormulaEngine: FE, fcBaseCtx: null,
+  DOMParser, FormulaEngine: FE, fcBaseCtx: null,
   currentDxfs: ["#c0", "#c1", "#c2"].map((fillColor) => ({ fillColor })), currentCFRules: null, cfEvalCache: new Map(), currentTables: {}, sheetDataStamp: 0, workbook: null,
 });
 vm.runInContext(`${fs.readFileSync(path.join(root, "app", "conditional-formatting.js"), "utf8")}
