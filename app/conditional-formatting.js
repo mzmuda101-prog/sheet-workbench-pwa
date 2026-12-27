@@ -158,8 +158,8 @@ function cfRefToRC(ref, dr, dc) {
   for (let i = 0; i < letters.length; i++) col = col * 26 + (letters.charCodeAt(i) - 64);
   col -= 1;
   let row = parseInt(m[4], 10) - 1;
-  if (!m[1]) col += dc;
-  if (!m[3]) row += dr;
+  if (!m[1]) col = (col + dc) % 16384; // za krawędzią arkusza zawija się jak w Excelu
+  if (!m[3]) row = (row + dr) % 1048576;
   return { r: row, c: col };
 }
 function cfEval(node, ctx) {
@@ -598,7 +598,7 @@ function cfEvalFull(rule, i, ctx) {
   }
   if (!ast) return undefined;
   let v;
-  try { v = FE.evaluate(ctx.dr || ctx.dc ? FE.shift(ast, ctx.dr, ctx.dc) : ast, fcContext(ctx.sheetName, ctx.r, ctx.c)); } catch { return undefined; }
+  try { v = FE.evaluate(ctx.dr || ctx.dc ? FE.shift(ast, ctx.dr, ctx.dc, true) : ast, fcContext(ctx.sheetName, ctx.r, ctx.c)); } catch { return undefined; }
   if (v === FE.UNSUPPORTED) return undefined;
   return FE.isErr(v) ? CF_ERR : v;
 }

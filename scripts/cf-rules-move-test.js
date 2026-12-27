@@ -1,0 +1,243 @@
+// cf-rules-move-test.js — reguły kolorów i listy wyboru z pliku po wstawieniu/usunięciu wierszy i kolumn (app/row-ops.js).
+//   node scripts/cf-rules-move-test.js          SEED=7 RUNS=2000 node scripts/cf-rules-move-test.js
+// TO NIE MOŻE SIĘ STAĆ:
+// 1. reguła z kilkoma zakresami patrzy po operacji na inne komórki niż w Excelu (wyrocznia: row-ops-oracle/cf-ranges.json),
+// 2. zmienia się choć znak w regule, której operacja nie dotyczy,
+// 3. giną albo rozdzielają się paski, ikony, skale kolorów i reguły x14,
+// 4. podzielona reguła zmienia kolejność reguł, czyli kolory,
+// 5. zostaje pusty pojemnik x14 (Excel nie otwiera takiego pliku),
+// 6. kolory po operacji i ponownym otwarciu różnią się od niezależnego wzorca (losowe reguły i operacje).
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const root = path.join(__dirname, "..");
+const JSZip = require(path.join(root, "lib", "jszip.min.js"));
+global.FormulaEngine = require("../app/formula-engine.js");
+global.swbSheetOps = require("../app/sheet-ops.js");
+const R = require("../app/row-ops.js");
+const O = require("./row-ops-oracle/cf-ranges.js");
+const EXCEL = require("./row-ops-oracle/cf-ranges.json");
+
+const fails = [];
+const check = (name, ok, got) => { if (!ok) fails.push(name); console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : ` — ${typeof got === "string" ? got : JSON.stringify(got)}`}`); };
+const MAX_R = 1048576, MAX_C = 16384;
+const colNum = (s) => [...s].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+const un = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const wrap = (v, max) => ((v - 1) % max + max) % max + 1;
+const rectsOf = (sq) => sq.split(" ").map((r) => { const m = r.match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/); return { r1: +m[2], c1: colNum(m[1]), r2: +(m[4] || m[2]), c2: colNum(m[3] || m[1]) }; });
+const has = (q, r, c) => r >= q.r1 && r <= q.r2 && c >= q.c1 && c <= q.c2;
+const REF = /(\$?)([A-Z]{1,3})(\$?)(\d+)/g;
+// Własne czytanie reguł (nie z row-ops.js): [{ rects, r, c (róg całego obszaru), f, pri, dxf, type }]
+function rulesOf(xml) {
+  const out = [];
+  for (const m of xml.matchAll(/<(x14:)?(conditionalFormatting|dataValidation)\b([^>]*)>([\s\S]*?)<\/\1?\2>/g)) {
+    const rects = rectsOf((m[3].match(/sqref="([^"]*)"/) || m[4].match(/<xm:sqref>([^<]*)/))[1]);
+    for (const b of m[4].match(/<(?:x14:)?cfRule[\s\S]*?<\/(?:x14:)?cfRule>/g) || [m[4]]) {
+      out.push({ rects, r: Math.min(...rects.map((q) => q.r1)), c: Math.min(...rects.map((q) => q.c1)), f: un((b.match(/<(?:formula1?|xm:f)>([^<]*)/) || ["", ""])[1]), pri: +(b.match(/priority="(\d+)"/) || [0, 0])[1], dxf: +(b.match(/dxfId="(\d+)"/) || [0, 0])[1], type: (b.match(/\btype="(\w+)"/) || [])[1] });
+    }
+  }
+  return out;
+}
+const formulaAt = (rule, r, c) => rule.f.replace(REF, (m, ac, col, ar, row) => `${ac}${O.colName(ac ? colNum(col) : wrap(colNum(col) + c - rule.c, MAX_C))}${ar}${ar ? row : wrap(+row + r - rule.r, MAX_R)}`);
+const perCell = (xml) => {
+  const out = {};
+  for (const x of rulesOf(xml)) for (const q of x.rects) for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) (out[O.colName(c) + r] ||= []).push(formulaAt(x, r, c));
+  for (const k in out) out[k] = out[k].sort().join(" | ");
+  return out;
+};
+async function run(tail, op, { sheet = "a", own = "a", data } = {}) {
+  const zip = await JSZip.loadAsync(await O.book([{ name: own, tail, data }]));
+  const res = await R.apply(zip, { sheet, axis: op[0], kind: op[1], at: op[2], count: op[3] || 1 });
+  const saved = await JSZip.loadAsync(await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })); // zapis i ponowne otwarcie
+  return { ok: res.ok, tail: O.tailOf(await saved.file("xl/worksheets/sheet1.xml").async("string")), xml: await saved.file("xl/worksheets/sheet1.xml").async("string") };
+}
+
+// ── 1. Excel ─────────────────────────────────────────────────────────────────
+// Tu Excel (16, Mac) dzieli regułę niedokładnie: część komórek patrzy po operacji na inną komórkę niż przed nią albo
+// dostaje #REF!, choć jej komórka istnieje. U nas każda patrzy dalej na tę samą.
+const EXCEL_LOSES = new Set(["lewo-ir10", "lewo-ir6", "lewo-dr6", "brzeg-ir6", "brzeg-ir3", "brzeg-dr3", "x14wzgl-ic6", "x14wzgl-ic5"]);
+async function excelCases() {
+  const bad = [], agreeing = [];
+  for (const c of O.CASES) {
+    const { tail } = await run(O.SETS[c.set], [c.axis, c.kind, c.at, c.count]);
+    const ours = perCell(tail), xl = perCell(EXCEL[c.name]);
+    const diff = [...new Set([...Object.keys(ours), ...Object.keys(xl)])].filter((k) => ours[k] !== xl[k]);
+    if (EXCEL_LOSES.has(c.name)) { if (!diff.length) agreeing.push(c.name); } else if (diff.length) bad.push(`${c.name} ${diff[0]}: ${ours[diff[0]]} zamiast ${xl[diff[0]]}`);
+  }
+  check(`jak Excel, komórka po komórce: ${O.CASES.length - EXCEL_LOSES.size} operacji`, !bad.length, bad.slice(0, 5));
+  check("lista różnic z Excelem aktualna", !agreeing.length, agreeing);
+  const { tail } = await run(O.SETS.kilka, ["col", "ins", 18]);
+  check("V6:V25 P6:P31 z P6=\"x\": jedna reguła, bez J6", tail.includes('sqref="W6:W25 P6:P31"') && (tail.match(/<formula>/g) || []).length === 1 && tail.includes('<formula>P6="x"</formula>'), tail);
+  const edge = perCell((await run(O.SETS.brzeg, ["row", "ins", 6])).tail);
+  check("„wiersz wyżej” od pierwszego wiersza zostaje regułą", [edge.A1, edge.A2, edge.A5, edge.A8, edge.A11].join() === 'A1048576="x",A1="x",A4="x",A7="x",A10="x"', edge);
+}
+
+// ── 2–5. nietknięte reguły, paski, kolejność, puste pojemniki ────────────────
+const cf = (sq, ...rules) => `<conditionalFormatting sqref="${sq}">${rules.join("")}</conditionalFormatting>`;
+const expr = (f, pri, dxf = 0) => `<cfRule type="expression" dxfId="${dxf}" priority="${pri}"><formula>${f}</formula></cfRule>`;
+const X14NS = 'xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"';
+const BAR_ID = "{0000000A-1111-4222-8333-444444444444}";
+const bar = (pri) => `<cfRule type="dataBar" priority="${pri}"><dataBar><cfvo type="min"/><cfvo type="num" val="$A$1"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" ${X14NS}><x14:id>${BAR_ID}</x14:id></ext></extLst></cfRule>`;
+const icons = (pri) => `<cfRule type="iconSet" priority="${pri}"><iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet></cfRule>`;
+const scale = (pri) => `<cfRule type="colorScale" priority="${pri}"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule>`;
+const ext = (x) => `<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" ${X14NS}><x14:conditionalFormattings>${x}</x14:conditionalFormattings></ext></extLst>`;
+const x14 = (sq, rule) => `<x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${rule}<xm:sqref>${sq}</xm:sqref></x14:conditionalFormatting>`;
+const x14bar = `<x14:cfRule type="dataBar" id="${BAR_ID}"><x14:dataBar minLength="0" maxLength="100"><x14:cfvo type="autoMin"/><x14:cfvo type="num"><xm:f>$A$1</xm:f></x14:cfvo><x14:negativeFillColor rgb="FFFF0000"/></x14:dataBar></x14:cfRule>`;
+const x14expr = (f, pri) => `<x14:cfRule type="expression" priority="${pri}" id="{0000000B-1111-4222-8333-444444444444}"><xm:f>${f}</xm:f><x14:dxf><fill><patternFill><bgColor rgb="FF92D050"/></patternFill></fill></x14:dxf></x14:cfRule>`;
+// zapis, którego sami byśmy nie zrobili: &quot;, „>” bez zamiany, małe litery, dziury w numerach, sąsiednie zakresy, pivot
+const ODD = cf("D2:D4 B5:B8", expr("b2=&quot;x&quot;", 9), expr("AND(B2>1,$B2<>\"a  b\")", 4, 1)) + cf("A1:A3 A4:A6", scale(12))
+  + `<conditionalFormatting pivot="1" sqref="C2:C9">${bar(20)}${icons(21)}</conditionalFormatting>` + cf("E2:E9", '<cfRule type="containsText" dxfId="2" priority="30" operator="containsText" text="Zieli&#324;ska"><formula>NOT(ISERROR(SEARCH("Zieli&#324;ska",E2)))</formula></cfRule>')
+  + '<dataValidations count="2"><dataValidation type="list" allowBlank="1" sqref="F2:F9 F12"><formula1>"Tak,Nie"</formula1></dataValidation><dataValidation type="custom" sqref="G5 F20:F22"><formula1>f5&gt;1</formula1></dataValidation></dataValidations>'
+  + ext(x14("C2:C9", x14bar) + x14("D2:D9 B2:B9", x14expr("B2=Inne!A1", 40)));
+async function untouched() {
+  for (const [name, op, o] of [["kolumna daleko za regułami", ["col", "ins", 30]], ["usunięta kolumna za regułami", ["col", "del", 25, 3]], ["wiersze pod regułami", ["row", "ins", 200, 5]], ["operacja w innym arkuszu", ["col", "ins", 4], { sheet: "Inne" }]]) {
+    const { ok, tail } = await run(ODD, op, o);
+    check(`bez zmian co do znaku: ${name}`, ok && tail === ODD, tail);
+  }
+  const near = (await run(cf("D2:D4 B5:B8", expr("b2=&quot;x&quot;", 9)) + cf("T2:T5", expr("t2=&quot;x&quot;", 3)), ["col", "ins", 10])).tail;
+  check("reguła z lewej bez zmian, gdy przesuwa się ta z prawej", near === cf("D2:D4 B5:B8", expr("b2=&quot;x&quot;", 9)) + cf("U2:U5", expr('U2="x"', 3)), near);
+
+  const moved = (await run(ODD, ["col", "ins", 2])).tail;
+  check("paski, ikony, skala, x14 i lista jadą z kolumną, reszta zapisu bez zmian", moved === ODD
+    .replace('sqref="D2:D4 B5:B8"', 'sqref="E2:E4 C5:C8"').replace("b2=&quot;x&quot;", 'C2="x"').replace('AND(B2>1,$B2<>"a  b")', 'AND(C2&gt;1,$C2&lt;&gt;"a  b")').replace('sqref="A1:A3 A4:A6"', 'sqref="A1:B3 A4:B6"')
+    .replace('pivot="1" sqref="C2:C9"', 'pivot="1" sqref="D2:D9"').replace('sqref="E2:E9"', 'sqref="F2:F9"').replace('NOT(ISERROR(SEARCH("Zieli&#324;ska",E2)))', 'NOT(ISERROR(SEARCH("Zielińska",F2)))')
+    .replace('sqref="F2:F9 F12"', 'sqref="G2:G9 G12"').replace('sqref="G5 F20:F22"', 'sqref="H5 G20:G22"').replace("f5&gt;1", "G5&gt;1")
+    .replace("<xm:sqref>C2:C9<", "<xm:sqref>D2:D9<").replace("<xm:sqref>D2:D9 B2:B9<", "<xm:sqref>E2:E9 C2:C9<").replace("B2=Inne!A1", "C2=Inne!A1"), moved);
+
+  // formuła dzieli swoją regułę, skala i pasek z tego samego bloku zostają całe
+  const mix = (await run(cf("H6:H9 D10:D14", expr('C5="x"', 1), scale(2), bar(3)) + ext(x14("H6:H9 D10:D14", x14bar)), ["row", "ins", 10])).tail;
+  check("skala i pasek nie dzielą się razem z formułą", (mix.match(/<colorScale>/g) || []).length === 1 && (mix.match(/<dataBar>/g) || []).length === 1 && (mix.match(/<x14:dataBar\b/g) || []).length === 1
+    && /sqref="H6:H10 D11:D15">(?:(?!<\/conditionalFormatting>).)*<colorScale>/.test(mix), mix);
+
+  // kolejność: część podzielonej reguły zostaje przed dalszymi regułami, numery się nie powtarzają
+  const order = rulesOf((await run(cf("A2:A10", expr('A1="x"', 1, 0), expr('$C2="x"', 2, 1)) + cf("A2:B10", expr('$D2="x"', 7, 2)), ["row", "ins", 6])).tail);
+  const pri = order.map((x) => x.pri), of = (dxf) => order.filter((x) => x.dxf === dxf).map((x) => x.pri);
+  check("podział nie zmienia kolejności reguł", order.length === 4 && new Set(pri).size === 4 && Math.max(...of(0)) < Math.min(...of(1)) && Math.max(...of(1)) < Math.min(...of(2)) && of(2)[0] === 7, order);
+
+  const x14split = (await run(ext(x14("H6:H20 D6:D20", x14expr("D6=Inne!A1", 1))), ["col", "del", 5])).tail;
+  check("reguła x14 dzieli się poprawnie", [perCell(x14split).G6, perCell(x14split).D7].join() === "G6=Inne!E1,D7=Inne!A2", x14split);
+  const gone = (await run(cf("B2:B9", expr("B2>1", 1)) + ext(x14("C2:C9", x14bar)) , ["col", "del", 2, 2])).tail;
+  check("po usunięciu kolumn z regułami nie zostają puste pojemniki", gone === "", gone);
+  const kept = (await run(ext(x14("C2:C9", x14bar)) .replace("</extLst>", '<ext uri="{INNY}"><x14:cos a="1"/></ext></extLst>'), ["col", "del", 3])).tail;
+  check("inne rozszerzenia arkusza zostają", kept === '<extLst><ext uri="{INNY}"><x14:cos a="1"/></ext></extLst>', kept);
+  const spark = (await run(`<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" ${X14NS}><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>a!A1:B1</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>`, ["col", "del", 3])).tail;
+  check("usunięty wykres przebiegu nie zostawia pustych grup", spark === "", spark);
+}
+
+// ── 6. losowo: niezależny wzorzec i czytnik aplikacji ────────────────────────
+// Tyle DOM, ile potrzebuje parseSheetCF (conditional-formatting.js).
+class El {
+  constructor(name, attrs) { this.localName = name.replace(/^.*:/, ""); this.attrs = attrs; this.children = []; this.text = ""; }
+  get textContent() { return un(this.text) + this.children.map((x) => x.textContent).join(""); }
+  hasAttribute(n) { return n in this.attrs; }
+  getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+  getElementsByTagNameNS(_, n) { return this.children.flatMap((x) => [...(x.localName === n ? [x] : []), ...x.getElementsByTagNameNS(_, n)]); }
+}
+function parseXml(xml) {
+  const top = new El("#", {}), stack = [top];
+  for (const m of xml.matchAll(/<\/([\w:]+)>|<([\w:]+)((?:\s+[\w:]+="[^"]*")*)\s*(\/?)>|([^<]+)/g)) {
+    if (m[1]) stack.pop();
+    else if (m[2]) { const e = new El(m[2], Object.fromEntries([...m[3].matchAll(/([\w:]+)="([^"]*)"/g)].map((a) => [a[1], un(a[2])]))); stack[stack.length - 1].children.push(e); if (!m[4]) stack.push(e); } else stack[stack.length - 1].text += m[5];
+  }
+  return top;
+}
+const FE = global.FormulaEngine;
+const cellAt = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return { r: +m[2] - 1, c: colNum(m[1]) - 1 }; };
+const app = vm.createContext({
+  console, XLSX: { utils: { encode_cell: ({ r, c }) => O.colName(c + 1) + (r + 1), decode_range: (ref) => { const [a, b] = ref.split(":"); return { s: cellAt(a), e: cellAt(b || a) }; } } },
+  DOMParser: class { parseFromString(x) { return parseXml(x); } }, FormulaEngine: FE, fcBaseCtx: null,
+  currentDxfs: ["#c0", "#c1", "#c2"].map((fillColor) => ({ fillColor })), currentCFRules: null, cfEvalCache: new Map(), currentTables: {}, sheetDataStamp: 0, workbook: null,
+});
+vm.runInContext(`${fs.readFileSync(path.join(root, "app", "conditional-formatting.js"), "utf8")}
+function fcContext(sheet, r, c) { fcBaseCtx = fcBaseCtx || { get: (sh, rr, cc) => { const x = workbook.Sheets[sh || sheet][XLSX.utils.encode_cell({ r: rr, c: cc })]; return x ? x.v : null; }, bounds: () => ({ r2: 60, c2: 40 }) }; return { ...fcBaseCtx, sheet, r, c }; }`, app);
+function readerColors(xml) {
+  const sheet = { "!ref": "A1:AN60" };
+  for (const m of xml.matchAll(/<c r="([A-Z]+\d+)"[^>]*>(?:<is><t>([^<]*)<\/t><\/is>|<v>([^<]*)<\/v>)<\/c>/g)) sheet[m[1]] = m[2] != null ? { t: "s", v: m[2] } : { t: "n", v: +m[3] };
+  app.workbook = { Sheets: { a: sheet } };
+  app.currentCFRules = new Map([["a", app.parseSheetCF(O.tailOf(xml) ? `<w>${O.tailOf(xml)}</w>` : "<w></w>", null)]]);
+  app.fcBaseCtx = null;
+  app.sheetDataStamp++;
+  const m = app.getSheetCFMap("a");
+  return (r, c) => { const v = m.at(r - 1, c - 1); return v ? +v.fillColor.slice(2) : null; };
+}
+let seed = +(process.env.SEED || 20261227);
+const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+const pick = (list) => list[rnd(list.length)];
+
+// Wzorzec: komórka po operacji ma kolor jak przed nią, a warunek z usuniętą komórką przestaje działać.
+function randomCase() {
+  const rules = [];
+  for (let i = 0; i < 1 + rnd(3); i++) {
+    const rects = [];
+    for (let k = 0; k < 1 + rnd(3); k++) {
+      const r1 = 1 + rnd(16), c1 = 1 + rnd(14), q = { r1, c1, r2: r1 + rnd(9), c2: c1 + rnd(4) };
+      if (!rects.some((p) => p.r1 <= q.r2 && q.r1 <= p.r2 && p.c1 <= q.c2 && q.c1 <= p.c2)) rects.push(q);
+    }
+    const r = Math.min(...rects.map((q) => q.r1)), c = Math.min(...rects.map((q) => q.c1));
+    const ref = () => ({ ar: rnd(3) === 0, ac: rnd(3) === 0, dr: rnd(5) - 2, dc: rnd(5) - 2, r: 1 + rnd(24), c: 1 + rnd(18) });
+    rules.push({ rects, r, c, refs: rnd(3) === 0 ? [ref(), ref()] : [ref()], neg: rnd(4) === 0, dxf: i % 3, pri: (i + 1) * (1 + rnd(3)) + i * 3, x14: rnd(5) === 0 });
+  }
+  rules.sort((a, b) => a.pri - b.pri).forEach((x, i, all) => { if (i && x.pri <= all[i - 1].pri) x.pri = all[i - 1].pri + 1; });
+  // współrzędne odwołania z komórki (r, c); poza arkuszem = pusta komórka na przeciwnym brzegu
+  const target = (q, r, c) => ({ r: q.ar ? q.r : r + q.dr, c: q.ac ? q.c : c + q.dc });
+  const text = (x) => {
+    const one = (q) => { const t = target(q, x.r, x.c); return `${q.ac ? "$" : ""}${O.colName(wrap(t.c, MAX_C))}${q.ar ? "$" : ""}${wrap(t.r, MAX_R)}${x.neg ? "<>" : "="}"x"`; };
+    return x.refs.length > 1 ? `AND(${x.refs.map(one).join(",")})` : one(x.refs[0]);
+  };
+  const sq = (x) => x.rects.map((q) => `${O.colName(q.c1)}${q.r1}${q.r1 === q.r2 && q.c1 === q.c2 ? "" : `:${O.colName(q.c2)}${q.r2}`}`).join(" ");
+  const escF = (f) => f.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const main = rules.filter((x) => !x.x14).map((x) => cf(sq(x), expr(escF(text(x)), x.pri, x.dxf))).join("");
+  const more = rules.filter((x) => x.x14).map((x) => x14(sq(x), `<x14:cfRule type="expression" dxfId="${x.dxf}" priority="${x.pri}" id="{0000000C-1111-4222-8333-444444444444}"><xm:f>${escF(text(x))}</xm:f></x14:cfRule>`)).join("");
+  const op = [pick(["row", "col"]), pick(["ins", "del"]), 1 + rnd(22), 1 + rnd(3)];
+  const alive = (r, c) => { const v = op[0] === "row" ? r : c; return op[1] === "ins" || v < op[2] || v >= op[2] + op[3]; };
+  const place = (r, c) => { const v = op[0] === "row" ? r : c, d = v < op[2] ? 0 : op[1] === "ins" ? op[3] : -op[3]; return op[0] === "row" ? [r + d, c] : [r, c + d]; };
+  const color = (r, c, deleted) => {
+    for (const x of rules) {
+      if (!x.rects.some((q) => has(q, r, c))) continue;
+      if (x.refs.every((q) => { const t = target(q, r, c); return !(deleted && !alive(t.r, t.c)) && (t.r >= 1 && t.c >= 1 && t.r <= 34 && t.c <= 26 && O.isX(t.r, t.c)) !== x.neg; })) return x.dxf;
+    }
+    return null;
+  };
+  return { tail: main + (more ? ext(more) : ""), op, alive, place, color };
+}
+// kolor z zapisanego pliku liczony tu od nowa: reguły z rulesOf, wartości z arkusza
+function fileColors(xml) {
+  const vals = new Map([...xml.matchAll(/<c r="([A-Z]+\d+)"[^>]*><is><t>([^<]*)</g)].map((m) => [m[1], m[2]]));
+  const rules = rulesOf(O.tailOf(xml)).sort((a, b) => a.pri - b.pri);
+  const all = rules.map((x) => x.pri);
+  if (new Set(all).size !== all.length) return null;
+  return (r, c) => {
+    for (const x of rules) {
+      if (!x.rects.some((q) => has(q, r, c))) continue;
+      const f = formulaAt(x, r, c);
+      if (!f.includes("#REF!") && [...f.matchAll(/\$?([A-Z]+)\$?(\d+)(=|<>)"x"/g)].every((m) => (vals.get(m[1] + m[2]) === "x") === (m[3] === "="))) return x.dxf;
+    }
+    return null;
+  };
+}
+async function randomCases(runs) {
+  const bad = [];
+  let compared = 0, colored = 0;
+  for (let n = 0; n < runs && bad.length < 5; n++) {
+    const k = randomCase();
+    const { ok, xml, tail } = await run(k.tail, k.op);
+    const file = fileColors(xml), reader = readerColors(xml);
+    if (!ok || !file) { bad.push(`${k.op}: powtórzone numery kolejności: ${tail}`); continue; }
+    for (let r = 1; r <= 30; r++) for (let c = 1; c <= 24; c++) {
+      if (!k.alive(r, c)) continue;
+      const [nr, nc] = k.place(r, c), want = k.color(r, c, true), got = file(nr, nc), app1 = reader(nr, nc);
+      compared++;
+      if (want !== null) colored++;
+      if (got !== want || app1 !== want) { bad.push(`${k.op} ${O.colName(c)}${r}: ma być ${want}, w pliku ${got}, w aplikacji ${app1}\n   przed: ${k.tail}\n   po: ${tail}`); r = 99; break; }
+    }
+  }
+  check(`losowo: ${runs} plików, ${compared} komórek (${colored} kolorowych), plik i aplikacja jak wzorzec`, !bad.length, bad.join("\n"));
+}
+
+(async () => {
+  await excelCases();
+  await untouched();
+  await randomCases(+(process.env.RUNS || 400));
+  if (fails.length) { console.error(`✗ cf-rules-move: ${fails.length} nie przeszło`); process.exit(1); }
+  console.log("✓ cf-rules-move");
+})();

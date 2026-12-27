@@ -593,21 +593,23 @@
 
   // Przesunięcie odwołań względnych (wypełnianie w dół / w prawo, jak w Excelu).
   // Odwołanie, które wypadłoby poza arkusz, daje #ADR! (jak Excel).
-  function shift(ast, dr, dc) {
+  // wrapped: reguła kolorów — odwołanie za krawędzią arkusza zawija się jak w Excelu (A1048576 od A1 = „wiersz wyżej”)
+  function shift(ast, dr, dc, wrapped = false) {
+    const wr = (v) => (wrapped && Number.isFinite(v) ? (v + 1048576) % 1048576 : v), wc = (v) => (wrapped && Number.isFinite(v) ? (v + 16384) % 16384 : v);
     // Infinity = cała kolumna / cały wiersz
     const out = (r, c) => r < 0 || c < 0 || (r > 1048575 && r !== Infinity) || (c > 16383 && c !== Infinity);
     const walk = (n) => {
       if (!n || typeof n !== "object") return n;
       if (n.t === "ref") {
-        const r = n.ar ? n.r : n.r + dr;
-        const c = n.ac ? n.c : n.c + dc;
+        const r = n.ar ? n.r : wr(n.r + dr);
+        const c = n.ac ? n.c : wc(n.c + dc);
         if (out(r, c)) return { t: "err", v: "#REF!" };
         return { ...n, r, c };
       }
       if (n.t === "range") {
         const m = { ...n };
-        if (!n.cols) { if (!n.ar1) m.r1 = n.r1 + dr; if (!n.ar2) m.r2 = n.r2 + dr; }
-        if (!n.rows) { if (!n.ac1) m.c1 = n.c1 + dc; if (!n.ac2) m.c2 = n.c2 + dc; }
+        if (!n.cols) { if (!n.ar1) m.r1 = wr(n.r1 + dr); if (!n.ar2) m.r2 = wr(n.r2 + dr); }
+        if (!n.rows) { if (!n.ac1) m.c1 = wc(n.c1 + dc); if (!n.ac2) m.c2 = wc(n.c2 + dc); }
         if (out(m.r1, m.c1) || out(m.r2, m.c2)) return { t: "err", v: "#REF!" };
         return m;
       }
