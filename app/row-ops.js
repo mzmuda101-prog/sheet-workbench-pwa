@@ -749,19 +749,19 @@ const swbRowOps = (() => {
       // wartości progów skal/pasków (<cfvo val="$A$1">) — formuły bez względnych przesunięć
       el = el.replace(/(<cfvo\b[^>]*\sval=")([^"]*)(")/g, (m, a, v, b) => { const f = decodeXml(v), n = rewrite(f, own, ctx); return n === f ? m : a + escAttr(n) + b; });
       return transformCF(el, attr(el.match(/^<conditionalFormatting\b[^>]*>/)[0], "sqref") || "", tagSq("conditionalFormatting"),
-        /<cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/cfRule>)/g, /(<formula(?:\s[^>]*)?>)([\s\S]*?)(<\/formula>)/g, own, ctx, isTarget);
+        /<cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/cfRule>)/g, /(<formula(?:\s[^>]*[^>/])?>)([\s\S]*?)(<\/formula>)/g, own, ctx, isTarget);
     });
     // <dataValidations><dataValidation sqref=…>
     out = out.replace(/<dataValidations\b([^>]*)>([\s\S]*?)<\/dataValidations>/, (m, a, body) => {
       const nb = body.replace(/<dataValidation\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidation>)/g, (el) => dvParts(el,
-        attr(el.match(/^<dataValidation\b[^>]*>/)[0], "sqref") || "", tagSq("dataValidation"), /(<formula[12](?:\s[^>]*)?>)([\s\S]*?)(<\/formula[12]>)/g));
+        attr(el.match(/^<dataValidation\b[^>]*>/)[0], "sqref") || "", tagSq("dataValidation"), /(<formula[12](?:\s[^>]*[^>/])?>)([\s\S]*?)(<\/formula[12]>)/g));
       const n = (nb.match(/<dataValidation\b/g) || []).length;
       return n ? `<dataValidations${setAttr(a, "count", String(n))}>${nb}</dataValidations>` : "";
     });
     // x14 (extLst): listy wyboru z innego arkusza, formatowanie warunkowe z paskami/ikonami, wykresy przebiegu
     const xmSq = (e) => (e.match(/<xm:sqref>([\s\S]*?)<\/xm:sqref>/) || [])[1] || "";
     const setXmSq = (e, sq) => e.replace(/<xm:sqref>[\s\S]*?<\/xm:sqref>/, `<xm:sqref>${sq}</xm:sqref>`);
-    const XMF = /(<xm:f(?:\s[^>]*)?>)([\s\S]*?)(<\/xm:f>)/g;
+    const XMF = /(<xm:f(?:\s[^>]*[^>/])?>)([\s\S]*?)(<\/xm:f>)/g; // [^>/]: pusty element z atrybutem (<xm:f …/>) nie jest otwarciem
     const plainF = (x) => x.replace(XMF, (m, o, f, c) => { const t = decodeXml(f), n = rewrite(t, own, ctx); return n === t ? m : o + escText(n) + c; });
     out = out.replace(/<x14:dataValidations\b([^>]*)>([\s\S]*?)<\/x14:dataValidations>/, (m, a, body) => {
       const nb = body.replace(/<x14:dataValidation\b[^>]*?(?:\/>|>[\s\S]*?<\/x14:dataValidation>)/g, (el) => dvParts(el, xmSq(el), setXmSq, XMF));
@@ -770,7 +770,8 @@ const swbRowOps = (() => {
     });
     // podzielona reguła x14 zachowuje id w obu częściach (tak zapisuje Excel)
     out = out.replace(/<x14:conditionalFormatting\b[^>]*>[\s\S]*?<\/x14:conditionalFormatting>/g, (el) => transformCF(
-      el.replace(/<x14:cfvo\b[^>]*>[\s\S]*?<\/x14:cfvo>/g, plainF), xmSq(el), setXmSq, // progi jak <cfvo val> wyżej
+      // progi jak <cfvo val> wyżej; domyślny pasek ma <x14:cfvo type="autoMin"/>, za którym stoi już następna reguła
+      el.replace(/<x14:cfvo\b[^>]*?(?:\/>|>[\s\S]*?<\/x14:cfvo>)/g, plainF), xmSq(el), setXmSq,
       /<x14:cfRule\b[^>]*?(?:\/>|>[\s\S]*?<\/x14:cfRule>)/g, XMF, own, ctx, isTarget));
     out = numberSplitRules(out, ctx, own);
     out = out.replace(/<x14:sparkline>([\s\S]*?)<\/x14:sparkline>/g, (m, body) => {
