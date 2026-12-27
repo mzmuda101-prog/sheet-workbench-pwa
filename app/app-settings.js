@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.02", pl: [
+    "Raport liczy wszystkie grupy także przy nagłówkach „od, od_1, od_2”. Dotąd czas trwania i sumy pomijały pierwszą grupę. Gdy pierwsza kolumna to suma dalszych albo cały projekt obok etapów, Raport nadal pokazuje ją osobno.",
+    "Dni i kwoty osoby zapisanej w kolumnie o skróconej nazwie, np. „Prac. 6” obok „Osoba” i „Osoba2”, trafiają do tej osoby, a nie do „(puste)”.",
+    "Daty wpisane jako tekst bez zer, np. „12.11.25” w kolumnie „Wizyta”, Raport czyta tak samo jak „Podsumowanie miesięczne”.",
+    "Gdy Raport nie może się otworzyć, zobaczysz krótki powód. Wcześniej czasem nic się nie działo.",
+  ], en: [
+    "The report counts every group also with headers like “od, od_1, od_2”. Until now durations and sums skipped the first group. When the first column is the total of the others, or a whole project next to its stages, the report still shows it separately.",
+    "Days and amounts of a person in a column with a shortened name, e.g. “Prac. 6” next to “Osoba” and “Osoba2”, now go to that person, not to “(empty)”.",
+    "Dates typed as text without zeros, e.g. “12.11.25” in a “Wizyta” (visit) column, are read by the report the same way as by “Monthly summary”.",
+    "When the report cannot open, you see a short reason. Before, sometimes nothing happened.",
+  ] },
   { v: "v1.17.01", pl: [
     "Gdy w trakcie zapisu otworzysz inny plik, drugi plik zostaje nietknięty. Zapis, który czekał w kolejce, już go nie nadpisze, a „Ostatnio otwierane” nie pokaże pod jego nazwą treści pierwszego. Dotyczy to też plików z hasłem.",
     "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",

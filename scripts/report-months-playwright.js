@@ -613,6 +613,129 @@ async function roundThree(page) {
   check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
 }
 
+// Rzadsze układy: numery „od, od_1, od_2”, skrót nazwy w jednej grupie („Prac. 6”) i daty tekstowe bez zer („12.11.25”).
+// Wyniki policzone z danych testu, bez kodu aplikacji.
+async function rareLayouts(page) {
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const F = ["Osoba", "od", "do", "Długość"];
+  const region = (i) => (i % 2 ? "A" : "B");
+  const get = async (head, rows, extra = {}) => { await load(page, [{ head, rows, ...extra }]); return read(page); };
+  const groupsOf = (suffixes, rename = {}) => suffixes.map((x, g) => F.map((f) => [f, rename[`${g}${f}`] || f + x]));
+  const people = (name, r, want) => {
+    same(name, r, want.months);
+    check(`${name}: suma długości ${want.total}`, Object.keys(r.nums).length === 1 && Object.values(r.nums)[0] === want.total, r.nums);
+    check(`${name}: długość wg osoby`, sorted(r.byGroup || {}) === sorted(want.sum), [r.byGroup, want.sum]);
+    check(`${name}: czas wg osoby`, sorted(r.duration?.e || {}) === sorted(want.days), [r.duration, want.days]);
+  };
+
+  // 1. Trzy grupy po 10 wierszy: styczeń, luty i marzec po 10, razem 30 okresów po 10 dni.
+  for (const sfx of [["", "_1", "_2"], ["", ".1", ".2"], ["", " 1", " 2"], ["", "1", "2"], ["", "_1"], ["_1", "_2", "_3"]]) {
+    const { sheet, want } = groupSheet(groupsOf(sfx));
+    people(`grupy od${sfx.join(", od")}`, await get(sheet.head, sheet.rows), want);
+  }
+  // Suma obok części i projekt obok etapów zostają osobno także przy „_1” i „_2”.
+  let r = await get(["Klient", "Kwota", "Ilość", "Kwota_1", "Ilość_1", "Kwota_2", "Ilość_2"], N(4, (i) => [`K${i}`, 30 + 5 * i, 3, 10 + 5 * i, 1, 20, 2]));
+  check("Kwota = Kwota_1 + Kwota_2 liczona raz", sorted(r.nums) === sorted({ Kwota: 150, "Kwota (2 kol.)": 150, "Ilość": 12, "Ilość (2 kol.)": 12 }), r.nums);
+  r = await get(["Klient", "Kwota", "Ilość", "Kwota_1", "Ilość_1", "Kwota_2", "Ilość_2"], N(4, () => ["K", 100, 1, 70, 2, 50, 3]));
+  check("Kwota, Kwota_1, Kwota_2 to trzy grupy, gdy pierwsza nie jest sumą", sorted(r.nums) === sorted({ "Kwota (3 kol.)": 880, "Ilość (3 kol.)": 24 }), r.nums);
+  r = await get(["Projekt", "Region", "Start", "Koniec", "Start_1", "Koniec_1", "Start_2", "Koniec_2"],
+    N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]));
+  check("projekt i etapy _1, _2: czas projektu", JSON.stringify((r.compare || []).map(([, d]) => d && [d.n, d.avg])) === "[[3,100],[3,100]]", r.compare);
+
+  // 2. Kolumna osoby pod inną nazwą w jednej grupie.
+  const six = ["", "2", "3", "4", "5", "6"];
+  for (const [name, sfx, rename] of [["Prac. 6", six, { "5Osoba": "Prac. 6" }], ["Prac. 6 pod etykietą bez spacji", six, { "5Osoba": "Prac6" }], ["Kto 3", six, { "2Osoba": "Kto 3" }],
+    ["dwie grupy, Prac. 2", ["", "2"], { "1Osoba": "Prac. 2" }], ["Dł. 3 na końcu", ["", "2", "3"], { "2Długość": "Dł. 3" }], ["Prac_2 obok od_1, od_2", ["", "_1", "_2"], { "2Osoba": "Prac_2" }], ["te same nagłówki, Prac.", ["", "", ""], { "1Osoba": "Prac." }]]) {
+    const { sheet, want } = groupSheet(groupsOf(sfx, rename));
+    people(name, await get(sheet.head, sheet.rows), want);
+  }
+
+  // 3. „12.11.25” to 12 listopada 2025, tak jak w panelu; ta sama tabela z prawdziwymi datami daje ten sam Raport.
+  const days = [[12, 11], [3, 11], [5, 12], [21, 12], [1, 12], [9, 10], [10, 11], [2, 12]];
+  const nov = { "2025-10": 1, "2025-11": 3, "2025-12": 4 };
+  for (const h of ["Wizyta", "Przegląd", "Szczepienie"]) {
+    const text = await get(["Klient", "Region", h], days.map(([d, m], i) => [`K${i}`, region(i), { t: `${d}.${m}.25` }]));
+    same(`${h} „12.11.25”`, text, nov);
+    const real = await get(["Klient", "Region", h], days.map(([d, m], i) => [`K${i}`, region(i), [2025, m, d]]));
+    const view = (/** @type {any} */ x) => JSON.stringify([x.bars, x.title, x.note, x.findings, x.state, x.periods, x.compare]);
+    check(`${h}: tekst i prawdziwe daty dają ten sam Raport`, view(text) === view(real), [text.findings, real.findings]);
+  }
+  r = await get(["Klient", "Region", "Wizyta", "Koszt", "Wizyta2", "Koszt2"], days.map(([d, m], i) => [`K${i}`, region(i), { t: `${d}.${m}.25` }, 10, { t: `${d}.${m}.26` }, 20]));
+  same("Wizyta i Wizyta2 „12.11.25”", r, { ...nov, "2026-10": 1, "2026-11": 3, "2026-12": 4 });
+  for (const last of [21, 11]) {
+    r = await get(["Klient", "Wizyta", "Data wpisu"], days.map(([d, m], i) => [`K${i}`, { t: `${d > 12 ? last : d}.${m}.25` }, i < 6 ? [2026, 1 + (i % 2), 5] : null]));
+    same(`Wizyta (najdalszy dzień ${last}) obok prawdziwej Daty`, r, { "2026-01": 3, "2026-02": 3 });
+  }
+  r = await get(["Klient", "Przegląd", "Kwota"], days.map(([d, m], i) => [`K${i}`, { t: `${d}.${m}.25` }, 100 * (i + 1)]), { fmt: { 2: '#,##0 "zł"' } });
+  same("Przegląd obok „100 zł”", r, nov);
+  check("„100 zł” to nadal kwota, nie data", sorted(r.nums) === sorted({ Kwota: 3600 }), r.nums);
+  for (const h of ["Punkt", "Program", "System"]) {
+    r = await get(["Klient", h, "Kwota"], ["1.2.10", "1.2.11", "1.3.12", "2.1.13"].map((v, i) => [`K${i}`, { t: v }, 5]));
+    check(`${h} „1.2.10” to numer, nie data`, Object.keys(r.all).length === 0 && !r.periods, r.all);
+  }
+
+  // 4. Codzienne sytuacje na „od, od_1, od_2”: filtr, sortowanie, puste wiersze, błąd formuły, scalone etykiety, drugi arkusz.
+  const { sheet, want } = groupSheet(groupsOf(["", "_1", "_2"]));
+  const gaps = [...sheet.rows.slice(0, 4), sheet.head.map(() => null), ...sheet.rows.slice(4)];
+  await load(page, [{ head: ["Kto", "Kiedy"], rows: [["A", [2024, 1, 1]], ["B", [2024, 2, 1]]] }, { head: sheet.head, rows: gaps }], 1);
+  people("drugi arkusz z pustymi wierszami", await read(page), want);
+  await page.evaluate(() => { setPrimarySort("od_1", "desc"); applyFilters(); });
+  people("po sortowaniu", await read(page), want);
+  await page.evaluate(() => { setPrimarySort("od_1", "asc"); viewRows = baseRows.filter((row) => row.values[0] <= 5); renderActiveTable(); });
+  same("po filtrze: 5 wierszy", await read(page), { "2026-01": 5, "2026-02": 5, "2026-03": 5 });
+  const broken = sheet.rows.map((row) => row.slice());
+  broken[0][2] = broken[0][3] = "#ARG!"; // pierwszy okres z błędem zamiast dat: zostaje 29 okresów
+  broken[1][7] = "#N/D!"; // drugi wiersz bez końca w drugiej grupie: 29 początków, 28 okresów
+  await load(page, [{ top: ["", "Etap A", "", "", "", "Etap B", "", "", "", "Etap C", "", "", ""], merges: [[1, 4], [5, 8], [9, 12]], head: sheet.head, rows: broken }]);
+  r = await read(page);
+  same("scalone etykiety i błędy formuł", r, { "2026-01": 9, "2026-02": 10, "2026-03": 10 });
+  check("błąd formuły nie psuje reszty: 28 okresów po 10 dni", Object.values(r.duration.e).reduce((a, [n]) => a + n, 0) === 28 && Object.values(r.duration.e).every(([, a]) => a === 10), r.duration);
+}
+
+// Raport nigdy nie milczy: albo podgląd, albo komunikat z powodem. Kartka i PDF mieszczą się na każdej szerokości.
+async function opening(page) {
+  const click = (/** @type {() => void} */ before) => page.evaluate((code) => {
+    document.querySelectorAll(".toast").forEach((x) => x.remove());
+    const undo = new Function(`return (${code})()`)();
+    try { /** @type {any} */ (document.getElementById("reportBtn")).click(); } finally { if (undo) undo(); }
+    const el = document.querySelector(".toast");
+    const out = { text: el?.querySelector(".toast-msg")?.textContent || "", open: window.__report.isOpen(), inert: !!document.querySelector(".app[inert]") };
+    window.__report.close();
+    return out;
+  }, before.toString());
+  const told = (name, r, words) => check(name, !r.open && !r.inert && words.every((w) => r.text.includes(w)), r);
+  told("bez pliku", await click(() => {}), ["Najpierw otwórz plik"]);
+  const { sheet, want } = groupSheet(["", "_1", "_2"].map((x) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + x])));
+  await load(page, [sheet]);
+  told("arkusz bez danych", await click(() => { const a = baseRows; const b = viewRows; baseRows = []; viewRows = []; return () => { baseRows = a; viewRows = b; }; }), ["„Arkusz1”", "nie ma danych"]);
+  for (const fn of ["rpCollect", "rpRender"]) {
+    const code = fn === "rpCollect" ? () => { const f = rpCollect; window.rpCollect = () => { throw new Error("próba"); }; return () => { window.rpCollect = f; }; }
+      : () => { const f = rpRender; window.rpRender = () => { throw new Error("próba"); }; return () => { window.rpRender = f; }; };
+    told(`błąd w ${fn}`, await click(code), ["nie otworzył", "„Arkusz1”"]);
+  }
+  check("po błędzie Raport otwiera się normalnie", (await click(() => {})).open);
+
+  const size = page.viewportSize();
+  for (const [width, height] of [[320, 640], [390, 844], [820, 1180], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    const r = await page.evaluate(async () => {
+      const R = window.__report;
+      R.open();
+      R.setPreset("detailed");
+      const months = document.querySelector('#rpPage [data-section="months"]');
+      const box = rpPageEl.getBoundingClientRect();
+      const out = { months: R.data().date.total, text: !!months?.textContent.includes("30"), bad: R.marginViolations(), right: box.right, wide: document.documentElement.scrollWidth, pdf: null };
+      if (innerWidth === 390) out.pdf = await R.downloadPdf({ deliver: false }).then(async (p) => ({ pages: p.pages, all: R.pageCount(), head: (await p.blob.text()).slice(0, 5), size: p.blob.size }));
+      R.close();
+      return out;
+    });
+    check(`szerokość ${width}: podgląd mieści się, 30 dat`, r.months === 30 && r.text && !r.bad.length && r.right <= width + 1 && r.wide <= width + 1, r);
+    if (width === 390) check("PDF ma wszystkie strony", r.pdf.head === "%PDF-" && r.pdf.pages === r.pdf.all && r.pdf.size > 20000, r.pdf);
+  }
+  await page.setViewportSize(size);
+  same("po zmianach szerokości", await read(page), want.months);
+}
+
 async function random(page) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     let x = seed * 48271;
@@ -644,7 +767,7 @@ async function random(page) {
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   // Niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, random].map(async (part) => {
+  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, rareLayouts, opening, random].filter((part) => !process.env.PART || part.name === process.env.PART).map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
