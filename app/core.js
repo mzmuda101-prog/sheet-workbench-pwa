@@ -1290,7 +1290,7 @@ function markSavedAfterBuild(data) {
   if (build && dirtyEpoch === build.epoch) {
     swbStructureDirty = false;
     setDirtyState(false);
-  } else if (!hasUnsavedChanges) setDirtyState(true); // na dysk trafił starszy stan; samo „dalej niezapisane” nie podbija licznika
+  } else setDirtyState(true); // na dysk trafił starszy stan; także gdy już „niezapisane”, bo to zamawia nowy szkic (Cofnij w trakcie zapisu mógł go skasować)
   if (typeof swbChangedSavedNow === "function") swbChangedSavedNow(build?.changed);
   if (typeof appFrame !== "undefined") appFrame.syncSave();
 }

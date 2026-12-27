@@ -488,12 +488,13 @@ const peopleBook = async () => {
     const build = [["znak pracy"], ["formuły"], ["składanie"], ["składanie", { badPatch: true }], ["czyszczenie", { anon: true }]];
     const note = ([at, o]) => `${at}${o?.badPatch ? " (droga zapasowa)" : ""}`;
     if (part("podmiana")) {
-    for (const x of [["pytanie", { ask: true }], ["zgoda"], ...build, ["otwarcie strumienia"], ["pisanie"]]) ok(`Zapisz, inny plik (${note(x)}): nic na dysku, B dalej niezapisany`, await run("zapisz", x[0], "plik", x[1]), stopped);
+    for (const x of [["pytanie", { ask: true }], ["zgoda"], ...build]) ok(`Zapisz, inny plik (${note(x)}): nic na dysku, B dalej niezapisany`, await run("zapisz", x[0], "plik", x[1]), stopped);
     for (const x of build) {
       ok(`pobieranie, inny plik (${note(x)}): nic nie pobrane`, await run("pobierz", x[0], "plik", x[1]), stopped);
       if (fsa) ok(`Zapisz jako, inny plik (${note(x)}): bez wyboru miejsca`, await run("jako", x[0], "plik", x[1]), stopped);
     }
-    ok("Zapisz, inny plik tuż po zapisie na dysk: A zapisany, B dalej niezapisany", await run("zapisz", "zamknięcie", "plik"), { ...stopped, disk: { "A.xlsx": "A C3=111", "B.xlsx": "stary B" }, said: false });
+    // plik A jest już złożony i idzie do swojego uchwytu, więc zapis kończy się normalnie
+    for (const at of ["otwarcie strumienia", "pisanie", "zamknięcie"]) ok(`Zapisz, inny plik (${at}): A zapisany, B nietknięty i dalej niezapisany`, await run("zapisz", at, "plik"), { ...stopped, disk: { "A.xlsx": "A C3=111", "B.xlsx": "stary B" }, said: false });
     // wskazany plik Chrome już opróżnił, więc A do niego trafia, ale B nie dostaje jego uchwytu
     if (fsa) for (const at of ["wybór miejsca", "otwarcie strumienia", "pisanie", "zamknięcie"]) ok(`Zapisz jako, inny plik (${at}): A w wybranym miejscu, B z własnym uchwytem`, await run("jako", at, "plik"), { ...stopped, disk: { ...stopped.disk, "wybrany.xlsx": "A C3=111" }, said: false });
     // wpis w trakcie: przed składaniem trafia do pliku, później nie, więc „niezapisane” zostaje
@@ -542,12 +543,12 @@ const peopleBook = async () => {
       const locked = !!pass.A, mine = `A C3=111${locked ? ", hasło A" : ""}`;
       const seal = locked ? [["szyfrowanie"], ["szyfrowanie", { badPatch: true }]] : [];
       const kept = async () => page.evaluate(() => swbFilePassword);
-      for (const x of [["pytanie", { ask: true }], ["zgoda"], ["formuły"], ["składanie"], ...seal, ["otwarcie strumienia"], ["pisanie"]]) ok(`${label}; Zapisz, inny plik (${note(x)}): nic na dysku`, [await run("zapisz", x[0], "plik", x[1]), await kept()], [stopped, pass.B]);
+      for (const x of [["pytanie", { ask: true }], ["zgoda"], ["formuły"], ["składanie"], ...seal]) ok(`${label}; Zapisz, inny plik (${note(x)}): nic na dysku`, [await run("zapisz", x[0], "plik", x[1]), await kept()], [stopped, pass.B]);
       for (const x of [["formuły"], ["składanie"], ...seal]) {
         ok(`${label}; pobieranie, inny plik (${note(x)}): nic nie pobrane`, await run("pobierz", x[0], "plik", x[1]), stopped);
         if (fsa) ok(`${label}; Zapisz jako, inny plik (${note(x)}): bez wyboru miejsca`, await run("jako", x[0], "plik", x[1]), stopped);
       }
-      ok(`${label}; Zapisz, inny plik tuż po zapisie: A ze swoim hasłem`, await run("zapisz", "zamknięcie", "plik"), { ...stopped, disk: { "A.xlsx": mine, "B.xlsx": "stary B" }, said: false });
+      for (const at of ["otwarcie strumienia", "pisanie", "zamknięcie"]) ok(`${label}; Zapisz, inny plik (${at}): A ze swoim hasłem, B nietknięty`, await run("zapisz", at, "plik"), { ...stopped, disk: { "A.xlsx": mine, "B.xlsx": "stary B" }, said: false });
       if (fsa) for (const at of ["wybór miejsca", "pisanie"]) ok(`${label}; Zapisz jako, inny plik (${at}): A w wybranym miejscu ze swoim hasłem`, await run("jako", at, "plik"), { ...stopped, disk: { ...stopped.disk, "wybrany.xlsx": mine }, said: false });
       // bez podmiany
       const same = { hit: false, disk: { "A.xlsx": mine, "B.xlsx": "stary B" }, down: [], open: "A.xlsx", handle: "A.xlsx", dirty: false, said: false };
@@ -559,6 +560,16 @@ const peopleBook = async () => {
       const nothing = { ...same, hit: true, disk: stopped.disk, dirty: true };
       ok(`${label}; Anuluj przy pytaniu`, await run("zapisz", "pytanie", "wpis", { ask: true, answer: false }), nothing);
       if (locked) {
+        if (fsa) ok(`${label}; zapis awaryjny, nie da się zaszyfrować oryginału: nic na dysku ani w pobranych`, await page.evaluate(async () => {
+          await P.load("A"); saveInPlaceConfirmedHandle = currentFileHandle;
+          Object.assign(P, { disk: {}, down: [], badSeal: false, badPatch: true, live: true, at: "zgoda", act: async () => {
+            originalFileBytes = originalFileBytes.slice(); // jak po wstawieniu wiersza: tych bajtów nikt jeszcze nie szyfrował
+            P.at = "odczyt oryginału"; P.act = async () => { P.badSeal = true; };
+          } });
+          await saveWorkbook();
+          Object.assign(P, { badSeal: false, badPatch: false });
+          return [P.disk, P.down.length, hasUnsavedChanges];
+        }), [{}, 0, true]);
         const r = await run("zapisz", "szyfrowanie", "wpis");
         ok(`${label}; wpis w trakcie szyfrowania: w pliku go nie ma, więc „niezapisane” zostaje`, [r.disk["A.xlsx"], r.dirty], [mine, true]);
         for (const [how, act] of [["zapisz", "wpis"], ["pobierz", "wpis"], ...(fsa ? [["jako", "wpis"]] : []), ["zapisz", "plik"], ["pobierz", "plik"]]) {
@@ -600,6 +611,20 @@ const peopleBook = async () => {
     ok("wpis: niezapisane, jest szkic", await state(), [true, true, true]);
     await sheet("Drugi");
     ok("wpis, inny arkusz: dalej niezapisane", await state(), [true, true, true]);
+    // Cofnij w trakcie wolnego zapisu: szkic znika (zmian już nie ma), a po zapisie musi wrócić, bo na dysku jest wpis
+    await load("wolny.xlsx", two());
+    await type("C6", "100");
+    await page.evaluate(() => {
+      currentFileHandle = saveInPlaceConfirmedHandle = { name: "wolny.xlsx", queryPermission: async () => "granted", createWritable: async () => ({ write: () => new Promise((r) => { window.__go = r; }), close: async () => {} }) };
+      window.__save = saveWorkbook();
+    });
+    await page.waitForFunction(() => window.__go);
+    await undo(); await page.waitForTimeout(1500);
+    await page.evaluate(() => { window.__go(); return window.__save; });
+    ok("Cofnij w trakcie wolnego zapisu: niezapisane, jest szkic", await state(), [true, true, true]);
+    await load("stan.xlsx", two());
+    await type("C6", "100");
+    await sheet("Drugi");
     await sheet("Dane"); await save();
     ok("zapis: czysto", await state(), [false, false, false]);
     await sheet("Drugi");

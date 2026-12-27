@@ -1077,7 +1077,8 @@ async function confirmReloadWithUnsaved(draftsOn = typeof swbDrafts !== "undefin
       { label: t("dlgCancel"), value: null, kind: "secondary" },
     ],
   });
-  if (choice === "save" && !(await appSaveBeforeLeaving())) return false;
+  // bez FSA zapis to pobranie, a przeładowanie zaraz po nim mogłoby je przerwać: strona czeka na drugie kliknięcie
+  if (choice === "save" && (!(await appSaveBeforeLeaving()) || !canFSA)) return false;
   if (choice === null) return false;
   if (choice === "discard" && draftsOn) {
     swbDrafts.saveImmediately();
@@ -2624,6 +2625,18 @@ function queueSave(kind, work) {
   return run.done;
 }
 
+// AbortError, bo każdy inny błąd uruchomiłby zapis awaryjny, a ten pobrałby kopię bez pytania.
+async function sealForSave(bytes, password) {
+  if (password === null) return bytes;
+  try {
+    return await swbSeal(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), password);
+  } catch (err) {
+    toast(t("passwordSaveFailed"), "error", { details: err?.message });
+    log(`Szyfrowanie nie powiodło się, nic nie zapisano: ${err?.message}`, "error");
+    throw new DOMException("Nie udało się zaszyfrować pliku", "AbortError");
+  }
+}
+
 async function buildOutputBytes(ext, target = saveTarget()) {
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
@@ -2650,17 +2663,9 @@ async function buildOutputBytes(ext, target = saveTarget()) {
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (cleanup) bytes = await swbAnon.cleanOnSave(bytes, cleanup);
   target.check();
-  // Hasło na samym końcu. AbortError, bo każdy inny błąd uruchomiłby zapis awaryjny, a ten pobrałby jawną kopię.
-  if (target.password !== null) {
-    try {
-      bytes = await swbSeal(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), target.password);
-    } catch (err) {
-      toast(t("passwordSaveFailed"), "error", { details: err?.message });
-      log(`Szyfrowanie nie powiodło się, nic nie zapisano: ${err?.message}`, "error");
-      throw new DOMException("Nie udało się zaszyfrować pliku", "AbortError");
-    }
-    target.check();
-  }
+  // hasło na samym końcu
+  bytes = await sealForSave(bytes, target.password);
+  target.check();
   savedBuilds.set(bytes, build);
   if (lossy) lossyBytes.add(bytes);
   return bytes;
@@ -2716,7 +2721,7 @@ async function saveLossyCopy(data, ext, name, target) {
   const original = originalFileBytes; // z tej samej chwili co hasło
   for (const h of new Set([target.handle, lossyOriginal?.file === target.id ? lossyOriginal.handle : null])) {
     // treść z dysku, bo Chrome opróżnia plik już przy wskazaniu go w oknie zapisu
-    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => (target.password === null ? original : swbSeal(original, target.password))) });
+    if (h) own.push({ h, bytes: await h.getFile().then((f) => f.arrayBuffer()).catch(() => sealForSave(original, target.password)) });
   }
   target.check();
   let handle;
@@ -2758,6 +2763,7 @@ async function saveLossyCopy(data, ext, name, target) {
 // true = zapisz dalej zwykłą drogą; false = sprawa załatwiona (kopia zapisana albo anulowano).
 async function resolveLossySave(kind, data, ext, name, target) {
   for (;;) {
+    target.check(); // przy wyborze miejsca mógł się otworzyć inny plik
     const choice = await askLossySave(kind, name, target);
     if (choice === "force") return true;
     if (choice !== "copy" || await saveLossyCopy(data, ext, lossyCopyName(name), target)) return false;
@@ -2767,13 +2773,11 @@ async function resolveLossySave(kind, data, ext, name, target) {
 // Zapis wprost do uchwytu pliku (nadpisanie w miejscu) bez pobierania.
 // Dane owijamy w Blob — write(Blob) jest szerzej wspierane niż write(Uint8Array)
 // (niektóre implementacje FSA, np. Samsung Internet, zapisywały 0 B z surowego bufora).
-// check: do zamknięcia strumienia stara treść zostaje na dysku, więc zapis jeszcze da się wycofać.
-async function writeBytesToHandle(handle, data, check = () => {}) {
+// Bez sprawdzania, czy otwarty jest jeszcze ten sam plik: `data` jest już złożone, a uchwyt należy do tego samego pliku.
+async function writeBytesToHandle(handle, data) {
   const writable = await handle.createWritable();
   try {
-    check();
     await writable.write(new Blob([data]));
-    check();
   } catch (err) {
     try { await writable.abort(); } catch { /* strumień i tak już zamknięty */ }
     throw err;
@@ -2894,7 +2898,7 @@ async function saveWorkbookNow() {
         if (!(await resolveLossySave("overwrite", data, ext, handleName, target))) return;
         lossyAcceptedHandle = handle;
       }
-      await writeBytesToHandle(handle, data, target.check);
+      await writeBytesToHandle(handle, data);
       noteSavedToHandle(target, handle, data);
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -2902,13 +2906,8 @@ async function saveWorkbookNow() {
     }
     return;
   }
-  // Brak uchwytu, ale FSA dostępne → picker zapisu (zapamiętaj uchwyt do kolejnych zapisów).
-  if (canFSA) {
-    await saveWorkbookAsNow(); // bez kolejki: to dalszy ciąg tego samego zapisu
-    return;
-  }
-  // Brak FSA → pobranie kopii.
-  saveWorkbookAs();
+  // Brak uchwytu: picker zapisu, a bez FSA pobranie kopii. Bez kolejki, bo to dalszy ciąg tego samego zapisu.
+  await saveWorkbookAsNow();
 }
 
 // Modal nazwy pliku dla fallbacku "Zapisz jako…" bez FSA (zamiast window.prompt,
