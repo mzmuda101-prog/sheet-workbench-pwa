@@ -34,8 +34,8 @@ T("dzieci", "Rodzina|Dziecko 1|Data urodzenia 1|Dziecko 2|Data urodzenia 2|Dziec
 T("tankowanie", "Data|Przebieg|Litry|Cena za litr|Kwota", "dnnnn", "bez grup; daty A");
 T("auta", "Auto|Przegląd 1|Koszt 1|Przegląd 2|Koszt 2|OC do|AC do", "tdndndd", "przeglad B D, koszt C E; daty B D F G");
 T("remont", "Pomieszczenie|Materiał|Koszt|Robocizna|Koszt|Razem", "tnnnnn", "bez grup");
-// „Do 1” stoi tylko w pierwszej grupie, więc pytanie brzmi: czy „Do 1” i „Oddano” to jedno pole.
-T("wypożyczone książki", "Książka|Kto 1|Od 1|Do 1|Kto 2|Od 2|Oddano", "ttddtdd", "pyta same D G; daty C D F G");
+// „Do 1” nie ma pary z innym numerem, a stoi między grupami.
+T("wypożyczone książki", "Książka|Kto 1|Od 1|Do 1|Kto 2|Od 2|Oddano", "ttddtdd", "pyta place D; daty C D F G");
 T("wizyty lekarskie", "Pacjent|Wizyta 1|Zalecenia 1|Wizyta 2|Zalecenia 2|Uwagi", "tdtdtt", "wizyta B D, zalecenia C E; daty B D");
 T("mecze, drużyny obok siebie", "Drużyna 1|Drużyna 2|Wynik 1|Wynik 2", "ttnn", "bez grup");
 T("mecze, drużyna z wynikiem", "Drużyna 1|Wynik 1|Drużyna 2|Wynik 2", "tntn", "druzyna A C, wynik B D");
@@ -122,8 +122,8 @@ U("ciśnienie rano i wieczorem", "Data|Skurczowe|Rozkurczowe|Tętno|Skurczowe|Ro
 U("inwentaryzacja", "Nr inw.|Nazwa|Data zakupu|Wartość|Sala 12", "xtdnt", "bez grup; daty C");
 U("naprawy, trzeci fachowiec inaczej", "Usterka|Fachowiec|Data|Koszt|Fachowiec 2|Data 2|Koszt 2|Serwis 3|Data 3|Koszt 3", "ttdntdntdn", "pyta missing H = fachowiec w grupie 3; daty C F I");
 U("płatność za grupami", "Zlecenie|Kierowca 1|Wyjazd 1|Kierowca 2|Wyjazd 2|Kwota 1|Kwota 2", "xtdtdnn", "pyta place F G; daty C E");
-U("kwota tylko w drugiej grupie", "Osoba|od|do|Osoba2|od2|do2|Kwota2", "tddtddn", "osoba A D, od B E, do C F, kwota - G; daty B C E F");
-U("kwota w drugiej grupie, suma w pierwszej", "Osoba|od|do|Suma|Osoba2|od2|do2|Kwota2", "tddntddn", "pyta same D H; daty B C F G");
+U("kwota tylko w drugiej grupie", "Osoba|od|do|Osoba2|od2|do2|Kwota2", "tddtddn", "osoba A D, od B E, do C F; daty B C E F");
+U("kwota w drugiej grupie, suma w pierwszej", "Osoba|od|do|Suma|Osoba2|od2|do2|Kwota2", "tddntddn", "pyta place D; daty B C F G");
 U("nagłówek „do” powtórzony bez numeru", "Osoba|od|do|Osoba2|od2|do", "tddtdd", "osoba A D, od B E, do C F; daty B C E F");
 U("numer tylko w jednym polu", "Umowa|Termin|Kwota|Termin 2|Kwota", "xdndn", "termin B D, kwota C E; daty B D");
 U("zamówienia i zwroty", "Klient|Data|Kwota|Data|Kwota|Data", "tdndnd", "pyta layout B C D E F; daty B D F");
@@ -185,4 +185,19 @@ Q("puste nagłówki obok „Koszt”", "Pokój|Koszt||Koszt|", "tntnt", "pyta la
 Q("litery zamiast numerów", "Trasa|Punkt A nazwa|Punkt A km|Punkt B nazwa|Punkt B km", "ttntn", "bez grup");
 Q("numer grupy tylko przy dacie, kwota dalej", "Umowa|Data 1|Data 2|Data 3|Kwota 1|Kwota 2|Kwota 3|Osoba 1|Osoba 2|Osoba 3", "xdddnnnttt", "bez grup; daty B C D");
 Q("koszt po każdej osobie, suma na końcu bez numeru", "Osoba 1|Koszt 1|Osoba 2|Koszt 2|Osoba 3|Koszt", "tntntn", "pyta missing F = koszt w grupie 3");
+// ── po drugiej ślepej próbie: odmiany poprawionych układów, oczekiwania wpisane przed uruchomieniem ──
+const V = (...a) => add("odmiany po drugiej ślepej próbie", ...a);
+const cover = [900, 1000, 800], part = [300, 500, 200];
+V("spójnik I wielką literą w każdej grupie", "IMIĘ I NAZWISKO|OD|DO|IMIĘ I NAZWISKO|OD|DO", "tddtdd", "imie i nazwisko A D, od B E, do C F; daty B C E F");
+V("metry kwadratowe między grupami", "Lokal|Czynsz 1|Data 1|Powierzchnia m2|Czynsz 2|Data 2", "tndnnd", "pyta place D; daty C F");
+V("opis, kwota i stawka, pierwsza kwota pokrywa resztę", "Faktura|Opis|Kwota|VAT %|Opis|Kwota|VAT %|Opis|Kwota|VAT %", "xtnntnntnn", "pyta whole B C D", { own: { 2: cover, 5: part, 8: part, 3: [23], 6: [23], 9: [23] } });
+V("opis, kwota i stawka, kwoty niezależne", "Faktura|Opis|Kwota|VAT %|Opis|Kwota|VAT %|Opis|Kwota|VAT %", "xtnntnntnn", "opis B E H, kwota C F I, vat % D G J", { own: { 3: [23], 6: [23], 9: [23] } });
+V("trzecia grupa pusta, pod inną nazwą i bez numeru", "Zlecenie|Osoba|od|do|Osoba|od|do|Prac.|od|do", "xtddtdd---", "pyta missing H = osoba w grupie 3; daty C D F G I J");
+V("zamieniona kolejność w drugiej z czterech grup", "Osoba|od|do|Uwagi|Osoba|Uwagi|od|do|Osoba|od|do|Uwagi|Osoba|od|do|Uwagi", "tddtttddtddttddt", "pyta layout A B C D E F G H I J K L M N O P; daty B C G H J K N O");
+V("etykiety Zakup i Sprzedaż tylko nad pierwszą z trzech kolumn", "Towar|Netto|VAT|Brutto|Netto|VAT|Brutto", "tnnnnnn", "pyta layout B C D E F G", { labels: "|Zakup|||Sprzedaż||" });
+V("etykiety Rata 1 i Rata 2 tylko nad pierwszą kolumną", "Umowa|Kwota|Termin|Kwota|Termin", "xndnd", "kwota B D, termin C E; daty C E", { labels: "|Rata 1||Rata 2|" });
+V("jedno pole na miesiące 2025-01", "Dział|Plan 2025-01|Plan 2025-02|Plan 2025-03", "tnnn", "bez grup");
+V("pojedynczy numer za grupami", "Klient|Rata 1|Termin 1|Rata 2|Termin 2|Adres 2", "tndndx", "rata B D, termin C E; daty C E");
+V("pusta kolumna z nagłówkiem za grupami", "Faktura|Kwota 1|Termin 1|Kwota 2|Termin 2|Uwagi", "xndnd-", "kwota B D, termin C E; daty C E");
+V("numer grupy w nawiasie ze słowem", "Umowa|Kwota (rata 1)|Termin (rata 1)|Kwota (rata 2)|Termin (rata 2)", "xndnd", "kwota (rata B D, termin (rata C E; daty C E");
 module.exports = tables;

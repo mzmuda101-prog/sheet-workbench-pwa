@@ -4,7 +4,8 @@
 //
 // Zasada: grupy wychodzą bez pytania tylko wtedy, gdy każda kolumna z numerem albo powtórzoną nazwą ma pewne miejsce
 // (grupa albo cały wiersz), a między grupami nie stoi obca kolumna. Pilnuje tego jeden bilans kolumn na końcu, więc układ,
-// którego funkcja nie zna, kończy się pytaniem (asks), a kolumny zostają osobno. Puste kolumny niczego nie zmieniają.
+// którego funkcja nie zna, kończy się pytaniem (asks), a kolumny zostają osobno. Kolumna z numerem, którego nie ma obok innego
+// numeru („Telefon 1”, „Kwota2” tylko w grupie 2), poza grupami zostaje osobno. Kolumna bez nagłówka i bez danych się nie liczy.
 // O grupach decydują nagłówki. Rodzaj danych (data, liczba, tekst) tylko odrzuca kolumnę, która na pewno nie jest brakującym
 // polem („Uwagi” to nie „do”), a wartości mogą tylko dołożyć pytanie „całość czy pierwsza grupa” (canDouble).
 // Aplikacja jeszcze z tego nie korzysta, więc nie ma tego pliku w index.html.
@@ -49,12 +50,15 @@ const SwbTableStructure = (() => {
   /** @returns {Column} */
   function readHeader(/** @type {string} */ name, /** @type {number} */ c) {
     if (/^(kolumna|column) ?\d+$/i.test(name)) return { c, field: "", id: null, how: "" }; // pusty nagłówek
+    // W „Dawka 1 (500mg)” numerem jest tylko 1, więc cyfry jednostki zapisujemy jako ⁵⁰⁰.
+    const unit = /\([^)]*\p{L}[^)]*\)/gu;
+    if (/\d/.test(name.replace(unit, ""))) name = name.replace(unit, (u) => u.replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(d)]));
     const text = /\d/.test(name) ? name : name.replace(/(?<=^|[\s_])[IVX]+(?=$|[\s_.])/, (r) => (ROMAN.includes(r) ? String(ROMAN.indexOf(r)) : r)); // „Etap II koszt”
     const year = (/** @type {string} */ field, /** @type {string} */ period) => {
-      const [y, month = 0] = period.split(/[./-]/).reverse().map(Number);
+      const [y, month = 0] = period.split(/[./-]/).map(Number).sort((a, b) => b - a);
       return { c, field: fieldOf(field), id: y * 100 + month, how: "year" };
     };
-    let m = /^(.*\p{L}.*?)[\s_.(-]*(?<!\d)((?:(?:0?[1-9]|1[0-2])[./-])?(?:19|20)\d\d)\)?$/u.exec(text);
+    let m = /^(.*\p{L}.*?)[\s_.(-]*(?<!\d)((?:(?:0?[1-9]|1[0-2])[./-])?(?:19|20)\d\d|(?:19|20)\d\d-(?:0[1-9]|1[0-2]))\)?$/u.exec(text);
     if (m) return year(m[1], m[2]);
     m = /^((?:19|20)\d\d)[\s_.-]+(.*\p{L}.*)$/u.exec(text);
     if (m) return year(m[2], m[1]);
@@ -116,10 +120,14 @@ const SwbTableStructure = (() => {
     };
     const fieldsOf = (/** @type {Column[]} */ list) => [...new Set(list.map((x) => x.field))];
 
-    let all = names.map(readHeader);
-    // „Etap data” obok „Etap 1 data” to to samo pole bez numeru, tak jak „Osoba” obok „Osoba 2”.
-    const withNumber = new Map(all.filter((x) => x.id !== null).map((x) => [x.field.replace("|", " ").trim(), x.field]));
-    all = all.map((x) => (x.id === null && x.field ? { ...x, field: withNumber.get(x.field) ?? x.field } : x));
+    // Numer jest numerem grupy tylko wtedy, gdy to samo pole stoi też z innym numerem albo bez numeru. „Telefon 1”, „Powierzchnia m2”
+    // i „IMIĘ I NAZWISKO” to zwykłe kolumny. „Etap data” obok „Etap 1 data” to to samo pole bez numeru.
+    const full = names.map(fieldOf);
+    const raw = names.map(readHeader);
+    const spoken = (/** @type {Column} */ x) => x.field.replace("|", " ").trim();
+    const numbers = raw.filter((x) => x.id !== null && raw.some((y) => (y.field === x.field ? y.id !== x.id : full[y.c] === spoken(x))));
+    const withNumber = new Map(numbers.map((x) => [spoken(x), x.field]));
+    let all = raw.map((x) => (!x.field || numbers.includes(x) ? x : { c: x.c, field: withNumber.get(full[x.c]) ?? full[x.c], id: null, how: "" }));
     const repeated = (/** @type {Column[]} */ list) => {
       const count = new Map();
       list.forEach((x) => count.set(x.field, (count.get(x.field) || 0) + 1));
@@ -127,9 +135,9 @@ const SwbTableStructure = (() => {
     };
     // „Budżet 2025, Budżet 2026” to jedno pole na dwa lata, więc zwykłe osobne kolumny. Rok nie jest też numerem grupy.
     if (fieldsOf(repeated(all).filter((x) => x.how === "year")).length < 2) {
-      all = all.map((x) => (x.how === "year" ? { ...x, field: fieldOf(names[x.c]), id: null, how: "" } : x));
+      all = all.map((x) => (x.how === "year" ? { ...x, field: full[x.c], id: null, how: "" } : x));
     }
-    const marked = new Set([...repeated(all), ...all.filter((x) => x.id !== null)].map((x) => x.c));
+    const marked = new Set(repeated(all).map((x) => x.c));
 
     // „Telefon 1, Telefon 2, Adres 1, Adres 2”: pole stoi obok siebie samego, a nie obok innego pola o tym samym numerze,
     // więc to zwykłe kolumny, nie grupy.
@@ -190,15 +198,15 @@ const SwbTableStructure = (() => {
         // pierwsza grupa, gdy numery idą od 2 i stoją przed nimi.
         const [f] = bare.keys();
         const lacking = bare.size === 1 && groups.find((g) => g.id !== null && !g.cols.has(f));
-        const behind = Math.min(...bare.values()) > Math.max(...rep.filter((x) => x.id !== null).map((x) => x.c));
+        const before = Math.max(...bare.values()) < Math.min(...rep.filter((x) => x.id !== null).map((x) => x.c));
         if (nums[0] === 1 && lacking) ask("missing", [bare.get(f)], { group: lacking.id, field: f });
-        else if (nums[0] === 1 && bare.size === 1 && !behind) {
-          whole = [...bare.values()];
+        else if (nums[0] === 1 && bare.size === 1) {
+          if (before) whole = [...bare.values()];
           groups.shift();
-        } else if (nums[0] === 1 || (nums[0] === 2 && (bare.size === 1 || behind))) ask("whole", [...bare.values()]);
+        } else if (nums[0] === 1 || (nums[0] === 2 && (bare.size === 1 || !before))) ask("whole", [...bare.values()]);
         else opening = groups[0];
       }
-      const first = bare.size && !whole.length ? 2 : 1;
+      const first = groups[0].id === null ? 2 : 1;
       const gaps = nums[nums.length - 1] - first + 1 - nums.length;
       // Jeden brakujący numer w środku to usunięta grupa (Osoba, Osoba2, Osoba4). Inne numery bywają stawkami, progami albo jednostkami.
       if (!asks.length && (nums[0] < first || (first === 1 && nums[0] > 1) || gaps > 1 || (gaps === 1 && groups.length < 3))) ask("numbers", rep.filter((x) => !whole.includes(x.c)));
@@ -213,24 +221,6 @@ const SwbTableStructure = (() => {
         if (fits(fieldKind(a), fieldKind(b))) ask("same", rep.filter((x) => x.field === a || x.field === b)); else ask("layout", rep);
       }));
       if (!asks.length) findMissing();
-      if (!asks.length) joinSingles();
-    }
-
-    // „Kwota2”, której nie ma w innych grupach, i tak należy do grupy 2, gdy stoi tuż przy niej. Chyba że z tej samej strony innej
-    // grupy stoi kolumna tego samego rodzaju („Osoba, od, do, Prac. 2, od2, do2”): to może być to samo pole pod dwiema nazwami.
-    function joinSingles() {
-      const { how } = rep.find((x) => x.how);
-      const singles = all.filter((x) => x.how === how && x.id !== null && !rep.some((y) => y.c === x.c) && info[x.c].kind);
-      for (const x of [...singles, ...[...singles].reverse()]) {
-        const g = groups.find((y) => y.id === x.id);
-        if (!g || placed(x.c)) continue;
-        const [lo, hi] = edges(g);
-        if (x.c < lo || x.c > hi) continue;
-        const side = [lo, hi].indexOf(x.c);
-        const twin = groups.filter((o) => o !== g).map((o) => edges(o)[side]).find((c) => all[c] && info[c].kind && !placed(c) && all[c].id === null && fits(info[c].kind, info[x.c].kind));
-        if (twin !== undefined) ask("same", [twin, x.c]);
-        g.cols.set(x.field, x.c);
-      }
     }
 
     function bySameNames() {
@@ -243,15 +233,17 @@ const SwbTableStructure = (() => {
         groups[groups.length - 1].cols.set(x.field, x.c);
         last = pos;
       });
-      const inside = (/** @type {Group} */ g) => { const [lo, hi] = edges(g); return hi - lo - 1 - g.cols.size; };
+      const inside = (/** @type {Group} */ g) => { const [lo, hi] = edges(g); return all.filter((x) => x.c > lo && x.c < hi && exists(x)).length - g.cols.size; };
       if (groups.filter((g) => g.cols.size > 1 && !inside(g)).length < 2) {
         // „Data, Klient, Cena, Data, Uwagi, Cena” to zwykła tabela; przy trzech polach w grupie jedna obca kolumna to już wątpliwość.
         if (groups.every((g) => g.cols.size > 2 * inside(g))) ask("layout", rep);
         else groups = [];
         return;
       }
-      const full = groups.filter((g) => g.cols.size === fields.length);
-      if (full.length * 2 < groups.length || groups.some((g) => g.cols.size === 1)) ask("layout", rep);
+      const complete = groups.filter((g) => g.cols.size === fields.length);
+      // Dwie sąsiednie grupy bez wspólnego pola to raczej jedna z zamienioną kolejnością kolumn.
+      const split = groups.some((g, i) => i && ![...g.cols.keys()].some((f) => groups[i - 1].cols.has(f)));
+      if (complete.length * 2 < groups.length || split || groups.some((g) => g.cols.size === 1)) ask("layout", rep);
       // „od, do, Osoba, od, do, Osoba, od, do”: grupa może zaczynać się od „od” albo od „Osoba”.
       else if (!labelled && groups[groups.length - 1].cols.size < fields.length && !isText(fields[0]) && fields.some(isText)) ask("layout", rep);
       else opening = groups[0];
@@ -261,7 +253,7 @@ const SwbTableStructure = (() => {
     // Etykiety „Wpłata 1, Wpłata 2” nad grupami mówią, że to kolejne części. Grupa bez numeru obok nich to raczej całość, a same
     // słowa („Zakup, Sprzedaż”, „Razem, Styczeń”) nie mówią, czy grupy wolno łączyć.
     function checkLabels() {
-      const texts = groups.map((g) => { const own = new Set([...g.cols.values()].map(label)); return own.size === 1 ? [...own][0] : ""; });
+      const texts = groups.map((g) => [...new Set([...g.cols.values()].map(label).filter(Boolean))].join(" "));
       if (new Set(texts).size < 2) return;
       const heads = texts.map((l) => readHeader(l.replace(/^\d+$/, "nr $&"), 0));
       const other = groups.filter((_, i) => heads[i].id === null);
@@ -277,6 +269,8 @@ const SwbTableStructure = (() => {
       return [Math.min(...cs) - 1, Math.max(...cs) + 1];
     }
     function label(/** @type {number} */ c) { return String(labels[c] ?? "").trim(); }
+    /** Kolumna bez nagłówka i bez danych się nie liczy. Pusta z nagłówkiem („Prac. 3” w szablonie) tak. */
+    function exists(/** @type {Column} */ x) { return x.field || info[x.c].kind; }
     function placed(/** @type {number} */ c) { return whole.includes(c) || groups.some((g) => [...g.cols.values()].includes(c)); }
     /** Rodzaj pola widać w dowolnej jego kolumnie: dalsze grupy bywają puste. */
     function fieldKind(/** @type {string} */ f) {
@@ -284,24 +278,23 @@ const SwbTableStructure = (() => {
     }
     function isText(/** @type {string} */ f) { return ["text", "mixed"].includes(fieldKind(f)); }
     function fits(/** @type {string} */ a, /** @type {string} */ b) { return !a || !b || a === b || a === "mixed" || b === "mixed"; }
-    // Pierwsza para „Data, Kwota” przy „Data 2, Kwota 2, Data 3, Kwota 3” bywa całą fakturą. Nie pytamy, gdy grupa zaczyna się
-    // od opisu (osoba, sklep) albo liczby wykluczają sumę: pierwsza bywa mniejsza niż reszta razem.
+    // Pierwsza para „Data, Kwota” przy „Data 2, Kwota 2, Data 3, Kwota 3” bywa całą fakturą. Pytamy, gdy choć jedna jej liczba
+    // pokrywa resztę razem.
     function canDouble() {
-      if (isText(fields[0])) return false;
-      const covers = fields.filter((f) => fieldKind(f) === "number" && opening.cols.has(f)).map((f) => {
+      return fields.some((f) => {
+        if (fieldKind(f) !== "number" || !opening.cols.has(f)) return false;
         const rest = groups.filter((g) => g !== opening && g.cols.has(f)).map((g) => g.cols.get(f));
         const num = (/** @type {unknown} */ v) => (typeof v === "number" ? v : 0);
         const pairs = rows.map((r) => [num(r[opening.cols.get(f)]), rest.reduce((sum, c) => sum + num(r[c]), 0)]).filter(([, b]) => b);
-        return pairs.length > 0 && pairs.filter(([a, b]) => a < b).length <= pairs.length * (1 - SURE);
+        return pairs.length > 0 && pairs.filter(([a, b]) => Math.abs(a) < Math.abs(b)).length <= pairs.length * (1 - SURE);
       });
-      return covers.length > 0 && covers.every(Boolean);
     }
 
     // Grupa bez jednego pola to nic złego, chyba że w niej, tuż obok albo z jej numerem stoi obca kolumna, która mogłaby nim być.
     function findMissing() {
       groups.forEach((g) => {
         const [lo, hi] = edges(g);
-        const near = all.filter((x) => info[x.c].kind && !placed(x.c) && ((x.c >= lo && x.c <= hi) || (x.id !== null && x.id === g.id)));
+        const near = all.filter((x) => exists(x) && !placed(x.c) && ((x.c >= lo && x.c <= hi) || (x.id !== null && x.id === g.id)));
         fields.filter((f) => !g.cols.has(f)).forEach((f) => {
           const x = near.find((y) => fits(info[y.c].kind, fieldKind(f)));
           if (x) ask("missing", [x], { group: g.id ?? 1, field: f });
@@ -312,7 +305,8 @@ const SwbTableStructure = (() => {
     // Bilans: kolumna z numerem albo powtórzoną nazwą, której nikt nie przydzielił, i obca kolumna między grupami.
     function findPlaces() {
       const lo = Math.min(...groups.map((g) => edges(g)[0])), hi = Math.max(...groups.map((g) => edges(g)[1]));
-      const lost = all.filter((x) => info[x.c].kind && !placed(x.c) && (marked.has(x.c) || (x.c > lo && x.c < hi)));
+      const next = groups[groups.length - 1].id + 1; // „Data 3, Koszt 3” za dwiema grupami to pewnie trzecia
+      const lost = all.filter((x) => exists(x) && !placed(x.c) && (marked.has(x.c) || raw[x.c].id === next || (x.c > lo && x.c < hi)));
       if (lost.length) ask("place", lost);
     }
 
