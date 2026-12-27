@@ -40,7 +40,8 @@ T("wizyty lekarskie", "Pacjent|Wizyta 1|Zalecenia 1|Wizyta 2|Zalecenia 2|Uwagi",
 T("mecze, drużyny obok siebie", "Drużyna 1|Drużyna 2|Wynik 1|Wynik 2", "ttnn", "bez grup");
 T("mecze, drużyna z wynikiem", "Drużyna 1|Wynik 1|Drużyna 2|Wynik 2", "tntn", "druzyna A C, wynik B D");
 T("oceny", "Uczeń|Ocena 1|Data 1|Ocena 2|Data 2|Średnia", "tndndn", "ocena B D, data C E; daty C E");
-T("urodziny jako tekst", "Imię|Data urodzenia", "t ", "bez grup; daty B", { own: { 1: ["05.05.87", "12.11.90", "23.01.15", "07.08.61"] } });
+// „05.05.87” zapisane jest tak samo jak konto „04.01.20”; że to data, wie aplikacja (isDate) albo użytkownik.
+T("urodziny jako tekst", "Imię|Data urodzenia", "t ", "bez grup; kropki B", { own: { 1: ["05.05.87", "12.11.90", "23.01.15", "07.08.61"] } });
 // ── biuro ──
 T("grafik dni", "Pracownik|Pon|Wt|Śr|Czw|Pt", "txxxxx", "bez grup");
 T("grafik godzin", "Pracownik|Pon od|Pon do|Wt od|Wt do|Śr od|Śr do", "txxxxxx", "bez grup");
@@ -51,11 +52,11 @@ T("raty i suma za nimi", "Umowa|Rata|Kwota|Rata 2|Kwota 2|Rata 3|Kwota 3|Suma", 
 T("zaliczka i rozliczenie", "Pracownik|Zaliczka|Data|Rozliczenie|Data", "tndnd", "bez grup; daty C E");
 T("najem", "Lokal|Najemca|od|do|Czynsz|Kaucja", "xtddnn", "bez grup; daty C D");
 T("uwagi w każdej grupie", "Nr|Osoba|od|do|Uwagi|Osoba2|od2|do2|Uwagi2", "ntddttddt", "osoba B F, od C G, do D H, uwagi E I; daty C D G H");
-T("uwagi między grupami o tych samych nazwach", "Osoba|od|do|Uwagi|Osoba|od|do", "tddttdd", "osoba A E, od B F, do C G; daty B C F G");
-T("zastępca zamiast drugiej osoby", "Osoba|od|do|Zastępca|od2|do2", "tddtdd", "pyta same A D; daty B C E F");
+T("uwagi między grupami o tych samych nazwach", "Osoba|od|do|Uwagi|Osoba|od|do", "tddttdd", "pyta place D; daty B C F G");
+T("zastępca zamiast drugiej osoby", "Osoba|od|do|Zastępca|od2|do2", "tddtdd", "pyta place D; daty B C E F");
 T("delegacje z sumą diet", "Pracownik|Wyjazd|Powrót|Dieta|Wyjazd 2|Powrót 2|Dieta 2|Razem diety", "tddnddnn", "wyjazd B E, powrot C F, dieta D G; daty B C E F");
-// Bez znajomości słów „Dieta … Razem” wygląda jak „Osoba … Zastępca”, więc lepiej zapytać niż zgadywać.
-T("delegacje bez drugiej diety, potem Razem", "Pracownik|Wyjazd|Powrót|Dieta|Wyjazd 2|Powrót 2|Razem", "tddnddn", "pyta same D G; daty B C E F");
+// Dieta stoi między grupami i nie ma pary: nagłówki nie mówią, czy dotyczy pierwszego wyjazdu, czy całego wiersza.
+T("delegacje bez drugiej diety, potem Razem", "Pracownik|Wyjazd|Powrót|Dieta|Wyjazd 2|Powrót 2|Razem", "tddnddn", "pyta place D; daty B C E F");
 T("ekipy, w środkowej brak „do”", "Zlecenie|Ekipa|od|do|Ekipa|od|Ekipa|od|do", "xtddtdtdd", "ekipa B E G, od C F H, do D - I; daty C D F H I");
 T("brak czwartej grupy", "Osoba|od|do|Osoba 2|od 2|do 2|Osoba 3|od 3|do 3|Osoba 5|od 5|do 5", "tddtddtddtdd", "osoba A D G J, od B E H K, do C F I L; daty B C E F H I K L");
 T("dalsze grupy puste", "Osoba 1|od 1|do 1|Osoba 2|od 2|do 2|Osoba 3|od 3|do 3", "tdd------", "osoba A D G, od B E H, do C F I; daty B C E F H I");
@@ -93,8 +94,9 @@ T("jedno pole na dwa lata", "Miasto|Sprzedaż 2024|Sprzedaż 2025|Zmiana %", "tn
 T("same lata", "Miasto|2023|2024|2025", "tnnn", "bez grup");
 T("suma i części", "Oddział|Suma|Sztuk|Suma 1|Sztuk 1|Suma 2|Sztuk 2", "tnnnnnn", "pyta whole B C");
 // ── etykiety scalone nad nagłówkami ──
-T("Razem nad pierwszym blokiem", "Dział|Plan|Wynik|Plan|Wynik|Plan|Wynik", "tnnnnnn", "pyta whole B C", { labels: "|Razem|Razem|Styczeń|Styczeń|Luty|Luty" });
-T("miesiące nad blokami", "Dział|Plan|Wynik|Plan|Wynik|Plan|Wynik", "tnnnnnn", "plan B D F, wynik C E G", { labels: "|Styczeń|Styczeń|Luty|Luty|Marzec|Marzec" });
+// Etykiety ze słów nie mówią, czy bloki wolno łączyć: „Styczeń, Luty” wygląda tak samo jak „Zakup, Sprzedaż” i „Razem, Styczeń”.
+T("Razem nad pierwszym blokiem", "Dział|Plan|Wynik|Plan|Wynik|Plan|Wynik", "tnnnnnn", "pyta layout B C D E F G", { labels: "|Razem|Razem|Styczeń|Styczeń|Luty|Luty" });
+T("miesiące nad blokami", "Dział|Plan|Wynik|Plan|Wynik|Plan|Wynik", "tnnnnnn", "pyta layout B C D E F G", { labels: "|Styczeń|Styczeń|Luty|Luty|Marzec|Marzec" });
 // ── inne języki ──
 T("angielski: faktury", "Invoice No|Invoice date|Due date|Net|VAT|Gross", "xddnnn", "bez grup; daty B C");
 T("angielski: zadania", "Task|Assignee|Start|End|Assignee 2|Start 2|End 2", "xtddtdd", "assignee B E, start C F, end D G; daty C D F G");
@@ -119,11 +121,11 @@ U("trening parami", "Ćwiczenie|Powtórzenia 1|Ciężar 1|Powtórzenia 2|Cięża
 U("ciśnienie rano i wieczorem", "Data|Skurczowe|Rozkurczowe|Tętno|Skurczowe|Rozkurczowe|Tętno", "dnnnnnn", "skurczowe B E, rozkurczowe C F, tetno D G; daty A");
 U("inwentaryzacja", "Nr inw.|Nazwa|Data zakupu|Wartość|Sala 12", "xtdnt", "bez grup; daty C");
 U("naprawy, trzeci fachowiec inaczej", "Usterka|Fachowiec|Data|Koszt|Fachowiec 2|Data 2|Koszt 2|Serwis 3|Data 3|Koszt 3", "ttdntdntdn", "pyta missing H = fachowiec w grupie 3; daty C F I");
-U("płatność za grupami", "Zlecenie|Kierowca 1|Wyjazd 1|Kierowca 2|Wyjazd 2|Kwota 1|Kwota 2", "xtdtdnn", "kierowca B D, wyjazd C E; daty C E");
+U("płatność za grupami", "Zlecenie|Kierowca 1|Wyjazd 1|Kierowca 2|Wyjazd 2|Kwota 1|Kwota 2", "xtdtdnn", "pyta place F G; daty C E");
 U("kwota tylko w drugiej grupie", "Osoba|od|do|Osoba2|od2|do2|Kwota2", "tddtddn", "osoba A D, od B E, do C F, kwota - G; daty B C E F");
 U("kwota w drugiej grupie, suma w pierwszej", "Osoba|od|do|Suma|Osoba2|od2|do2|Kwota2", "tddntddn", "pyta same D H; daty B C F G");
-U("nagłówek „do” powtórzony bez numeru", "Osoba|od|do|Osoba2|od2|do", "tddtdd", "pyta same C F; daty B C E F");
-U("numer tylko w jednym polu", "Umowa|Termin|Kwota|Termin 2|Kwota", "xdndn", "pyta layout B C D E; daty B D");
+U("nagłówek „do” powtórzony bez numeru", "Osoba|od|do|Osoba2|od2|do", "tddtdd", "osoba A D, od B E, do C F; daty B C E F");
+U("numer tylko w jednym polu", "Umowa|Termin|Kwota|Termin 2|Kwota", "xdndn", "termin B D, kwota C E; daty B D");
 U("zamówienia i zwroty", "Klient|Data|Kwota|Data|Kwota|Data", "tdndnd", "pyta layout B C D E F; daty B D F");
 U("telefony w grupach", "Firma|Kontakt 1|Telefon 1|Kontakt 2|Telefon 2|Telefon 3", "ttxtxx", "kontakt B D -, telefon C E F");
 U("numer pokoju", "Gość|Pokój 101|Pokój 102|Pokój 103", "tnnn", "bez grup");
@@ -131,12 +133,56 @@ U("pokoje, dwa pola", "Miesiąc|Pokój 101 noce|Pokój 101 kwota|Pokój 102 noce
 U("opłaty za media", "Miesiąc|Prąd|Prąd zł|Gaz|Gaz zł|Woda|Woda zł", "tnnnnnn", "bez grup");
 U("portugalski", "Funcionário|Início|Fim|Funcionário 2|Início 2|Fim 2|Observações", "tddtddt", "funcionario A D, inicio B E, fim C F; daty B C E F");
 U("czeski z podkreśleniem", "Zakázka|Osoba_1|Od_1|Do_1|Osoba_2|Od_2|Do_2", "xtddtdd", "osoba B E, od C F, do D G; daty C D F G");
-// Wygląda jak „Osoba, od, do, Zastępca, od2, do2”: nagłówki nie mówią, że „Klant” i „Notitie” to różne rzeczy.
-U("holenderski, notatka między grupami", "Klant|Bedrag 1|Datum 1|Notitie|Bedrag 2|Datum 2", "tndtnd", "pyta same A D; daty C F");
-U("angielski: etykieta Total na końcu", "Region|Units|Revenue|Units|Revenue|Units|Revenue", "tnnnnnn", "pyta whole F G", { labels: "|North|North|South|South|Total|Total" });
+// Nagłówki nie mówią, czy notatka między grupami dotyczy pierwszej grupy, czy całego wiersza.
+U("holenderski, notatka między grupami", "Klant|Bedrag 1|Datum 1|Notitie|Bedrag 2|Datum 2", "tndtnd", "pyta place D; daty C F");
+U("angielski: etykieta Total na końcu", "Region|Units|Revenue|Units|Revenue|Units|Revenue", "tnnnnnn", "pyta layout B C D E F G", { labels: "|North|North|South|South|Total|Total" });
 U("grecki", "Πελάτης|Έναρξη|Λήξη|Έναρξη 2|Λήξη 2", "tdddd", "εναρξη B D, ληξη C E; daty B C D E");
 U("lata po obu stronach", "Dział|Plan 2025|Plan 2026|Wynik 2025|Wynik 2026", "tnnnn", "bez grup");
 U("rok na początku", "Dział|2025 plan|2025 wynik|2026 plan|2026 wynik", "tnnnn", "pyta years B C D E");
 U("osoba dopiero po datach", "Od|Do|Kto|Od 2|Do 2|Kto 2|Od 3|Do 3", "ddtddtdd", "od A D G, do B E H, kto C F -; daty A B D E G H");
 U("kod pozycji z zerem", "Pozycja|Opis|Wartość", " tn", "bez grup; kropki A", { own: { 0: ["01.02.10", "01.02.11", "01.03.10", "02.01.10"] } });
+// ── trzecia tura: po przejściu na bilans kolumn, oczekiwania wpisane przed uruchomieniem ──
+const Z = (...a) => add("trzecia tura, zwykłe", ...a);
+Z("abonamenty", "Usługa|Dostawca|Data umowy|Opłata miesięczna|Koniec umowy", "ttdnd", "bez grup; daty C E");
+Z("biblioteczka", "Tytuł|Autor|Rok wydania|Półka|Pożyczona komu", "ttnxt", "bez grup");
+Z("lista płac", "Nr|Nazwisko|Brutto|ZUS|Podatek|Netto|Data wypłaty", "ntnnnnd", "bez grup; daty G");
+Z("reklamacje", "Nr zgłoszenia|Klient|Zgłoszono|Rozpatrzono|Status|Kwota zwrotu", "xtddtn", "bez grup; daty C D");
+Z("temperatury", "Dzień|Rano|Południe|Wieczór|Średnia", "dnnnn", "bez grup; daty A");
+Z("obecność na zajęciach", "Uczestnik|Zajęcia 1|Zajęcia 2|Zajęcia 3|Zajęcia 4|Razem", "tttttn", "bez grup");
+Z("gwarancje", "Sprzęt|Kupiono|Gwarancja do|Cena|Sklep", "tddnt", "bez grup; daty B C");
+Z("przelewy ratalne", "Umowa|Kwota umowy|Rata 1 kwota|Rata 1 data|Rata 2 kwota|Rata 2 data|Rata 3 kwota|Rata 3 data|Uwagi", "xnndndndt", "rata|kwota C E G, rata|data D F H; daty D F H");
+Z("ekipy na budowie", "Budowa|Ekipa 1|Od 1|Do 1|Ekipa 2|Od 2|Do 2|Ekipa 3|Od 3|Do 3", "ttddtddtdd", "ekipa B E H, od C F I, do D G J; daty C D F G I J");
+Z("dyżury o tych samych nagłówkach", "Tydzień|Lekarz|Od|Do|Lekarz|Od|Do", "ntddtdd", "lekarz B E, od C F, do D G; daty C D F G");
+Z("dyżury z etykietami", "Tydzień|Lekarz|Od|Do|Lekarz|Od|Do", "ntddtdd", "lekarz B E, od C F, do D G; daty C D F G", { labels: "|Dyżur 1|Dyżur 1|Dyżur 1|Dyżur 2|Dyżur 2|Dyżur 2" });
+Z("ucięty ostatni etap", "Projekt|Etap 1 opis|Etap 1 termin|Etap 2 opis|Etap 2 termin|Etap 3 opis", "xtdtdt", "etap|opis B D F, etap|termin C E -; daty C E");
+Z("numer tylko nad pierwszą kolumną", "Pacjent|Wizyta 1|Lekarz|Zalecenia|Wizyta 2|Lekarz|Zalecenia", "tdttdtt", "wizyta B E, lekarz C F, zalecenia D G; daty B E");
+Z("rzymskie w środku", "Szkoła|Semestr I uczniowie|Semestr I średnia|Semestr II uczniowie|Semestr II średnia", "tnnnn", "semestr|uczniowie B D, semestr|srednia C E");
+Z("półrocza rzymskie z przodu", "Dział|I półrocze plan|I półrocze wynik|II półrocze plan|II półrocze wynik", "tnnnn", "|polrocze plan B D, |polrocze wynik C E");
+Z("dwa słowa przed numerem", "Auto|Wymiana oleju 1 data|Wymiana oleju 1 przebieg|Wymiana oleju 2 data|Wymiana oleju 2 przebieg", "tdndn", "wymiana oleju|data B D, wymiana oleju|przebieg C E; daty B D");
+Z("angielski: raty w nawiasach bez spacji", "Loan|Due(1)|Paid(1)|Due(2)|Paid(2)|Due(3)|Paid(3)", "xdndndn", "due B D F, paid C E G; daty B D F");
+Z("niemiecki: urlopy", "Mitarbeiter|Urlaub 1 von|Urlaub 1 bis|Urlaub 2 von|Urlaub 2 bis|Resturlaub", "tddddn", "urlaub|von B D, urlaub|bis C E; daty B C D E");
+Z("hiszpański: płatności", "Proveedor|Pago 1|Fecha 1|Pago 2|Fecha 2|Saldo", "tndndn", "pago B D, fecha C E; daty C E");
+Z("słowacki: zmiany", "Deň|Meno|Od|Do|Meno 2|Od 2|Do 2|Poznámka", "dtxxtxxt", "meno B E, od C F, do D G; daty A");
+Z("osoba i kwota od drugiej z numerem", "Lp.|Kierowca|Trasa|Km|Kierowca 2|Trasa 2|Km 2|Kierowca 3|Trasa 3|Km 3", "nttnttnttn", "kierowca B E H, trasa C F I, km D G J");
+Z("budżet z rokiem w jednej kolumnie", "Zadanie|Etap 1 koszt|Etap 1 termin|Etap 2 koszt|Etap 2 termin|Budżet 2026", "tndndn", "etap|koszt B D, etap|termin C E; daty C E");
+const Q = (...a) => add("trzecia tura, podchwytliwe", ...a);
+Q("faktura i wpłaty od numeru 2, każda wpłata częściowa", "Faktura|Kwota|Data|Kwota 2|Data 2|Kwota 3|Data 3", "xndndnd", "pyta whole B C; daty C E G", { own: { 1: [900, 1000, 800], 3: [300, 500, 200], 5: [400, 100, 600] } });
+Q("faktura ze statusem i wpłaty od numeru 2", "Faktura|Kwota|Status|Kwota 2|Status 2|Kwota 3|Status 3", "xntntnt", "pyta whole B C", { own: { 1: [900, 1000, 800], 3: [300, 500, 200], 5: [400, 100, 600] } });
+Q("etykiety Zakup i Sprzedaż nad numerami", "Towar|Data 1|Cena 1|Data 2|Cena 2", "tdndn", "pyta layout B C D E; daty B D", { labels: "|Zakup|Zakup|Sprzedaż|Sprzedaż" });
+Q("etykieta tylko nad drugim blokiem", "Klient|Data|Kwota|Data|Kwota", "tdndn", "pyta whole B C; daty B D", { labels: "|||Zaliczka 1|Zaliczka 1" });
+Q("lata jako etykiety", "Oddział|Plan|Wynik|Plan|Wynik", "tnnnn", "pyta years B C D E", { labels: "|2025|2025|2026|2026" });
+Q("kwota całości i stawki", "Towar|Netto|Netto 5|VAT 5|Netto 8|VAT 8", "tnnnnn", "pyta numbers B C D E F");
+Q("kwota całości, części 1 i 5", "Towar|Kwota|Kwota 1|Data 1|Kwota 5|Data 5", "tnndnd", "pyta numbers C D E F; daty D F");
+// Pytanie o te same kolumny: całość czy (kolejna) grupa.
+Q("trzecia grupa bez numeru", "Projekt|Etap 1 data|Etap 1 koszt|Etap 2 data|Etap 2 koszt|Etap data|Etap koszt", "tdndndn", "pyta whole F G; daty B D F");
+Q("środkowa grupa pod inną nazwą, bez numeru", "Osoba|Od|Do|Zmiennik|Start|Koniec|Osoba|Od|Do", "tddtddtdd", "pyta place D E F; daty B C E F H I");
+Q("numer 2 wpisany dwa razy", "Zadanie|Osoba 1|Termin 1|Osoba 2|Termin 2|Osoba 2|Termin 2", "ttdtdtd", "pyta layout D F; pyta layout E G; daty C E G");
+Q("miesiące liczbą", "Sklep|Obrót 1/2026|Marża 1/2026|Obrót 2/2026|Marża 2/2026", "tnnnn", "pyta years B C D E");
+Q("Uwagi po każdej grupie oprócz ostatniej", "Osoba 1|Od 1|Do 1|Uwagi|Osoba 2|Od 2|Do 2|Uwagi|Osoba 3|Od 3|Do 3", "tddttddttdd", "pyta place D H; daty B C F G J K");
+Q("telefony obok grup", "Firma|Telefon 1|Telefon 2|Umowa 1 od|Umowa 1 do|Umowa 2 od|Umowa 2 do", "txxdddd", "pyta place B C; daty D E F G");
+Q("wersje i konta", "Moduł|Wersja|Konto|Kwota", "t  n", "bez grup; kropki B C", { own: { 1: ["1.2.24", "1.3.25", "2.1.26"], 2: ["04.01.20", "04.02.15", "05.01.31"] } });
+Q("puste nagłówki obok „Koszt”", "Pokój|Koszt||Koszt|", "tntnt", "pyta layout B C D E");
+Q("litery zamiast numerów", "Trasa|Punkt A nazwa|Punkt A km|Punkt B nazwa|Punkt B km", "ttntn", "bez grup");
+Q("numer grupy tylko przy dacie, kwota dalej", "Umowa|Data 1|Data 2|Data 3|Kwota 1|Kwota 2|Kwota 3|Osoba 1|Osoba 2|Osoba 3", "xdddnnnttt", "bez grup; daty B C D");
+Q("koszt po każdej osobie, suma na końcu bez numeru", "Osoba 1|Koszt 1|Osoba 2|Koszt 2|Osoba 3|Koszt", "tntntn", "pyta missing F = koszt w grupie 3");
 module.exports = tables;
