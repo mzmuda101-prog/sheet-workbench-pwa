@@ -158,10 +158,21 @@ async function book() {
   await same("po zmianie przy filtrze i zdjęciu filtra");
 
   // nowy wiersz pod danymi: reguła rośnie razem z nim
-  const row = await page.evaluate(() => { swbRowGrow.addDraft({ col: 0 }); const r = currentDisplayModel.rows.reduce((m, x) => Math.max(m, x.rowIndex0), 0); if (activeCellEditor) activeCellEditor.close(); updateSheetCell(r, 0, { value: 9999, type: "number" }); updateSheetCell(r, 1, { value: 2000, type: "number" }); renderActiveTable(); setFocusedCell(`wide:${r}`, 0, { scroll: true }); return r + 1; });
+  const row = await page.evaluate(() => { swbRowGrow.addDraft({ col: 0 }); return currentDisplayModel.rows.reduce((m, x) => Math.max(m, x.rowIndex0), 0) + 1; });
+  await settled(page);
+  await page.keyboard.type("9999");
+  await page.keyboard.press("Tab");
   await same("po dodaniu wiersza", (x) => x.end === row && x.top >= 1);
   await page.evaluate(() => { tableWrapEl.scrollTop = 0; });
   await same("góra tabeli po dodaniu wiersza");
+  await pick(1, 0);
+  await page.keyboard.press("F2");
+  await page.waitForSelector("input.cell-editor, textarea.cell-editor");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("20000");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await same("wpis w zwykłym wierszu po dodaniu nowego", (x) => x.top >= 1);
 
   ok("bez błędów strony", !errors.length, errors);
   await browser.close();
