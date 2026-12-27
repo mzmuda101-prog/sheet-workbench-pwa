@@ -481,7 +481,6 @@ const swbRowGrow = (() => {
     }
     if (typeof currentCFRules !== "undefined" && currentCFRules && currentCFRules.get && currentCFRules.get(sheetName)) {
       currentCFRules.get(sheetName).forEach((block) => (block.ranges || []).forEach((rg) => growRng(rg, prev, next)));
-      if (typeof cfEvalCache !== "undefined" && cfEvalCache) cfEvalCache.delete(sheetName);
     }
     const ws = workbook.Sheets[sheetName];
     const af = ws && ws["!autofilter"];
@@ -593,7 +592,6 @@ const swbRowGrow = (() => {
     }
     if (typeof currentCFRules !== "undefined" && currentCFRules && currentCFRules.get && currentCFRules.get(sheetName)) {
       currentCFRules.get(sheetName).forEach((block) => (block.ranges || []).forEach((rg) => growRngCol(rg, prev, next)));
-      if (typeof cfEvalCache !== "undefined" && cfEvalCache) cfEvalCache.delete(sheetName);
     }
     const ws = workbook.Sheets[sheetName];
     const af = ws && ws["!autofilter"];
