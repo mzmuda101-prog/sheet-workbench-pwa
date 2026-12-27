@@ -3405,7 +3405,7 @@ function buildTableRow(ctx, row, rowPos) {
     }
     // kolor z formatu liczbowego ([Red]/[Czerwony] dla ujemnych…) — cell-format.js
     if (row.nfFmt && row.nfFmt[i] && typeof swbApplyNumFmtColor === "function") swbApplyNumFmtColor(td, row, i);
-    if (cfMapForRender) applyCfToCell(td, cfMapForRender.get(XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + i })));
+    if (cfMapForRender) applyCfToCell(td, cfMapForRender.draw(tr, row.rowIndex0, currentStartCol + i));
     tr.appendChild(td);
   });
   // punkt odniesienia dla różnicowego odświeżania przy kolejnym renderze
@@ -3558,7 +3558,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
       td.textContent = text;
       if (p.cellStyles[i]) applyCellStyle(td, p.cellStyles[i]);
       applyTableHeaderStyle(td, p.rowIndex0, currentStartCol + i);
-      if (preCfMap) applyCfToCell(td, preCfMap.get(XLSX.utils.encode_cell({ r: p.rowIndex0, c: currentStartCol + i })));
+      if (preCfMap) applyCfToCell(td, preCfMap.draw(tr, p.rowIndex0, currentStartCol + i));
       // „Zawijaj tekst” z pliku w wierszach nad nagłówkiem (Wymiary z Excela) — jak nagłówek z th-wrap:
       // to tytuły i dopiski, którym Excel daje wysoki wiersz (np. „Aktualizacja 1.1: …” w 4 liniach).
       if ((useExcelLayout && p.cellStyles[i] && p.cellStyles[i].wrapText) || td.classList.contains("cell-wrap")) applyExcelWrap(td, p.values ? p.values[i] : text, false);
@@ -3781,7 +3781,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   const rowsShown = rows.slice(0, limit);
   const mergeLayout = model.mode === "wide" ? computeMergeLayout(rowsShown, headers.length) : null;
 
-  // Formatowanie warunkowe: mapa kolor/tło per ref (tylko widok „wide" — w „long"
+  // Formatowanie warunkowe: kolor/tło per komórka (tylko widok „wide" — w „long"
   // komórki są przeukładane, więc odwołania CF nie mają sensu).
   const cfMapForRender = (cellStyleShowConditionalFormatting && model.mode === "wide")
     ? getSheetCFMap(currentSheetName)

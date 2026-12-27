@@ -38,7 +38,7 @@ declare var relsRemove: any;
 declare var swbExcelFontStack: any;
 declare var swbIsKnownExcelFont: any;
 declare var swbExcelMonthDate: any;
-interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any }
+interface HTMLTableRowElement { _swbRow?: any; _swbMatched?: any; _swbSelectedCol?: any; _swbCf?: any }
 declare var SwbEntryCore: any;
 declare var SwbReportLayout: any;
 declare var SPREADSHEETML_NS: string;

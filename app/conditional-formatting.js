@@ -491,44 +491,39 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
 }
 
 // ---- ewaluacja CF per arkusz (z cache) ----
+// Kolory liczymy dla komórek, które tabela właśnie rysuje (cfSheetColors niżej), a nie z góry dla całego arkusza:
+// dlatego nie ma limitu komórek (dawniej po 400 tys. kolory urywały się bez słowa).
 function getSheetCFMap(sheetName) {
-  if (!currentCFRules || !currentCFRules.has(sheetName)) return null;
+  if (!currentCFRules || !currentCFRules.has(sheetName)) { cfEvalCache.clear(); return null; }
   // każda zmiana danych (wpis, przeliczenie formuł, Cofnij, wklejenie) podbija sheetDataStamp —
   // kolory liczymy wtedy od nowa, jak Excel (dawniej zostawały te z otwarcia pliku)
   const hit = cfEvalCache.get(sheetName);
-  if (hit && hit.stamp === sheetDataStamp) return hit.map;
-  let map;
-  try { map = evalSheetCF(sheetName); } catch { map = new Map(); }
-  cfEvalCache.set(sheetName, { stamp: sheetDataStamp, map });
-  return map;
+  if (hit && hit.current()) return hit;
+  cfEvalCache.clear(); // tylko otwarty arkusz: sumy i zakresy dużego arkusza nie zalegają w pamięci
+  const colors = cfSheetColors(sheetName);
+  cfEvalCache.set(sheetName, colors);
+  return colors;
 }
 // Po zmianie wartości (wpis, wklejenie, Delete, Cofnij…) — wołane z formula-calc.js po
 // przeliczeniu formuł. Edytor zmienia tylko tekst jednej komórki, a reguła może barwić
-// zupełnie inne (wyszukiwarka „=D2=$G$2”), więc gdy wynik CF się zmienił, rysujemy tabelę.
-// Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole (porównanie zostaje
-// do następnej zmiany — mapa w pamięci jest dalej ta narysowana).
+// zupełnie inne (wyszukiwarka „=D2=$G$2”), więc gdy zmienił się kolor narysowanej komórki, rysujemy tabelę.
+// Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole. Porównujemy tylko wiersze w tabeli; odłączone
+// (pula przewijania, virt-rows.js) wyrzucamy, więc po przewinięciu zbudują się od nowa z aktualnym kolorem.
 function cfRepaintAfterEdit() {
   if (typeof currentSheetName === "undefined" || !cellStyleShowConditionalFormatting) return;
   const hit = cfEvalCache.get(currentSheetName);
-  if (!hit || hit.stamp === sheetDataStamp) return; // nic nie narysowano albo już aktualne
+  if (!hit || hit.current()) return; // nic nie narysowano albo już aktualne
+  _rowNodeCache.forEach((tr, key) => { if (!tr.isConnected) _rowNodeCache.delete(key); });
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
   if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
-  const before = hit.map;
-  const after = getSheetCFMap(currentSheetName);
-  if (!after || cfMapsEqual(before, after)) return;
-  renderActiveTable();
+  if (hit.drawnChanged([...theadEl.rows, ..._rowNodeCache.values()])) renderActiveTable();
 }
-function cfMapsEqual(a, b) {
-  if (a.size !== b.size) return false;
-  for (const [k, x] of a) {
-    const y = b.get(k);
-    if (!y || x.fontColor !== y.fontColor || x.fillColor !== y.fillColor || x.borderColor !== y.borderColor) return false;
-  }
-  return true;
-}
+const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
+  && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
 function cfBlockStats(sheet, block, used) {
+  const needs = (...types) => block.rules.some((x) => types.includes(x.type));
   const nums = [];
-  const counts = new Map();
+  const counts = needs("duplicateValues", "uniqueValues") ? new Map() : null; // przy skali 500 tys. liczb zbędna mapa = pół sekundy
   for (const range of block.ranges) {
     const r1 = used ? Math.max(range.s.r, used.s.r) : range.s.r;
     const r2 = used ? Math.min(range.e.r, used.e.r) : range.e.r;
@@ -538,13 +533,16 @@ function cfBlockStats(sheet, block, used) {
       const v = cfCellValue(sheet, r, c);
       if (v === null) continue;
       if (typeof v === "number") nums.push(v);
+      if (!counts) continue;
       const key = typeof v === "string" ? v.toLowerCase() : v;
       counts.set(key, (counts.get(key) || 0) + 1);
     }
   }
   const n = nums.length;
   const avg = n ? nums.reduce((a, b) => a + b, 0) / n : 0;
-  return { nums, avg, n, counts };
+  // posortowane raz na blok, progi skali raz na regułę (dawniej dla każdej komórki: 10 tys. komórek = kilkanaście sekund)
+  const sorted = needs("top10", "colorScale") ? Float64Array.from(nums).sort() : null;
+  return { sorted, avg, n, counts, stops: new Map() };
 }
 function cfLerpColor(h1, h2, t) {
   const p = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ""); if (!m) return null; const x = parseInt(m[1], 16); return [(x >> 16) & 255, (x >> 8) & 255, x & 255]; };
@@ -553,11 +551,9 @@ function cfLerpColor(h1, h2, t) {
   const c = a.map((v, i) => Math.round(v + (b[i] - v) * t));
   return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
-function cfColorScaleColor(rule, v, stats) {
-  if (typeof v !== "number" || !rule.colorScale) return null;
+function cfScaleStops(rule, sorted) {
   const { cfvos, colors } = rule.colorScale;
-  if (colors.length < 2 || !stats.nums.length) return null;
-  const sorted = stats.nums.slice().sort((a, b) => a - b);
+  if (colors.length < 2 || !sorted.length) return [];
   const lo = sorted[0], hi = sorted[sorted.length - 1];
   const valFor = (cv) => {
     if (cv.type === "min") return lo;
@@ -566,7 +562,12 @@ function cfColorScaleColor(rule, v, stats) {
     if (cv.type === "percent") return lo + (hi - lo) * parseFloat(cv.val) / 100;
     return parseFloat(cv.val);
   };
-  const stops = cfvos.map((cv, i) => ({ v: valFor(cv), color: colors[i] })).filter((st) => st.color != null && !isNaN(st.v));
+  return cfvos.map((cv, i) => ({ v: valFor(cv), color: colors[i] })).filter((st) => st.color != null && !isNaN(st.v));
+}
+function cfColorScaleColor(rule, v, stats) {
+  if (typeof v !== "number" || !rule.colorScale) return null;
+  let stops = stats.stops.get(rule);
+  if (!stops) stats.stops.set(rule, stops = cfScaleStops(rule, stats.sorted));
   if (stops.length < 2) return null;
   if (v <= stops[0].v) return stops[0].color;
   if (v >= stops[stops.length - 1].v) return stops[stops.length - 1].color;
@@ -633,11 +634,12 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
     }
   } else if (t === "top10") {
     const v = cfCellValue(sheet, r, c);
-    if (typeof v === "number" && stats.nums.length) {
-      const sorted = stats.nums.slice().sort((a, b) => rule.bottom ? a - b : b - a);
+    const len = stats.sorted.length;
+    if (typeof v === "number" && len) {
       let k = rule.rank || 10;
       if (rule.percent) k = Math.max(1, Math.round(stats.n * k / 100));
-      const th = sorted[Math.min(k, sorted.length) - 1];
+      const i = Math.min(k, len);
+      const th = stats.sorted[rule.bottom ? i - 1 : len - i];
       matched = th != null && (rule.bottom ? v <= th : v >= th);
     }
   } else if (t === "aboveAverage") {
@@ -658,7 +660,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   }
   if (!matched) return null;
   const dxf = rule.dxf || (rule.dxfId != null ? currentDxfs[rule.dxfId] : null);
-  if (!dxf) return null;
+  if (!dxf) return {}; // „nie formatuj”: bez koloru, ale „zatrzymaj” dalej działa
   return { fontColor: dxf.fontColor, fillColor: dxf.fillColor, borderColor: dxf.borderColor };
 }
 function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
@@ -679,57 +681,83 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   const o = opMap[op];
   return o ? cfCompare(o, val, v1) === true : false;
 }
-function evalSheetCF(sheetName) {
-  const map = new Map();
-  const sheet = workbook.Sheets[sheetName];
-  const blocks = currentCFRules.get(sheetName);
-  if (!sheet || !blocks) return map;
-  const used = cfDecodeRange(sheet["!ref"]);
-  let budget = 400000;
-  // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14):
-  // bloki od najważniejszej reguły, a komórka bierze kolor z PIERWSZEJ pasującej reguły —
-  // dawniej późniejszy blok w pliku nadpisywał wcześniejszy.
-  const minPrio = (b) => (b.rules.length ? b.rules[0].priority : Infinity);
-  const ordered = blocks.slice().sort((a, b) => minPrio(a) - minPrio(b));
-  // wspólna pamięć zakresów dla pełnego silnika (LICZ.JEŻELI($A:$A;A1) w każdej komórce)
-  const fcReady = typeof fcContext === "function" && typeof FormulaEngine !== "undefined" && FormulaEngine.makeMatrixCache;
-  if (fcReady) { fcContext(sheetName, 0, 0); fcBaseCtx.matrixCache = FormulaEngine.makeMatrixCache(); }
-  try {
-    for (const block of ordered) {
-      const needStats = block.rules.some((r) => ["top10", "aboveAverage", "colorScale", "duplicateValues", "uniqueValues"].includes(r.type));
-      const stats = needStats ? cfBlockStats(sheet, block, used) : null;
-      for (const range of block.ranges) {
-        const r1 = used ? Math.max(range.s.r, used.s.r) : range.s.r;
-        const r2 = used ? Math.min(range.e.r, used.e.r) : range.e.r;
-        const c1 = used ? Math.max(range.s.c, used.s.c) : range.s.c;
-        const c2 = used ? Math.min(range.e.c, used.e.c) : range.e.c;
-        for (let r = r1; r <= r2; r++) {
-          for (let c = c1; c <= c2; c++) {
-            if (budget-- <= 0) return map;
-            const key = XLSX.utils.encode_cell({ r, c });
-            const prev = map.get(key);
-            if (prev && (prev.stop || (prev.fontColor && prev.fillColor && prev.borderColor))) continue;
-            const dr = r - block.anchor.r, dc = c - block.anchor.c;
-            let fontColor = prev ? prev.fontColor : null, fillColor = prev ? prev.fillColor : null, borderColor = prev ? prev.borderColor : null;
-            let stop = false;
-            for (const rule of block.rules) {
-              const res = cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName);
-              if (!res) continue;
-              if (res.fontColor && !fontColor) fontColor = res.fontColor;
-              if (res.fillColor && !fillColor) fillColor = res.fillColor;
-              if (res.borderColor && !borderColor) borderColor = res.borderColor;
-              if (rule.stopIfTrue) { stop = true; break; }
-              if (fontColor && fillColor && borderColor) break;
-            }
-            if (fontColor || fillColor || borderColor || stop) map.set(key, { fontColor, fillColor, borderColor, stop });
-          }
-        }
-      }
-    }
-  } finally {
-    if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null;
+const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicateValues", "uniqueValues"]);
+// Kolory jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor } albo null. Progi i sumy reguł liczą się raz, przy
+// pierwszej komórce, która ich potrzebuje; po zmianie danych (sheetDataStamp) wszystko od nowa, także dla wierszy dorysowanych
+// przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
+function cfSheetColors(sheetName) {
+  let stamp = -1;
+  let sheet = null, used = null, ordered = [], stats = new Map(), matrixCache = null;
+  let rowOf = -1, rowRules = [];
+  let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
+
+  function refresh() {
+    if (stamp === sheetDataStamp) return;
+    stamp = sheetDataStamp;
+    stats = new Map();
+    rowOf = -1;
+    matrixCache = null;
+    sheet = workbook.Sheets[sheetName];
+    used = sheet ? cfDecodeRange(sheet["!ref"]) : null;
+    // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14), więc układamy reguły, nie bloki;
+    // komórka bierze kolor z PIERWSZEJ pasującej. Przy równym priorytecie zostaje kolejność z pliku.
+    ordered = (sheet && currentCFRules && currentCFRules.get(sheetName) || [])
+      .flatMap((block) => block.rules.map((rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
   }
-  return map;
+  function statsOf(block) {
+    let st = stats.get(block);
+    if (st === undefined) {
+      st = block.rules.some((r) => CF_STATS_TYPES.has(r.type)) ? cfBlockStats(sheet, block, used) : null;
+      stats.set(block, st);
+    }
+    return st;
+  }
+  function compute(r, c) {
+    if (used && (r < used.s.r || r > used.e.r || c < used.s.c || c > used.e.c)) return null;
+    // tabela pyta wierszami: reguły spoza wiersza odpadają raz (pliki z setkami pociętych reguł)
+    if (rowOf !== r) { rowOf = r; rowRules = ordered.filter((x) => x.block.ranges.some((g) => r >= g.s.r && r <= g.e.r)); }
+    let fontColor = null, fillColor = null, borderColor = null;
+    for (const { block, rule } of rowRules) {
+      if (!block.ranges.some((g) => r >= g.s.r && r <= g.e.r && c >= g.s.c && c <= g.e.c)) continue;
+      const res = cfRuleResult(rule, sheet, r, c, r - block.anchor.r, c - block.anchor.c, statsOf(block), sheetName);
+      if (!res) continue;
+      fontColor = fontColor || res.fontColor || null;
+      fillColor = fillColor || res.fillColor || null;
+      borderColor = borderColor || res.borderColor || null;
+      if (rule.stopIfTrue || (fontColor && fillColor && borderColor)) break;
+    }
+    return fontColor || fillColor || borderColor ? { fontColor, fillColor, borderColor } : null;
+  }
+  function at(r, c) {
+    refresh();
+    // wspólna pamięć zakresów dla pełnego silnika (LICZ.JEŻELI($A:$A;A1) w każdej komórce)
+    const fcReady = typeof fcContext === "function" && typeof FormulaEngine !== "undefined" && FormulaEngine.makeMatrixCache;
+    if (fcReady) {
+      fcContext(sheetName, 0, 0); // odświeża fcBaseCtx po zmianie skoroszytu albo tabel
+      if (!matrixCache) matrixCache = FormulaEngine.makeMatrixCache();
+      fcBaseCtx.matrixCache = matrixCache;
+    }
+    try { return compute(r, c); } catch { return null; } finally { if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null; }
+  }
+  return {
+    at,
+    // kolor komórki rysowanej w wierszu tr, zapamiętany w nim do porównania
+    draw(tr, r, c) {
+      const color = at(r, c);
+      if (!tr._swbCf) tr._swbCf = { r, cols: [] };
+      tr._swbCf.cols[c] = color;
+      return color;
+    },
+    current: () => checked === sheetDataStamp,
+    // czy po zmianie danych któraś komórka narysowanych wierszy ma inny kolor
+    drawnChanged(rows) {
+      checked = sheetDataStamp;
+      for (const { _swbCf: row } of rows) {
+        if (row && row.cols.some((old, c) => !cfSameColors(old, at(row.r, c)))) return true;
+      }
+      return false;
+    },
+  };
 }
 
 function parseTablesFromEntries(entries) {

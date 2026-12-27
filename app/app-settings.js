@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.05", pl: [
+    "Pliki z regułami kolorów z Excela otwierają się i odświeżają dużo szybciej. Skala kolorów i „10 najwyższych” w długiej kolumnie nie zatrzymują już aplikacji na kilkanaście sekund.",
+    "W bardzo dużych tabelach kolory z reguł są teraz wszędzie. Dawniej po 400 tysiącach komórek urywały się bez słowa.",
+  ], en: [
+    "Files with Excel conditional formatting open and refresh much faster. Color scales and “Top 10” in a long column no longer freeze the app for many seconds.",
+    "In very large tables the rule colors now appear everywhere. Before, they silently stopped after 400 thousand cells.",
+  ] },
   { v: "v1.17.04", pl: [
     "Gdy Raport nie może się otworzyć, zobaczysz krótki powód. Wcześniej czasem nic się nie działo.",
     "Daty wpisane w kolumnie „Wizyta” jako tekst bez zer, np. „21.12.25”, Raport czyta tak samo jak „Podsumowanie miesięczne”. Gdy w tabeli jest inna kolumna z datami albo tekst może być numerem, nic się nie zmienia.",

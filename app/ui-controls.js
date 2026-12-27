@@ -5967,6 +5967,7 @@ function openCellEditor(td, options = {}) {
     input.remove();
     td.classList.remove("cell-editing");
     activeCellEditor = null;
+    queueMicrotask(cfRepaintAfterEdit); // kolory reguł, które czekały na zamknięcie pola (Shift+strzałka, potem Escape)
     queueMicrotask(swbDrafts.entryClosed);
     sheetEditUi.entryClosed();
     updateCellActionBar();
