@@ -270,15 +270,24 @@ function rpProfileColumns(rows) {
   return cols;
 }
 
-// Czy teksty „1.2.24” w kolumnie to numery wersji, a nie daty. Tak przy nazwie „Wersja”, „Kod” i podobnej, a przy nazwie bez
-// daty także wtedy, gdy w całym polu nie ma innej daty i żaden tekst nie ma zera z przodu („05.05.26” to data).
+// Czy teksty „1.2.24” w kolumnie to numery wersji albo rozdziałów, a nie daty. Tak przy nazwie „Wersja”, „Kod”, „Program” i podobnej.
+// Kolumna o innej nazwie („Wizyta”) to daty, tak jak w panelu. Gdy w całym polu nie ma innej daty ani zera z przodu („05.05.26”),
+// jest niepewna (unsure): obok kolumny z prawdziwymi datami zostaje tekstem, chyba że któryś dzień jest większy niż 12.
 const RP_DOTTED_RE = /^\d{1,2}\.\d{1,2}\.\d{2}$/;
+const RP_VERSION_RE = /wersj|version|\bver\b|\bv\b|release|rewizj|revision|build|program|aplikacj|\bapp\b|system|software|firmware|sterownik|driver|modu[lł]|pakiet|package|punkt|\bpkt\b|rozdzia|paragraf|sekcj|section|chapter|\bwbs\b/i;
 function rpIsVersion(cols, col) {
   const h = String(currentHeaders[col.c] ?? "");
   if (!col.dotted.length || /\bdat[ae]\b/i.test(h)) return false;
-  if (/wersj|version|\bver\b|release|rewizj|revision|build/i.test(h) || classifyAggregationHeader(h) === "id") return true;
-  return !rpDateName(col.c) && rpFieldCols(cols, col).every((x) => !x.dates.length
-    && [...x.counts.keys()].every((v) => !RP_DOTTED_RE.test(v) || /^[1-9]\d?\.[1-9]/.test(v)));
+  if (classifyAggregationHeader(h) === "id" || /wersj|version|\bver\b|release|rewizj|revision|build/i.test(h)) return true;
+  const field = rpFieldCols(cols, col);
+  const texts = field.flatMap((x) => [...x.counts.keys()]).filter((v) => RP_DOTTED_RE.test(v));
+  if (rpDateName(col.c) || field.some((x) => x.dates.length) || !texts.every((v) => /^[1-9]\d?\.[1-9]/.test(v))) return false;
+  if (RP_VERSION_RE.test(h)) return true;
+  col.unsure = true;
+  return !texts.some((v) => parseInt(v, 10) > 12) && cols.some((x) => {
+    const n = x.dates.length + (rpDateName(x.c) ? x.dotted.length : 0);
+    return !field.includes(x) && n >= 2 && n / x.nonEmpty >= 0.6;
+  });
 }
 
 // Krótszy cykl (ostatni bez „do”) wskazuje kolumnę poza tabelą: nie ma jej, więc nie ma dat.
@@ -428,7 +437,7 @@ function rpPickDate(cols, rows) {
     // Kolumna samych numerów Excela („od”: 46023…) jest osią czasu tylko wtedy, gdy innej nie ma.
     const rank = (col) => Number(col.kind === "date");
     const best = cols.filter((col) => col.dates.length + col.serials.length >= 2 && (rank(col) || col.serials.length / col.nonEmpty >= 0.8))
-      .sort((a, b) => rank(b) - rank(a) || b.dates.length - a.dates.length || b.serials.length - a.serials.length)[0];
+      .sort((a, b) => rank(b) - rank(a) || Number(!!a.unsure) - Number(!!b.unsure) || b.dates.length - a.dates.length || b.serials.length - a.serials.length)[0];
     if (!best) return null;
     field = inGroup(best.c) ? swbSameField(currentHeaders, best.c, dateCols).map((c) => cols[c]) : [best];
   }
