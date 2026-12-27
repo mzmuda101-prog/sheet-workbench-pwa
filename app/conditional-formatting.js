@@ -660,7 +660,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   }
   if (!matched) return null;
   const dxf = rule.dxf || (rule.dxfId != null ? currentDxfs[rule.dxfId] : null);
-  if (!dxf) return null;
+  if (!dxf) return {}; // „nie formatuj”: bez koloru, ale „zatrzymaj” dalej działa
   return { fontColor: dxf.fontColor, fillColor: dxf.fillColor, borderColor: dxf.borderColor };
 }
 function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
@@ -688,7 +688,7 @@ const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicat
 function cfSheetColors(sheetName) {
   let stamp = -1;
   let sheet = null, used = null, ordered = [], stats = new Map(), matrixCache = null;
-  let rowOf = -1, rowBlocks = [];
+  let rowOf = -1, rowRules = [];
   let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
 
   function refresh() {
@@ -699,11 +699,10 @@ function cfSheetColors(sheetName) {
     matrixCache = null;
     sheet = workbook.Sheets[sheetName];
     used = sheet ? cfDecodeRange(sheet["!ref"]) : null;
-    // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14):
-    // bloki od najważniejszej reguły, a komórka bierze kolor z PIERWSZEJ pasującej reguły —
-    // dawniej późniejszy blok w pliku nadpisywał wcześniejszy.
-    const minPrio = (b) => (b.rules.length ? b.rules[0].priority : Infinity);
-    ordered = (sheet && currentCFRules && currentCFRules.get(sheetName) || []).slice().sort((a, b) => minPrio(a) - minPrio(b));
+    // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14), więc układamy reguły, nie bloki;
+    // komórka bierze kolor z PIERWSZEJ pasującej. Przy równym priorytecie zostaje kolejność z pliku.
+    ordered = (sheet && currentCFRules && currentCFRules.get(sheetName) || [])
+      .flatMap((block) => block.rules.map((rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
   }
   function statsOf(block) {
     let st = stats.get(block);
@@ -715,20 +714,17 @@ function cfSheetColors(sheetName) {
   }
   function compute(r, c) {
     if (used && (r < used.s.r || r > used.e.r || c < used.s.c || c > used.e.c)) return null;
-    // tabela pyta wierszami: bloki spoza wiersza odpadają raz (pliki z setkami pociętych reguł)
-    if (rowOf !== r) { rowOf = r; rowBlocks = ordered.filter((b) => b.ranges.some((g) => r >= g.s.r && r <= g.e.r)); }
+    // tabela pyta wierszami: reguły spoza wiersza odpadają raz (pliki z setkami pociętych reguł)
+    if (rowOf !== r) { rowOf = r; rowRules = ordered.filter((x) => x.block.ranges.some((g) => r >= g.s.r && r <= g.e.r)); }
     let fontColor = null, fillColor = null, borderColor = null;
-    for (const block of rowBlocks) {
+    for (const { block, rule } of rowRules) {
       if (!block.ranges.some((g) => r >= g.s.r && r <= g.e.r && c >= g.s.c && c <= g.e.c)) continue;
-      const st = statsOf(block);
-      for (const rule of block.rules) {
-        const res = cfRuleResult(rule, sheet, r, c, r - block.anchor.r, c - block.anchor.c, st, sheetName);
-        if (!res) continue;
-        fontColor = fontColor || res.fontColor || null;
-        fillColor = fillColor || res.fillColor || null;
-        borderColor = borderColor || res.borderColor || null;
-        if (rule.stopIfTrue || (fontColor && fillColor && borderColor)) return { fontColor, fillColor, borderColor };
-      }
+      const res = cfRuleResult(rule, sheet, r, c, r - block.anchor.r, c - block.anchor.c, statsOf(block), sheetName);
+      if (!res) continue;
+      fontColor = fontColor || res.fontColor || null;
+      fillColor = fillColor || res.fillColor || null;
+      borderColor = borderColor || res.borderColor || null;
+      if (rule.stopIfTrue || (fontColor && fillColor && borderColor)) break;
     }
     return fontColor || fillColor || borderColor ? { fontColor, fillColor, borderColor } : null;
   }

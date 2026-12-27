@@ -56,6 +56,11 @@ const gt = (v, o) => ({ type: "cellIs", operator: "greaterThan", formulas: [Stri
 open(column([1, 5, 9]), "A1:A3", [["A1:A3", [gt(0, { dxfId: 1, priority: 3 })]], ["A1:A3", [gt(6, { dxfId: 0, priority: 1, stopIfTrue: true }), gt(4, { dxfId: 2, priority: 2 })]]]);
 check("„zatrzymaj” odcina dalsze reguły także z innego bloku", painted(A(3), "fontColor") === "A1 A2" && colors().at(2, 0).fillColor === "#ff0000" && colors().at(1, 0).fillColor === "#00ff00", painted(A(3), "fontColor"));
 
+open({ A1: 60 }, "A1:C3", [["A1:A3", [gt(100, { priority: 1 }), gt(0, { dxfId: 2, priority: 3 })]], ["A1:C3", [gt(50, { priority: 2, stopIfTrue: true })]]]);
+check("priorytety przeplatane między blokami: 2 przed 3", colors().at(0, 0).fillColor === "#ff0000", colors().at(0, 0));
+open(column([10, 1]), "A1:A2", [["A1:A2", [gt(5, { dxfId: null, priority: 1, stopIfTrue: true }), gt(0, { priority: 2 })]]]);
+check("„zatrzymaj” w regule bez stylu: brak koloru", painted(A(2)) === "A2", painted(A(2)));
+
 // 2. zmiana danych
 const sheet = open(column([1, 2, 3, 4]), "A1:A4", [["A1:A9", [{ type: "top10", rank: 1 }]]]);
 const live = colors();
