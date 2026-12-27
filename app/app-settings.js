@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.06", pl: [
+    "Wstawianie i usuwanie kolumn oraz wierszy nie psuje już reguł kolorów z Excela, które obejmują kilka zakresów naraz, całe kolumny albo całe wiersze. Kolory zostają przy swoich komórkach.",
+    "Po usunięciu kolumn z paskami danych albo regułą nowszego typu Excel znowu otwiera zapisany plik.",
+    "Anonimizacja zamienia nazwiska także w regułach kolorów, w listach wyboru i ich podpowiedziach oraz w zapamiętanych filtrach. Metoda „Usuń” nie zmienia przy tym reguły w taką, która koloruje wszystko. Kontrola śladów sprawdza teraz również filtry i formuły tabel.",
+  ], en: [
+    "Inserting and deleting columns or rows no longer breaks Excel color rules that cover several ranges at once, whole columns or whole rows. Colors stay with their cells.",
+    "After deleting columns with data bars or a newer type of rule, Excel opens the saved file again.",
+    "Anonymization now also replaces names in color rules, dropdown lists and their hints, and saved filters. The “Remove” method does not turn a rule into one that colors everything. The trace check now covers table filters and formulas too.",
+  ] },
   { v: "v1.17.05", pl: [
     "Pliki z regułami kolorów z Excela otwierają się i odświeżają dużo szybciej. Skala kolorów i „10 najwyższych” w długiej kolumnie nie zatrzymują już aplikacji na kilkanaście sekund.",
     "W bardzo dużych tabelach kolory z reguł są teraz wszędzie. Dawniej po 400 tysiącach komórek urywały się bez słowa.",

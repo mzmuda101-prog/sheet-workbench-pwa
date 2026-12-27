@@ -146,6 +146,23 @@ async function run() {
   });
   ok("drugi przebieg: łańcuch czyszczeń", chain.prev, chain);
   ok("drugi przebieg: notatki z 1. przebiegu usunięte przy zapisie", !chain.mazur && !chain.comments, chain);
+  // lista wyboru za długa dla Excela: zapis „w miejscu” też mówi, że brakuje w niej pozycji
+  const longList = await page.evaluate(async (name) => {
+    const zip = await JSZip.loadAsync(new Uint8Array(originalFileBytes)), part = "xl/worksheets/sheet1.xml";
+    const items = [name, ...Array.from({ length: 40 }, (_, i) => `pozycja ${i}`)].join(",");
+    const dv = `<dataValidations count="1"><dataValidation type="list" sqref="H2"><formula1>"${items}"</formula1></dataValidation></dataValidations>`;
+    const xml = (await zip.file(part).async("string")).replace(/<\/sheetData>/, `</sheetData>${dv}`);
+    zip.file(part, xml);
+    const shown = [], real = window.toast;
+    window.toast = (/** @type {any[]} */ ...a) => { shown.push(String(a[0])); return real(...a); };
+    const out = await JSZip.loadAsync(await swbAnon.cleanOnSave(await zip.generateAsync({ type: "uint8array" })));
+    await new Promise((r) => setTimeout(r, 900));
+    window.toast = real;
+    const m = (await out.file(part).async("string")).match(/<formula1>"([^"]*)"/);
+    return { len: m ? m[1].length : -1, name: !m || m[1].includes(name), shown };
+  }, orig.a2);
+  ok("zapis w miejscu: za długa lista skrócona do 255 znaków", longList.len > 200 && longList.len <= 255 && !longList.name, longList);
+  ok("zapis w miejscu: komunikat o skróconej liście", longList.shown.some((s) => /255 znaków/.test(s)), longList.shown);
   await page.evaluate(() => swbAnon.close());
 
   // ── 5. przywracanie z klucza ──

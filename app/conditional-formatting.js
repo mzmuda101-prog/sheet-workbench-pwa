@@ -158,8 +158,8 @@ function cfRefToRC(ref, dr, dc) {
   for (let i = 0; i < letters.length; i++) col = col * 26 + (letters.charCodeAt(i) - 64);
   col -= 1;
   let row = parseInt(m[4], 10) - 1;
-  if (!m[1]) col += dc;
-  if (!m[3]) row += dr;
+  if (!m[1]) col = (col + dc) % 16384; // za krawędzią arkusza zawija się jak w Excelu
+  if (!m[3]) row = (row + dr) % 1048576;
   return { r: row, c: col };
 }
 function cfEval(node, ctx) {
@@ -179,6 +179,10 @@ function cfRangeValues(node, ctx) {
   const b = cfRefToRC(node.b, ctx.dr, ctx.dc);
   if (!a || !b) return CF_ERR;
   const out = [];
+  // jeden koniec zawinięty za krawędź arkusza: czytamy tylko do końca danych (jak FormulaEngine.shift)
+  const used = cfDecodeRange(ctx.sheet["!ref"]);
+  if (used && a.r - b.r > 524288) a.r = Math.max(b.r, used.e.r);
+  if (used && a.c - b.c > 8192) a.c = Math.max(b.c, used.e.c);
   for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++)
     for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++)
       out.push(cfCellValue(ctx.sheet, r, c));
@@ -598,7 +602,7 @@ function cfEvalFull(rule, i, ctx) {
   }
   if (!ast) return undefined;
   let v;
-  try { v = FE.evaluate(ctx.dr || ctx.dc ? FE.shift(ast, ctx.dr, ctx.dc) : ast, fcContext(ctx.sheetName, ctx.r, ctx.c)); } catch { return undefined; }
+  try { v = FE.evaluate(FE.shift(ast, ctx.dr, ctx.dc, true), fcContext(ctx.sheetName, ctx.r, ctx.c)); } catch { return undefined; }
   if (v === FE.UNSUPPORTED) return undefined;
   return FE.isErr(v) ? CF_ERR : v;
 }

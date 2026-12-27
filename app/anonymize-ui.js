@@ -62,7 +62,7 @@ const swbAnon = (() => {
       trFormula: "Zapamiętane wyniki formuł (Excel przeliczy przy otwarciu)",
       trCharts: "Wykresy i teksty w rysunkach",
       trPivots: "Pamięć tabel przestawnych (odświeżą się przy otwarciu)",
-      trLinks: "Hiperłącza (mailto:), listy wyboru, stałe w formułach i nazwach",
+      trLinks: "Hiperłącza (mailto:), listy wyboru, reguły kolorów, filtry, stałe w formułach i nazwach",
       trStrings: "Stare teksty, które zostają w pliku po podmianie komórek",
       cancel: "Zamknij", run: "Anonimizuj", runCopy: "Utwórz zanonimizowaną kopię", runInPlace: "Anonimizuj w otwartym pliku",
       working: "Tworzenie pliku…",
@@ -94,6 +94,8 @@ const swbAnon = (() => {
       linksFix: "Zwykle lista źródłowa (np. arkusz z bazą) była poza zakresem anonimizacji. Wybierz „Cały plik” — wtedy lista i komórki zmienią się tą samą zamianą.",
       linksNote: "Te same wartości dostają wszędzie tę samą zamianę, więc listy z „bazy”, WYSZUKAJ/X.WYSZUKAJ po nazwisku, nazwy zakresów i tabele dalej się zgadzają. Formuły przeliczą się z nowych danych.",
       leakPart: "{where}: {terms}",
+      warnCutLists: "Po zamianie lista wyboru była za długa dla Excela (limit to 255 znaków), więc brakuje w niej ostatnich pozycji. Arkusze: {s}.",
+      removedText: "[usunięto]", plTable: "tabela Excela (filtry, formuły, opisy)", plView: "widok niestandardowy",
       warnImages: "Plik ma obrazy — ich treści apka nie sprawdza.",
       warnRevisions: "Plik ma historię zmian współdzielenia — może zawierać stare wartości.",
       warnExternalLinks: "Plik ma łącza do innych plików — ścieżki mogą zawierać nazwę użytkownika.",
@@ -101,7 +103,7 @@ const swbAnon = (() => {
       warnUnresolvedSheets: "Nie udało się odczytać wszystkich arkuszy pliku — test szczelności ich nie objął. Nie udostępniaj tego pliku jako zanonimizowanego.",
       cleaned: "Wyczyszczone ślady: {list}.",
       cl_metadata: "właściwości pliku", cl_authors: "autorzy", cl_formulaResults: "wyniki formuł", cl_formulaConstants: "stałe w formułach",
-      cl_links: "łącza i listy", cl_headersFooters: "nagłówki/stopki", cl_notes: "notatki", cl_notesRemoved: "usunięte notatki",
+      cl_links: "łącza i nazwy", cl_rules: "reguły kolorów i listy wyboru", cl_filters: "zapamiętane filtry", cl_headersFooters: "nagłówki/stopki", cl_notes: "notatki", cl_notesRemoved: "usunięte notatki",
       cl_unusedStrings: "stare teksty", cl_charts: "wykresy", cl_pivots: "tabele przestawne", cl_tablesSynced: "nazwy kolumn tabel",
       sharedStrings: "teksty komórek pliku", inSheet: "arkusz „{s}”",
       toastInPlace: "Zanonimizowano {n} komórek. Zapisz plik, żeby zmiany trafiły na dysk.",
@@ -165,7 +167,7 @@ const swbAnon = (() => {
       trFormula: "Cached formula results (Excel recalculates on open)",
       trCharts: "Charts and text in drawings",
       trPivots: "Pivot table caches (refresh on open)",
-      trLinks: "Hyperlinks (mailto:), dropdown lists, constants in formulas and names",
+      trLinks: "Hyperlinks (mailto:), dropdown lists, color rules, filters, constants in formulas and names",
       trStrings: "Old texts left in the file after cells are replaced",
       cancel: "Close", run: "Anonymize", runCopy: "Create anonymized copy", runInPlace: "Anonymize the open file",
       working: "Building the file…",
@@ -197,6 +199,8 @@ const swbAnon = (() => {
       linksFix: "Usually the source list (e.g. a database sheet) was outside the anonymized scope. Choose “Whole file” — then the list and the cells change with the same replacement.",
       linksNote: "The same values get the same replacement everywhere, so lists from a “database” sheet, VLOOKUP/XLOOKUP by name, range names and tables still match. Formulas recalculate from the new data.",
       leakPart: "{where}: {terms}",
+      warnCutLists: "After the replacement a dropdown list was too long for Excel (the limit is 255 characters), so its last items are missing. Sheets: {s}.",
+      removedText: "[removed]", plTable: "Excel table (filters, formulas, descriptions)", plView: "custom view",
       warnImages: "The file has images — the app doesn't check their content.",
       warnRevisions: "The file has shared-workbook revision history — it may hold old values.",
       warnExternalLinks: "The file links to other files — paths may contain a user name.",
@@ -204,7 +208,7 @@ const swbAnon = (() => {
       warnUnresolvedSheets: "Some sheets of the file could not be read — the leak test didn't cover them. Don't share this file as anonymized.",
       cleaned: "Cleaned traces: {list}.",
       cl_metadata: "file properties", cl_authors: "authors", cl_formulaResults: "formula results", cl_formulaConstants: "formula constants",
-      cl_links: "links and lists", cl_headersFooters: "headers/footers", cl_notes: "notes", cl_notesRemoved: "removed notes",
+      cl_links: "links and names", cl_rules: "color rules and dropdown lists", cl_filters: "saved filters", cl_headersFooters: "headers/footers", cl_notes: "notes", cl_notesRemoved: "removed notes",
       cl_unusedStrings: "old texts", cl_charts: "charts", cl_pivots: "pivot tables", cl_tablesSynced: "table column names",
       sharedStrings: "file cell texts", inSheet: "sheet “{s}”",
       toastInPlace: "Anonymized {n} cells. Save the file to write the changes to disk.",
@@ -610,7 +614,7 @@ const swbAnon = (() => {
           const after = session.replaceWholeCell(wholeType, x.v, method);
           if (after === null) continue;
           if (after.value === x.v) continue;
-          if (typeof x.v === "string" && typeof after.value === "string") session.remember(x.v, after.value);
+          if (typeof x.v === "string" && (after.type === null || typeof after.value === "string")) session.remember(x.v, after.value ?? "");
           changes.push({ sheet: col.sheet, r: x.r, c: col.c, before: x.v, after: after.type === null ? null : after, type: wholeType });
           col.planned++;
           continue;
@@ -733,7 +737,7 @@ const swbAnon = (() => {
     target.check(); // inaczej kopia „bez nazwisk” powstałaby z innego, nietkniętego pliku
     const patched = await buildPatchedXlsx(originalFileBytes, merged, buildSheetFormulaMaps(), { layout: pendingLayout });
     if (noClean) return { bytes: patched, report: null };
-    return swbAnonCleanZip(patched, plan.session, traces, { personMethod: st.methods.person, headerCells: st.scan.headerCells, protectedCells: st.scan.protectedCells });
+    return swbAnonCleanZip(patched, plan.session, traces, { personMethod: st.methods.person, removedText: tx("removedText"), headerCells: st.scan.headerCells, protectedCells: st.scan.protectedCells });
   }
 
   async function saveCopy(bytes, { base, name }) {
@@ -768,14 +772,16 @@ const swbAnon = (() => {
     if (!c || c.file !== swbFileId) return bytes;
     let out = null;
     try {
-      const chain = [];
+      const chain = [], cut = new Set();
       for (let x = c; x && x.file === swbFileId && chain.length < 20; x = x.prev) chain.unshift(x);
       for (const x of chain) {
-        out = await swbAnonCleanZip(out ? out.bytes : bytes, x.session, x.opts, { personMethod: x.session.methods.person, headerCells: x.headerCells, protectedCells: x.protectedCells });
+        out = await swbAnonCleanZip(out ? out.bytes : bytes, x.session, x.opts, { personMethod: x.session.methods.person, removedText: tx("removedText"), headerCells: x.headerCells, protectedCells: x.protectedCells });
+        (out.report.cutLists || []).forEach((/** @type {string} */ n) => cut.add(n));
       }
       if (out.report.warnings.includes("unresolvedSheets")) throw new Error("unresolvedSheets"); // części arkuszy nie znalazł, więc ich nie wyczyścił
       if (out.report.leaks.length) setTimeout(() => toast(tx("toastLeakOnSave", { n: out.report.leaks.length }), "warning"), 400);
       else if (chain.some((x) => x.restored)) setTimeout(() => toast(tx("toastCleanRestored"), "warning"), 400);
+      if (cut.size) setTimeout(() => toast(tx("warnCutLists", { s: [...cut].join(", ") }), "warning"), 500);
       swbAnon.lastReport = out.report;
       return out.bytes;
     } catch (err) {
@@ -1615,6 +1621,8 @@ const swbAnon = (() => {
     if (/^xl\/drawings\//i.test(p)) return tx("plDrawing");
     if (/^xl\/pivot/i.test(p)) return tx("plPivot");
     if (/^xl\/(comments|threadedComments)/i.test(p)) return tx("plNotes");
+    if (/^xl\/tables\//i.test(p)) return tx("plTable");
+    if (p === "customView") return tx("plView");
     if (/sharedStrings/i.test(p)) return tx("sharedStrings");
     return p;
   }
@@ -1708,6 +1716,7 @@ const swbAnon = (() => {
         det.appendChild(renderLeaks(report.structural, true));
         sec.appendChild(det);
       }
+      if (report.cutLists) sec.appendChild(el("p", "anon-warn", tx("warnCutLists", { s: report.cutLists.join(", ") })));
       report.warnings.forEach((w) => sec.appendChild(el("p", "field-note", tx(`warn${w[0].toUpperCase()}${w.slice(1)}`))));
     }
     if (links) sec.appendChild(renderLinks(links));

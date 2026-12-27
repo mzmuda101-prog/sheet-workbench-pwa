@@ -1019,7 +1019,7 @@ const SwbAnon = (() => {
       }
       const str = String(value);
       if (!str.trim()) return null;
-      if (m === "remove") return { value: null, type: null };
+      if (m === "remove") { addLeak(type, str.trim()); return { value: null, type: null }; } // kontrola śladów ma szukać także usuniętych
       if (m === "shift" && type === "dob") return null;
       return { value: replaceText(type, str.trim(), m), type: "string" };
     }
