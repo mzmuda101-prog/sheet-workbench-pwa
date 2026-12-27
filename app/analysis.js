@@ -2980,6 +2980,18 @@ function swbGroups(headers) {
     const middle = /^(\p{L}+)\d+[_\-. ]/u.exec(bare); // „Kw1_Plan” i „Data 1” to dwie różne numeracje
     return { c, field, order, num: base === bare ? null : `${/\d$/.test(bare) || !middle ? "" : middle[1]}${order}` };
   });
+  // Skrót nazwy w jednej grupie („Prac. 6”, „Dł. 6”): to samo pole, gdy ma numer grupy, której tego pola brakuje, i stoi obok
+  // tego samego pola co w innych grupach. „Prac. 6” to też „Osoba”, bo obie nazwy mówią o osobie.
+  const kindOf = (/** @type {number} */ c) => (/^(os|osob|prac|pracow|pracown|kto)$/.test(all[c].field) ? "person" : classifyAggregationHeader(headers[c]));
+  const shortOf = (/** @type {number} */ c, /** @type {string} */ f) => all[c].field.length > 1 && f.startsWith(all[c].field)
+    && /^[^ ]/.test(f.slice(all[c].field.length)) && kindOf(c) !== "time";
+  all.filter((x) => x.field && x.num !== null && !all.some((y) => y !== x && y.field === x.field)).forEach((x) => {
+    const beside = (/** @type {number} */ c, /** @type {number} */ step) => all[c + step]?.field || null;
+    const twin = all.find((y) => y.field && y.field !== x.field && (shortOf(x.c, y.field) || (kindOf(x.c) === "person" && kindOf(y.c) === "person"))
+      && !all.some((z) => z.field === y.field && (z.num ?? "1") === x.num)
+      && [1, -1].some((step) => beside(x.c, step) && beside(x.c, step) === beside(y.c, step)));
+    if (twin) x.field = twin.field;
+  });
   const repeats = (list) => {
     const n = new Map();
     list.forEach((x) => n.set(x.field, (n.get(x.field) || 0) + 1));
@@ -3045,12 +3057,12 @@ function swbGroups(headers) {
     const near = [...group.keys()].sort((p, q) => Math.abs(model.get(p) - model.get(f)) - Math.abs(model.get(q) - model.get(f)))[0];
     const c = near === undefined ? -1 : group.get(near) + model.get(f) - model.get(near);
     if (!all[c] || at.has(c) || all.some((x) => x.c !== c && x.field === all[c].field)) return;
-    const kind = classifyAggregationHeader(headers[c]);
+    const kind = kindOf(c);
     const numbered = found[i].num !== null;
-    const sameKind = kind !== "other" && kind === classifyAggregationHeader(headers[model.get(f)])
+    const sameKind = kind !== "other" && kind === kindOf(model.get(f))
       && (numbered ? new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]) && (kind !== "time" || swbTimeName(headers[c]))
         : kind === "person" && c < Math.max(...group.values()));
-    if (!sameKind && !SimilarNames.oneEditApart(all[c].field, f)) return;
+    if (!sameKind && !shortOf(c, f) && !SimilarNames.oneEditApart(all[c].field, f)) return;
     group.set(f, c);
     at.set(c, { group, field: f });
   }));
