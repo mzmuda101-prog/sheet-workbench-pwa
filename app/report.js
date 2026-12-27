@@ -3541,12 +3541,32 @@ function rpBackgroundInert(on) {
   });
 }
 
+// Podgląd albo powód, dlaczego go nie ma: bez tego błąd w liczeniu wyglądał jak przycisk, który nic nie robi.
+function rpTryOpen(build) {
+  try {
+    build();
+    rpShowOverlay();
+  } catch (e) {
+    closeReport();
+    console.warn("Raport", e);
+    toast(t("rpOpenFailed", { sheet: currentSheetName || "" }), "error", { details: e?.message });
+  }
+}
+
 function openReport() {
   if (!rpOverlayEl) return;
-  if (!Array.isArray(currentHeaders) || !currentHeaders.length || !Array.isArray(baseRows) || !baseRows.length) {
-    toast(t("noDataForExport"), "warning");
+  if (!workbook || !Array.isArray(currentHeaders) || !currentHeaders.length) {
+    toast(t("rpOpenNoFile"), "warning");
     return;
   }
+  if (!Array.isArray(baseRows) || !baseRows.some(swbRowHasData)) {
+    toast(t("rpOpenNoRows", { sheet: currentSheetName || "" }), "warning");
+    return;
+  }
+  rpTryOpen(rpBuildReport);
+}
+
+function rpBuildReport() {
   rpLoadPrefs();
   rpMode = "report";
   rpTableSpec = null;
@@ -3562,7 +3582,6 @@ function openReport() {
   }
   rpData = rpCollectAll();
   rpTitle = rpDefaultTitle();
-  rpShowOverlay();
 }
 
 // Druk / PDF tabeli z okna Eksport: wybrane kolumny, wszystkie wiersze widoku.
@@ -3574,15 +3593,16 @@ function openReportTable({ cols } = /** @type {any} */ ({})) {
     return;
   }
   const useCols = Array.isArray(cols) && cols.length ? cols : model.headers.map((_, i) => i);
-  rpLoadPrefs();
-  rpMode = "table";
-  rpTableSpec = { model, cols: useCols };
-  rpTableOrient = "auto";
-  rpTableLayout = "split";
-  rpData = rpCollectScope(model);
-  const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
-  rpTitle = t("rpTableTitleDefault", { name: base });
-  rpShowOverlay();
+  rpTryOpen(() => {
+    rpLoadPrefs();
+    rpMode = "table";
+    rpTableSpec = { model, cols: useCols };
+    rpTableOrient = "auto";
+    rpTableLayout = "split";
+    rpData = rpCollectScope(model);
+    const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
+    rpTitle = t("rpTableTitleDefault", { name: base });
+  });
 }
 
 function rpShowOverlay() {
