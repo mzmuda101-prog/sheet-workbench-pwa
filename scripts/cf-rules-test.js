@@ -59,12 +59,13 @@ check("„zatrzymaj” odcina dalsze reguły także z innego bloku", painted(A(3
 // 2. zmiana danych
 const sheet = open(column([1, 2, 3, 4]), "A1:A4", [["A1:A9", [{ type: "top10", rank: 1 }]]]);
 const live = colors();
-live.at(0, 0); live.at(3, 0); // na ekranie wiersze 1 i 4
+const drawnRow = (cf, r, cols) => { const tr = {}; for (let c = 0; c < cols; c++) cf.draw(tr, r, c); return tr; };
+const onScreen = [drawnRow(live, 0, 1), drawnRow(live, 3, 1)]; // na ekranie wiersze 1 i 4
 sheet.A2 = cell(3.5); app.sheetDataStamp++;
-check("zmiana bez wpływu na narysowane komórki: bez rysowania", live.drawnChanged() === false && live.current() && colors() === live);
+check("zmiana bez wpływu na narysowane komórki: bez rysowania", live.drawnChanged(onScreen) === false && live.current() && colors() === live);
 sheet.A2 = cell(50); app.sheetDataStamp++;
 check("wiersz dorysowany po zmianie ma nowy kolor", !!live.at(1, 0));
-check("narysowana komórka straciła kolor: trzeba rysować, choć inną odświeżono wcześniej", live.drawnChanged() === true && live.at(3, 0) === null);
+check("narysowana komórka straciła kolor: trzeba rysować, choć inną odświeżono wcześniej", !live.current() && live.drawnChanged(onScreen) === true && live.at(3, 0) === null);
 sheet.A5 = cell(99); sheet["!ref"] = "A1:A5"; app.sheetDataStamp++;
 check("dopisany wiersz liczy się w progu", painted(A(5)) === "A5", painted(A(5)));
 
@@ -85,6 +86,22 @@ app.workbook.Sheets.A = wide;
 let n = 0;
 const ms = time(() => { const x = colors(); for (let r = 0; r < 50000; r++) for (let c = 0; c < 10; c++) if (x.at(r, c)) n++; });
 check(`500 tys. komórek pokolorowane w całości: ${ms.toFixed(0)} ms`, n === 500000, n);
+
+// 5. wpis po przewinięciu całej tabeli: porównujemy tylko wiersze w tabeli, nie całą historię (dawniej ok. 2 s)
+open({}, "A1:J50000", [["A1:J50000", [gt(500)]]]);
+app.workbook.Sheets.A = { ...wide, J50000: cell(100) };
+const cf = colors();
+const screen = [];
+for (let r = 0; r < 50000; r++) { screen.push(drawnRow(cf, r, 10)); if (screen.length > 120) screen.shift(); }
+app.workbook.Sheets.A.J50000 = cell(600); app.sheetDataStamp++;
+let changed = false;
+const editMs = time(() => { changed = cf.drawnChanged(screen); });
+check(`wpis w ostatnim wierszu po przewinięciu 500 tys. komórek: ${editMs.toFixed(1)} ms`, changed && editMs < 50, { changed, editMs });
+// liczymy tylko to, czego reguły potrzebują
+const parts = (rule) => { const st = app.cfBlockStats({ A1: cell(1), A2: cell(2) }, { ranges: [range("A1:A2")], rules: [rule] }, null); return [!!st.sorted, !!st.counts].join(); };
+check("skala i „najwyższe” bez liczenia powtórzeń, powtórzenia bez sortowania", [scale, { type: "top10" }, { type: "duplicateValues" }, { type: "aboveAverage" }].map(parts).join(" ") === "true,false true,false false,true false,false");
+app.currentCFRules = new Map();
+check("arkusz bez reguł zwalnia pamięć poprzedniego", colors() === null && app.cfEvalCache.size === 0);
 
 if (fails.length) { console.error(`✗ cf-rules: ${fails.length} nie przeszło`); process.exit(1); }
 console.log("✓ cf-rules");

@@ -494,7 +494,7 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
 // Kolory liczymy dla komórek, które tabela właśnie rysuje (cfSheetColors niżej), a nie z góry dla całego arkusza:
 // dlatego nie ma limitu komórek (dawniej po 400 tys. kolory urywały się bez słowa).
 function getSheetCFMap(sheetName) {
-  if (!currentCFRules || !currentCFRules.has(sheetName)) return null;
+  if (!currentCFRules || !currentCFRules.has(sheetName)) { cfEvalCache.clear(); return null; }
   // każda zmiana danych (wpis, przeliczenie formuł, Cofnij, wklejenie) podbija sheetDataStamp —
   // kolory liczymy wtedy od nowa, jak Excel (dawniej zostawały te z otwarcia pliku)
   const hit = cfEvalCache.get(sheetName);
@@ -507,21 +507,23 @@ function getSheetCFMap(sheetName) {
 // Po zmianie wartości (wpis, wklejenie, Delete, Cofnij…) — wołane z formula-calc.js po
 // przeliczeniu formuł. Edytor zmienia tylko tekst jednej komórki, a reguła może barwić
 // zupełnie inne (wyszukiwarka „=D2=$G$2”), więc gdy zmienił się kolor narysowanej komórki, rysujemy tabelę.
-// Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole (narysowane kolory
-// zostają zapamiętane do następnej zmiany).
+// Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole. Porównujemy tylko wiersze w tabeli; odłączone
+// (pula przewijania, virt-rows.js) wyrzucamy, więc po przewinięciu zbudują się od nowa z aktualnym kolorem.
 function cfRepaintAfterEdit() {
   if (typeof currentSheetName === "undefined" || !cellStyleShowConditionalFormatting) return;
   const hit = cfEvalCache.get(currentSheetName);
   if (!hit || hit.current()) return; // nic nie narysowano albo już aktualne
+  _rowNodeCache.forEach((tr, key) => { if (!tr.isConnected) _rowNodeCache.delete(key); });
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
   if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
-  if (hit.drawnChanged()) renderActiveTable();
+  if (hit.drawnChanged([...theadEl.rows, ..._rowNodeCache.values()])) renderActiveTable();
 }
 const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
   && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
 function cfBlockStats(sheet, block, used) {
+  const needs = (...types) => block.rules.some((x) => types.includes(x.type));
   const nums = [];
-  const counts = new Map();
+  const counts = needs("duplicateValues", "uniqueValues") ? new Map() : null; // przy skali 500 tys. liczb zbędna mapa = pół sekundy
   for (const range of block.ranges) {
     const r1 = used ? Math.max(range.s.r, used.s.r) : range.s.r;
     const r2 = used ? Math.min(range.e.r, used.e.r) : range.e.r;
@@ -531,6 +533,7 @@ function cfBlockStats(sheet, block, used) {
       const v = cfCellValue(sheet, r, c);
       if (v === null) continue;
       if (typeof v === "number") nums.push(v);
+      if (!counts) continue;
       const key = typeof v === "string" ? v.toLowerCase() : v;
       counts.set(key, (counts.get(key) || 0) + 1);
     }
@@ -538,7 +541,8 @@ function cfBlockStats(sheet, block, used) {
   const n = nums.length;
   const avg = n ? nums.reduce((a, b) => a + b, 0) / n : 0;
   // posortowane raz na blok, progi skali raz na regułę (dawniej dla każdej komórki: 10 tys. komórek = kilkanaście sekund)
-  return { sorted: Float64Array.from(nums).sort(), avg, n, counts, stops: new Map() };
+  const sorted = needs("top10", "colorScale") ? Float64Array.from(nums).sort() : null;
+  return { sorted, avg, n, counts, stops: new Map() };
 }
 function cfLerpColor(h1, h2, t) {
   const p = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ""); if (!m) return null; const x = parseInt(m[1], 16); return [(x >> 16) & 255, (x >> 8) & 255, x & 255]; };
@@ -680,21 +684,16 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
 const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicateValues", "uniqueValues"]);
 // Kolory jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor } albo null. Progi i sumy reguł liczą się raz, przy
 // pierwszej komórce, która ich potrzebuje; po zmianie danych (sheetDataStamp) wszystko od nowa, także dla wierszy dorysowanych
-// przy przewijaniu.
+// przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
 function cfSheetColors(sheetName) {
   let stamp = -1;
   let sheet = null, used = null, ordered = [], stats = new Map(), matrixCache = null;
-  let now = new Map(); // policzone przy tym stanie danych; klucz: wiersz i kolumna w jednej liczbie
-  /** @type {Map<number, any> | null} */
-  let drawn = null; // kolory na ekranie sprzed zmiany danych, jeszcze nieporównane (drawnChanged)
   let rowOf = -1, rowBlocks = [];
-  const COLS = 16384;
+  let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
 
   function refresh() {
     if (stamp === sheetDataStamp) return;
-    if (stamp >= 0) { if (drawn) now.forEach((v, k) => drawn.set(k, v)); else drawn = now; }
     stamp = sheetDataStamp;
-    now = new Map();
     stats = new Map();
     rowOf = -1;
     matrixCache = null;
@@ -735,33 +734,30 @@ function cfSheetColors(sheetName) {
   }
   function at(r, c) {
     refresh();
-    const key = r * COLS + c;
-    let res = now.get(key);
-    if (res !== undefined) return res;
     // wspólna pamięć zakresów dla pełnego silnika (LICZ.JEŻELI($A:$A;A1) w każdej komórce)
     const fcReady = typeof fcContext === "function" && typeof FormulaEngine !== "undefined" && FormulaEngine.makeMatrixCache;
     if (fcReady) {
-      if (!fcBaseCtx || !matrixCache) fcContext(sheetName, 0, 0);
+      fcContext(sheetName, 0, 0); // odświeża fcBaseCtx po zmianie skoroszytu albo tabel
       if (!matrixCache) matrixCache = FormulaEngine.makeMatrixCache();
       fcBaseCtx.matrixCache = matrixCache;
     }
-    try { res = compute(r, c); } catch { res = null; } finally { if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null; }
-    now.set(key, res);
-    return res;
+    try { return compute(r, c); } catch { return null; } finally { if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null; }
   }
-  refresh();
   return {
     at,
-    current: () => stamp === sheetDataStamp && !drawn,
-    // czy po zmianie danych któraś narysowana komórka ma inny kolor
-    drawnChanged() {
-      refresh();
-      if (!drawn) return false;
-      const before = drawn;
-      drawn = null;
-      for (const [key, old] of before) {
-        const c = key % COLS;
-        if (!cfSameColors(old, at((key - c) / COLS, c))) return true;
+    // kolor komórki rysowanej w wierszu tr, zapamiętany w nim do porównania
+    draw(tr, r, c) {
+      const color = at(r, c);
+      if (!tr._swbCf) tr._swbCf = { r, cols: [] };
+      tr._swbCf.cols[c] = color;
+      return color;
+    },
+    current: () => checked === sheetDataStamp,
+    // czy po zmianie danych któraś komórka narysowanych wierszy ma inny kolor
+    drawnChanged(rows) {
+      checked = sheetDataStamp;
+      for (const { _swbCf: row } of rows) {
+        if (row && row.cols.some((old, c) => !cfSameColors(old, at(row.r, c)))) return true;
       }
       return false;
     },
