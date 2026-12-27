@@ -361,7 +361,7 @@ function parseDxfs(stylesXml, wb) {
   const out = [];
   let doc;
   try { doc = new DOMParser().parseFromString(stylesXml, "application/xml"); } catch { return out; }
-  const dxfs = doc.getElementsByTagName("dxf");
+  const dxfs = doc.getElementsByTagNameNS("*", "dxf"); // także <x:dxf>: inaczej kolory reguł z takiego pliku znikały
   for (let i = 0; i < dxfs.length; i++) out.push(parseDxfEl(dxfs[i], wb));
   return out;
 }
@@ -375,21 +375,27 @@ function parseSheetCF(sheetXml, wb) {
   // Excel 2010+ zapisuje część reguł (np. odwołania do innego arkusza) w <extLst> jako
   // <x14:conditionalFormatting>: zakres w <xm:sqref>, formuła w <xm:f>, styl w <x14:dxf>.
   const cfs = doc.getElementsByTagNameNS("*", "conditionalFormatting");
+  let pos = 0; // który to <cfRule> w arkuszu: po tym numerze zmienia regułę cf-rules.js
   for (let i = 0; i < cfs.length; i++) {
     const cf = cfs[i];
     const sqEl = Array.from(cf.children).find((el) => el.localName === "sqref");
     const sqref = cf.getAttribute("sqref") || (sqEl ? sqEl.textContent : "");
     const ranges = sqref.trim().split(/\s+/).filter(Boolean).map(cfDecodeRange).filter(Boolean);
-    if (!ranges.length) continue;
+    const ruleEls = cf.getElementsByTagNameNS("*", "cfRule");
+    if (!ranges.length) { pos += ruleEls.length; continue; }
+    const x14 = !cf.hasAttribute("sqref"); // z <extLst>
     // Formuła reguły jest zapisana względem lewego górnego rogu CAŁEGO obszaru (wszystkich
     // zakresów sqref), nie pierwszego zakresu: „V6:V25 P6:P31” z formułą „…P6” liczy się od P6.
     // Dawniej kotwica V6 przesuwała odwołania o 6 kolumn (wyszukiwarka barwiła złe osoby).
     const anchor = { r: Math.min(...ranges.map((g) => g.s.r)), c: Math.min(...ranges.map((g) => g.s.c)) };
-    const ruleEls = cf.getElementsByTagNameNS("*", "cfRule");
     const rules = [];
     for (let j = 0; j < ruleEls.length; j++) {
       const re = ruleEls[j];
       const rule = {
+        pos: pos++,
+        x14,
+        pivot: cf.getAttribute("pivot") === "1",
+        link: x14 ? re.getAttribute("id") : cfEl(re, "id")?.textContent || null, // pasek danych: ta sama reguła w <extLst>
         type: re.getAttribute("type"),
         dxfId: re.hasAttribute("dxfId") ? parseInt(re.getAttribute("dxfId"), 10) : null,
         priority: re.hasAttribute("priority") ? parseInt(re.getAttribute("priority"), 10) : 0,
