@@ -3073,6 +3073,8 @@ function swbGroups(headers) {
 // Czy grupa bez numeru to całość swoich części: liczby są ich sumą (Kwota = Kwota_1 + Kwota_2) albo okres je obejmuje (projekt
 // i etapy). Gdy dane nic nie mówią, „_1” i „.1” to numery dopisane powtórzonym nagłówkom przez program, a „Kwota1” to część.
 function swbIsWhole(headers, group, parts) {
+  const byProgram = parts.every((g) => [...g].every(([f, c]) => !group.has(f) || /[_.]\d+$/.test(swbBareHeader(headers[c]).trim())));
+  if (!byProgram && parts.length < 2) return true; // „Data” i „Data 1” to zwykła tabela, nie dwie grupy
   const rows = headers.length === currentHeaders.length && headers.every((h, i) => h === currentHeaders[i]) ? baseRows : [];
   let sums = 0;
   let sumRows = 0;
@@ -3103,7 +3105,7 @@ function swbIsWhole(headers, group, parts) {
   }
   if (sumRows && sums * 2 >= sumRows) return true;
   if (dateRows) return covers * 2 >= dateRows;
-  return !parts.every((g) => [...g].every(([f, c]) => !group.has(f) || /[_.]\d+$/.test(swbBareHeader(headers[c]).trim())));
+  return !byProgram;
 }
 
 // Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami i dla kolumny „razem” sama kolumna c.

@@ -642,12 +642,19 @@ async function rareLayouts(page) {
     N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]));
   check("projekt i etapy _1, _2: czas projektu", JSON.stringify((r.compare || []).map(([, d]) => d && [d.n, d.avg])) === "[[3,100],[3,100]]", r.compare);
 
+  r = await get(["Data", "Kwota", "Rok", "Data 1", "Kwota"], N(5, (i) => [[2026, 1 + i, 1], 100 + 7 * i, 2026, [2026, 6 + i, 1], 50 + 3 * i]));
+  check("Data i Data 1 w zwykłej tabeli osobno, jak wcześniej", JSON.stringify(r.cols) === "[0]", r.cols);
+
   // 2. Kolumna osoby pod inną nazwą w jednej grupie.
   const six = ["", "2", "3", "4", "5", "6"];
   for (const [name, sfx, rename] of [["Prac. 6", six, { "5Osoba": "Prac. 6" }], ["Prac. 6 pod etykietą bez spacji", six, { "5Osoba": "Prac6" }], ["Kto 3", six, { "2Osoba": "Kto 3" }],
     ["dwie grupy, Prac. 2", ["", "2"], { "1Osoba": "Prac. 2" }], ["Dł. 3 na końcu", ["", "2", "3"], { "2Długość": "Dł. 3" }], ["Prac_2 obok od_1, od_2", ["", "_1", "_2"], { "2Osoba": "Prac_2" }], ["te same nagłówki, Prac.", ["", "", ""], { "1Osoba": "Prac." }]]) {
     const { sheet, want } = groupSheet(groupsOf(sfx, rename));
     people(name, await get(sheet.head, sheet.rows), want);
+    // Tabela „Dane”: każda grupa ma swój wiersz pod wspólnymi nazwami pól, nic nie stoi obok cudzej grupy.
+    const table = await page.evaluate(() => { const R = window.__report; R.open(); R.setPreset("detailed"); const g = rpLongGrid(); R.close(); return { names: g.names, rows: g.rows.map((x) => x.cells) }; });
+    const flat = sheet.rows.flatMap((row) => sfx.map((_, g) => [row[0], ...[1, 4].map((k) => String(row[g * 4 + k]))].join("|")));
+    check(`${name}: tabela „Dane” ma wiersz na grupę`, table.names.join() === "Nr.,Grupa,Osoba,od,do,Długość" && JSON.stringify(table.rows.map((x) => [x[0], x[2], x[5]].join("|"))) === JSON.stringify(flat), [table.names, table.rows.slice(0, 3)]);
   }
 
   // 3. „12.11.25” to 12 listopada 2025, tak jak w panelu; ta sama tabela z prawdziwymi datami daje ten sam Raport.
@@ -704,10 +711,10 @@ async function opening(page) {
     return out;
   }, before.toString());
   const told = (name, r, words) => check(name, !r.open && !r.inert && words.every((w) => r.text.includes(w)), r);
-  told("bez pliku", await click(() => {}), ["Najpierw otwórz plik"]);
+  told("bez pliku", await click(() => {}), ["nie otworzył", "Najpierw otwórz plik"]);
   const { sheet, want } = groupSheet(["", "_1", "_2"].map((x) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + x])));
   await load(page, [sheet]);
-  told("arkusz bez danych", await click(() => { const a = baseRows; const b = viewRows; baseRows = []; viewRows = []; return () => { baseRows = a; viewRows = b; }; }), ["„Arkusz1”", "nie ma danych"]);
+  told("arkusz bez danych", await click(() => { const a = baseRows; const b = viewRows; baseRows = []; viewRows = []; return () => { baseRows = a; viewRows = b; }; }), ["nie otworzył", "„Arkusz1”", "nie ma danych"]);
   for (const fn of ["rpCollect", "rpRender"]) {
     const code = fn === "rpCollect" ? () => { const f = rpCollect; window.rpCollect = () => { throw new Error("próba"); }; return () => { window.rpCollect = f; }; }
       : () => { const f = rpRender; window.rpRender = () => { throw new Error("próba"); }; return () => { window.rpRender = f; }; };
