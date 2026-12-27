@@ -30,7 +30,7 @@ function swbAnonEncodeText(s) {
   return escapeXmlText(sanitizeXmlText(s));
 }
 function swbAnonEncodeAttr(s) {
-  return swbAnonEncodeText(s).replace(/"/g, "&quot;");
+  return swbAnonEncodeText(s).replace(/"/g, "&quot;").replace(/\r/g, "&#13;").replace(/\n/g, "&#10;"); // goły znak nowej linii czyta się w atrybucie jak spacja
 }
 
 // Przepisuje treść elementów tekstowych (np. <t>, <c:v>, <a:t>) przez fn(tekst).
@@ -67,23 +67,75 @@ function swbAnonRewriteQuoted(text, fn, splitList) {
   });
 }
 
-// Reguły kolorów i listy wyboru (zwykłe i x14): teksty w formułach, „zawiera tekst” (text="…"), podpowiedzi i komunikaty.
-// Ta sama zamiana co w komórkach, więc reguła dalej wskazuje tę samą, już zmienioną osobę.
-function swbAnonCleanRules(xml, rewrite) {
-  let count = 0;
-  const run = (block, re, fn, attr) => { const r = (attr ? swbAnonRewriteAttr : swbAnonRewriteTextNodes)(block, re, fn); count += r.count; return r.xml; };
-  const FORMULA = /(<(?:formula[12]?|xm:f)>)([^<]*)(<\/(?:formula[12]?|xm:f)>)/g;
-  // „zaczyna się od”: LEFT(A1,8)="Kowalski" liczy znaki, więc długość idzie za nowym tekstem
-  const quoted = (s) => {
-    const m = s.match(/^((?:LEFT|RIGHT)\([^,()]+,)(\d+)(\)=)("(?:[^"]|"")*")$/);
-    const len = (lit) => lit.slice(1, -1).replace(/""/g, '"').length;
-    const lit = m && swbAnonRewriteQuoted(m[4], rewrite, false);
-    return m && +m[2] === len(m[4]) ? m[1] + len(lit) + m[3] + lit : swbAnonRewriteQuoted(s, rewrite, false);
+// Teksty reguł i filtrów: ta sama zamiana co w komórkach, więc reguła dalej wskazuje tę samą, już zmienioną osobę.
+// Pusty tekst (metoda „Usuń”) zmieniłby warunek w „pasuje zawsze”, dlatego zostaje w nim etykieta `removed`.
+function swbAnonLiterals(rewrite, removed) {
+  const blank = (s) => /^[\s*?,;|]*$/.test(s);
+  // wild: miejsce, w którym Excel czyta * i ? jako „dowolny tekst” — gwiazdki z maskowania muszą być tam dosłowne
+  const one = (s, wild = false) => {
+    const [, a, core, b] = wild ? s.match(/^([*?]*)([\s\S]*?)([*?]*)$/) : ["", "", s, ""];
+    const out = rewrite(core);
+    if (out === core) return s;
+    if (blank(out) && !blank(core)) return a + removed + b;
+    return a + (wild && !/[*?~]/.test(core) ? out.replace(/[*?~]/g, "~$&") : out) + b;
   };
-  let out = xml.replace(/<((?:x14:)?conditionalFormatting)\b[^>]*>[\s\S]*?<\/\1>/g, (b) => run(run(b, FORMULA, quoted), /(<(?:x14:)?cfRule\b[^>]*?\stext=")([^"]*)(")/g, rewrite, true));
-  // lista wpisana wprost: osobno każda pozycja
-  const list = (s) => swbAnonRewriteQuoted(s, rewrite, /^"(?:[^"]|"")*"$/.test(s));
-  out = out.replace(/<((?:x14:)?dataValidation)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g, (b) => {
+  // Tekst w formule bywa listą („,Jan,Ewa,”): krótkie imiona znamy tylko jako całe pozycje, więc niezmienione próbujemy osobno.
+  const text = (s, wild = false) => {
+    const out = one(s, wild);
+    const was = s.split(/([,;|])/), now = out.split(/([,;|])/);
+    if (was.length < 2) return out;
+    const same = was.length === now.length;
+    return now.map((x, i) => {
+      if (/^[,;|]$/.test(x)) return x;
+      if (same && blank(x) && !blank(was[i])) return removed;
+      const t = x.trim();
+      return t && (same ? x === was[i] : was.includes(x)) ? x.replace(t, () => one(t, wild)) : x;
+    }).join("");
+  };
+  const WILD_FN = /(?:^|[^A-Z.])(?:SEARCH|MATCH|XMATCH|[VHX]LOOKUP|COUNTIFS?|SUMIFS?|AVERAGEIFS?|MINIFS|MAXIFS)$/i;
+  const formula = (s) => {
+    const bare = s.replace(/"(?:[^"]|"")*"/g, (m) => "_".repeat(m.length));
+    const inWildFn = (pos) => { // funkcja, której argumentem jest tekst na tej pozycji
+      for (let i = pos - 1, depth = 0; i >= 0; i--) {
+        if (bare[i] === ")") depth++;
+        else if (bare[i] === "(" && depth-- === 0) return WILD_FN.test(bare.slice(0, i));
+      }
+      return false;
+    };
+    // „zaczyna się od”: LEFT(A1,8)="Kowalski" liczy znaki, więc długość idzie za nowym tekstem
+    return s.replace(/((?:LEFT|RIGHT)\([^,()"]+,\s*)(\d+)(\)\s*=\s*)("(?:[^"]|"")*")|"(?:[^"]|"")*"/gi, (all, head, n, mid, lit, pos) => {
+      const raw = (head ? lit : all).slice(1, -1).replace(/""/g, '"');
+      const next = text(raw, !head && inWildFn(pos));
+      if (next === raw) return all;
+      return `${head ? head + (+n === raw.length ? next.length : n) + mid : ""}"${next.replace(/"/g, '""')}"`;
+    });
+  };
+  return { one, text, formula };
+}
+// Reguły kolorów i listy wyboru (zwykłe i z rozszerzeń, pod dowolnym prefiksem): teksty w formułach i progach, „zawiera tekst”
+// (text="…"), podpowiedzi i komunikaty. cut = lista wyboru skrócona, bo po zamianie nie mieściła się w limicie Excela.
+function swbAnonCleanRules(xml, rewrite, removed) {
+  let count = 0, cut = false;
+  const lit = swbAnonLiterals(rewrite, removed);
+  const run = (block, re, fn, attr) => { const r = (attr ? swbAnonRewriteAttr : swbAnonRewriteTextNodes)(block, re, fn); count += r.count; return r.xml; };
+  const FORMULA = /(<(?:formula[12]?|[\w.-]+:f)(?:\s[^>]*)?>)([^<]*)(<\/(?:formula[12]?|[\w.-]+:f)>)/g;
+  let out = xml.replace(/<((?:[\w.-]+:)?conditionalFormatting)\b[^>]*>[\s\S]*?<\/\1>/g, (b) => {
+    const f = run(b, FORMULA, lit.formula);
+    const p = run(f, /(<(?:[\w.-]+:)?cfvo\b[^>]*?\sval=")([^"]*)(")/g, lit.formula, true);
+    return run(p, /(<(?:[\w.-]+:)?cfRule\b[^>]*?\stext=")([^"]*)(")/g, (s) => lit.one(s), true);
+  });
+  // lista wpisana wprost: osobno każda pozycja, bez powtórzeń i najwyżej 255 znaków (dłuższej starszy Excel nie przyjmuje)
+  const list = (s) => {
+    if (!/^"(?:[^"]|"")*"$/.test(s)) return lit.formula(s);
+    const was = s.slice(1, -1).split(",");
+    const now = was.map((x) => { const t = x.trim(), r = lit.one(t); return r === t ? x : x.replace(t, () => r); });
+    if (now.every((x, i) => x === was[i])) return s;
+    const uniq = now.filter((x, i) => now.findIndex((y) => y.trim().toLowerCase() === x.trim().toLowerCase()) === i);
+    const items = uniq.length > 1 ? uniq.filter((x) => x.trim() !== removed) : uniq;
+    while (items.length > 1 && items.join(",").length > 255) { items.pop(); cut = true; }
+    return `"${items.join(",")}"`;
+  };
+  out = out.replace(/<((?:[\w.-]+:)?dataValidation)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g, (b) => {
     let v = run(b, FORMULA, list);
     // dłuższej podpowiedzi ani komunikatu Excel nie przyjmuje: nie otwiera pliku (wyrocznia 2026-12-27)
     for (const [name, max] of /** @type {[string, number][]} */ ([["promptTitle", 32], ["errorTitle", 32], ["prompt", 255], ["error", 225]])) {
@@ -91,13 +143,31 @@ function swbAnonCleanRules(xml, rewrite) {
     }
     return v;
   });
-  return { xml: out, count };
+  return { xml: out, count, cut };
 }
 // Zapamiętane filtry arkusza albo tabeli: wybrane wartości, „zawiera…”, własna kolejność sortowania.
-function swbAnonCleanFilters(xml, rewrite) {
-  const val = swbAnonRewriteAttr(xml, /(<(?:filter|customFilter)\b[^>]*?\sval=")([^"]*)(")/g, rewrite);
-  const order = swbAnonRewriteAttr(val.xml, /(<(?:x14:)?sortCondition\b[^>]*?\scustomList=")([^"]*)(")/g, (s) => s.split(",").map((x) => rewrite(x)).join(","));
-  return { xml: order.xml, count: val.count + order.count };
+function swbAnonCleanFilters(xml, rewrite, removed) {
+  const lit = swbAnonLiterals(rewrite, removed);
+  let count = 0;
+  const run = (x, re, fn) => { const r = swbAnonRewriteAttr(x, re, fn); count += r.count; return r.xml; };
+  let out = run(xml, /(<(?:[\w.-]+:)?filter\b[^>]*?\sval=")([^"]*)(")/g, (s) => lit.one(s));
+  out = run(out, /(<(?:[\w.-]+:)?customFilter\b[^>]*?\sval=")([^"]*)(")/g, (s) => lit.one(s, true));
+  out = run(out, /(<(?:[\w.-]+:)?sortCondition\b[^>]*?\scustomList=")([^"]*)(")/g, (s) => s.split(",").map((x) => lit.one(x)).join(","));
+  return { xml: out, count };
+}
+// Do kontroli śladów: [dane, nazwy]. Nazwa arkusza albo kolumny w formule (Kowalski!A1) to nie dane, ale tekst w cudzysłowie,
+// filtr, podpowiedź i opis już tak — nawet gdy brzmią tak samo jak nazwa arkusza.
+function swbAnonSplitNames(xml) {
+  let names = "";
+  const split = (all, open, body, close) => {
+    const text = swbAnonDecode(body), quoted = text.match(/"(?:[^"]|"")*"/g) || [];
+    names += ` ${text.replace(/"(?:[^"]|"")*"/g, " ")}`;
+    return `${open}${swbAnonEncodeAttr(quoted.join(" "))}${close}`;
+  };
+  const data = xml.replace(/(<(?:formula[12]?|(?:[\w.-]+:)?f|calculatedColumnFormula|totalsRowFormula|definedName)(?:\s[^>]*)?>)([^<]*)(<\/)/g, split)
+    .replace(/(<(?:[\w.-]+:)?cfvo\b[^>]*?\sval=")([^"]*)(")/g, split)
+    .replace(/(\s(?:name|displayName|codeName|sheet|location)=")([^"]*)(")/g, (all, a, v, z) => { names += ` ${swbAnonDecode(v)}`; return a + z; });
+  return [swbAnonDecode(data), names];
 }
 
 async function swbAnonText(zip, path) {
@@ -170,6 +240,7 @@ async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
   const report = { cleaned: {}, leaks: [], warnings: [] };
   const bump = (what, n = 1) => { if (n > 0) report.cleaned[what] = (report.cleaned[what] || 0) + n; };
   const rewrite = (s) => session.rewriteString(s);
+  const removed = ctx.removedText || "[usunięto]";
   const personMethod = ctx.personMethod || session.methods.person || "pseudo";
   await swbAnonUnprefixZip(zip);
   const sheetPaths = await resolveSheetPaths(zip);
@@ -266,8 +337,9 @@ async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
         return `${a}${swbAnonEncodeText(f1)}${c}`;
       });
       bump("formulaConstants", n);
-      const rules = swbAnonCleanRules(xml, rewrite);
-      const filters = swbAnonCleanFilters(rules.xml, rewrite);
+      const rules = swbAnonCleanRules(xml, rewrite, removed);
+      const filters = swbAnonCleanFilters(rules.xml, rewrite, removed);
+      if (rules.cut) (report.cutLists = report.cutLists || []).push(sheetName);
       xml = filters.xml;
       bump("rules", rules.count);
       bump("filters", filters.count);
@@ -383,12 +455,32 @@ async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
     } else if (o.links && p === "xl/workbook.xml") {
       const xml = await swbAnonText(zip, p);
       const r = swbAnonRewriteTextNodes(xml, /(<definedName\b[^>]*>)([^<]*)(<\/definedName>)/g, (s) => swbAnonRewriteQuoted(s, rewrite, false));
-      const c = swbAnonRewriteAttr(r.xml, /(<definedName\b[^>]*?\scomment=")([^"]*)(")/g, rewrite);
-      if (r.count + c.count) { zipWriteUtf8Xml(zip, p, c.xml); bump("links", r.count + c.count); }
+      let out = r.xml, n = r.count;
+      for (const name of ["comment", "description", "help", "statusBar", "customMenu"]) {
+        const c = swbAnonRewriteAttr(out, new RegExp(`(<definedName\\b[^>]*?\\s${name}=")([^"]*)(")`, "g"), rewrite);
+        out = c.xml; n += c.count;
+      }
+      // widok niestandardowy („Jan Kowalski — widok osobisty”): nazwy muszą zostać niepuste i różne
+      const views = new Set();
+      const v = swbAnonRewriteAttr(out, /(<customWorkbookView\b[^>]*?\sname=")([^"]*)(")/g, (s) => {
+        const base = rewrite(s).trim() || removed;
+        let uniq = base;
+        for (let i = 2; views.has(uniq.toLowerCase()); i++) uniq = `${base} (${i})`;
+        views.add(uniq.toLowerCase());
+        return base === s.trim() && uniq === base ? s : uniq;
+      });
+      if (n + v.count) { zipWriteUtf8Xml(zip, p, v.xml); bump("links", n + v.count); }
     } else if (o.links && /^xl\/tables\/[^/]+\.xml$/i.test(p)) {
       const xml = await swbAnonText(zip, p);
-      const f = swbAnonCleanFilters(xml, rewrite);
-      const c = swbAnonRewriteTextNodes(f.xml, /(<(?:calculatedColumnFormula|totalsRowFormula)\b[^>]*>)([^<]*)(<\/(?:calculatedColumnFormula|totalsRowFormula)>)/g, (s) => swbAnonRewriteQuoted(s, rewrite, false));
+      const f = swbAnonCleanFilters(xml, rewrite, removed);
+      let named = f.xml;
+      // podpis wiersza sumy i tekst alternatywny tabeli
+      for (const re of [/(<tableColumn\b[^>]*?\stotalsRowLabel=")([^"]*)(")/g, /(<(?:[\w.-]+:)?table\b[^>]*?\saltText=")([^"]*)(")/g, /(<(?:[\w.-]+:)?table\b[^>]*?\saltTextSummary=")([^"]*)(")/g]) {
+        const r = swbAnonRewriteAttr(named, re, rewrite);
+        named = r.xml; f.count += r.count;
+      }
+      named = named.replace(/\stotalsRowLabel=""/g, "");
+      const c = swbAnonRewriteTextNodes(named, /(<(?:calculatedColumnFormula|totalsRowFormula)\b[^>]*>)([^<]*)(<\/(?:calculatedColumnFormula|totalsRowFormula)>)/g, (s) => swbAnonRewriteQuoted(s, rewrite, false));
       if (f.count + c.count) { zipWriteUtf8Xml(zip, p, c.xml); bump("filters", f.count); bump("formulaConstants", c.count); }
     }
   }
@@ -468,21 +560,28 @@ async function swbAnonSyncTables(zip, sheetPaths) {
       const hdr = Number((txml.match(/<table\b[^>]*\bheaderRowCount="(\d+)"/) || [])[1] ?? 1);
       if (!ref[1] || hdr < 1) continue;
       if (!loaded) { swbAnonEachCell(sheetXml, (cref, attrs, inner) => texts.set(cref, swbAnonCellText(attrs, inner, sst))); loaded = true; }
-      const start = XLSX.utils.decode_cell(ref[1]);
+      const start = XLSX.utils.decode_cell(ref[1]), end = XLSX.utils.decode_cell(ref[2]);
+      const totals = /<table\b[^>]*\stotalsRowCount="[1-9]/.test(txml);
       const used = new Set();
       let i = 0, changed = false;
-      txml = txml.replace(/(<tableColumn\b[^>]*?\bname=")([^"]*)(")/g, (all, a, nameEnc, b) => {
+      txml = txml.replace(/(<tableColumn\b[^>]*?\sname=")([^"]*)(")([^>]*)/g, (all, a, nameEnc, b, rest) => {
         const old = swbAnonDecode(nameEnc);
         const cellText = texts.get(XLSX.utils.encode_cell({ r: start.r, c: start.c + i })) ?? "";
+        const total = texts.get(XLSX.utils.encode_cell({ r: end.r, c: start.c + i }));
         i++;
+        // podpis wiersza sumy musi być taki jak jego komórka
+        if (totals && total && /\stotalsRowLabel="/.test(rest)) {
+          const next = rest.replace(/(\stotalsRowLabel=")[^"]*(")/, (m, x, y) => x + swbAnonEncodeAttr(total) + y);
+          if (next !== rest) { rest = next; changed = true; }
+        }
         let want = String(cellText).replace(/\r?\n/g, "_x000a_");
-        if (!want.trim() || want === old) { used.add(old.toLowerCase()); return all; }
+        if (!want.trim() || want === old) { used.add(old.toLowerCase()); return a + nameEnc + b + rest; }
         let uniq = want, n = 2;
         while (used.has(uniq.toLowerCase())) uniq = `${want}${n++}`;
         used.add(uniq.toLowerCase());
         renames.push([old, uniq]);
         changed = true;
-        return `${a}${swbAnonEncodeAttr(uniq)}${b}`;
+        return `${a}${swbAnonEncodeAttr(uniq)}${b}${rest}`;
       });
       if (changed) zipWriteUtf8Xml(zip, tp, txml);
     }
@@ -555,10 +654,10 @@ async function swbAnonLocateLeaks(zip, res, sheetPaths, ctx = {}) {
     });
     if (cellsEntry.items.length) out.push(cellsEntry);
     if (hdr.items.length) out.push(hdr);
-    const rest = swbAnonDecode(xml.replace(/<sheetData\b[\s\S]*?<\/sheetData>/, ""));
-    const other = swbAnonLeaksIn(rest, res);
+    const [data, names] = swbAnonSplitNames(xml.replace(/<sheetData\b[\s\S]*?<\/sheetData>/, ""));
+    const other = swbAnonLeaksIn(names, res);
     const otherStruct = other.filter((t) => structNames.has(t.toLowerCase()));
-    const otherData = other.filter((t) => !structNames.has(t.toLowerCase()));
+    const otherData = [...swbAnonLeaksIn(data, res), ...other.filter((t) => !structNames.has(t.toLowerCase()))];
     if (otherData.length) { const e = { kind: "sheetOther", sheet: sheetName, items: [] }; addItems(e, otherData); out.push(e); }
     if (otherStruct.length) { const e = { kind: "sheetOther", sheet: sheetName, structural: true, items: [] }; addItems(e, otherStruct); out.push(e); }
   }
@@ -569,14 +668,19 @@ async function swbAnonLocateLeaks(zip, res, sheetPaths, ctx = {}) {
       const kinds = /** @type {[string, string[]][]} */ ([
         ["sheetName", [...raw.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => swbAnonDecode(m[1]))],
         ["definedName", [...raw.matchAll(/<definedName\b[^>]*\bname="([^"]*)"/g)].map((m) => swbAnonDecode(m[1]))],
-        ["part", [...raw.matchAll(/<definedName\b[^>]*>([^<]*)<\/definedName>/g), ...raw.matchAll(/<definedName\b[^>]*?\scomment="([^"]*)"/g)].map((m) => swbAnonDecode(m[1]))],
       ]);
       kinds.forEach(([kind, list]) => {
-        const e = { kind, label: kind === "part" ? "definedNameValue" : null, structural: kind !== "part", items: [] };
-        // treść nazwy: Tabela3[mikrofony] — kolumna tabeli, nie dane
-        list.forEach((txt) => addItems(e, swbAnonLeaksIn(txt, res).filter((t) => kind !== "part" || !structNames.has(t.toLowerCase()))));
+        const e = { kind, label: null, structural: true, items: [] };
+        list.forEach((txt) => addItems(e, swbAnonLeaksIn(txt, res)));
         if (e.items.length) out.push(e);
       });
+      // treść i opisy nazw (comment, description, help…); Tabela3[mikrofony] to kolumna tabeli, nie dane
+      const [data, names] = swbAnonSplitNames((raw.match(/<definedName\b[^>]*>[^<]*<\/definedName>/g) || []).map((x) => x.replace(/\sname="[^"]*"/, "")).join(" "));
+      const value = { kind: "part", label: "definedNameValue", items: [] };
+      addItems(value, [...swbAnonLeaksIn(data, res), ...swbAnonLeaksIn(names, res).filter((t) => !structNames.has(t.toLowerCase()))]);
+      const view = { kind: "part", label: "customView", items: [] };
+      [...raw.matchAll(/<customWorkbookView\b[^>]*?\sname="([^"]*)"/g)].forEach((m) => addItems(view, swbAnonLeaksIn(swbAnonDecode(m[1]), res)));
+      [value, view].forEach((e) => { if (e.items.length) out.push(e); });
       continue;
     }
     if (/^xl\/tables\//i.test(p)) {
@@ -587,7 +691,8 @@ async function swbAnonLocateLeaks(zip, res, sheetPaths, ctx = {}) {
       [...raw.matchAll(/<tableColumn\b[^>]*\bname="([^"]*)"/g)].forEach((m) => addItems(e2, swbAnonLeaksIn(swbAnonDecode(m[1]), res)));
       // filtr i formuły tabeli to dane, nie nazwy: dawniej nazwisko w zapamiętanym filtrze przechodziło jako „czysto”
       const e3 = { kind: "part", label: p, items: [] };
-      addItems(e3, swbAnonLeaksIn(swbAnonDecode(raw.replace(/\s(?:name|displayName)="[^"]*"/g, "")), res).filter((t) => !structNames.has(t.toLowerCase())));
+      const [data, names] = swbAnonSplitNames(raw);
+      addItems(e3, [...swbAnonLeaksIn(data, res), ...swbAnonLeaksIn(names, res).filter((t) => !structNames.has(t.toLowerCase()))]);
       [e1, e2, e3].forEach((e) => { if (e.items.length) out.push(e); });
       continue;
     }
