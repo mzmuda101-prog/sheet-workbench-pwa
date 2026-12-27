@@ -277,8 +277,19 @@ function rpIsVersion(cols, col) {
   const h = String(currentHeaders[col.c] ?? "");
   if (!col.dotted.length || /\bdat[ae]\b/i.test(h)) return false;
   if (/wersj|version|\bver\b|release|rewizj|revision|build/i.test(h) || classifyAggregationHeader(h) === "id") return true;
-  return !rpDateName(col.c) && rpFieldCols(cols, col).every((x) => !x.dates.length
+  const field = rpFieldCols(cols, col);
+  return !rpDateName(col.c) && !rpIsVisit(cols, field) && field.every((x) => !x.dates.length
     && [...x.counts.keys()].every((v) => !RP_DOTTED_RE.test(v) || /^[1-9]\d?\.[1-9]/.test(v)));
+}
+
+// „21.12.25” w kolumnie „Wizyta” to data, tak jak w panelu. Tylko gdy nic temu nie przeczy: jest dzień większy niż 12, każdy tekst
+// z kropkami to prawdziwa data, a w tabeli nie ma innej kolumny z datami, której wizyta zabrałaby miejsce na osi czasu.
+const RP_VISIT_RE = /(^|[^\p{L}])(wizyta|visit)(?!\p{L})/iu;
+function rpIsVisit(cols, field) {
+  if (!field.every((x) => RP_VISIT_RE.test(currentHeaders[x.c]) && !/system|program|\b(nr|numer|number|no)\b/i.test(currentHeaders[x.c]))) return false;
+  const texts = field.flatMap((x) => [...x.counts.keys()]).filter((v) => /^\d+\.\d/.test(v));
+  return texts.some((v) => parseInt(v, 10) > 12) && texts.every((v) => RP_DOTTED_RE.test(v) && swbDateIn({ values: [v], display: [v] }, 0))
+    && !cols.some((x) => !field.includes(x) && (x.dates.length || x.serials.length || (x.dotted.length && rpDateName(x.c))));
 }
 
 // Krótszy cykl (ostatni bez „do”) wskazuje kolumnę poza tabelą: nie ma jej, więc nie ma dat.
@@ -3532,12 +3543,32 @@ function rpBackgroundInert(on) {
   });
 }
 
+// Podgląd albo powód, dlaczego go nie ma: bez tego błąd w liczeniu wyglądał jak przycisk, który nic nie robi.
+function rpTryOpen(build) {
+  try {
+    build();
+    rpShowOverlay();
+  } catch (e) {
+    closeReport();
+    console.warn("Raport", e);
+    toast(t("rpOpenFailed", { sheet: currentSheetName || "" }), "error", { details: e?.message });
+  }
+}
+
 function openReport() {
   if (!rpOverlayEl) return;
-  if (!Array.isArray(currentHeaders) || !currentHeaders.length || !Array.isArray(baseRows) || !baseRows.length) {
-    toast(t("noDataForExport"), "warning");
+  if (!workbook || !Array.isArray(currentHeaders) || !currentHeaders.length) {
+    toast(t("rpOpenNoFile"), "warning");
     return;
   }
+  if (!Array.isArray(baseRows) || !baseRows.some(swbRowHasData)) {
+    toast(t("rpOpenNoRows", { sheet: currentSheetName || "" }), "warning");
+    return;
+  }
+  rpTryOpen(rpBuildReport);
+}
+
+function rpBuildReport() {
   rpLoadPrefs();
   rpMode = "report";
   rpTableSpec = null;
@@ -3553,7 +3584,6 @@ function openReport() {
   }
   rpData = rpCollectAll();
   rpTitle = rpDefaultTitle();
-  rpShowOverlay();
 }
 
 // Druk / PDF tabeli z okna Eksport: wybrane kolumny, wszystkie wiersze widoku.
@@ -3565,15 +3595,16 @@ function openReportTable({ cols } = /** @type {any} */ ({})) {
     return;
   }
   const useCols = Array.isArray(cols) && cols.length ? cols : model.headers.map((_, i) => i);
-  rpLoadPrefs();
-  rpMode = "table";
-  rpTableSpec = { model, cols: useCols };
-  rpTableOrient = "auto";
-  rpTableLayout = "split";
-  rpData = rpCollectScope(model);
-  const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
-  rpTitle = t("rpTableTitleDefault", { name: base });
-  rpShowOverlay();
+  rpTryOpen(() => {
+    rpLoadPrefs();
+    rpMode = "table";
+    rpTableSpec = { model, cols: useCols };
+    rpTableOrient = "auto";
+    rpTableLayout = "split";
+    rpData = rpCollectScope(model);
+    const base = currentFileName ? currentFileName.replace(/\.[^.]+$/, "") : t("rpTitleFallback");
+    rpTitle = t("rpTableTitleDefault", { name: base });
+  });
 }
 
 function rpShowOverlay() {

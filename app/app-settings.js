@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.04", pl: [
+    "Gdy Raport nie może się otworzyć, zobaczysz krótki powód. Wcześniej czasem nic się nie działo.",
+    "Daty wpisane w kolumnie „Wizyta” jako tekst bez zer, np. „21.12.25”, Raport czyta tak samo jak „Podsumowanie miesięczne”. Gdy w tabeli jest inna kolumna z datami albo tekst może być numerem, nic się nie zmienia.",
+  ], en: [
+    "When the report cannot open, you see a short reason. Before, sometimes nothing happened.",
+    "Dates typed without zeros in a “Wizyta” (visit) column, e.g. “21.12.25”, are read by the report the same way as by “Monthly summary”. When the table has another date column, or the text could be a number, nothing changes.",
+  ] },
   { v: "v1.17.01", pl: [
     "Gdy w trakcie zapisu otworzysz inny plik, drugi plik zostaje nietknięty. Zapis, który czekał w kolejce, już go nie nadpisze, a „Ostatnio otwierane” nie pokaże pod jego nazwą treści pierwszego. Dotyczy to też plików z hasłem.",
     "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",

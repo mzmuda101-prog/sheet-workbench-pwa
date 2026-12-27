@@ -613,6 +613,80 @@ async function roundThree(page) {
   check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
 }
 
+// „21.12.25” w kolumnie „Wizyta” to 21 grudnia 2025, tak jak w panelu. W każdej wątpliwości zostaje tekstem, tak jak wcześniej.
+async function visitDates(page) {
+  const get = async (head, rows, extra = {}) => { await load(page, [{ head, rows, ...extra }]); return read(page); };
+  const region = (i) => (i % 2 ? "A" : "B");
+  const days = [[12, 11], [3, 11], [5, 12], [21, 12], [1, 12], [9, 10], [10, 11], [2, 12]];
+  const text = days.map(([d, m]) => ({ t: `${d}.${m}.25` }));
+  const want = { "2025-10": 1, "2025-11": 3, "2025-12": 4 };
+  for (const h of ["Wizyta", "Ostatnia wizyta", "Visit"]) {
+    const got = await get(["Klient", "Region", h], text.map((v, i) => [`K${i}`, region(i), v]));
+    same(`${h} „21.12.25”`, got, want);
+    const real = await get(["Klient", "Region", h], days.map(([d, m], i) => [`K${i}`, region(i), [2025, m, d]]));
+    const view = (/** @type {any} */ x) => JSON.stringify([x.bars, x.title, x.note, x.findings, x.state, x.periods, x.compare]);
+    check(`${h}: tekst i prawdziwe daty dają ten sam Raport`, view(got) === view(real), [got.findings, real.findings]);
+  }
+  let r = await get(["Klient", "Wizyta", "Kwota"], text.map((v, i) => [`K${i}`, v, 100 * (i + 1)]), { fmt: { 2: '#,##0 "zł"' } });
+  same("Wizyta obok „100 zł”", r, want);
+  check("„100 zł” to nadal kwota, nie data", sorted(r.nums) === sorted({ Kwota: 3600 }), r.nums);
+  r = await get(["Klient", "Wizyta", "Data wpisu"], text.map((v, i) => [`K${i}`, v, i < 6 ? [2026, 1 + (i % 2), 5] : null]));
+  same("Wizyta nie zabiera miejsca kolumnie z datami", r, { "2026-01": 3, "2026-02": 3 });
+  check("Wizyta obok daty nie tworzy czasu trwania", !r.duration && !(r.compare || []).some(([, d]) => d), [r.duration, r.compare]);
+  // Bez dnia po 12, z niemożliwym miesiącem, pod nazwą numeru albo rzeczy, która nie jest wizytą.
+  for (const [h, v] of [["Wizyta", ["1.2.24", "1.2.25", "2.1.26"]], ["Wizyta", ["14.1.25", "14.13.25", "15.1.25"]], ["Nr wizyty", ["14.1.25", "15.2.25", "16.3.25"]], ["Wizyta nr", ["14.1.25", "15.2.25", "16.3.25"]],
+    ["Pozycja", ["14.1.25", "15.2.25", "16.3.25"]], ["Wydanie", ["2.4.10", "2.5.11", "3.1.12"]], ["Pozycja", ["1.2.10", "1.2.11", "2.1.12"]], ["Norma", ["1.2.10", "1.3.12", "2.1.13"]], ["Program", ["1.2.10", "1.3.12", "21.1.13"]]]) {
+    r = await get(["Klient", h, "Kwota"], v.map((x, i) => [`K${i}`, { t: x }, 5]));
+    check(`${h} „${v[1]}” zostaje tekstem`, Object.keys(r.all).length === 0 && !r.bars.length && !r.periods && !r.state, [r.all, r.state]);
+  }
+}
+
+// Raport nigdy nie milczy: albo podgląd, albo komunikat z powodem. Kartka i PDF mieszczą się na każdej szerokości.
+async function opening(page) {
+  const click = (/** @type {() => void} */ before) => page.evaluate((code) => {
+    document.querySelectorAll(".toast").forEach((x) => x.remove());
+    const undo = new Function(`return (${code})()`)();
+    try { /** @type {any} */ (document.getElementById("reportBtn")).click(); } finally { if (undo) undo(); }
+    const el = document.querySelector(".toast");
+    const out = { text: el?.querySelector(".toast-msg")?.textContent || "", open: window.__report.isOpen(), inert: !!document.querySelector(".app[inert]") };
+    window.__report.close();
+    return out;
+  }, before.toString());
+  const told = (name, r, words) => check(name, !r.open && !r.inert && words.every((w) => r.text.includes(w)), r);
+  told("bez pliku", await click(() => {}), ["nie otworzył", "Najpierw otwórz plik"]);
+  const { sheet, want } = groupSheet(["", "2", "3"].map((x) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + x])));
+  await load(page, [sheet]);
+  told("arkusz bez danych", await click(() => { const a = baseRows; const b = viewRows; baseRows = []; viewRows = []; return () => { baseRows = a; viewRows = b; }; }), ["nie otworzył", "„Arkusz1”", "nie ma danych"]);
+  for (const fn of ["rpCollect", "rpRender"]) {
+    const code = fn === "rpCollect" ? () => { const f = rpCollect; window.rpCollect = () => { throw new Error("próba"); }; return () => { window.rpCollect = f; }; }
+      : () => { const f = rpRender; window.rpRender = () => { throw new Error("próba"); }; return () => { window.rpRender = f; }; };
+    told(`błąd w ${fn}`, await click(code), ["nie otworzył", "„Arkusz1”"]);
+  }
+  check("po błędzie Raport otwiera się normalnie", (await click(() => {})).open);
+
+  const size = page.viewportSize();
+  for (const [width, height] of [[320, 640], [390, 844], [820, 1180], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    // Po zwężeniu okna wstążka pod Raportem układa się na nowo dopiero po chwili i do tego czasu strona jest szersza niż ekran.
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    const r = await page.evaluate(async () => {
+      const R = window.__report;
+      R.open();
+      R.setPreset("detailed");
+      const months = document.querySelector('#rpPage [data-section="months"]');
+      const box = rpPageEl.getBoundingClientRect();
+      const out = { months: R.data().date.total, text: !!months?.textContent.includes("30"), bad: R.marginViolations(), right: box.right, wide: document.documentElement.scrollWidth, pdf: null };
+      if (innerWidth === 390) out.pdf = await R.downloadPdf({ deliver: false }).then(async (p) => ({ pages: p.pages, all: R.pageCount(), head: (await p.blob.text()).slice(0, 5), size: p.blob.size }));
+      R.close();
+      return out;
+    });
+    check(`szerokość ${width}: podgląd mieści się, 30 dat`, r.months === 30 && r.text && !r.bad.length && r.right <= width + 1 && r.wide <= width + 1, r);
+    if (width === 390) check("PDF ma wszystkie strony", r.pdf.head === "%PDF-" && r.pdf.pages === r.pdf.all && r.pdf.size > 20000, r.pdf);
+  }
+  await page.setViewportSize(size);
+  same("po zmianach szerokości", await read(page), want.months);
+}
+
 async function random(page) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     let x = seed * 48271;
@@ -635,7 +709,7 @@ async function random(page) {
     const visible = await page.evaluate(() => { viewRows = baseRows.filter((_, i) => i % 3 !== 1); renderActiveTable(); return viewRows.length; });
     if (visible > 2) same(`los ${seed} po filtrze`, await read(page), count(rows.filter((_, i) => i % 3 !== 1), starts));
   }
-  console.log(`${failed ? "✗" : "✅"} losowe arkusze: ${SEEDS} × (całość i po filtrze)`);
+  console.log(`losowe arkusze sprawdzone: ${SEEDS} × (całość i po filtrze)`);
 }
 
 (async () => {
@@ -644,7 +718,7 @@ async function random(page) {
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   // Niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, random].map(async (part) => {
+  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, visitDates, opening, random].filter((part) => !process.env.PART || part.name === process.env.PART).map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
