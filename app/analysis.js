@@ -2980,18 +2980,6 @@ function swbGroups(headers) {
     const middle = /^(\p{L}+)\d+[_\-. ]/u.exec(bare); // „Kw1_Plan” i „Data 1” to dwie różne numeracje
     return { c, field, order, num: base === bare ? null : `${/\d$/.test(bare) || !middle ? "" : middle[1]}${order}` };
   });
-  // Skrót nazwy w jednej grupie („Prac. 6”, „Dł. 6”): to samo pole, gdy ma numer grupy, której tego pola brakuje, i stoi obok
-  // tego samego pola co w innych grupach. „Prac. 6” to też „Osoba”, bo obie nazwy mówią o osobie.
-  const kindOf = (/** @type {number} */ c) => (/^(os|osob|prac|pracow|pracown|kto)$/.test(all[c].field) ? "person" : classifyAggregationHeader(headers[c]));
-  const shortOf = (/** @type {number} */ c, /** @type {string} */ f) => all[c].field.length > 1 && f.startsWith(all[c].field)
-    && /^[^ ]/.test(f.slice(all[c].field.length)) && kindOf(c) !== "time";
-  all.filter((x) => x.field && x.num !== null && !all.some((y) => y !== x && y.field === x.field)).forEach((x) => {
-    const beside = (/** @type {number} */ c, /** @type {number} */ step) => all[c + step]?.field || null;
-    const twin = all.find((y) => y.field && y.field !== x.field && (shortOf(x.c, y.field) || (kindOf(x.c) === "person" && kindOf(y.c) === "person"))
-      && !all.some((z) => z.field === y.field && (z.num ?? "1") === x.num)
-      && [1, -1].some((step) => beside(x.c, step) && beside(x.c, step) === beside(y.c, step)));
-    if (twin) x.field = twin.field;
-  });
   const repeats = (list) => {
     const n = new Map();
     list.forEach((x) => n.set(x.field, (n.get(x.field) || 0) + 1));
@@ -3043,9 +3031,6 @@ function swbGroups(headers) {
       return parts.length && !goesOn(own) && ![...group].some(([f, c]) => parts.some((g) => hasNumber(g, f))
         && (all[c].num !== null || (own[0] !== 1 && goesOn(numbers(f)))));
     });
-    // Numery od 1 („od, od_1, od_2”) nie mówią, czy goła nazwa to pierwsza grupa, czy całość. Rozstrzygają dane.
-    if (sums.length && numbers(sums[0][0])[0] === 1
-      && !swbIsWhole(headers, group, groups.filter((g) => [...g].some(([f, c]) => group.has(f) && all[c].num !== null)))) return [];
     // Jedno pole, które zostało obok sum („Data, Plan” przy „Plan1, Plan2”), też dotyczy całego wiersza.
     return (sums.length && group.size - sums.length < 2 ? bare : sums).map(([, c]) => c);
   }));
@@ -3057,55 +3042,17 @@ function swbGroups(headers) {
     const near = [...group.keys()].sort((p, q) => Math.abs(model.get(p) - model.get(f)) - Math.abs(model.get(q) - model.get(f)))[0];
     const c = near === undefined ? -1 : group.get(near) + model.get(f) - model.get(near);
     if (!all[c] || at.has(c) || all.some((x) => x.c !== c && x.field === all[c].field)) return;
-    const kind = kindOf(c);
+    const kind = classifyAggregationHeader(headers[c]);
     const numbered = found[i].num !== null;
-    const sameKind = kind !== "other" && kind === kindOf(model.get(f))
+    const sameKind = kind !== "other" && kind === classifyAggregationHeader(headers[model.get(f)])
       && (numbered ? new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]) && (kind !== "time" || swbTimeName(headers[c]))
         : kind === "person" && c < Math.max(...group.values()));
-    if (!sameKind && !shortOf(c, f) && !SimilarNames.oneEditApart(all[c].field, f)) return;
+    if (!sameKind && !SimilarNames.oneEditApart(all[c].field, f)) return;
     group.set(f, c);
     at.set(c, { group, field: f });
   }));
   if (!_groupsMemo) queueMicrotask(() => { _groupsMemo = null; });
   return _groupsMemo = { headers, groups, at, totals };
-}
-
-// Czy grupa bez numeru to całość swoich części: liczby są ich sumą (Kwota = Kwota_1 + Kwota_2) albo okres je obejmuje (projekt
-// i etapy). Gdy dane nic nie mówią, „_1” i „.1” to numery dopisane powtórzonym nagłówkom przez program, a „Kwota1” to część.
-function swbIsWhole(headers, group, parts) {
-  const byProgram = parts.every((g) => [...g].every(([f, c]) => !group.has(f) || /[_.]\d+$/.test(swbBareHeader(headers[c]).trim())));
-  if (!byProgram && parts.length < 2) return true; // „Data” i „Data 1” to zwykła tabela, nie dwie grupy
-  const rows = headers.length === currentHeaders.length && headers.every((h, i) => h === currentHeaders[i]) ? baseRows : [];
-  let sums = 0;
-  let sumRows = 0;
-  let covers = 0;
-  let dateRows = 0;
-  for (const row of rows) {
-    if (sumRows + dateRows >= 400) break; // tyle wierszy wystarcza, a duży arkusz się nie zacina
-    const own = [];
-    const others = [];
-    let summed = null;
-    group.forEach((c, f) => {
-      const inParts = parts.map((g) => g.get(f) ?? -1);
-      const day = swbDateIn(row, c);
-      if (day) {
-        own.push(day.getTime());
-        inParts.forEach((x, i) => { const d = x < 0 ? null : swbDateIn(row, x); if (d) (others[i] ||= []).push(d.getTime()); });
-        return;
-      }
-      const nums = inParts.map((x) => row.values?.[x]).filter((v) => typeof v === "number");
-      if (typeof row.values?.[c] === "number" && nums.length > 1) summed = summed || Math.abs(nums.reduce((a, b) => a + b, 0) - row.values[c]) < 0.01;
-    });
-    if (summed !== null) { sumRows += 1; sums += Number(summed); }
-    const spans = others.filter(Boolean).map((list) => [Math.min(...list), Math.max(...list)]);
-    const [from, to] = [Math.min(...own), Math.max(...own)];
-    if (!spans.some(([a, b]) => a !== from || b !== to)) continue; // te same dni nic nie mówią
-    dateRows += 1;
-    covers += Number(spans.every(([a, b]) => from <= a && to >= b));
-  }
-  if (sumRows && sums * 2 >= sumRows) return true;
-  if (dateRows) return covers * 2 >= dateRows;
-  return !byProgram;
 }
 
 // Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami i dla kolumny „razem” sama kolumna c.

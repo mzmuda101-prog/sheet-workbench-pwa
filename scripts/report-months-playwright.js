@@ -613,90 +613,32 @@ async function roundThree(page) {
   check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
 }
 
-// Rzadsze układy: numery „od, od_1, od_2”, skrót nazwy w jednej grupie („Prac. 6”) i daty tekstowe bez zer („12.11.25”).
-// Wyniki policzone z danych testu, bez kodu aplikacji.
-async function rareLayouts(page) {
-  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-  const F = ["Osoba", "od", "do", "Długość"];
-  const region = (i) => (i % 2 ? "A" : "B");
+// „21.12.25” w kolumnie „Wizyta” to 21 grudnia 2025, tak jak w panelu. W każdej wątpliwości zostaje tekstem, tak jak wcześniej.
+async function visitDates(page) {
   const get = async (head, rows, extra = {}) => { await load(page, [{ head, rows, ...extra }]); return read(page); };
-  const groupsOf = (suffixes, rename = {}) => suffixes.map((x, g) => F.map((f) => [f, rename[`${g}${f}`] || f + x]));
-  const people = (name, r, want) => {
-    same(name, r, want.months);
-    check(`${name}: suma długości ${want.total}`, Object.keys(r.nums).length === 1 && Object.values(r.nums)[0] === want.total, r.nums);
-    check(`${name}: długość wg osoby`, sorted(r.byGroup || {}) === sorted(want.sum), [r.byGroup, want.sum]);
-    check(`${name}: czas wg osoby`, sorted(r.duration?.e || {}) === sorted(want.days), [r.duration, want.days]);
-  };
-
-  // 1. Trzy grupy po 10 wierszy: styczeń, luty i marzec po 10, razem 30 okresów po 10 dni.
-  for (const sfx of [["", "_1", "_2"], ["", ".1", ".2"], ["", " 1", " 2"], ["", "1", "2"], ["", "_1"], ["_1", "_2", "_3"]]) {
-    const { sheet, want } = groupSheet(groupsOf(sfx));
-    people(`grupy od${sfx.join(", od")}`, await get(sheet.head, sheet.rows), want);
-  }
-  // Suma obok części i projekt obok etapów zostają osobno także przy „_1” i „_2”.
-  let r = await get(["Klient", "Kwota", "Ilość", "Kwota_1", "Ilość_1", "Kwota_2", "Ilość_2"], N(4, (i) => [`K${i}`, 30 + 5 * i, 3, 10 + 5 * i, 1, 20, 2]));
-  check("Kwota = Kwota_1 + Kwota_2 liczona raz", sorted(r.nums) === sorted({ Kwota: 150, "Kwota (2 kol.)": 150, "Ilość": 12, "Ilość (2 kol.)": 12 }), r.nums);
-  r = await get(["Klient", "Kwota", "Ilość", "Kwota_1", "Ilość_1", "Kwota_2", "Ilość_2"], N(4, () => ["K", 100, 1, 70, 2, 50, 3]));
-  check("Kwota, Kwota_1, Kwota_2 to trzy grupy, gdy pierwsza nie jest sumą", sorted(r.nums) === sorted({ "Kwota (3 kol.)": 880, "Ilość (3 kol.)": 24 }), r.nums);
-  r = await get(["Projekt", "Region", "Start", "Koniec", "Start_1", "Koniec_1", "Start_2", "Koniec_2"],
-    N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]));
-  check("projekt i etapy _1, _2: czas projektu", JSON.stringify((r.compare || []).map(([, d]) => d && [d.n, d.avg])) === "[[3,100],[3,100]]", r.compare);
-
-  r = await get(["Data", "Kwota", "Rok", "Data 1", "Kwota"], N(5, (i) => [[2026, 1 + i, 1], 100 + 7 * i, 2026, [2026, 6 + i, 1], 50 + 3 * i]));
-  check("Data i Data 1 w zwykłej tabeli osobno, jak wcześniej", JSON.stringify(r.cols) === "[0]", r.cols);
-
-  // 2. Kolumna osoby pod inną nazwą w jednej grupie.
-  const six = ["", "2", "3", "4", "5", "6"];
-  for (const [name, sfx, rename] of [["Prac. 6", six, { "5Osoba": "Prac. 6" }], ["Prac. 6 pod etykietą bez spacji", six, { "5Osoba": "Prac6" }], ["Kto 3", six, { "2Osoba": "Kto 3" }],
-    ["dwie grupy, Prac. 2", ["", "2"], { "1Osoba": "Prac. 2" }], ["Dł. 3 na końcu", ["", "2", "3"], { "2Długość": "Dł. 3" }], ["Prac_2 obok od_1, od_2", ["", "_1", "_2"], { "2Osoba": "Prac_2" }], ["te same nagłówki, Prac.", ["", "", ""], { "1Osoba": "Prac." }]]) {
-    const { sheet, want } = groupSheet(groupsOf(sfx, rename));
-    people(name, await get(sheet.head, sheet.rows), want);
-    // Tabela „Dane”: każda grupa ma swój wiersz pod wspólnymi nazwami pól, nic nie stoi obok cudzej grupy.
-    const table = await page.evaluate(() => { const R = window.__report; R.open(); R.setPreset("detailed"); const g = rpLongGrid(); R.close(); return { names: g.names, rows: g.rows.map((x) => x.cells) }; });
-    const flat = sheet.rows.flatMap((row) => sfx.map((_, g) => [row[0], ...[1, 4].map((k) => String(row[g * 4 + k]))].join("|")));
-    check(`${name}: tabela „Dane” ma wiersz na grupę`, table.names.join() === "Nr.,Grupa,Osoba,od,do,Długość" && JSON.stringify(table.rows.map((x) => [x[0], x[2], x[5]].join("|"))) === JSON.stringify(flat), [table.names, table.rows.slice(0, 3)]);
-  }
-
-  // 3. „12.11.25” to 12 listopada 2025, tak jak w panelu; ta sama tabela z prawdziwymi datami daje ten sam Raport.
+  const region = (i) => (i % 2 ? "A" : "B");
   const days = [[12, 11], [3, 11], [5, 12], [21, 12], [1, 12], [9, 10], [10, 11], [2, 12]];
-  const nov = { "2025-10": 1, "2025-11": 3, "2025-12": 4 };
-  for (const h of ["Wizyta", "Przegląd", "Szczepienie"]) {
-    const text = await get(["Klient", "Region", h], days.map(([d, m], i) => [`K${i}`, region(i), { t: `${d}.${m}.25` }]));
-    same(`${h} „12.11.25”`, text, nov);
+  const text = days.map(([d, m]) => ({ t: `${d}.${m}.25` }));
+  const want = { "2025-10": 1, "2025-11": 3, "2025-12": 4 };
+  for (const h of ["Wizyta", "Ostatnia wizyta", "Visit"]) {
+    const got = await get(["Klient", "Region", h], text.map((v, i) => [`K${i}`, region(i), v]));
+    same(`${h} „21.12.25”`, got, want);
     const real = await get(["Klient", "Region", h], days.map(([d, m], i) => [`K${i}`, region(i), [2025, m, d]]));
     const view = (/** @type {any} */ x) => JSON.stringify([x.bars, x.title, x.note, x.findings, x.state, x.periods, x.compare]);
-    check(`${h}: tekst i prawdziwe daty dają ten sam Raport`, view(text) === view(real), [text.findings, real.findings]);
+    check(`${h}: tekst i prawdziwe daty dają ten sam Raport`, view(got) === view(real), [got.findings, real.findings]);
   }
-  r = await get(["Klient", "Region", "Wizyta", "Koszt", "Wizyta2", "Koszt2"], days.map(([d, m], i) => [`K${i}`, region(i), { t: `${d}.${m}.25` }, 10, { t: `${d}.${m}.26` }, 20]));
-  same("Wizyta i Wizyta2 „12.11.25”", r, { ...nov, "2026-10": 1, "2026-11": 3, "2026-12": 4 });
-  for (const last of [21, 11]) {
-    r = await get(["Klient", "Wizyta", "Data wpisu"], days.map(([d, m], i) => [`K${i}`, { t: `${d > 12 ? last : d}.${m}.25` }, i < 6 ? [2026, 1 + (i % 2), 5] : null]));
-    same(`Wizyta (najdalszy dzień ${last}) obok prawdziwej Daty`, r, { "2026-01": 3, "2026-02": 3 });
-  }
-  r = await get(["Klient", "Przegląd", "Kwota"], days.map(([d, m], i) => [`K${i}`, { t: `${d}.${m}.25` }, 100 * (i + 1)]), { fmt: { 2: '#,##0 "zł"' } });
-  same("Przegląd obok „100 zł”", r, nov);
+  let r = await get(["Klient", "Wizyta", "Kwota"], text.map((v, i) => [`K${i}`, v, 100 * (i + 1)]), { fmt: { 2: '#,##0 "zł"' } });
+  same("Wizyta obok „100 zł”", r, want);
   check("„100 zł” to nadal kwota, nie data", sorted(r.nums) === sorted({ Kwota: 3600 }), r.nums);
-  for (const h of ["Punkt", "Program", "System"]) {
-    r = await get(["Klient", h, "Kwota"], ["1.2.10", "1.2.11", "1.3.12", "2.1.13"].map((v, i) => [`K${i}`, { t: v }, 5]));
-    check(`${h} „1.2.10” to numer, nie data`, Object.keys(r.all).length === 0 && !r.periods, r.all);
+  r = await get(["Klient", "Wizyta", "Data wpisu"], text.map((v, i) => [`K${i}`, v, i < 6 ? [2026, 1 + (i % 2), 5] : null]));
+  same("Wizyta nie zabiera miejsca kolumnie z datami", r, { "2026-01": 3, "2026-02": 3 });
+  check("Wizyta obok daty nie tworzy czasu trwania", !r.duration && !(r.compare || []).some(([, d]) => d), [r.duration, r.compare]);
+  // Bez dnia po 12, z niemożliwym miesiącem, pod nazwą numeru albo rzeczy, która nie jest wizytą.
+  for (const [h, v] of [["Wizyta", ["1.2.24", "1.2.25", "2.1.26"]], ["Wizyta", ["14.1.25", "14.13.25", "15.1.25"]], ["Nr wizyty", ["14.1.25", "15.2.25", "16.3.25"]], ["Wizyta nr", ["14.1.25", "15.2.25", "16.3.25"]],
+    ["Pozycja", ["14.1.25", "15.2.25", "16.3.25"]], ["Wydanie", ["2.4.10", "2.5.11", "3.1.12"]], ["Pozycja", ["1.2.10", "1.2.11", "2.1.12"]], ["Norma", ["1.2.10", "1.3.12", "2.1.13"]], ["Program", ["1.2.10", "1.3.12", "21.1.13"]]]) {
+    r = await get(["Klient", h, "Kwota"], v.map((x, i) => [`K${i}`, { t: x }, 5]));
+    check(`${h} „${v[1]}” zostaje tekstem`, Object.keys(r.all).length === 0 && !r.bars.length && !r.periods && !r.state, [r.all, r.state]);
   }
-
-  // 4. Codzienne sytuacje na „od, od_1, od_2”: filtr, sortowanie, puste wiersze, błąd formuły, scalone etykiety, drugi arkusz.
-  const { sheet, want } = groupSheet(groupsOf(["", "_1", "_2"]));
-  const gaps = [...sheet.rows.slice(0, 4), sheet.head.map(() => null), ...sheet.rows.slice(4)];
-  await load(page, [{ head: ["Kto", "Kiedy"], rows: [["A", [2024, 1, 1]], ["B", [2024, 2, 1]]] }, { head: sheet.head, rows: gaps }], 1);
-  people("drugi arkusz z pustymi wierszami", await read(page), want);
-  await page.evaluate(() => { setPrimarySort("od_1", "desc"); applyFilters(); });
-  people("po sortowaniu", await read(page), want);
-  await page.evaluate(() => { setPrimarySort("od_1", "asc"); viewRows = baseRows.filter((row) => row.values[0] <= 5); renderActiveTable(); });
-  same("po filtrze: 5 wierszy", await read(page), { "2026-01": 5, "2026-02": 5, "2026-03": 5 });
-  const broken = sheet.rows.map((row) => row.slice());
-  broken[0][2] = broken[0][3] = "#ARG!"; // pierwszy okres z błędem zamiast dat: zostaje 29 okresów
-  broken[1][7] = "#N/D!"; // drugi wiersz bez końca w drugiej grupie: 29 początków, 28 okresów
-  await load(page, [{ top: ["", "Etap A", "", "", "", "Etap B", "", "", "", "Etap C", "", "", ""], merges: [[1, 4], [5, 8], [9, 12]], head: sheet.head, rows: broken }]);
-  r = await read(page);
-  same("scalone etykiety i błędy formuł", r, { "2026-01": 9, "2026-02": 10, "2026-03": 10 });
-  check("błąd formuły nie psuje reszty: 28 okresów po 10 dni", Object.values(r.duration.e).reduce((a, [n]) => a + n, 0) === 28 && Object.values(r.duration.e).every(([, a]) => a === 10), r.duration);
 }
 
 // Raport nigdy nie milczy: albo podgląd, albo komunikat z powodem. Kartka i PDF mieszczą się na każdej szerokości.
@@ -712,7 +654,7 @@ async function opening(page) {
   }, before.toString());
   const told = (name, r, words) => check(name, !r.open && !r.inert && words.every((w) => r.text.includes(w)), r);
   told("bez pliku", await click(() => {}), ["nie otworzył", "Najpierw otwórz plik"]);
-  const { sheet, want } = groupSheet(["", "_1", "_2"].map((x) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + x])));
+  const { sheet, want } = groupSheet(["", "2", "3"].map((x) => ["Osoba", "od", "do", "Długość"].map((f) => [f, f + x])));
   await load(page, [sheet]);
   told("arkusz bez danych", await click(() => { const a = baseRows; const b = viewRows; baseRows = []; viewRows = []; return () => { baseRows = a; viewRows = b; }; }), ["nie otworzył", "„Arkusz1”", "nie ma danych"]);
   for (const fn of ["rpCollect", "rpRender"]) {
@@ -725,6 +667,8 @@ async function opening(page) {
   const size = page.viewportSize();
   for (const [width, height] of [[320, 640], [390, 844], [820, 1180], [1280, 900]]) {
     await page.setViewportSize({ width, height });
+    // Po zwężeniu okna wstążka pod Raportem układa się na nowo dopiero po chwili i do tego czasu strona jest szersza niż ekran.
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
     const r = await page.evaluate(async () => {
       const R = window.__report;
       R.open();
@@ -765,7 +709,7 @@ async function random(page) {
     const visible = await page.evaluate(() => { viewRows = baseRows.filter((_, i) => i % 3 !== 1); renderActiveTable(); return viewRows.length; });
     if (visible > 2) same(`los ${seed} po filtrze`, await read(page), count(rows.filter((_, i) => i % 3 !== 1), starts));
   }
-  console.log(`${failed ? "✗" : "✅"} losowe arkusze: ${SEEDS} × (całość i po filtrze)`);
+  console.log(`losowe arkusze sprawdzone: ${SEEDS} × (całość i po filtrze)`);
 }
 
 (async () => {
@@ -774,7 +718,7 @@ async function random(page) {
   await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   const errors = [];
   // Niezależne części na osobnych stronach, naraz.
-  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, rareLayouts, opening, random].filter((part) => !process.env.PART || part.name === process.env.PART).map(async (part) => {
+  await Promise.all([handMade, otherSections, lookAlikes, uneven, formats, roundThree, visitDates, opening, random].filter((part) => !process.env.PART || part.name === process.env.PART).map(async (part) => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });

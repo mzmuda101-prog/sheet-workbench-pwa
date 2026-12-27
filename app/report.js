@@ -270,24 +270,26 @@ function rpProfileColumns(rows) {
   return cols;
 }
 
-// Czy teksty „1.2.24” w kolumnie to numery wersji albo rozdziałów, a nie daty. Tak przy nazwie „Wersja”, „Kod”, „Program” i podobnej.
-// Kolumna o innej nazwie („Wizyta”) to daty, tak jak w panelu. Gdy w całym polu nie ma innej daty ani zera z przodu („05.05.26”),
-// jest niepewna (unsure): obok kolumny z prawdziwymi datami zostaje tekstem, chyba że któryś dzień jest większy niż 12.
+// Czy teksty „1.2.24” w kolumnie to numery wersji, a nie daty. Tak przy nazwie „Wersja”, „Kod” i podobnej, a przy nazwie bez
+// daty także wtedy, gdy w całym polu nie ma innej daty i żaden tekst nie ma zera z przodu („05.05.26” to data).
 const RP_DOTTED_RE = /^\d{1,2}\.\d{1,2}\.\d{2}$/;
-const RP_VERSION_RE = /wersj|version|\bver\b|\bv\b|release|rewizj|revision|build|program|aplikacj|\bapp\b|system|software|firmware|sterownik|driver|modu[lł]|pakiet|package|punkt|\bpkt\b|rozdzia|paragraf|sekcj|section|chapter|\bwbs\b/i;
 function rpIsVersion(cols, col) {
   const h = String(currentHeaders[col.c] ?? "");
   if (!col.dotted.length || /\bdat[ae]\b/i.test(h)) return false;
-  if (classifyAggregationHeader(h) === "id" || /wersj|version|\bver\b|release|rewizj|revision|build/i.test(h)) return true;
+  if (/wersj|version|\bver\b|release|rewizj|revision|build/i.test(h) || classifyAggregationHeader(h) === "id") return true;
   const field = rpFieldCols(cols, col);
-  const texts = field.flatMap((x) => [...x.counts.keys()]).filter((v) => RP_DOTTED_RE.test(v));
-  if (rpDateName(col.c) || field.some((x) => x.dates.length) || !texts.every((v) => /^[1-9]\d?\.[1-9]/.test(v))) return false;
-  if (RP_VERSION_RE.test(h)) return true;
-  col.unsure = true;
-  return !texts.some((v) => parseInt(v, 10) > 12) && cols.some((x) => {
-    const n = x.dates.length + (rpDateName(x.c) ? x.dotted.length : 0);
-    return !field.includes(x) && n >= 2 && n / x.nonEmpty >= 0.6;
-  });
+  return !rpDateName(col.c) && !rpIsVisit(cols, field) && field.every((x) => !x.dates.length
+    && [...x.counts.keys()].every((v) => !RP_DOTTED_RE.test(v) || /^[1-9]\d?\.[1-9]/.test(v)));
+}
+
+// „21.12.25” w kolumnie „Wizyta” to data, tak jak w panelu. Tylko gdy nic temu nie przeczy: jest dzień większy niż 12, każdy tekst
+// z kropkami to prawdziwa data, a w tabeli nie ma innej kolumny z datami, której wizyta zabrałaby miejsce na osi czasu.
+const RP_VISIT_RE = /(^|[^\p{L}])(wizyta|visit)(?!\p{L})/iu;
+function rpIsVisit(cols, field) {
+  if (!field.every((x) => RP_VISIT_RE.test(currentHeaders[x.c]) && !/system|program|\b(nr|numer|number|no)\b/i.test(currentHeaders[x.c]))) return false;
+  const texts = field.flatMap((x) => [...x.counts.keys()]).filter((v) => /^\d+\.\d/.test(v));
+  return texts.some((v) => parseInt(v, 10) > 12) && texts.every((v) => RP_DOTTED_RE.test(v) && swbDateIn({ values: [v], display: [v] }, 0))
+    && !cols.some((x) => !field.includes(x) && (x.dates.length || x.serials.length || (x.dotted.length && rpDateName(x.c))));
 }
 
 // Krótszy cykl (ostatni bez „do”) wskazuje kolumnę poza tabelą: nie ma jej, więc nie ma dat.
@@ -437,7 +439,7 @@ function rpPickDate(cols, rows) {
     // Kolumna samych numerów Excela („od”: 46023…) jest osią czasu tylko wtedy, gdy innej nie ma.
     const rank = (col) => Number(col.kind === "date");
     const best = cols.filter((col) => col.dates.length + col.serials.length >= 2 && (rank(col) || col.serials.length / col.nonEmpty >= 0.8))
-      .sort((a, b) => rank(b) - rank(a) || Number(!!a.unsure) - Number(!!b.unsure) || b.dates.length - a.dates.length || b.serials.length - a.serials.length)[0];
+      .sort((a, b) => rank(b) - rank(a) || b.dates.length - a.dates.length || b.serials.length - a.serials.length)[0];
     if (!best) return null;
     field = inGroup(best.c) ? swbSameField(currentHeaders, best.c, dateCols).map((c) => cols[c]) : [best];
   }
@@ -2314,30 +2316,6 @@ function rpGroupLabels(group) {
   return [];
 }
 
-// Bloki do tabeli danych. Gdy jedna grupa ma skrót w nagłówku („Prac. 6”), wykrywacz bloków jej nie widzi i jej kolumny stałyby
-// przy wierszu innej grupy, więc bloki bierzemy z grup, z których liczy Raport. `nameOf` daje wtedy wspólną nazwę pola.
-function rpDataGroup() {
-  const group = swbRepeatingGroup();
-  const { groups, at, totals } = swbGroups(currentHeaders);
-  const base = (/** @type {number} */ c) => parseRepeatedHeader(swbBareHeader(currentHeaders[c]))?.base || "";
-  const first = (/** @type {string} */ f) => groups.find((g) => g.has(f))?.get(f) ?? -1;
-  const renamed = [...at].filter(([c, { field }]) => rpValueKey(base(c)) !== rpValueKey(base(first(field)))).map(([c]) => c);
-  const missed = renamed.some((c) => !group?.blocks.some((b) => (b.valueIndexes?.length ? b.valueIndexes.includes(c) : c >= b.startIndex && c <= b.endIndex)))
-    && !renamed.some((c) => classifyAggregationHeader(currentHeaders[c]) === "time"); // „do2” w grupie bez „od2” zostaje pod swoją nazwą
-  // Filtr cykli wskazuje bloki po numerach z wykrywacza.
-  if (!missed || totals.size || (typeof smartFilterIsActive === "function" && smartFilterIsActive())) return group;
-  const fields = [...new Set(groups.flatMap((g) => [...g.keys()]))];
-  const names = new Map([...at].map(([c, { field }]) => [currentHeaders[c], base(first(field))]));
-  return {
-    nameOf: (/** @type {string} */ h) => names.get(h),
-    blocks: groups.filter((g) => g.size).map((g) => {
-      const startIndex = Math.min(...g.values());
-      const endIndex = Math.max(...g.values());
-      return { startIndex, endIndex, startAbs: currentStartCol + startIndex, endAbs: currentStartCol + endIndex, valueIndexes: fields.map((f) => g.get(f) ?? -1) };
-    }),
-  };
-}
-
 function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = false }) {
   const labels = group ? rpGroupLabels(group) : [];
   // Bez etykiet nad grupami numerujemy je sami; „Cykl” tylko wtedy, gdy to słowo jest w arkuszu.
@@ -2347,7 +2325,7 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
     blocks: group.blocks,
     headers,
     labels,
-    base: (h) => group.nameOf?.(h) || parseRepeatedHeader(swbBareHeader(h))?.base || "",
+    base: (h) => parseRepeatedHeader(swbBareHeader(h))?.base || "",
     fallback: (n) => t(numbered, { n }),
     complete,
   }) : null;
@@ -2392,7 +2370,7 @@ function rpBuildGrid(d) {
       headers: model.headers,
       rows: model.rows.slice(0, RP_TABLE_MODE_MAX_ROWS), // limit w pozycjach arkusza, nie w cyklach
       cols,
-      group: model.mode === "long" ? null : rpDataGroup(),
+      group: model.mode === "long" ? null : swbRepeatingGroup(),
       smart: true,
     });
     return rpTableSpec.grid;
@@ -2402,7 +2380,7 @@ function rpBuildGrid(d) {
     headers: currentHeaders,
     rows: d.rowsList.slice(0, RP_MAX_DATA_ROWS), // limit w pozycjach arkusza, nie w cyklach
     cols: d.used.map((c) => c.c),
-    group: rpDataGroup(),
+    group: swbRepeatingGroup(),
     complete: true,
     smart: rpScope.kind === "view",
   });
