@@ -12,6 +12,7 @@
 //   5. zapis: openpyxl widzi liczby, formaty, wartość logiczną i godzinę w dacie.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

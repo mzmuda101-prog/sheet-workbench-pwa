@@ -11,6 +11,7 @@
 // „Opuścić stronę?”). Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 

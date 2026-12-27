@@ -6,6 +6,7 @@
 //    a dymek o formułach w nowym wierszu dopiero po zatwierdzeniu.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

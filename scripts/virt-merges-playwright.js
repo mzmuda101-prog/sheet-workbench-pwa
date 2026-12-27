@@ -10,6 +10,7 @@
 // Fixture: .venv/bin/python scripts/fixtures/make-virt-merges.py
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

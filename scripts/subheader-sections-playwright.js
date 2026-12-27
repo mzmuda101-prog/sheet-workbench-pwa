@@ -12,6 +12,7 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));

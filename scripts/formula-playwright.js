@@ -17,6 +17,7 @@
 // Fixture budowany w przeglądarce (XLSX → bajty → input pliku), bez prywatnych plików.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

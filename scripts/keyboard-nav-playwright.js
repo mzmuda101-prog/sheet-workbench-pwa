@@ -14,6 +14,7 @@
 // ENGINE=webkit pozwala przepuscic te same asercje przez silnik Safari/iPada —
 // tam :focus-visible i obsluga fokusu zachowuja sie inaczej niz w Chromium.
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const ENGINE = process.env.ENGINE || "chromium";
 // TOUCH=1 emuluje iPada (pointer: coarse) — tam <select> ustepuje miejsca segmentom.
 const TOUCH = process.env.TOUCH === "1";

@@ -4,6 +4,7 @@
 // schowana szuflada nic nie liczy, nieudane rysowanie nie udaje aktualnego, panel w ręku nie wstrzymuje reszty.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

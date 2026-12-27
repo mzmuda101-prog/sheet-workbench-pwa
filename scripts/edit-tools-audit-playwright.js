@@ -14,6 +14,7 @@
 // FILES=ścieżka1,ścieżka2 — własne pliki.
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 

@@ -2,6 +2,7 @@
 //   node scripts/tab-merge-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     PART=tab | wpis | zakres (bez tego wszystkie)
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

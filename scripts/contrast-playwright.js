@@ -15,6 +15,7 @@
 // (1,2:1 na białej kartce), a drobne szare opisy miały ~3,4:1.
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));

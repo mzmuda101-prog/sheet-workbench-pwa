@@ -10,6 +10,7 @@
 //   3. Na telefonie 390×844 (MOBILE=1) dymek składni nie wystaje poza ekran ani nie zasłania pola formuły.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

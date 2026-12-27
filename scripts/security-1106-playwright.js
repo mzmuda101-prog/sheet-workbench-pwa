@@ -7,6 +7,7 @@
 //   4. CSV: tekst zaczynający się od = + - @ z apostrofem, liczby bez zmian.
 //   node scripts/security-1106-playwright.js        ENGINE=webkit node scripts/security-1106-playwright.js
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const JSZip = require(path.join(__dirname, "..", "lib", "jszip.min.js"));
 

@@ -8,6 +8,7 @@
 // (siatka, Wpisywanie) jako „11-12-26”.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

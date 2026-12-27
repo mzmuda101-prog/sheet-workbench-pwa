@@ -3,6 +3,7 @@
 // Excel ma dwa tryby: Wprowadź (zaczęte pisaniem na komórce) i Edycja (F2, dwuklik, pasek formuły). W drugim strzałki ruszają kursorem.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

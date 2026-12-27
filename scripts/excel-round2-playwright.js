@@ -13,6 +13,7 @@
 //   6. Cofnij zdejmuje całe wypełnienie jednym krokiem.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const tableSettled = require("./table-settled");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");

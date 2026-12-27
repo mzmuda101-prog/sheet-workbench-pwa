@@ -3,6 +3,7 @@
 // 390×844 (jasny i ciemny), obrót do 844×390, klawiatura, arkusz bez liczb; iPad i komputer bez Σ.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

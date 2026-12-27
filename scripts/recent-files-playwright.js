@@ -12,6 +12,7 @@
 //   6. zmiana języka przerysowuje nagłówek.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 
@@ -103,6 +104,23 @@ async function run() {
   const savedSize = savedPath ? fs.statSync(savedPath).size : -1;
   check("4. po zapisie: ta sama pozycja, nowa nazwa i rozmiar zapisanego pliku",
     after.n === 1 && after.id === before.id && after.name === "Rejestr-2026_edited.xlsx" && after.size === savedSize, { before: { id: before.id, size: before.size }, after, savedSize });
+
+  // 4b. wolny wpis poprzedniego pliku kończy się dopiero po otwarciu następnego: zapis drugiego nie może nadpisać wpisu pierwszego
+  await fresh();
+  const mixed = await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (x) => x.charCodeAt(0));
+    const until = async (f) => { for (let i = 0; i < 100 && !(await f()); i++) await new Promise((r) => setTimeout(r, 50)); };
+    const names = async () => (await swbRecent._list()).map((r) => r.name);
+    const slow = new File([bytes], "wolny.xlsx");
+    let reads = 0, go;
+    slow.arrayBuffer = async () => { if (++reads === 2) await new Promise((r) => { go = r; }); return bytes.slice().buffer; };
+    await handleFile(slow); await until(() => go);
+    await handleFile(new File([bytes], "szybki.xlsx")); await until(() => swbRecent._current());
+    go(); await until(async () => (await names()).includes("wolny.xlsx")); await new Promise((r) => setTimeout(r, 100));
+    await downloadWorkbook("szybki_edited.xlsx", "xlsx"); await until(async () => (await names()).includes("szybki_edited.xlsx"));
+    return (await names()).filter((n) => /wolny|szybki/.test(n)).sort();
+  }, BYTES.toString("base64"));
+  check("4b. zapis drugiego pliku zostawia wpis pierwszego", mixed.join() === "szybki_edited.xlsx,wolny.xlsx", mixed);
 
   // 3. najwyżej 5, najnowszy u góry
   await fresh();

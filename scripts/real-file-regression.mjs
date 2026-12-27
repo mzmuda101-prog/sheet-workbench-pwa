@@ -1,6 +1,7 @@
 // Weryfikacja regresji na realnym pliku Obieg terenów — drugi zapis nie może psuć XML.
 import { readFileSync } from "fs";
 import { chromium } from "playwright";
+import "./evaluate-reply.cjs";
 
 const OK = "/Volumes/KINGSTON128/Arkusze/tereny/Obieg terenów 2026 V5_edited.xlsx";
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

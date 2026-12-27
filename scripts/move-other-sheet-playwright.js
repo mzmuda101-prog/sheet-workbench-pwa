@@ -2,6 +2,7 @@
 // w INNYCH arkuszach (lista 3.11; Excel robi to samo). Jedno Cofnij cofa wszystko, Ponów wraca.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

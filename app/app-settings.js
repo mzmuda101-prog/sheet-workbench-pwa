@@ -8,6 +8,21 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.01", pl: [
+    "Gdy w trakcie zapisu otworzysz inny plik, drugi plik zostaje nietknięty. Zapis, który czekał w kolejce, już go nie nadpisze, a „Ostatnio otwierane” nie pokaże pod jego nazwą treści pierwszego. Dotyczy to też plików z hasłem.",
+    "Przy zapisie dużego pliku widać napis „Zapisywanie pliku...”, więc wiadomo, że aplikacja pracuje.",
+    "Na telefonie i tablecie zmiana wysokości jednego wiersza nie ściska już całego arkusza po powrocie z innej karty. Tak samo plik, w którym własne ustawienie ma tylko ukryty wiersz, ma teraz zwykłą wysokość wierszy.",
+    "Wysokość wiersza ustawiona palcem albo myszką zostaje taka, jaką widzisz, także przy powiększeniu. Samo kliknięcie krawędzi wiersza niczego już nie zmienia w pliku.",
+    "Po zmianie gęstości zaznaczony wiersz zostaje w tym samym miejscu ekranu także na górze tabeli. Przy przejściu na niższe wiersze może się przesunąć, gdy nad nim nie ma już czego przewinąć.",
+    "Filtr „tylko niezapisane zmiany” nadąża za Cofnij i Ponów, a klawisz Tab po kliknięciu w tło listy filtra już jej nie zamyka.",
+  ], en: [
+    "If you open another file while saving, the second file stays untouched. A save waiting in the queue no longer overwrites it, and “Recently opened” no longer shows the first file’s content under its name. This also covers password-protected files.",
+    "While a large file is being saved you see “Saving file...”, so you know the app is working.",
+    "On a phone or tablet, changing the height of one row no longer squeezes the whole sheet when you come back from another tab. A file where only a hidden row has its own setting now gets the usual row height too.",
+    "A row height you set by finger or mouse stays as you see it, also when zoomed in. Just clicking a row edge no longer changes anything in the file.",
+    "After you change the density, the selected row stays in the same place on the screen at the top of the table too. With shorter rows it may still move when there is nothing left to scroll above it.",
+    "The “unsaved changes only” filter keeps up with Undo and Redo, and Tab no longer closes the filter list after you click its background.",
+  ] },
   { v: "v1.17.00", pl: [
     "Pliki .xlsx i .xlsm z hasłem otwierają się w aplikacji. Wpisujesz hasło, pracujesz jak zwykle, a zapisany plik dalej ma to samo hasło. Działa też bez internetu, na telefonie i iPadzie.",
     "Aplikacja nie zapisuje hasła nigdzie. Pamięta je tylko do zamknięcia karty albo odświeżenia strony, potem pyta o nie ponownie.",

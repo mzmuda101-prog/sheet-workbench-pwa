@@ -16,6 +16,7 @@
 //          OUT=docs/notes/virt-baseline.json node scripts/virt-bench-playwright.js
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

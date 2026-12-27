@@ -18,6 +18,7 @@
 //   7. tabela z wierszem sumy na końcu danych: komunikat zamiast wiersza pod sumą.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

@@ -7,6 +7,7 @@
 //   ENGINE=webkit MOBILE=1 VERBOSE=1 …
 // UWAGA: WebKit blokuje część portów („restricted network port”, np. 4190) — używaj 4175.
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 

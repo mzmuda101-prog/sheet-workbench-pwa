@@ -6,6 +6,7 @@
 //   4. „Zablokuj kolumny do tej” przy scalonym nagłówku liczy numer kolumny, nie pozycję komórki.
 //   node scripts/bughunt-1103-playwright.js        ENGINE=webkit node scripts/bughunt-1103-playwright.js
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");

@@ -4,6 +4,7 @@
 //   node scripts/file-password-playwright.js     ENGINE=webkit …     VIEW=phone|ipad …     SHOTS=katalog …
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");

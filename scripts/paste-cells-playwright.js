@@ -5,6 +5,7 @@
 // napisem w jednej komórce nowego arkusza, a pod danymi wklejał się tylko pierwszy wiersz.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const tableSettled = require("./table-settled");
 const fs = require("fs");
 const os = require("os");

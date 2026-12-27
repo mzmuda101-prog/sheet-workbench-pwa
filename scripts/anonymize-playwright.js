@@ -17,6 +17,7 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/), np. `npm run serve:test`.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const fs = require("fs");
 const os = require("os");

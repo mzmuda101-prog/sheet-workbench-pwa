@@ -13,6 +13,7 @@
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const ENGINE = process.env.ENGINE || "chromium";
 const fs = require("fs");

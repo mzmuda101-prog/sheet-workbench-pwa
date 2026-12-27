@@ -2,6 +2,7 @@
 // Trzy niezależne wyniki muszą się zgadzać: Raport, panel i proste zliczenie z danych testu (bez kodu aplikacji).
 // Najpierw przykłady policzone ręcznie, potem losowe arkusze. ENGINE=webkit, MOBILE=1 (390 px).
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const MOBILE = process.env.MOBILE === "1";
 const SEEDS = Number(process.env.SEEDS || 12);

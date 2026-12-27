@@ -10,6 +10,7 @@
 //      że źródło zostało (przenoszenie działa w obrębie arkusza) — źródło nietknięte.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

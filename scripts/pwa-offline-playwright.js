@@ -11,6 +11,7 @@
 //   4. worker buildRows ładuje się offline (importScripts z wersją = adres z precache).
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");

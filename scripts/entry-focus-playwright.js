@@ -3,6 +3,7 @@
 //   node scripts/entry-focus-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844), WIDTH=320
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const settled = require("./table-settled.js");
 

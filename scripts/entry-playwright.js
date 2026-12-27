@@ -15,6 +15,7 @@
 // EXCEL_DIR=… zapisuje pliki do sprawdzenia w prawdziwym Excelu (scripts/excel-real-check.py).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const { makeEntryFixture } = require("./entry-fixture");
 const path = require("path");

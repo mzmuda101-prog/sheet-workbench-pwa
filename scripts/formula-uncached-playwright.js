@@ -10,6 +10,7 @@
 //   3. formuły z zapisanym wynikiem zostają bez zmian (cache z pliku).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

@@ -3,6 +3,7 @@
 // człowiek patrzył na czarny ekran do 15 s, a okno hasła leżało pod spodem.
 //   node scripts/intro-playwright.js     ENGINE=webkit …
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";

@@ -219,6 +219,7 @@ function swbOpenValueFilter(/** @type {string} */ name, { keyboard = false } = {
   const panel = make("div", `vf-panel${keyboard ? "" : " vf-anim"}`);
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
+  panel.tabIndex = -1; // kliknięcie w puste tło zostawia fokus w panelu, więc klawisze dalej są jego
   panel.setAttribute("aria-label", t("vfTitle", { name }));
   const search = /** @type {HTMLInputElement} */ (make("input", "vf-search"));
   search.type = "search";
@@ -390,7 +391,8 @@ function swbOpenValueFilter(/** @type {string} */ name, { keyboard = false } = {
     else if (e.key === "Tab") {
       const stops = /** @type {HTMLElement[]} */ ([search, box, cancelBtn, okBtn]).filter((x) => x !== okBtn || !okBtn.disabled);
       e.preventDefault();
-      stops[(stops.indexOf(/** @type {HTMLElement} */ (at)) + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+      const i = stops.indexOf(/** @type {HTMLElement} */ (at)); // -1: fokus na tle panelu
+      stops[e.shiftKey ? (i <= 0 ? stops.length : i) - 1 : (i + 1) % stops.length].focus();
     } else if (step !== undefined) {
       e.preventDefault();
       if (at === search && e.key === "ArrowDown") { box.focus(); go(shown.length ? 1 : 0); }

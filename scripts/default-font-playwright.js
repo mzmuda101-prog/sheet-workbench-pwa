@@ -4,6 +4,7 @@
 // czcionkę aplikacji; w Excelu obie wyglądają tak samo. Inna czcionka (Arial) dalej ma swój stos.
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

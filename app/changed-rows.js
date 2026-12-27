@@ -17,8 +17,6 @@ const swbChangedSinceOpen = new Map();
 const swbChangedCarried = new Map();
 /** Stan poprawek z ostatniego udanego zapisu: arkusz → komórka → wpis. @type {Map<string, Map<string, string>>} */
 let swbChangedSaved = new Map();
-/** @type {{ wb: any, edits: Map<string, Map<string, string>> } | null} plik zbudowany, zapis jeszcze trwa */
-let swbChangedBuild = null;
 let swbChangedSaves = 0; // ile razy zapisano plik
 const swbChangedOnlyEl = /** @type {HTMLSelectElement | null} */ (document.getElementById("changedOnly"));
 
@@ -63,17 +61,15 @@ function swbUnsavedRows(/** @type {string} */ sheet) {
   return out;
 }
 
-/** Plik właśnie jest składany (buildOutputBytes). */
+/** Poprawki w chwili składania pliku (buildOutputBytes). */
 function swbChangedBuilt() {
   // @ts-ignore — globalne z core.js
   const all = Object.entries(pendingEdits || {});
   // @ts-ignore — globalne z core.js
-  swbChangedBuild = { wb: workbook, edits: new Map(all.map(([sheet, cells]) => [sheet, new Map(Object.entries(cells || {}).map(([ref, p]) => [ref, swbEditKey(p)]))])) };
+  return { wb: workbook, edits: new Map(all.map(([sheet, cells]) => [sheet, new Map(Object.entries(cells || {}).map(([ref, p]) => [ref, swbEditKey(p)]))])) };
 }
 /** Zapis się udał (markSavedAfterBuild). */
-function swbChangedSavedNow() {
-  const b = swbChangedBuild;
-  swbChangedBuild = null;
+function swbChangedSavedNow(/** @type {ReturnType<typeof swbChangedBuilt> | undefined} */ b) {
   // @ts-ignore — globalne z core.js
   if (!b || b.wb !== workbook) return; // w trakcie zapisu plik wczytano od nowa — numery wierszy są już inne
   swbChangedSaved = b.edits;

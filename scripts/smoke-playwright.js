@@ -1,4 +1,5 @@
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 
@@ -94,7 +95,7 @@ async function run() {
   await serviceWorkerPage.goto(APP_URL, { waitUntil: "load" });
   const serviceWorker = await serviceWorkerPage.evaluate(async () => {
     if (!("serviceWorker" in navigator)) return { supported: false };
-    const registration = await navigator.serviceWorker.register("sw.js?v=v1.17.00");
+    const registration = await navigator.serviceWorker.register("sw.js?v=v1.17.01");
     await navigator.serviceWorker.ready;
     return {
       supported: true,

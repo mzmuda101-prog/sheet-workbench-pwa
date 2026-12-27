@@ -13,6 +13,7 @@
 //   node scripts/row-height-fixed-playwright.js    ENGINE=webkit …    MOBILE=1 …    VIRT=0 …
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawnSync } = require("child_process");

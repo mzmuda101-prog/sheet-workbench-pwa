@@ -2,6 +2,7 @@
 // Cztery arkusze: 33 kolumny (1 + 8 cykli × 4), kwartały Q1–Q4 bez słowa „Cykl”, 18 zwykłych kolumn i wąska tabela.
 // ENGINE=webkit, MOBILE=1 (390 px). SHOTS=folder zapisuje zrzuty. Czysta logika: report-layout-test.js.
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const path = require("path");
 const tableSettled = require("./table-settled.js");
 

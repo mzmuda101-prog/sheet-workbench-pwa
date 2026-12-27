@@ -78,6 +78,7 @@ const swbRecent = (() => {
     const size = file.size || 0;
     const copy = size <= RECENT_MAX_BYTES;
     if (!copy && !handle) return; // nie będzie czym otworzyć
+    const fileId = swbFileId;
     const bytes = copy ? new Uint8Array(await file.arrayBuffer()) : null;
     const entry = {
       id: newId(),
@@ -89,17 +90,19 @@ const swbRecent = (() => {
       handle: handle || null,
       hasCopy: copy,
     };
-    currentId = await put(entry, bytes);
+    const id = await put(entry, bytes);
+    if (fileId === swbFileId) currentId = id; // w tym czasie mógł się otworzyć inny plik
   }
 
   // Zapis (saveWorkbook / „Zapisz jako…”): kopia na liście = zapisana wersja. Pobranie w
   // Safari to inny plik niż oryginał, więc stary uchwyt (Chrome) wtedy przestaje pasować.
   async function noteSaved(name, data, handle) {
-    if (!currentId || !data) return;
+    const id = currentId; // po czekaniu może tu być już inny plik
+    if (!id || !data) return;
     try {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
       const recs = await list();
-      const prev = recs.find((r) => r.id === currentId);
+      const prev = recs.find((r) => r.id === id);
       if (!prev) return;
       const now = Date.now();
       const copy = bytes.length <= RECENT_MAX_BYTES;

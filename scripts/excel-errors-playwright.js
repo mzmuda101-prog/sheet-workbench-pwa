@@ -13,6 +13,7 @@
 //   6. tryb EN: angielskie nazwy w widoku, wpis „#DIV/0!” = błąd, „#DZIEL/0!” = tekst.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

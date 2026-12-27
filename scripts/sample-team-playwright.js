@@ -9,6 +9,7 @@
 //   4. plik przykładu przechodzi walidator Office (gdy jest .NET).
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 const fs = require("fs");

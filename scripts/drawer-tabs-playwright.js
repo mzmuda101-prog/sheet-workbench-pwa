@@ -13,6 +13,7 @@
 //   7. komputer (pasek ikon, ≥1024 px): zakładek nie ma (atrybut hidden, nie tylko CSS), panel jak dawniej.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE_NAME = process.env.ENGINE === "webkit" ? "webkit" : "chromium";

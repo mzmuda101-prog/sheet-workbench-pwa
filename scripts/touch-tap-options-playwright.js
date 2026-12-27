@@ -11,6 +11,7 @@
 //   3. szybkie szukanie: stuknięcie w token „@notatka:” wstawia go, fokus zostaje w polu.
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const { makeEntryFixture } = require("./entry-fixture");
 const path = require("path");

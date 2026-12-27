@@ -7,6 +7,7 @@
 // Każde otwarcie: pierwszy plik w karcie, po pliku o innym motywie i systemie dat, z powrotem. Czytnik główny i zapasowy.
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/). ENGINE=webkit.
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const JSZip = require("../lib/jszip.min.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

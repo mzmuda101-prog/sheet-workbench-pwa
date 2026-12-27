@@ -2338,13 +2338,15 @@ function excelFileRowHeight(row) {
   // Nowy silnik (przewijanie wirtualne) też dostaje tę wysokość (2026-11-02): traktuje ją jak szacunek
   // i mierzy narysowane wiersze (swbFixedRowHeight bierze tylko WŁASNE wysokości z pliku).
   if (Array.isArray(row.display) && row.display.some((d) => typeof d === "string" && d.includes("\n"))) return 0;
-  return swbScaleRowPx(Math.max(18, (pt * 96) / 72), swbRowScale());
+  return swbScaleRowPx(Math.max(ROW_MIN_PX, (pt * 96) / 72), swbRowScale());
 }
 
+// Najniższy wiersz: tak samo przy przeciąganiu i po wczytaniu, inaczej wiersz ściągnięty niżej po powrocie na arkusz odskakiwał.
+const ROW_MIN_PX = 18;
 function toPixelHeight(meta) {
   if (!meta || typeof meta !== "object") return null;
-  if (Number.isFinite(meta.hpx)) return Math.max(18, Math.round(meta.hpx));
-  if (Number.isFinite(meta.hpt)) return Math.max(18, Math.round((meta.hpt * 96) / 72));
+  if (Number.isFinite(meta.hpx)) return Math.max(ROW_MIN_PX, meta.hpx);
+  if (Number.isFinite(meta.hpt)) return Math.max(ROW_MIN_PX, (meta.hpt * 96) / 72);
   return null;
 }
 

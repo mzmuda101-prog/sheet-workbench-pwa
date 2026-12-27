@@ -19,6 +19,7 @@
 //   7. bez błędów strony i natywnych okien.
 
 const { chromium, webkit } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

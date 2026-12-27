@@ -31,6 +31,7 @@
 // test-impact: bez śledzenia CSS (setki klatek przewijania — śledzenie reguł wydłużało krok z ~25 do ~80 s)
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const tableSettled = require("./table-settled");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";

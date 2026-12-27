@@ -10,6 +10,7 @@
 //   XLSX_DIR="/ścieżka/do/plików" node scripts/formula-shape-cache-playwright.js
 
 const { chromium } = require("playwright");
+require("./evaluate-reply.cjs");
 const fs = require("fs");
 const path = require("path");
 

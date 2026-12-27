@@ -3,6 +3,7 @@
 //   node scripts/safe-save-playwright.js     ENGINE=webkit …     MOBILE=1 …     SHOTS=katalog …
 
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const XLSX = require("../lib/xlsx.full.min.js");
 const JSZip = require("../lib/jszip.min.js");
 
@@ -61,6 +62,9 @@ const book = async (rows) => {
         D.picks.push(o.suggestedName);
         const name = D.next || o.suggestedName;
         D.next = null;
+        const during = D.during;
+        D.during = null;
+        if (during) await during();
         if (name === "błąd") throw new DOMException("brak kliknięcia", "SecurityError");
         if (name === "anuluj") throw new DOMException("x", "AbortError");
         D.files[name] = new Uint8Array(0);
@@ -210,6 +214,28 @@ const book = async (rows) => {
   await click(page, "Anuluj"); await finished(page);
   await page.evaluate(() => { D.readOnly = false; });
 
+  // przy wyborze miejsca otwiera się inny plik, a wskazany jest oryginał: treść wraca i nikt nie pyta już o pierwszy plik
+  await fresh(page);
+  await page.evaluate((b) => { D.next = "umowa.xlsx"; D.during = async () => { T.fixZip(); setDirtyState(false); await T.load(b, "drugi.xlsx", true); T.breakZip(); setDirtyState(true); }; }, B);
+  await start("saveWorkbookAs"); await dialog(page); await click(page, "Zapisz jako kopię");
+  await page.waitForFunction(() => D.opened.length === 1 && (!window.saving || document.querySelector(".app-dialog-lossy")));
+  ok("oryginał wskazany po otwarciu innego pliku: treść wraca, bez pytania o stary plik", await page.evaluate(([a, b]) => [T.same("umowa.xlsx", a), T.same("drugi.xlsx", b), document.querySelectorAll(".app-dialog-lossy").length, hasUnsavedChanges], [A, B]), [true, true, 0, true]);
+  if (await page.locator(".app-dialog-lossy").count()) await click(page, "Anuluj");
+  await finished(page);
+
+  // makra: kopia .xlsx składa się drugi raz, a wpis z tej chwili nie wchodzi do pliku, który trafia na dysk po „Zapisz mimo to”
+  await macro();
+  await page.evaluate(() => {
+    D.next = "makra.xlsm";
+    const idle = swbFormulaWhenIdle;
+    let n = 0;
+    window.swbFormulaWhenIdle = async (...a) => { const r = await idle(...a); if (++n === 2) { window.swbFormulaWhenIdle = idle; T.edit(); workbook.Sheets.Dane.B2.v = 500; pendingEdits.Dane.B2.v = 500; } return r; };
+  });
+  await start("saveWorkbook"); await click(page, "Zapisz"); await dialog(page); await click(page, "Zapisz jako kopię");
+  await page.waitForFunction(() => D.opened.length === 1 && document.querySelector(".app-dialog-lossy"));
+  await click(page, "Zapisz mimo to"); await finished(page);
+  ok("wpis między dwoma składaniami, „Zapisz mimo to”: na dysku starszy stan, więc dalej niezapisane", await page.evaluate(() => [XLSX.read(D.files["makra.xlsm"]).Sheets.Dane.B2.v, hasUnsavedChanges]), [99, true]);
+
   // plik z makrami, a okno wyboru miejsca zawodzi: pobiera się kopia .xlsx, nie treść .xlsm
   await macro();
   await page.evaluate(() => { D.next = "błąd"; });
@@ -237,6 +263,32 @@ const book = async (rows) => {
     await p2.evaluate(() => { window.saving = saveWorkbookAs().then(() => { window.saving = null; }); });
     await p2.locator("#saveAsModal button[type=submit]").click();
   };
+  // „Zapisz” w pytaniu przed otwarciem innego pliku czeka na nazwę, a potem otwiera ten plik
+  const modal = p2.locator("#saveAsNameInput:focus");
+  const swap = async (b, name) => {
+    await p2.evaluate(([x, n]) => { window.opened = null; handleFile(new File([T.bytes(x)], n)).then((r) => { window.opened = [!!r, currentFileName, hasUnsavedChanges]; }); }, [b, name]);
+    await click(p2, "Zapisz"); await modal.waitFor();
+  };
+  const opened = () => p2.waitForFunction(() => window.opened).then((h) => h.jsonValue());
+  await p2.evaluate(async (b) => { await T.load(b, "umowa.xlsx", false); T.edit(); }, A);
+  await swap(B, "drugi.xlsx");
+  await p2.keyboard.press("Escape");
+  ok("Zapisz przed otwarciem innego pliku, nazwa anulowana: zostaje stary plik i zmiany", [await opened(), downloads.length], [[false, "umowa.xlsx", true], 0]);
+  const first = p2.waitForEvent("download");
+  await swap(B, "drugi.xlsx");
+  ok("Zapisz przed otwarciem innego pliku: bez podania nazwy nic się nie otwiera", await p2.evaluate(() => [window.opened, currentFileName]), [null, "umowa.xlsx"]);
+  await p2.locator("#saveAsModal button[type=submit]").click();
+  const swapped = await first;
+  ok("Zapisz przed otwarciem innego pliku: pobrany pierwszy ze zmianą, otwarty drugi", [await opened(), swapped.suggestedFilename(), XLSX.read(require("node:fs").readFileSync(await swapped.path())).Sheets.Dane.B2.v], [[true, "drugi.xlsx", false], "umowa_edited.xlsx", 99]);
+  await p2.evaluate(async (b) => { await T.load(b, "umowa.xlsx", false); T.edit(); }, A);
+  await p2.evaluate(() => { window.saving = Promise.all([saveWorkbook(), saveWorkbook()]).then(() => { window.saving = null; }); });
+  await modal.waitFor(); await p2.keyboard.press("Escape"); await finished(p2);
+  ok("po anulowaniu kolejka działa, a podwójne Zapisz pyta o nazwę raz", await p2.locator("#saveAsModal:not(.hidden)").count(), 0);
+  // odświeżenie strony zaraz po pobraniu mogłoby je przerwać, więc po „Zapisz” czeka na drugie kliknięcie
+  await p2.evaluate(async (b) => { setDirtyState(false); await T.load(b, "umowa.xlsx", false); T.edit(); window.saving = confirmReloadWithUnsaved().then((r) => { window.reload = r; window.saving = null; }); }, A);
+  await click(p2, "Zapisz"); await modal.waitFor(); await p2.locator("#saveAsModal button[type=submit]").click(); await finished(p2);
+  ok("Zapisz przed odświeżeniem aplikacji: zapisane, strona się jeszcze nie odświeża", await p2.evaluate(() => [window.reload, hasUnsavedChanges]), [false, false]);
+  downloads.length = 0;
   await p2.evaluate(async (b) => { await T.load(b, "umowa.xlsx", false); T.edit(); T.breakZip(); }, A);
   await saveAs();
   const e = await dialog(p2);

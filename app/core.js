@@ -908,7 +908,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.00";
+const APP_BUILD_VERSION = "v1.17.01";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1273,7 +1273,8 @@ function syncDocumentTitle() {
 // dalej edytować. Bez niego „Zapisano” gasiło też zmiany wpisane PO zbudowaniu pliku
 // (brak ostrzeżenia przy zamknięciu, a drafts.js kasował szkic z tymi zmianami).
 let dirtyEpoch = 0;
-let savedBuildEpoch = 0;
+/** Złożony plik → stan zmian z chwili składania. Przy każdym pliku osobno, bo zapis awaryjny .xlsm składa plik dwa razy, a na dysk może trafić ten starszy. @type {WeakMap<object, { epoch: number, changed: any }>} */
+const savedBuilds = new WeakMap();
 function setDirtyState(isDirty) {
   if (isDirty) dirtyEpoch++;
   hasUnsavedChanges = !!isDirty;
@@ -1282,12 +1283,16 @@ function setDirtyState(isDirty) {
   if (typeof appFrame !== "undefined") appFrame.syncSave(); // „Zapisz” w nagłówku + liczba zmian
 }
 
-// Po udanym zapisie: czysto tylko, jeśli od zbudowania pliku nic się nie zmieniło.
-function markSavedAfterBuild() {
+// Po udanym zapisie `data`: czysto tylko, jeśli od zbudowania TEGO pliku nic się nie zmieniło.
+function markSavedAfterBuild(data) {
+  const build = savedBuilds.get(data);
   swbSavedOver = true;
-  if (dirtyEpoch === savedBuildEpoch) swbStructureDirty = false;
-  setDirtyState(dirtyEpoch !== savedBuildEpoch);
-  if (typeof swbChangedSavedNow === "function") swbChangedSavedNow();
+  if (build && dirtyEpoch === build.epoch) {
+    swbStructureDirty = false;
+    setDirtyState(false);
+  } else setDirtyState(true); // na dysk trafił starszy stan; także gdy już „niezapisane”, bo to zamawia nowy szkic (Cofnij w trakcie zapisu mógł go skasować)
+  if (typeof swbChangedSavedNow === "function") swbChangedSavedNow(build?.changed);
+  if (typeof appFrame !== "undefined") appFrame.syncSave();
 }
 // Zmiana arkuszy (dodaj / zmień nazwę / usuń, sheet-ops-ui.js) jest już w pliku w pamięci, więc nie ma
 // jej w pendingEdits — ta flaga trzyma „niezapisane” do zapisu albo otwarcia innego pliku.

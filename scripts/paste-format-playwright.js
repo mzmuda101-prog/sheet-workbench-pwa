@@ -14,6 +14,7 @@
 //   6. format trafia do zapisu (pendingEdits[...].fmt), menu ma obie pozycje.
 
 const playwright = require("playwright");
+require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const path = require("path");
 
