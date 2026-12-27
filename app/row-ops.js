@@ -769,7 +769,7 @@ const swbRowOps = (() => {
     });
     // pustych pojemników x14 Excel nie przyjmuje (nie otwiera pliku)
     for (const tag of ["x14:sparklines", "x14:sparklineGroup", "x14:sparklineGroups", "x14:conditionalFormattings", "ext", "extLst"]) {
-      if (out !== xml) out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?(?<!/)>\\s*</${tag}>`, "g"), "");
+      if (out !== xml) out = out.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>\\s*</${tag}>`, "g"), "");
     }
     return out;
   }
