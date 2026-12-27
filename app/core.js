@@ -792,7 +792,7 @@ let swbAutoFillOn = true; // formuły/wygląd w nowych wierszach i kolumny oblic
 let cellStyleSmartWidths = true; // true = dopasuj do większości (p90, przycina skrajnie długie); false = zmieść wszystko
 let currentDxfs = [];        // [{fontColor, fillColor}] z xl/styles.xml <dxfs>
 let currentCFRules = null;   // Map<sheetName, Array<block>> z <conditionalFormatting>
-let cfEvalCache = new Map(); // Map<sheetName, Map<cellRef, {fontColor?, fillColor?}>>
+let cfEvalCache = new Map(); // Map<sheetName, cfSheetColors(sheetName)> — tylko otwarty arkusz
 // Tabele Excela: nazwa(lower) -> { columns: { nazwaKol(lower): absColIndex } }. Z xl/tables/*.xml.
 // Do rozwijania odwołań strukturalnych w formułach (np. Tabela[[#This Row],[od]]) przy
 // odświeżaniu formuł zależnych od TODAY().
@@ -908,7 +908,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.01";
+const APP_BUILD_VERSION = "v1.17.03";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
