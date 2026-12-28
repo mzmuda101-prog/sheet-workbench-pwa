@@ -269,7 +269,8 @@ const swbCfRules = (() => {
     }
   }
 
-  return { STYLES, apply, describe, sigOf, sqrefOf, _sheetTree: sheetTree, _parse: parse };
+  // xml: czytnik XML z pozycjami w tekście, z niego korzystają też wykresy (charts-file.js)
+  return { STYLES, apply, describe, sigOf, sqrefOf, xml: { parse, all, attr, splice, textOf }, _sheetTree: sheetTree, _parse: parse };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbCfRules;
