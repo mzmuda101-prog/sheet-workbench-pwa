@@ -1292,7 +1292,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     buildSheetTabs();
     // panel-nakładka (iPad pionowo, 769–1023 px) otwarty od startu zasłaniał pół tabeli po wczytaniu
     // pliku bez stuknięcia obok (np. otwarcie z systemu) — testerzy AI 2026-12-11
-    if (typeof sidebarIsDrawer === "function" && sidebarIsDrawer() && isSidebarOpen()) setSidebarOpen(false);
+    if (!opts.reopen && typeof sidebarIsDrawer === "function" && sidebarIsDrawer() && isSidebarOpen()) setSidebarOpen(false);
     currentWorkbookStats = collectWorkbookStats(workbook, file.name);
     if (typeof swbFormulaPrewarm === "function") swbFormulaPrewarm(); // indeks formuł w tle — pierwsza edycja bez czekania
     if (typeof swbFormulaRecalcUncached === "function") swbFormulaRecalcUncached(); // formuły bez wyniku w pliku — jak Excel przy otwarciu

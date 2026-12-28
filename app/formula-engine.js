@@ -2881,7 +2881,7 @@
     makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow, plTextFormatToEn,
     parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, isEngineSupported, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
-    jsDateToSerial, dateSerial, generalText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, isLikelyTypo, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
+    jsDateToSerial, dateSerial, generalText, parseNumberText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, isLikelyTypo, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.FormulaEngine = api;

@@ -399,7 +399,7 @@ const swbRowOpsUi = (() => {
     document.addEventListener("keydown", onKey);
   }
 
-  return { init, run, reselect, kept, holdKept, items, cellMenuItems, openMenu, closeMenu };
+  return { init, run, target, undoToast, reselect, kept, holdKept, items, cellMenuItems, openMenu, closeMenu };
 })();
 
 document.addEventListener("DOMContentLoaded", () => swbRowOpsUi.init());
