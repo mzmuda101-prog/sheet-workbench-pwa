@@ -50,7 +50,20 @@ const swbRail = (() => {
     }
     titleEl.hidden = !on;
     titleEl.textContent = on ? (current.title ? tr(current.title) : panelTitle(current.panels[0])) : "";
-    btns.forEach((b) => b.setAttribute("aria-pressed", String(on && isOpen() && current.key === b.dataset.rbRail)));
+    syncButtons();
+  }
+
+  // stan otwarty na przyciskach szyny i na przyciskach wstążki otwierających panel
+  function syncButtons() {
+    const open = !!current && ribbonOn() && isOpen();
+    btns.forEach((b) => {
+      const v = String(open && current.key === b.dataset.rbRail);
+      b.setAttribute("aria-pressed", v);
+      b.setAttribute("aria-expanded", v);
+    });
+    document.querySelectorAll(".rb-btn[data-rb-panel]").forEach((/** @type {HTMLElement} */ b) => {
+      b.setAttribute("aria-expanded", String(open && current.panels.includes(b.dataset.rbPanel)));
+    });
   }
 
   // Jeden panel (albo komplet z szyny) — otwiera panel boczny tą samą drogą co pasek ikon.
@@ -93,7 +106,7 @@ const swbRail = (() => {
     if (key && (sidebar.contains(document.activeElement) || document.activeElement === document.body)) {
       btns.find((b) => b.dataset.rbRail === key)?.focus();
     }
-    btns.forEach((b) => b.setAttribute("aria-pressed", "false"));
+    syncButtons();
     clearTimeout(releaseTimer);
     releaseTimer = setTimeout(() => { if (!isOpen()) { current = null; apply(); } }, 320);
   }).observe(root, { attributes: true, attributeFilter: ["class"] });

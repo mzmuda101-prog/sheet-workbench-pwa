@@ -396,6 +396,7 @@ var frameCompact = (() => {
     const t0 = /** @type {Element} */ (e.target);
     if (!t0 || !t0.closest) return;
     if (t0.closest(".sidebar, .sidebar-rail, .app-menu, .modal, .cell-menu, .fx-suggest, .toast-container, .qs-live, .sheet-picker-overlay, #cellTooltip")) return;
+    if (t0.closest('.rb-btn[data-rb-panel][aria-expanded="true"]')) return; // zamknie go jego własny klik
     closeFlyout();
   }, true);
 

@@ -530,6 +530,13 @@ let swbFormulaKeepsArrow = () => false;
   document.addEventListener("pointerdown", (e) => {
     if (!menu.hidden && !menu.contains(/** @type {Node} */ (e.target)) && e.target !== sumMore) closeSumMenu();
   }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || menu.hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSumMenu();
+    sumMore?.focus();
+  }, true);
   // Alt+= jak w Excelu (e.code — na polskiej klawiaturze Alt bywa AltGr przy literach, „=” jest bezpieczne)
   document.addEventListener("keydown", (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== "Equal") return;

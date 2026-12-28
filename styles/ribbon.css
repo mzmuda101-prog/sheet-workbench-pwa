@@ -995,3 +995,10 @@ body.rb-on.swb-nofile .main { margin-left: 0 !important; }
   body.ph-on .quick-search-popup .qs-operators-toggle::after { content: attr(data-short); }
   body.ph-on .quick-search-popup .smart-chips { margin-block: 8px 0; }
 }
+
+/* ── stan „otwarte” na przyciskach menu, list, okienek i paneli (spójnie: akcent) ── */
+:is(.rb-btn, .fmt-btn)[aria-expanded="true"],
+.tr-overlay .btn[aria-expanded="true"],
+body:is(.rb-on, .ph-on) .hero-sheet[aria-expanded="true"] { background: var(--accent-light); color: var(--accent); }
+.rb-btn[aria-expanded="true"] svg { color: var(--accent); }
+.rb-mode[aria-expanded="true"] { border-color: var(--accent); }
