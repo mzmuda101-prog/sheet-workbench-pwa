@@ -236,6 +236,7 @@
     return String(fontName).trim().toLowerCase() === n0.trim().toLowerCase();
   }
 
+  /** @param {any} cell @param {any} wb @param {Record<string, any> | null} [xfStyle] */
   function extractCellStyle(cell, wb, xfStyle = null) {
     const cellS = cell && cell.s && typeof cell.s === "object" ? cell.s : null;
     if (!cellS && !xfStyle) return null;

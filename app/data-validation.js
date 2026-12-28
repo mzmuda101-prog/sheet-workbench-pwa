@@ -15,7 +15,9 @@
    komórki) i cache'owane na regule. Reużywa globalnych: cfSheetPathsFromRels,
    decodeXmlEntities, XLSX, JSZip, workbook, currentTables. ───────────────── */
 
+/** @type {Map<string, any[]> | null} */
 let dvRulesBySheet = null; // Map<sheetName, Array<rule>>  (null = brak reguł)
+/** @type {Map<string, string> | null} */
 let dvNameRefs = null;     // Map<definedName, refString>
 
 function dvModeFromErrorStyle(es) {
@@ -194,6 +196,7 @@ function getCellDataValidation(sheetName, r, c) {
 }
 
 // Wczytaj reguły z całego skoroszytu (wołane przy otwarciu pliku, obok CF).
+/** @param {any} bytes @param {any} wb @param {any} [wasmMeta] */
 async function buildDataValidations(bytes, wb, wasmMeta = null) {
   dvRulesBySheet = null;
   dvNameRefs = new Map();

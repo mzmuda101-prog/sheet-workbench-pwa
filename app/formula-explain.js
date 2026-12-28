@@ -244,6 +244,7 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
   const lang = typeof currentLang === "string" ? currentLang : "pl";
   let ast;
   try { ast = FE.parse(String(text).replace(/^\s*=?/, "="), { lang }); } catch (e) { return { ok: false, error: e.message }; }
+  /** @type {{ refs: any[] }} */
   const ctx = { refs: [] };
   const cap = (x) => x.charAt(0).toLocaleUpperCase("pl") + x.slice(1);
   // Łańcuch JEŻELI(…; …; JEŻELI(…)) → kroki po kolei, zamiast jednego zdania na pół ekranu
@@ -281,6 +282,7 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
   }
   const seen = new Set();
   const refs = ctx.refs.filter((x) => (seen.has(x.addr) ? false : seen.add(x.addr))).slice(0, 12).map((x) => {
+    /** @type {string | number | boolean | Record<string, any> | null} */
     let value = null;
     const single = x.kind === "ref" || x.kind === "sref-row";
     if (single && evalCtx) {
@@ -296,6 +298,7 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
 }
 
 // ── okno ─────────────────────────────────────────────────────────────────────
+/** @type {HTMLDialogElement | null} */
 let swbExplainDialog = null;
 function swbExplainEnsureDialog() {
   if (swbExplainDialog) return swbExplainDialog;

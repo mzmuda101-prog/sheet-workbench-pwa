@@ -22,6 +22,7 @@ const swbRecent = (() => {
   let skipNext = false;
 
   // ── IndexedDB ──────────────────────────────────────────────────────────────
+  /** @type {Promise<any> | null} */
   let dbPromise = null;
   function db() {
     if (!dbPromise) {
@@ -122,6 +123,7 @@ const swbRecent = (() => {
   // ── otwieranie z listy ─────────────────────────────────────────────────────
   async function open(rec) {
     if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
+    /** @type {File | null} */
     let file = null;
     let handle = null;
     if (rec.handle && typeof rec.handle.requestPermission === "function") {

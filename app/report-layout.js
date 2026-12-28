@@ -105,6 +105,7 @@ const SwbReportLayout = (() => {
   // „Grupa jako wiersz”: każda wypełniona grupa pozycji = osobny wiersz wąskiej tabeli.
   // Pozycja bez żadnej grupy zostaje jednym wierszem (nic nie znika po cichu). Wiersz podsumowania
   // (row.total) nie rozpada się na grupy — wraca osobno w `totals`.
+  /** @param {any} grid @param {{ word: string, skipEmpty?: boolean, accept?: ((row: any, block: any) => boolean) | null }} opts */
   function toLong(grid, { word, skipEmpty = true, accept = null }) {
     const { fixed, rest, groups, fields } = grid;
     const names = [...fixed.map((c) => grid.names[c]), word, ...fields, ...rest.map((c) => grid.names[c])];
@@ -166,6 +167,7 @@ const SwbReportLayout = (() => {
     const pack = () => {
       const room = avail - sum(repeat, (c) => width(c).comfy);
       const bands = [];
+      /** @type {any[] | null} */
       let cur = null;
       let left = 0;
       const put = (chunk, w) => {
@@ -178,6 +180,7 @@ const SwbReportLayout = (() => {
         const min = sum(chunk.cols, (c) => width(c).min);
         if (comfy <= room || min <= room || chunk.cols.length === 1) { put(chunk, comfy); return; }
         // Jedna grupa szersza niż cała kartka: cięcie w środku to ostateczność, zawsze z numerem części.
+        /** @type {any[][]} */
         const pieces = [[]];
         let w = 0;
         chunk.cols.forEach((c) => {

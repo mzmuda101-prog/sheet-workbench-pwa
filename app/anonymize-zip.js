@@ -444,6 +444,7 @@ function swbAnonUnprefix(xml, ns) {
 async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
   const o = { ...SWB_ANON_ZIP_DEFAULTS, ...opts };
   const zip = await JSZip.loadAsync(bytes);
+  /** @type {{ cleaned: Record<string, number>, leaks: any[], warnings: string[], [k: string]: any }} */
   const report = { cleaned: {}, leaks: [], warnings: [] };
   const bump = (what, n = 1) => { if (n > 0) report.cleaned[what] = (report.cleaned[what] || 0) + n; };
   const rewrite = (s) => session.rewriteString(s);
@@ -888,6 +889,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     const xml = await swbAnonScanText(zip, path, unread);
     if (!xml) continue;
     unread.parts++;
+    /** @type {{ kind: string, sheet: string, items: any[] }} */
     const cellsEntry = { kind: "cells", sheet: sheetName, items: [] };
     const cells = []; // [adres, widoczny tekst, treść formuły i reszta komórki, czy ma formułę]
     const rest = swbAnonEachCell(xml, (ref, attrs, inner) => {
@@ -913,6 +915,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
       addItems(cellsEntry, inside.filter((t) => !shown.some((x) => x.toLowerCase() === t.toLowerCase())), { ref, header, inFormula: hasFormula });
     });
     // nagłówki osobno (struktura), dane osobno
+    /** @type {{ kind: string, sheet: string, structural: boolean, items: any[] }} */
     const hdr = { kind: "cells", sheet: sheetName, structural: true, items: [] };
     cellsEntry.items = cellsEntry.items.filter((it) => {
       const data = it.refs.filter((r) => !r.header);

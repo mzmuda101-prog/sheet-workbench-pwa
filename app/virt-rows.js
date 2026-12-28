@@ -397,7 +397,7 @@ const swbVirt = (() => {
   // Wiersz z otwartym edytorem nie może zniknąć z DOM (edytor = <input> w komórce).
   function editorIndex() {
     if (typeof activeCellEditor === "undefined" || !activeCellEditor || !activeCellEditor.td) return -1;
-    const tr = activeCellEditor.td.closest("tr[data-row-key]");
+    const tr = /** @type {HTMLElement | null} */ (activeCellEditor.td.closest("tr[data-row-key]"));
     return tr ? st.keyIndex.get(tr.dataset.rowKey) ?? -1 : -1;
   }
 

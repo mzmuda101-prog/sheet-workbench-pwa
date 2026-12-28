@@ -187,6 +187,7 @@ const swbSheetOpsUi = (() => {
   // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`;
   // state: stan z fileState, do którego należą `bytes` (Cofnij i Ponów); stay: układ arkusza się nie zmienił (reguły kolorów),
   // więc zostaje też przewinięcie i zaznaczenie.
+  /** @param {any} bytes @param {string} sheet @param {{ model?: boolean, keep?: { view: any, ops: any, anchor?: any } | null, shift?: any[], renamed?: string, state?: any, stay?: boolean }} [opts] */
   async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null, stay = false } = {}) {
     const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
     swbViews.save();
@@ -445,6 +446,7 @@ const swbSheetOpsUi = (() => {
   // kilka) albo wszystkie. Nazwy kolumn jak Excel trafiają do komórek nagłówka, potem tabela w pliku.
   // exact = zakres arkusza { s, e } (przycisk „Tylko zaznaczenie” w komunikacie): tabela dokładnie
   // na nim, pierwszy wiersz to nagłówek — jak Ctrl+T w Excelu na zaznaczeniu.
+  /** @param {{ s: { r: number, c: number }, e: { r: number, c: number } } | null} [exact] */
   async function formatAsTable(exact = null) {
     if (!workbook || !currentSheetName) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;

@@ -54,7 +54,9 @@ function fcSheetFor(name) {
 let fcBaseCtx = null;
 function fcContext(sheetName, r, c) {
   if (!fcBaseCtx || fcBaseCtx.wb !== workbook || fcBaseCtx.tablesSrc !== (typeof currentTables !== "undefined" ? currentTables : null)) {
+/** @type {Record<string, any> | null} */
     const boundsCache = new Map();
+/** @returns {Record<string, any>} */
     fcBaseCtx = {
       wb: workbook,
       tablesSrc: typeof currentTables !== "undefined" ? currentTables : null,
@@ -126,6 +128,7 @@ const FC_OOXML_VALID_ERRORS = new Set(["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", 
 let fcWasmWb = null;
 let fcWasmVersion = 0;
 /** @type {Map<string, Set<number>|null>|null} */
+/** @type {SwbWorkbook | null} */
 let fcWasmLoadedCols = null;
 /** @type {string[]|null} */
 let fcWasmLoadedSheets = null;
@@ -197,6 +200,7 @@ if (typeof window !== "undefined") {
 let fcIndex = null;
 const fcAstCache = new Map();
 
+/** @type {FcIndex | null} */
 function fcParseFile(f, r, c) {
   let e = fcAstCache.get(f);
   if (e === undefined) {
@@ -412,6 +416,7 @@ function fcBuildStep(budgetMs) {
   const t0 = performance.now();
   const end = t0 + budgetMs;
   while (b.sheetI < b.sheets.length) {
+/** @type {{ wb: SwbWorkbook, idx: FcIndex, sheets: string[], sheetI: number, refs: string[] | null, refI: number, ms: number } | null} */
     const sn = b.sheets[b.sheetI];
     const ws = b.wb.Sheets[sn];
     if (!b.refs) { b.refs = ws ? Object.keys(ws) : []; b.refI = 0; }
@@ -1679,6 +1684,7 @@ function swbFormulaTouched(sheet, r, c) {
   if (!FC || fcRecalcing) return;
   fcUncachedOnly = false;
   if (fcWasmWb === workbook) fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c });
+/** @type {Set<string> | null} */
   if (!fcPending) {
     fcPending = new Set();
     queueMicrotask(fcFlush);
@@ -1699,6 +1705,7 @@ function swbFormulaRecalcCells(keys, opts = {}) {
     fcPending = new Set();
     queueMicrotask(fcFlush);
     if (typeof cfRepaintAfterEdit === "function") queueMicrotask(cfRepaintAfterEdit);
+/** @type {string[] | null} */
   }
 }
 
@@ -1714,6 +1721,7 @@ function swbFormulaRecalcAll() {
     queueMicrotask(fcFlush);
     if (typeof cfRepaintAfterEdit === "function") queueMicrotask(cfRepaintAfterEdit);
   }
+/** @type {string[] | null} */
 }
 
 // Komórki zmieniono poza zwykłą edycją (przywrócona wersja robocza) — indeks od zera i wszystko od nowa.
@@ -1771,6 +1779,7 @@ function swbFormulaRecalcUncached() {
     const ws = workbook.Sheets[name];
     if (!ws) continue;
     for (const ref in ws) {
+/** @type {{ wb: SwbWorkbook, list: any[] } | null} */
       if (ref.charCodeAt(0) === 33) continue;
       const cell = ws[ref];
       if (!cell || !cell.f) continue;
@@ -2132,7 +2141,7 @@ function fcFlush() {
   // Zmiana, od której nie zależy nic liczonego z filtrem, zostawia jego wyniki w spokoju.
   const live = fcFilterKeys(idx);
   const touches = live.size ? order.some((key) => fcFilter.reach.has(key) || fcFilter.base.has(key) || /** @type {any} */ (idx.entries.get(key) || {}).inexact) : fcFilter.base.size > 0;
-  let done = { changedCount: 0, renderNeeded: false, rebuildNeeded: false, spillTouched: [] };
+  let done = { changedCount: 0, renderNeeded: false, rebuildNeeded: false, spillTouched: /** @type {any[]} */ ([]) };
   const run = () => { done = fcEvalOrder(fcTopoOrder(order, idx), idx); };
   let filtered = false;
   if (touches) filtered = fcWithoutFilter(idx, run); else run();
@@ -2259,6 +2268,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
         spans.forEach((g) => { for (let rr = g.s.r; rr <= g.e.r; rr++) for (let cc = g.s.c; cc <= g.e.c; cc++) if (rr !== r || cc !== c) undoCaptureCell(rr, cc - currentStartCol); });
       }
       const res = fcSpill(currentSheetName, r, c, anchor, m);
+    /** @type {any[][] | null} */
       let rebuild = false;
       res.changed.forEach(([rr, cc]) => {
         if (!fcRefreshRow(currentSheetName, rr, cc)) rebuild = true;
@@ -2438,6 +2448,7 @@ function swbTotalCells() {
   const inRow = new Set();
   const inCol = new Set();
   const rest = [];
+/** @type {{ ws: any, stamp: number, rows: any[] | null, n: number, set: Set<any> }} */
   const ask = (/** @type {number} */ r, /** @type {number} */ c) => {
     if (!swbIsTotalCell(currentSheetName, r, c)) return;
     set.add(r * 16384 + c);

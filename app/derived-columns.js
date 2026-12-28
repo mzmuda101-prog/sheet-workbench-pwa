@@ -222,6 +222,7 @@ function dcEvalLookup(A, ctx) {
 function dcGetSheetTable(sheetName, headerRow) {
   const cacheKey = sheetName + " " + headerRow;
   if (dcSheetTableCache.has(cacheKey)) return dcSheetTableCache.get(cacheKey);
+  /** @type {{ headers: any[], rows: any[] } | null} */
   let table = null;
   try {
     const sheet = (typeof workbook !== "undefined" && workbook && workbook.Sheets) ? workbook.Sheets[sheetName] : null;

@@ -420,7 +420,7 @@ function parseSheetCF(sheetXml, wb) {
         bottom: flag(re, "bottom"),
         aboveAverage: !re.hasAttribute("aboveAverage") || flag(re, "aboveAverage"),
         equalAverage: flag(re, "equalAverage"),
-        colorScale: null,
+        colorScale: /** @type {{ cfvos: any[], colors: any[] } | null} */ (null),
         _ast: {},
       };
       const cs = cfEl(re, "colorScale");
@@ -447,6 +447,7 @@ function cfSheetPathsFromRels(relsXml) {
   });
   return map;
 }
+/** @param {any} bytes @param {any} wb @param {Record<string, any> | null} [wasmMeta] */
 async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
   currentDxfs = [];
   currentCFRules = null;
@@ -784,7 +785,7 @@ function cfSheetColors(sheetName) {
     // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14), więc układamy reguły, nie bloki;
     // komórka bierze kolor z PIERWSZEJ pasującej. Przy równym priorytecie zostaje kolejność z pliku.
     ordered = (sheet && currentCFRules && currentCFRules.get(sheetName) || [])
-      .flatMap((block) => block.rules.map((rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
+      .flatMap((/** @type {any} */ block) => block.rules.map((/** @type {any} */ rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
   }
   function statsOf(block) {
     let st = stats.get(block);
@@ -951,6 +952,7 @@ function resolveStructuredRefs(formula, thisRow) {
       const lastBracket = innerS.match(/\[([^\[\]]+)\]\s*$/);
       if (lastBracket && lastBracket[1].trim()[0] !== "#") col = lastBracket[1].trim();
       if (!col) { const at = innerS.match(/@\s*\[?\s*([^\[\]@]+?)\s*\]?$/); if (at) col = at[1].trim(); }
+      /** @type {string | null} */
       if (!col) return whole;
       const colIdx = t.columns[col.toLowerCase()];
       if (colIdx == null) return whole;

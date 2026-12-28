@@ -30,8 +30,11 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const swbDrafts = (() => {
   let sessionId = newDraftId();
   let timer = 0;
+  /** @type {Promise<any> | null} */
   let saving = null;
+  /** @type {Uint8Array | null} */
   let storedBytes = null;
+  /** @type {{ size: number, lastModified: number } | null} */
   let stamp = null; // { size, lastModified } oryginału na dysku, gdy szkic powstał
   let persistAsked = false;
   let entryInDraft = false;
@@ -49,6 +52,7 @@ const swbDrafts = (() => {
   }
 
   // ── IndexedDB ──────────────────────────────────────────────────────────────
+  /** @type {Promise<any> | null} */
   let dbPromise = null;
   function db() {
     if (!dbPromise) {

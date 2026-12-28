@@ -480,6 +480,7 @@ const SwbAnon = (() => {
         else if (s.length === 9 && /^[4-8]/.test(s)) whole.phone9 = (whole.phone9 || 0) + 1;
       }
     }
+    /** @type {string | null} */
     let type = null;
     let share = 0;
     if (hint && hint !== "person") {
@@ -561,6 +562,7 @@ const SwbAnon = (() => {
     const words = [];
     tokens.forEach((tk, i) => { if (!/^\s+$/.test(tk) && tk) words.push({ w: tk, i }); });
     if (!words.length || words.length > 4) return null;
+    /** @type {{ tokens: string[], first: string | null, firstIdx: number, initialIdx: number, surInitialIdx: number, surnameIdx: number[], gender: string | null }} */
     const res = { tokens, first: null, firstIdx: -1, initialIdx: -1, surInitialIdx: -1, surnameIdx: [], gender: null };
     words.forEach(({ w, i }) => {
       const bare = w.replace(/[.,]$/, "");
@@ -1108,9 +1110,11 @@ const SwbAnon = (() => {
       return out + gap(str.slice(pos));
     }
     let surnameRe = null; // poznane nazwiska z pliku — ostatnia linia obrony w śladach poza komórkami
+    /** @type {RegExp | null} */
     const exactMap = new Map();
     const knownMap = new Map();
     let knownRe = null;
+    /** @type {RegExp | null} */
     let knownStale = false; // remember() po freezeKnown() (np. autorzy notatek przy czyszczeniu zipa)
     function remember(original, replaced) {
       const k = norm(original);

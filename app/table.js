@@ -329,6 +329,7 @@ function scrollTableHorizontally(dir) {
 // wymuszało ułożenie tabeli w środku zmian DOM, a WebKit układa całą tabelę po zmianie
 // jednej komórki: wpis pojawiał się z opóźnieniem (2026-10-15, iPhone). Strzałki NIE —
 // przy kilku krokach na klatkę odłożone przewinięcie dawało skoki widoku (virt-guard).
+/** @type {Record<string, any> | null} */
 let _cellScrollTarget = null;
 let _cellScrollFrame = 0;
 let _deferCellScrollDepth = 0;
@@ -541,10 +542,12 @@ function swbDropWidenedRange() {
   const known = selectedCellState?.rows;
   if (known && swbRangeRowKeys(focusedCellState, selectedCellState).some((key) => !known.has(key))) selectedCellState = null;
 }
+/** @type {Record<string, any> | null} */
 let swbMenuGuard = null; // { same, close } otwartego menu (swbKeepSelection w filter-bar.js)
 
 // Seria Tab jak w Excelu: Enter po niej wraca do kolumny, w której seria się zaczęła, wiersz niżej.
 // Pamiętamy komórkę, na której seria stoi; wybór innej komórki (klik, strzałka) kończy serię (setFocusedCell).
+/** @type {{ rowKey: string, start: number, at: number } | null} */
 let swbTabRun = null; // { rowKey, start, at }
 // move.skip = ruch bez wpisu (Tab w serii, Enter na zaznaczonej komórce), move.arrow = strzałka po wpisie
 function swbMoveAfterEntry(rowKey, col, move) {
@@ -570,6 +573,7 @@ function swbMoveAfterEntry(rowKey, col, move) {
 
 // Skąd kursor wszedł w scalenie: { rowKey, col } komórki, na której by stał, gdyby scalenia nie było. Wyjście wraca do tego
 // wiersza i kolumny. Kasuje to każdy inny wybór komórki (setFocusedCell bez keepLane).
+/** @type {{ rowKey: string, col: number } | null} */
 let swbMergeLane = null;
 
 // Scalenie, w którym leży komórka widoku: { top, left, bottom, right, endRow } albo null. Zakres taki, jaki rysują
@@ -898,6 +902,7 @@ function serializeRangeToTsv(rect) {
 // jest gorszy niż brak przycisku, więc kopiowanie zapisuje treść RÓWNIEŻ u nas.
 // Kolejność przy wklejaniu: najpierw system (bo user mógł skopiować coś w innej apce),
 // dopiero potem własny bufor — i mówimy wprost, z którego źródła poszło.
+/** @type {Record<string, any> | null} */
 let internalClipboard = null; // { tsv, rows, cols, ts, cells, file, sheet, inOs }; inOs = trafiło też do schowka systemu
 
 // Jedno miejsce zapisu komórki — używa tego i wklejanie, i wypełnianie zakresu.
@@ -987,6 +992,7 @@ async function copySelectionToClipboard({ quiet = false } = {}) {
 // Do chwili wklejenia nic się nie zmienia (przerywana ramka na źródle); Esc albo nowa kopia
 // anulują. Blok musi być prostokątem w ARKUSZU — po filtrze sąsiednie wiersze widoku nie
 // muszą być sąsiednimi wierszami pliku, a przenoszenie „dziurawego” bloku byłoby zgadywaniem.
+/** @type {Record<string, any> | null} */
 let swbCutSource = null; // { wb, sheet, startCol, r1, r2, c1, c2, clip }
 
 function swbCutValid() {
@@ -2216,6 +2222,7 @@ function getDisplayModel() {
 // wierszy (filtr, arkusz, wczytanie — nowa tablica viewRows). Odświeżenie danych bez nowego
 // sortowania (swbRefreshRows w workbook.js) przenosi pamięć na nową tablicę.
 // Pamięć trzyma rowIndex0 (tylko widok „wide”, gdzie jest unikalny i nie zmienia się po edycji).
+/** @type {{ src: any[], sig: string, pos: Map<number, number> } | null} */
 let swbRowOrderHold = null; // { src: viewRows, sig, pos: Map(rowIndex0 → pozycja) }
 function swbHoldRowOrder() {
   const m = currentDisplayModel;
@@ -2252,6 +2259,7 @@ function swbRowsInHeldOrder(rows, headers, pos) {
 // sortRows() pomiędzy = przebudowa tego samego układu (edycja, Wyczyść, Wklej, Wypełnij, przeliczenie,
 // swbRefreshRows): przewinięcie zostaje (renderTable). Sortowanie, zmiana reguł i filtr (nowa viewRows)
 // wracają na górę, jak przed pamięcią kolejności.
+/** @type {{ src: any[] | null, sig: string, resorted: boolean }} */
 let swbViewLayout = { src: null, sig: "", resorted: false };
 
 function renderActiveTable() {

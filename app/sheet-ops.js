@@ -66,6 +66,7 @@ const swbSheetOps = (() => {
         while (j < s.length) { if (s[j] === '"') { if (s[j + 1] === '"') { j += 2; continue; } break; } j++; }
         out += s.slice(i, j + 1); i = j + 1; continue;
       }
+      /** @type {string | null} */
       let sheet = null;
       let len = 0;
       const prev = i ? s[i - 1] : "";

@@ -313,11 +313,13 @@ function excelCellVisibleNow(cell) {
 // Powiększenie arkusza z pliku (<sheetView zoomScale>, Wymiary z Excela, ekran ≥ 768 px): arkusz zapisany
 // w 150% otwiera się w 150%, jak w Excelu. Zoom użytkownika zapamiętujemy i oddajemy przy arkuszu
 // w 100%; ręczna zmiana zoomu wygrywa (od niej nic się samo nie zmienia aż do kolejnego arkusza z zoomem).
+/** @type {string | null} */
 let excelAutoZoomPrev = null; // zoom użytkownika sprzed automatycznego (null = nic nie nadpisane)
 function applyExcelSheetZoom(sheetName) {
   if (!zoomLevelEl || !isExcelLayoutEnabled() || window.innerWidth < 768) return;
   const v = currentSheetViewBySheet.get(sheetName);
   const want = v && v.zoom && Math.abs(v.zoom - 1) > 0.04 ? v.zoom : null;
+  /** @type {string | null} */
   let target = null;
   if (want) {
     if (excelAutoZoomPrev == null) excelAutoZoomPrev = zoomLevelEl.value;
@@ -621,6 +623,7 @@ const sidebarDrawerMQ = typeof matchMedia === "function"
   : null;
 function sidebarIsDrawer() { return !sidebarDrawerMQ || sidebarDrawerMQ.matches; }
 
+/** @type {boolean | null} */
 let prevSidebarOpenState = null;
 function setSidebarOpen(open) {
   const shouldOpen = !!open;
@@ -856,7 +859,9 @@ function attachResizeHandlers() {
   // psuły płynne przewijanie na dotyku). W trakcie przeciągania aktualizujemy tylko szerokość
   // <col> / wysokość <tr> NA ŻYWO (bez przebudowy tabeli) — dzięki czemu uchwyt nie znika z DOM,
   // przechwycenie wskaźnika trwa i pointerup zawsze zwalnia resize (koniec „przyklejania się").
+  /** @type {{ kind: string, index: number, start: number, startSize: number, handle: HTMLElement, pointerId: number, prevManual: any } | null} */
   let active = null; // { kind, index, start, startSize, handle, pointerId }
+  /** @type {number | null} */
   let rafId = null;
 
   const colGroupCol = (i) => {
@@ -939,6 +944,7 @@ function attachResizeHandlers() {
 // przełącza apkę od razu). Pierwsze malowanie ustawia już app/theme-early.js w <head>.
 const themeSysMq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 function getThemePref() {
+  /** @type {string | null} */
   let pref = null;
   try { pref = localStorage.getItem(THEME_KEY); } catch { /* tryb prywatny */ }
   return pref === "dark" || pref === "light" ? pref : "system";
@@ -1207,6 +1213,7 @@ async function readWorkbookFile(bytes, name, isCsv) {
 
 async function handleFile(file, fileHandle = null, opts = {}) {
   if (!file) return;
+/** @param {any} file @param {FileSystemFileHandle | null} [fileHandle] @param {Record<string, any>} [opts] */
   if (!(await ensureXlsxLibs(true))) return; // dogrywa xlsx/jszip przy pierwszym użyciu
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
@@ -1214,6 +1221,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     let bytes = new Uint8Array(await file.arrayBuffer());
     let password = null;
     if (swbIsEncryptedOffice(bytes)) {
+    /** @type {string | null} */
       // Dalej idą jawne bajty, a `file` zostaje zaszyfrowany: z niego robi kopię „Ostatnio otwierane”.
       const sealed = bytes;
       if (typeof opts.password === "string") { // szkic: hasło podano już przy „Przywróć”
@@ -1545,7 +1553,7 @@ async function buildSampleWorkbookArrayBuffer() {
     { s: "Stan na", st: ST.kpiLabel }, { f: "TODAY()", n: serial(today), st: ST.dateBold },
   ];
   // Wiersz z etykietami cykli — scalony nad każdym blokiem (jak w prawdziwych arkuszach).
-  const cycleRow = prefixHeaders.map(() => null);
+  const cycleRow = prefixHeaders.map(() => /** @type {{ s?: string, st: number } | null} */ (null));
   for (let c = 0; c < CYCLES; c++) cycleRow.push({ s: `${c + 1} Cykl`, st: ST.cycle }, { st: ST.cycle }, { st: ST.cycle }, { st: ST.cycle });
   const mainRows = [
     [{ s: "Raport: Obieg zadań 2026", st: ST.title }],
@@ -1826,8 +1834,8 @@ async function loadSampleFile() {
 //  • Excel: liczby i daty jako prawdziwe liczby/daty, autofiltr, szerokości kolumn,
 //    arkusz „Info” z opisem zakresu.
 //  • PDF / druk: ten sam podgląd stron co Raport (marginesy, orientacja, „Pobierz PDF”).
-const exportModalEl = document.getElementById("exportModal");
-const exportColumnListEl = document.getElementById("exportColumnList");
+const exportModalEl = /** @type {HTMLElement} */ (document.getElementById("exportModal"));
+const exportColumnListEl = /** @type {HTMLElement} */ (document.getElementById("exportColumnList"));
 const EXPORT_PREFS_KEY = "swb-export-prefs";
 const EXPORT_FORMATS = ["csv", "xlsx", "pdf"];
 const EXPORT_SEPARATORS = { semicolon: ";", comma: ",", tab: "\t" };
@@ -2064,6 +2072,7 @@ function swbFocusBack(el, ...fallbacks) {
 let exportOpenerEl = null;
 
 function openExportModal() {
+/** @type {Element | null} */
   const model = exportModelOrNull();
   if (!model || !exportModalEl || !exportColumnListEl) return;
   exportPrefs = loadExportPrefs();
@@ -2656,6 +2665,7 @@ function queueSave(kind, work) {
 async function sealForSave(bytes, password) {
   if (password === null) return bytes;
   try {
+/** @param {Uint8Array | ArrayBuffer} bytes @param {string | null} password @returns {Promise<Uint8Array | ArrayBuffer>} */
     return await swbSeal(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), password);
   } catch (err) {
     toast(t("passwordSaveFailed"), "error", { details: err?.message });
@@ -2667,6 +2677,7 @@ async function sealForSave(bytes, password) {
 async function buildOutputBytes(ext, target = saveTarget()) {
   // Poczekaj na zakończenie aktywnego przeliczenia w Workerze (wyniki + zakresy tablic dynamicznych cell.F).
   if (typeof swbFormulaWhenIdle === "function" && !(await swbFormulaWhenIdle(30000))) toast(t("formulaSaveStillCalc"), "warning");
+/** @returns {Promise<Uint8Array | ArrayBuffer>} */
   target.check();
   // stan, który trafia do pliku (markSavedAfterBuild)
   const build = { epoch: dirtyEpoch, changed: typeof swbChangedBuilt === "function" ? swbChangedBuilt() : undefined };
@@ -2675,6 +2686,7 @@ async function buildOutputBytes(ext, target = saveTarget()) {
   let bytes = null;
   const wasmPatchReady = !!(typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).SWB_XLSX_WASM && /** @type {any} */ (globalThis).SWB_XLSX_WASM.patchXlsxAsync);
   if (originalFileBytes && typeof buildPatchedXlsx === "function" && (typeof JSZip !== "undefined" || wasmPatchReady)) {
+  /** @type {Uint8Array | ArrayBuffer | null} */
     try {
       // grow: dane urosły w dół (nowe wiersze) → tabele, filtry, CF i listy wyboru rosną razem z nimi
       const grow = typeof swbRowGrow !== "undefined" ? swbRowGrow.growInfo() : null;
@@ -2686,7 +2698,7 @@ async function buildOutputBytes(ext, target = saveTarget()) {
     target.check();
   }
   const lossy = !bytes && !!originalFileBytes && hasPartsToLose(originalFileBytes);
-  if (!bytes) bytes = swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true }));
+  if (!bytes) bytes = /** @type {ArrayBuffer} */ (swbFormulaForFile(() => XLSX.write(swbCellsForWrite(workbook), { bookType: ext, type: "array", cellStyles: true })));
   // po anonimizacji „w otwartym pliku” każdy zapis czyści też ślady poza komórkami (anonymize-ui.js)
   if (cleanup) bytes = await swbAnon.cleanOnSave(bytes, cleanup);
   target.check();
@@ -2704,6 +2716,7 @@ const SAVE_SHOW_BYTES = 2e6;
 async function buildForSave(ext, target) {
   if (document.body.getAttribute("aria-busy") === "true") return buildOutputBytes(ext, target); // znak pracy należy do trwającego wczytywania
   const big = (originalFileBytes?.length || 0) > SAVE_SHOW_BYTES;
+/** @returns {Promise<Uint8Array | ArrayBuffer>} */
   setLoading(true, t("savingFile"), { mode: "file", ...(big ? { delay: 0 } : {}) });
   const token = _loadingToken;
   try {
@@ -2719,7 +2732,9 @@ const lossyCopyName = (name) => `${name.replace(/\.[^.]+$/, "").replace(/_(edite
 let lossyOriginal = null; // { file, handle } — oryginał po zapisaniu kopii: dalej nie wolno go nadpisać kopią
 let lossyAcceptedHandle = null; // plik już zapisany awaryjnie za zgodą: kolejny zapis nic więcej nie zabierze
 
+/** @type {{ file: number, handle: FileSystemFileHandle } | null} */
 // Pytanie przed zapisem awaryjnym. „copy” | „force” (tylko przy nadpisywaniu) | null = nic nie zapisuj.
+/** @type {FileSystemFileHandle | null} */
 /** @param {"overwrite" | "as" | "download"} kind @param {string} name @param {ReturnType<typeof saveTarget>} target */
 async function askLossySave(kind, name, target) {
   if (document.querySelector(".app-dialog-lossy")) return null; // drugie „Zapisz” w trakcie składania
@@ -2892,6 +2907,7 @@ async function tryDownloadFallback(name, ext, data, target) {
 let saveInPlaceConfirmedHandle = null;
 function saveWorkbook() { return queueSave("save", saveWorkbookNow); }
 async function saveWorkbookNow() {
+/** @type {FileSystemFileHandle | null} */
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
@@ -2906,6 +2922,7 @@ async function saveWorkbookNow() {
     let data = null;
     try {
       if (handle !== saveInPlaceConfirmedHandle) {
+    /** @type {Uint8Array | ArrayBuffer | null} */
         if (!(await appConfirm(t("saveInPlaceWarn"), { title: t("saveInPlaceTitle"), okLabel: t("saveInPlaceOk") }))) return;
         target.check();
         saveInPlaceConfirmedHandle = handle;
@@ -2939,13 +2956,15 @@ async function saveWorkbookNow() {
 
 // Modal nazwy pliku dla fallbacku "Zapisz jako…" bez FSA (zamiast window.prompt,
 // który łamie dark mode i wygląda obco na iPadzie, gdzie reszta appki ma dedykowany UX).
-const saveAsModalEl = document.getElementById("saveAsModal");
+const saveAsModalEl = /** @type {HTMLElement} */ (document.getElementById("saveAsModal"));
 const saveAsFormEl = document.getElementById("saveAsForm");
-const saveAsNameInputEl = /** @type {HTMLInputElement | null} */ (document.getElementById("saveAsNameInput"));
+const saveAsNameInputEl = /** @type {HTMLInputElement} */ (document.getElementById("saveAsNameInput"));
+/** @type {((name: string | null) => void) | null} */
 let saveAsResolve = null;
 let saveAsOpenerEl = null;
 
 function closeSaveAsModal(result) {
+/** @type {Element | null} */
   if (!saveAsModalEl) return;
   saveAsModalEl.classList.add("hidden");
   swbFocusBack(saveAsOpenerEl, "heroSaveBtn", "rbFileBtn");
@@ -3032,6 +3051,7 @@ async function saveWorkbookAsNow() {
     let data = null;
     try {
       target.check();
+    /** @type {Uint8Array | ArrayBuffer | null} */
       // Plik składamy przed wyborem miejsca (z tego samego powodu): błąd składania nie zostawia pustego pliku. Okno wyboru wymaga
       // świeżego kliknięcia (Chrome: do 5 s), więc tylko po dłuższym składaniu prosimy o nie jeszcze raz.
       // Format = ten, który podaliśmy pickerowi (zgodny z plikiem bazowym).
@@ -3093,7 +3113,9 @@ async function openWorkbookViaFsa() {
   let handle = null;
   let file = null;
   try {
+  /** @type {FileSystemFileHandle | null} */
     [handle] = await window.showOpenFilePicker({
+  /** @type {File | null} */
       types: FSA_FILE_TYPES,
       multiple: false,
     });
@@ -3165,6 +3187,7 @@ let sheetViewSeq = 0; // ostatnie wczytanie, po którym arkusz ma już swój wid
 let sheetLoadedName = null; // arkusz, którego wczytanie DOBIEGŁO końca (qsApplyOnSheet)
 loadBtn.addEventListener("click", () => {
   if (!isXlsxAvailable(true)) return;
+/** @type {string | null} */
   if (!workbook) {
     toast(t("chooseFileFirst"), "warning");
     log("Najpierw wybierz plik.", "warn");
@@ -3373,7 +3396,7 @@ function buildSegmentedFor(select) {
       const opts = Array.from(group.querySelectorAll('[role="radio"]'));
       const i = opts.indexOf(document.activeElement);
       if (i < 0) return;
-      let next = null;
+      /** @type {number | null} */ let next = null;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (i + 1) % opts.length;
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (i - 1 + opts.length) % opts.length;
       if (next === null) return;
@@ -3443,6 +3466,7 @@ function refreshQuickSearchSegments() {
 let lastQsPopupTriggerEl = null;
 
 function qsPopupFocusables() {
+/** @type {HTMLElement | null} */
   if (!quickSearchPopupEl) return [];
   return /** @type {HTMLElement[]} */ (Array.from(quickSearchPopupEl.querySelectorAll(
     "button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])"
@@ -3452,7 +3476,7 @@ function qsPopupFocusables() {
 
 function openQuickSearchPopup() {
   if (!quickSearchPopupEl || !quickSearchPopupInput) return false;
-  const active = document.activeElement;
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
   lastQsPopupTriggerEl = (active && active !== document.body && !quickSearchPopupEl.contains(active))
     ? active
     : null;
@@ -3505,6 +3529,7 @@ const qsContexts = [];
 let qsSheetCtxCache = null; // [EN] per-render cache — buildRows on foreign sheets is costly
 
 function qsBeginSheetCtxCache() { qsSheetCtxCache = new Map(); }
+/** @type {Map<string, any> | null} */
 function qsEndSheetCtxCache() { qsSheetCtxCache = null; }
 
 // [EN] Reuse baseRows on current sheet; one buildRows per foreign sheet per live render
@@ -3533,7 +3558,7 @@ function qsFirstNonEmptyCol(row, indexes) {
 // co applyFilters — z przełącznikami (tryb, odwrócenie), operatorami i „Kolumna:…".
 // `q` jest już znormalizowane (normalizeTermForMode); `count` = liczba pasujących WIERSZY.
 function qsScanSheet(sheetName, q, flags, perSheet) {
-  const res = { count: 0, hits: [] };
+  const res = { count: 0, hits: /** @type {any[]} */ ([]) };
   // Bieżący arkusz: DOKŁADNIE to, co zostanie po Enterze (swbBuildRowFilter — tokeny @notatka /
   // @wtoku / @dni>>30, filtr 2, daty, „Tylko z notatkami”, tryby auto z panelu).
   if (sheetName === currentSheetName && typeof swbBuildRowFilter === "function" && currentHeaders.length) {
@@ -3579,7 +3604,7 @@ function qsScanSheet(sheetName, q, flags, perSheet) {
 }
 
 function qsScanCurrentSheet(q, flags, perSheet) {
-  const res = { count: 0, hits: [] };
+  const res = { count: 0, hits: /** @type {any[]} */ ([]) };
   const f = swbBuildRowFilter({ query1: q, operators1: flags.operators, preview: true });
   const indexes = f.criteria[0].indexes;
   for (const row of baseRows) {
@@ -4302,6 +4327,7 @@ function setHeroPullProgress(p) {
   const reset = () => { topAnchorY = null; fired = false; setHeroPullProgress(0); };
   tableWrapEl.addEventListener("touchstart", (e) => {
     reset();
+  /** @type {number | null} */
     if (e.touches.length !== 1) return;
     if (tableWrapEl.scrollTop <= HERO_EXPAND_AT_TOP) topAnchorY = e.touches[0].clientY;
   }, { passive: true });
@@ -4362,6 +4388,7 @@ if (heroEl) {
       try { heroGripEl.setPointerCapture(e.pointerId); } catch (_) {}
     });
     heroGripEl.addEventListener("pointermove", (e) => {
+    /** @type {number | null} */
       if (dragStartY == null) return;
       const dy = e.clientY - dragStartY;
       if (Math.abs(dy) > 6) dragMoved = true;
@@ -4638,7 +4665,7 @@ document.querySelectorAll(".qs-flags").forEach((group) => {
   group.addEventListener("keydown", (/** @type {KeyboardEvent} */ e) => {
     const i = btns.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     if (i < 0) return;
-    let next = null;
+    /** @type {number | null} */ let next = null;
     if (e.key === "ArrowRight") next = (i + 1) % btns.length;
     if (e.key === "ArrowLeft") next = (i - 1 + btns.length) % btns.length;
     if (e.key === "Home") next = 0;
@@ -5163,6 +5190,7 @@ function gridCellAtPoint(x, y) {
   const td = el && el.closest ? /** @type {HTMLElement | null} */ (el.closest("#dataTable tr[data-row-key] > td[data-col-index]")) : null;
   if (!td || td.classList.contains("row-head")) return null;
   const col = parseInt(td.dataset.colIndex, 10);
+/** @type {{ rowKey: any, col: number, active: boolean, last: { x: number, y: number }, raf: number } | null} */
   return Number.isFinite(col) ? { rowKey: td.parentElement.dataset.rowKey, col } : null;
 }
 function dragSelAutoScroll() {
@@ -5231,6 +5259,7 @@ function getRowByKey(rowKey) {
   // „pre:N” = wiersz nad nagłówkiem (widok zaznaczenia, table.js swbSelView)
   if (rowKey.startsWith("pre:")) {
     const view = typeof swbSelView === "function" ? swbSelView() : null;
+/** @type {{ td: HTMLElement, input: HTMLInputElement, base: string | null, typing: boolean, book: any, sheet: string, commit: () => void, close: () => void, write: () => boolean } | null} */
     const i = view ? swbSelIndexOfKey(view, rowKey) : -1;
     return i >= 0 ? view.rows[i] : null;
   }
@@ -5275,6 +5304,7 @@ function createCellSuggestions(input, values, onPick, options = {}) {
   // UKŁAD WSPÓŁRZĘDNYCH (to był główny winowajca „podpowiedzi w dziwnym miejscu"):
   // getBoundingClientRect() zwraca pozycję względem WIDOCZNEGO obszaru (visual
   // viewport), ale `position: fixed` iOS kotwiczy do LAYOUT viewportu. Przy otwartej
+  /** @type {number | null} */
   // klawiaturze ekranowej te dwa układy rozjeżdżają się dokładnie o
   // visualViewport.offsetTop — zmierzone na iPhonie w symulatorze: lista lądowała
   // 100 px WYŻEJ, niż wyliczył kod, czyli nad komórką zamiast pod nią. Dlatego:
@@ -5575,6 +5605,7 @@ function createEmptyCellPaste(input) {
   };
   const endInteract = () => {
     if (interactTimer) clearTimeout(interactTimer);
+  /** @type {number | null} */
     interactTimer = setTimeout(() => { interacting = false; }, 250);
   };
 
@@ -5954,6 +5985,7 @@ function openCellEditor(td, options = {}) {
   } catch { dvRule = null; }
 
   td.classList.add("cell-editing");
+  /** @type {{ values: any[], mode: any, allowBlank: any } | null} */
   td.appendChild(input);
   // commit/close uzupełniane niżej (flushCellEditor potrzebuje ich przy przebudowie tabeli)
   activeCellEditor = { td, input, base: baseValue, typing: true, book: workbook, sheet: currentSheetName, commit: () => {}, close: () => {}, write: () => false };

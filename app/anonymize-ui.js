@@ -16,6 +16,7 @@
 
 // { session, opts, file } — czyszczenie śladów przy zapisie (tryb „w miejscu”). file = swbFileId, a nie obiekt skoroszytu: wstawienie wiersza,
 // Cofnij i inne operacje wczytują plik od nowa, a czyścić trzeba dalej.
+/** @type {SwbAnonCleanup | null} */
 let swbAnonPendingCleanup = null;
 
 const swbAnon = (() => {
@@ -358,6 +359,7 @@ const swbAnon = (() => {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   // ── stan okna ──
+  /** @type {Record<string, any> & { scan: Record<string, any> | null, plan: Record<string, any> | null, seed: number | null }} */
   const st = {
     scope: "sheet", filteredOnly: false, everything: false, columns: new Set(), key: "",
     methods: { ...SwbAnon.DEFAULT_METHODS }, colModes: {}, excluded: new Set(), included: new Set(),
@@ -433,11 +435,13 @@ const swbAnon = (() => {
       for (let c = rect.colMin; c <= rect.colMax; c++) cols.add(currentStartCol + c);
       return { sheets: [{ name, rows, cols, selection: true }] };
     }
+    /** @type {Set<number> | null} */
     let rows = null;
     if (st.filteredOnly && Array.isArray(viewRows)) {
       rows = new Set();
       viewRows.forEach((row) => { if (row && !row.isLongViewRow && Number.isInteger(row.rowIndex0)) rows.add(row.rowIndex0); });
     }
+    /** @type {Set<number> | null} */
     let cols = null;
     if (st.scope === "columns") {
       if (!st.columns.size) return { err: "noColumns" };
@@ -453,6 +457,7 @@ const swbAnon = (() => {
     if (sc.err) return { err: sc.err };
     SwbAnon.resetLearned();
     const compiled = SwbAnon.compileRules({ terms: lines(st.rules.terms), patterns: lines(st.rules.patterns), exceptions: lines(st.rules.exceptions) });
+    /** @type {Record<string, any>} */
     const result = { cols: [], cells: 0, formulas: 0, sheets: sc.sheets.length, compiled, protectedCells: new Set(), headerCells: new Set() };
     let total = 0;
     const plans = sc.sheets.map((s) => {
@@ -546,6 +551,7 @@ const swbAnon = (() => {
 
   // Numery pseudonimów już w pliku (po wcześniejszym przebiegu) — nowa osoba nie dostanie tego samego.
   // Pamięć na skoroszyt + stan danych: buildPlan leci przy każdej literze klucza.
+  /** @type {{ wb: any, stamp: any, lang: string, out: any } | null} */
   let reservedCache = null;
   function reservedPseudo() {
     const stamp = typeof sheetDataStamp !== "undefined" ? sheetDataStamp : 0;
@@ -683,6 +689,7 @@ const swbAnon = (() => {
     for (const [sheetName, list] of bySheet) {
       const ws = workbook.Sheets[sheetName];
       const isCur = sheetName === currentSheetName;
+      /** @type {SwbUndoStep} */
       const step = { workbook, sheet: sheetName, changes: [] };
       for (const ch of list) {
         const ref = XLSX.utils.encode_cell({ r: ch.r, c: ch.c });
@@ -732,6 +739,7 @@ const swbAnon = (() => {
   }
 
   // traces/noClean — warianty do testów (szukanie, który krok czyszczenia psuje plik)
+  /** @returns {Promise<{ bytes: any, report: Record<string, any> | null, leakTerms?: Set<string> }>} */
   async function buildCopyBytes(plan, traces = st.traces, noClean = false, target = saveTarget()) {
     const merged = {};
     Object.entries(pendingEdits || {}).forEach(([sn, cells]) => { Object.assign(pendingSheetEdits(sn, merged), cells); });
@@ -764,6 +772,7 @@ const swbAnon = (() => {
   async function cleanChain(bytes, chain, onStep = (/** @type {any} */ _step) => {}) {
     const leakTerms = new Set(), headerCells = new Set(), protectedCells = new Set(), cutLists = new Set(), cleaned = {};
     let out = null;
+    /** @type {{ bytes: any, report: Record<string, any>, leakTerms?: Set<string> } | null} */
     for (const x of chain) {
       (x.headerCells || []).forEach((k) => headerCells.add(k));
       (x.protectedCells || []).forEach((k) => protectedCells.add(k));
@@ -816,8 +825,10 @@ const swbAnon = (() => {
   // c: czyszczenie z chwili składania pliku (Cofnij w trakcie zapisu go nie zdejmie)
   async function cleanOnSave(bytes, c = swbAnonPendingCleanup) {
     if (!c || c.file !== swbFileId) return bytes;
+  /** @param {Uint8Array | ArrayBuffer} bytes @returns {Promise<Uint8Array | ArrayBuffer>} */
     let out = null;
     try {
+    /** @type {{ bytes: any, report: Record<string, any>, leakTerms?: Set<string> } | null} */
       const chain = pendingChain(c);
       out = await cleanChain(bytes, chain, (step) => { out = step; }); // gdy padnie dalszy przebieg, zostaje to, co już wyczyszczone
       if (out.report.warnings.includes("unresolvedSheets")) throw new Error("unresolvedSheets"); // części arkuszy nie znalazł, więc ich nie wyczyścił
@@ -853,6 +864,7 @@ const swbAnon = (() => {
   let modal = null;
   const R = {};
   function methodOptions(type) {
+  /** @type {HTMLElement | null} */
     const list = ["keep", "pseudo", "fake", "mask", "generalize", "redact", "remove", "hash"];
     if (type === "dob" || type === "custom" || type === "other") list.push("shift");
     return list;
@@ -1186,6 +1198,7 @@ const swbAnon = (() => {
   function openRestore() {
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     if (!restoreModal) {
+  /** @type {HTMLElement | null} */
       restoreModal = el("div", "modal hidden anon-modal anon-restore-modal");
       restoreModal.id = "anonRestoreModal";
       restoreModal.setAttribute("role", "dialog"); restoreModal.setAttribute("aria-modal", "true"); restoreModal.setAttribute("aria-labelledby", "anonRestoreTitle");
@@ -1287,6 +1300,7 @@ const swbAnon = (() => {
     if (typeof LocalAI === "undefined") return;
     if (st.aiBusy) { if (aiAbort) aiAbort.abort(); return; }
     const { texts } = freeTexts();
+  /** @type {AbortController | null} */
     if (!texts.length) return;
     if (!(await LocalAI.ensure({ reason: tx("aiReason") }))) return;
     st.aiBusy = true; st.aiMsg = "";
@@ -1885,7 +1899,7 @@ const swbAnon = (() => {
     setTimeout(() => toast(tx("toastDraftAnon"), "warning"), 600);
   }
 
-  return { open, close: closeModal, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: null, lastBytes: null };
+  return { open, close: closeModal, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: /** @type {Record<string, any> | null} */ (null), lastBytes: null };
 })();
 
 function swbAnonSyncLanguage() { swbAnon.syncPanel(); }

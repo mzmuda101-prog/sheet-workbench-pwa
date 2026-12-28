@@ -272,6 +272,7 @@
         continue;
       }
       // odwołanie z nazwą arkusza
+      /** @type {string | null} */
       let sheet = null;
       let sheetLen = 0;
       const sq = rest.match(RE_SHEET_QUOTED);
@@ -507,6 +508,7 @@
         // stała tablicowa: EN/plik {1,2;3,4} (kolumny ",", wiersze ";"),
         // PL {1\2;3\4} (kolumny "\", wiersze ";") — wyrocznia Excela PL.
         p++;
+        /** @type {any[][]} */
         const rows = [[]];
         for (;;) {
           const v = unary();
@@ -2592,11 +2594,13 @@
   // Jak functionsOf, ale pomija lokalne nazwy zmiennych związanych przez LET(...) i LAMBDA(...),
   // dzięki czemu wywołania np. LET(f; LAMBDA(x; x*2); f(5)) nie są mylone z nieznaną funkcją „F”.
   function unboundFunctionsOf(ast, bound = null, acc = new Set()) {
+  /** @param {any} ast @param {Set<string> | null} [bound] @param {Set<string>} [acc] */
     if (!ast || typeof ast !== "object") return acc;
     if (ast.t === "call") {
       if (!bound || !bound.has(ast.name)) acc.add(ast.name);
       if (ast.name === "LET" && ast.args.length >= 3) {
         const next = new Set(bound || []);
+        /** @type {Set<string>} */
         for (let i = 0; i + 1 < ast.args.length; i += 2) {
           unboundFunctionsOf(ast.args[i + 1], next, acc);
           if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
@@ -2604,6 +2608,7 @@
         unboundFunctionsOf(ast.args[ast.args.length - 1], next, acc);
       } else if (ast.name === "LAMBDA" && ast.args.length >= 1) {
         const next = new Set(bound || []);
+        /** @type {Set<string>} */
         for (let i = 0; i < ast.args.length - 1; i++) {
           if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
         }
@@ -2639,6 +2644,7 @@
   // isDateRef(odwołanie): czy komórka ma format daty. Wyrocznia Excela (2026-12-22, A2 i A3 = daty): =A2+1, =1+A2,
   // =A2, =MAX(A2:A3) dostają format daty; =A2-A3, =A2+A3, =A2*2, =JEŻELI.BŁĄD(A2+1;0) — Ogólny.
   function resultLooksLikeDate(ast, isDateRef = null) {
+  /** @param {any} ast @param {((ref: any) => boolean) | null} [isDateRef] */
     let n = ast;
     while (n && n.t === "paren") n = n.a;
     if (!n) return false;

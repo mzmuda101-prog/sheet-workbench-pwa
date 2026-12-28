@@ -618,7 +618,7 @@ function escapeXmlAttr(s) {
 function parseStyleElement(xml, name) {
   const open = String(xml || "").match(new RegExp(`^<((?:[\\w-]+:)?)${name}\\b([^>]*?)(\\/?)>`));
   if (!open) return { p: "", name, attrs: "", kids: {}, extra: [] };
-  const el = { p: open[1], name, attrs: open[2], kids: {}, extra: [] };
+  const el = { p: open[1], name, attrs: open[2], kids: {}, extra: /** @type {string[]} */ ([]) };
   if (open[3]) return el;
   const inner = xml.slice(open[0].length, xml.lastIndexOf("</"));
   const re = /<((?:[\w-]+:)?)([A-Za-z]+)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1\2>)/g;
@@ -1517,6 +1517,7 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
   // (zwykły zapis tekstu nie rusza styles.xml).
   const needsStyles = Object.values(edits || {}).some((cells) => cells && Object.values(cells).some((p) => p && (p.t === "d" || p.fmt)));
   let dateStyler = null;
+  /** @type {{ ensure(sIdx: any, ...rest: any[]): any, readonly changed: boolean, apply(xml: any): any } | null} */
   let stylesPath = null;
   let stylesXml = null;
   if (needsStyles) {

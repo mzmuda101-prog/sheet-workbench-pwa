@@ -115,6 +115,7 @@ let swbFormulaKeepsArrow = () => false;
   }
 
   // ── wskazywanie komórek ────────────────────────────────────────────────────
+  /** @type {{ input: HTMLInputElement, start: number, end: number, anchor: any } | null} */
   let point = null; // { input, start, end, anchor:{r,c}, sheet }
   function refFromTd(td) {
     const tr = td.parentElement;
@@ -181,6 +182,7 @@ let swbFormulaKeepsArrow = () => false;
     if (!/** @type {Element} */ (e.target).closest(".fx-suggest-item")) e.preventDefault();
   });
   document.body.appendChild(box);
+  /** @type {HTMLInputElement | null} */
   let boxInput = null;
   let items = [];
   let sel = 0;

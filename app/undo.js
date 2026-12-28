@@ -15,8 +15,11 @@
 // albo styl z oryginału zostają nietknięte. Ponów działa tak samo w drugą stronę.
 
 const UNDO_LIMIT = 100;
+/** @type {SwbUndoStep[]} */
 let undoStack = [];
+/** @type {SwbUndoStep[]} */
 let redoStack = [];
+/** @type {SwbUndoStep | null} */
 let undoOpenStep = null;
 let undoApplying = false;
 // Część AUTOMATYCZNA zmiany (row-grow.js: formuły i wygląd dopisane do nowego wiersza). Jak w Excelu
@@ -45,7 +48,7 @@ function undoSnapshot(sheetName, cellRef, rowIndex0, col, rowMap) {
   const pend = pendingEdits[sheetName];
   const pendingHas = !!pend && Object.prototype.hasOwnProperty.call(pend, cellRef);
   // autoDate: wynik formuły z tła jeszcze nie przyszedł i ma dostać format daty (formula-calc.js)
-  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: null, autoDate: fcWasmAutoDate.has(`${sheetName}\u0000${cellRef}`) };
+  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: /** @type {{ v: any, r: any, d: any, s: any } | null} */ (null), autoDate: fcWasmAutoDate.has(`${sheetName}\u0000${cellRef}`) };
   const row = rowMap ? rowMap.get(rowIndex0) : null;
   if (row) {
     snap.rowVals = {
@@ -171,6 +174,7 @@ function undoApplyStep(step) {
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
   const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
+  /** @type {SwbUndoStep} */
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });

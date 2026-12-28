@@ -1018,6 +1018,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 if ("serviceWorker" in navigator) {
+  /** @type {ServiceWorker | null} */
   let waitingServiceWorker = null;
   let refreshingForUpdate = false;
 

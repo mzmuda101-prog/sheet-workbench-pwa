@@ -48,3 +48,15 @@ declare var OOXML_REL_NS: string;
 declare var patchCommentsXml: any;
 declare var patchVmlXml: any;
 declare var SwbQuickWheel: any;
+// Stan aplikacji z core.js i undo.js. Pola znane z góry są nazwane, reszta jest `any`, ale samo `null` (nie ma pliku) tsc widzi.
+interface SwbWorkbook { SheetNames: string[]; Sheets: Record<string, any>; Props?: any; Workbook?: any; [key: string]: any }
+interface SwbDisplayModel { mode: string; headers: any[]; rows: any[]; [key: string]: any }
+interface SwbCellRef { rowKey: string; colIndex0: number; rows?: Set<string> | null }
+interface SwbUndoChange { cellRef: string; rowIndex0: number; col: number; absCol?: number; auto?: boolean; snap: any }
+interface SwbUndoStep {
+  workbook: SwbWorkbook | null; sheet: string; changes: SwbUndoChange[];
+  seen?: Set<string>; rowMap?: Map<number, any> | null; group?: SwbUndoStep[]; pair?: SwbUndoStep;
+  auto?: boolean; viewCols?: number; viewColsBack?: number; [key: string]: any;
+}
+// Czyszczenie śladów, które czeka na zapis po anonimizacji „w otwartym pliku” (anonymize-ui.js); `prev` = wcześniejszy przebieg.
+interface SwbAnonCleanup { session: any; opts: any; file: number; headerCells?: any; protectedCells?: any; prev: SwbAnonCleanup | null; restored?: boolean; said?: string }

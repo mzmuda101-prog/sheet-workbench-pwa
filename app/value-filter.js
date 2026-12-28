@@ -194,6 +194,7 @@ function swbColumnValues(/** @type {string} */ name) {
   return { list, cond, query, skipped: totals.size };
 }
 
+/** @type {((opts?: { focus?: boolean }) => void) | null} */
 let swbValuePanelClose = null; // zamknięcie otwartej listy (jest najwyżej jedna)
 
 function swbOpenValueFilter(/** @type {string} */ name, { keyboard = false } = {}) {
