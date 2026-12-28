@@ -114,7 +114,7 @@ const swbQuickWheel = (() => {
   /** Klucz przycisku wstążki = id polecenia w kole („rb-act-paste”, „rb-panel-panel-view”, „rb-rail-sort”, „rb-id-entryBtn”). */
   const rbKey = (/** @type {HTMLElement} */ b) => b.dataset.rbAct ? `rb-act-${b.dataset.rbAct}` : b.dataset.rbPanel ? `rb-panel-${b.dataset.rbPanel}` : b.dataset.rbRail ? `rb-rail-${b.dataset.rbRail}` : b.id ? `rb-id-${b.id}` : "";
   const RB_BUTTONS = "#rbCmds .rb-panel:not(.rb-cl) button, .rb-rail-btn[data-rb-rail]"; // karty „Uproszczonej” (klasyczne to klony tych samych przycisków)
-  const RB_SKIP = ".fmt-split-caret, .tb-menu-btn, .rb-nudge, .rb-tab, [aria-haspopup]"; // rozwijane menu i strzałki przewijania to nie polecenia
+  const RB_SKIP = ".fmt-split-caret, .tb-menu-btn, .rb-nudge, .rb-tab, [aria-haspopup]:not([aria-haspopup='dialog'])"; // rozwijane menu i strzałki przewijania to nie polecenia
   // Przyciski, które opisuje rejestr (POOL: pole `rb`) albo komórka poniżej (Kopiuj ma w kole jedno miejsce: komórka i zakres), nie są wykrywane drugi raz.
   const rbOverridden = new Set(/** @type {string[]} */ ([...POOL].map((c) => /** @type {any} */ (c).rb).filter(Boolean)).concat("rb-act-copy"));
   /** Ukryty (przycisk albo jego rodzic aż do karty), wyłączony albo odpięty od strony: wyszarzone w kole. */

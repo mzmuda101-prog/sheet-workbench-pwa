@@ -167,6 +167,13 @@ const swbRibbon = (() => {
   }
   phTabBtn?.addEventListener("click", () => (phSheet?.hidden ? openPhSheet() : closePhSheet()));
   document.getElementById("phSheetClose")?.addEventListener("click", () => { closePhSheet(); phTabBtn?.focus(); });
+  // Esc zamyka arkusz kart (menu otwarte nad nim łapią Esc wcześniej)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !phSheet || phSheet.hidden) return;
+    e.preventDefault();
+    closePhSheet();
+    phTabBtn?.focus();
+  });
   // przy otwartej klawiaturze (pasek cyfr widoczny, edycja komórki) rząd poleceń jedzie razem z paskiem cyfr
   function rideKeyBar(want) {
     const kb = document.querySelector(".key-bar");
@@ -420,7 +427,12 @@ const swbRibbon = (() => {
     const b = e.target.closest("[data-rb-act], [data-rb-panel]");
     if (!b) return;
     if (b.dataset.rbAct) ACTS[b.dataset.rbAct]?.(b);
-    else { closeMenus(); closePhSheet(); openPanel(b.dataset.rbPanel); }
+    else {
+      closeMenus(); closePhSheet();
+      // drugie kliknięcie tego samego przycisku zamyka panel; koło i paleta (click() z kodu) zawsze otwierają
+      if (e.isTrusted && b.getAttribute("aria-expanded") === "true" && typeof swbRail !== "undefined") swbRail?.close();
+      else openPanel(b.dataset.rbPanel);
+    }
   }
   rbCmds?.addEventListener("click", onCmd);
   root.addEventListener("click", (e) => { if (!rbCmds?.contains(/** @type {Node} */ (e.target))) onCmd(e); });
@@ -576,9 +588,12 @@ const swbRibbon = (() => {
   // Podpowiedzi tokenów i inne nakładki, które same łapią Esc (stopPropagation), zamykają się pierwsze.
   const qsWrap = document.getElementById("quickSearchWrap");
   qsWrap?.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !on || e.defaultPrevented && /** @type {HTMLElement} */ (e.target).id !== "quickSearch") return;
-    if (qsWrap.classList.contains("qs-expanded")) document.getElementById("qsMoreBtn")?.click();
-    if (qsWrap.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
+    if (e.key !== "Escape" || !(on || phOn) || e.defaultPrevented && /** @type {HTMLElement} */ (e.target).id !== "quickSearch") return;
+    const wasExpanded = qsWrap.classList.contains("qs-expanded");
+    if (wasExpanded) { e.preventDefault(); document.getElementById("qsMoreBtn")?.click(); }
+    const a = /** @type {HTMLElement} */ (document.activeElement);
+    // fokus na przycisku ⚙ zostaje na nim; z pola i jego opcji wychodzimy jak dotąd
+    if (qsWrap.contains(a) && a.id !== "qsMoreBtn") a.blur();
   });
 
   // ── panel boczny: otwórz sekcję (do etapu 3 — potem szyna z wysuwanym panelem) ──

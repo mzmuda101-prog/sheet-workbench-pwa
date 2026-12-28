@@ -2054,6 +2054,15 @@ function filterExportColumns() {
   });
 }
 
+// Po zamknięciu okna fokus wraca na przycisk, który je otworzył; gdy ten już zniknął
+// (ekran Plik albo menu zamknęły się same), na pierwszy widoczny z zapasowych.
+function swbFocusBack(el, ...fallbacks) {
+  const target = [el, ...fallbacks.map((id) => document.getElementById(id))]
+    .find((x) => x && x !== document.body && x.isConnected && x.getClientRects().length && !x.closest("[inert]"));
+  target?.focus({ preventScroll: true });
+}
+let exportOpenerEl = null;
+
 function openExportModal() {
   const model = exportModelOrNull();
   if (!model || !exportModalEl || !exportColumnListEl) return;
@@ -2080,6 +2089,7 @@ function openExportModal() {
     // Szukajka tylko przy wielu kolumnach — przy kilku zajmowałaby miejsce bez pożytku.
     search.classList.toggle("hidden", model.headers.length <= 10);
   }
+  exportOpenerEl = document.activeElement;
   renderExportScope(model);
   syncExportFormatUi();
   updateExportColCount();
@@ -2100,7 +2110,9 @@ function runExportAction() {
 }
 
 function closeExportModal() {
-  if (exportModalEl) exportModalEl.classList.add("hidden");
+  if (!exportModalEl || exportModalEl.classList.contains("hidden")) return;
+  exportModalEl.classList.add("hidden");
+  swbFocusBack(exportOpenerEl, "exportCsvBtn", "rbFileBtn", "appMenuBtn");
 }
 
 function getExportModalFocusables() {
@@ -2240,10 +2252,18 @@ function openSheetPicker() {
   if (!sheetPickerOverlayEl) return;
   sheetPickerOverlayEl.classList.remove("hidden");
   requestAnimationFrame(() => sheetPickerOverlayEl.classList.add("open"));
+  setSheetPickerExpanded(true);
+}
+
+function setSheetPickerExpanded(open) {
+  sheetPickerFabEl?.setAttribute("aria-expanded", String(open));
+  const hero = document.getElementById("heroSheetBtn");
+  if (hero?.hasAttribute("aria-expanded")) hero.setAttribute("aria-expanded", String(open));
 }
 
 function closeSheetPicker() {
   if (!sheetPickerOverlayEl) return;
+  setSheetPickerExpanded(false);
   sheetPickerOverlayEl.classList.remove("open");
   sheetPickerOverlayEl.addEventListener("transitionend", () => {
     sheetPickerOverlayEl.classList.add("hidden");
@@ -2275,6 +2295,13 @@ if (sheetPickerOverlayEl) {
   sheetPickerOverlayEl.addEventListener("click", (e) => {
     if (e.target === sheetPickerOverlayEl) closeSheetPicker();
   });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !sheetPickerOverlayEl.classList.contains("open")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSheetPicker();
+    swbFocusBack(null, "heroSheetBtn", "sheetPickerFab");
+  }, true);
 }
 
 function resetValidationUi() {
@@ -2916,10 +2943,12 @@ const saveAsModalEl = document.getElementById("saveAsModal");
 const saveAsFormEl = document.getElementById("saveAsForm");
 const saveAsNameInputEl = /** @type {HTMLInputElement | null} */ (document.getElementById("saveAsNameInput"));
 let saveAsResolve = null;
+let saveAsOpenerEl = null;
 
 function closeSaveAsModal(result) {
   if (!saveAsModalEl) return;
   saveAsModalEl.classList.add("hidden");
+  swbFocusBack(saveAsOpenerEl, "heroSaveBtn", "rbFileBtn");
   if (saveAsResolve) {
     const resolve = saveAsResolve;
     saveAsResolve = null;
@@ -2960,6 +2989,7 @@ function promptSaveAsName(defaultName) {
   if (!saveAsModalEl || !saveAsNameInputEl) return Promise.resolve(null);
   return new Promise((resolve) => {
     saveAsResolve = resolve;
+    saveAsOpenerEl = document.activeElement;
     saveAsNameInputEl.value = defaultName || "";
     saveAsModalEl.classList.remove("hidden");
     requestAnimationFrame(() => {

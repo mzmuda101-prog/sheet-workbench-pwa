@@ -254,8 +254,7 @@ const swbRowOpsUi = (() => {
     menuEl.addEventListener("keydown", (e) => {
       const list = /** @type {HTMLElement[]} */ (Array.from(menuEl.querySelectorAll("button")));
       const i = list.indexOf(/** @type {HTMLElement} */ (document.activeElement));
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
-      else if (e.key === "ArrowDown") { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+      if (e.key === "ArrowDown") { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
       else if (e.key === "Tab") closeMenu(false);
     });
@@ -263,6 +262,9 @@ const swbRowOpsUi = (() => {
       if (!menuEl.hidden && !menuEl.contains(/** @type {Node} */ (e.target)) && !(menuFrom && menuFrom.contains && menuFrom.contains(/** @type {Node} */ (e.target)))) closeMenu(false);
     }, true);
     window.addEventListener("resize", () => closeMenu(false), { passive: true });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !menuEl.hidden) { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+    }, true);
     return menuEl;
   }
   function closeMenu(refocus) {

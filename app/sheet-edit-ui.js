@@ -450,9 +450,10 @@ var sheetEditUi = (() => {
     if (pop.contains(/** @type {Node} */ (e.target)) || (popAnchor && popAnchor.contains(e.target))) return;
     closePop(false);
   }, true);
-  pop.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(true); }
-  });
+  // Esc także wtedy, gdy po kliknięciu myszą fokus został na przycisku, a nie w palecie
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !pop.hidden) { e.preventDefault(); e.stopPropagation(); closePop(true); }
+  }, true);
   window.addEventListener("resize", () => { if (!pop.hidden && popAnchor) placePop(popAnchor); }, { passive: true });
 
   // ── malarz formatów ────────────────────────────────────────────────────────

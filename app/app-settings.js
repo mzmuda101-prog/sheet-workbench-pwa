@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.09", pl: [
+    "Przyciski, które coś otwierają (kolory, obramowania, autosuma, Wstaw, Usuń, panele na wstążce), widać teraz jako wciśnięte, dopóki to jest otwarte.",
+    "Escape zamyka te menu, a także karty i listę arkuszy na telefonie oraz dodatkowe opcje szukania. Drugie kliknięcie przycisku panelu go zamyka.",
+    "Po zamknięciu okna Eksport, „Zapisz jako” i kopii ustawień klawiatura wraca na sensowny przycisk.",
+  ], en: [
+    "Buttons that open something (colors, borders, AutoSum, Insert, Delete, ribbon panels) now look pressed while it is open.",
+    "Escape closes these menus, as well as the tabs and sheet list on the phone and the extra search options. A second click on a panel button closes the panel.",
+    "After closing Export, “Save as” or settings backup, keyboard focus returns to a sensible button.",
+  ] },
   { v: "v1.17.08", pl: [
     "Raport, „Podsumowanie miesięczne” i PDF czytają tabelę w ten sam sposób, więc pokazują te same liczby. Dotyczy to też tabel, w których te same kolumny powtarzają się kilka razy, np. „Osoba, od, do” dla kolejnych cykli.",
     "Gdy nie da się poznać, co z czym liczyć (np. „Kwota” obok „Kwota 1” i „Kwota 2”), Raport pyta raz, w pasku nad kartką. Do czasu odpowiedzi liczy każdą kolumnę osobno. Odpowiedź zostaje dla tego arkusza, dopóki nie zmienisz nagłówków.",
@@ -829,6 +838,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("settingsBackupItem")?.addEventListener("click", () => {
     document.getElementById("appMenu").hidden = true;
     document.getElementById("appMenuBtn")?.setAttribute("aria-expanded", "false");
+    // pozycja menu właśnie zniknęła — okno ma oddać fokus na przycisk menu / Plik, nie na <body>
+    swbFocusBack(null, "appMenuBtn", "rbFileBtn");
     swbOpenSettingsBackup();
   });
   swbSyncVersionItem();
