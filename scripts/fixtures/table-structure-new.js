@@ -122,8 +122,8 @@ U("ciśnienie rano i wieczorem", "Data|Skurczowe|Rozkurczowe|Tętno|Skurczowe|Ro
 U("inwentaryzacja", "Nr inw.|Nazwa|Data zakupu|Wartość|Sala 12", "xtdnt", "bez grup; daty C");
 U("naprawy, trzeci fachowiec inaczej", "Usterka|Fachowiec|Data|Koszt|Fachowiec 2|Data 2|Koszt 2|Serwis 3|Data 3|Koszt 3", "ttdntdntdn", "pyta missing H = fachowiec w grupie 3; daty C F I");
 U("płatność za grupami", "Zlecenie|Kierowca 1|Wyjazd 1|Kierowca 2|Wyjazd 2|Kwota 1|Kwota 2", "xtdtdnn", "pyta place F G; daty C E");
-U("kwota tylko w drugiej grupie", "Osoba|od|do|Osoba2|od2|do2|Kwota2", "tddtddn", "osoba A D, od B E, do C F; daty B C E F");
-U("kwota w drugiej grupie, suma w pierwszej", "Osoba|od|do|Suma|Osoba2|od2|do2|Kwota2", "tddntddn", "pyta place D; daty B C F G");
+U("kwota tylko w drugiej grupie", "Osoba|od|do|Osoba2|od2|do2|Kwota2", "tddtddn", "pyta place G; daty B C E F");
+U("kwota w drugiej grupie, suma w pierwszej", "Osoba|od|do|Suma|Osoba2|od2|do2|Kwota2", "tddntddn", "pyta place D H; daty B C F G");
 U("nagłówek „do” powtórzony bez numeru", "Osoba|od|do|Osoba2|od2|do", "tddtdd", "osoba A D, od B E, do C F; daty B C E F");
 U("numer tylko w jednym polu", "Umowa|Termin|Kwota|Termin 2|Kwota", "xdndn", "termin B D, kwota C E; daty B D");
 U("zamówienia i zwroty", "Klient|Data|Kwota|Data|Kwota|Data", "tdndnd", "pyta layout B C D E F; daty B D F");
@@ -197,7 +197,14 @@ V("zamieniona kolejność w drugiej z czterech grup", "Osoba|od|do|Uwagi|Osoba|U
 V("etykiety Zakup i Sprzedaż tylko nad pierwszą z trzech kolumn", "Towar|Netto|VAT|Brutto|Netto|VAT|Brutto", "tnnnnnn", "pyta layout B C D E F G", { labels: "|Zakup|||Sprzedaż||" });
 V("etykiety Rata 1 i Rata 2 tylko nad pierwszą kolumną", "Umowa|Kwota|Termin|Kwota|Termin", "xndnd", "kwota B D, termin C E; daty C E", { labels: "|Rata 1||Rata 2|" });
 V("jedno pole na miesiące 2025-01", "Dział|Plan 2025-01|Plan 2025-02|Plan 2025-03", "tnnn", "bez grup");
-V("pojedynczy numer za grupami", "Klient|Rata 1|Termin 1|Rata 2|Termin 2|Adres 2", "tndndx", "rata B D, termin C E; daty C E");
+V("pojedynczy numer za grupami", "Klient|Rata 1|Termin 1|Rata 2|Termin 2|Adres 2", "tndndx", "pyta place F; daty C E");
 V("pusta kolumna z nagłówkiem za grupami", "Faktura|Kwota 1|Termin 1|Kwota 2|Termin 2|Uwagi", "xndnd-", "kwota B D, termin C E; daty C E");
 V("numer grupy w nawiasie ze słowem", "Umowa|Kwota (rata 1)|Termin (rata 1)|Kwota (rata 2)|Termin (rata 2)", "xndnd", "kwota (rata B D, termin (rata C E; daty C E");
+// ── ostatnia ślepa próba: kolumna dopisana za ostatnią grupą, z jej numerem, a w innych grupach jej nie ma ──
+const W = (...a) => add("trzecia ślepa próba, dopisana kolumna", ...a);
+W("grafik dyżurów, „do” tylko w drugiej grupie", "Data|Osoba 1|od 1|Osoba 2|od 2|do 2", "dtdtdd", "pyta place F; daty A C E F");
+W("opieka, recepta tylko z drugiej wizyty", "Senior|Wizyta 1 data|Wizyta 1 lekarz|Wizyta 1 koszt|Wizyta 2 data|Wizyta 2 lekarz|Wizyta 2 koszt|Wizyta 2 recepta", "tdtndtnt", "pyta place H; daty B E");
+W("hodowla, dawka tylko z drugiego szczepienia", "Miot|Szczepienie|Data|Szczepienie 2|Data 2|Dawka 2", "xtdtdn", "pyta place F; daty C E");
+W("remont, gwarancja tylko drugiej ekipy", "Pomieszczenie|Ekipa 1|Zakres 1|Koszt 1|Ekipa 2|Zakres 2|Koszt 2|Gwarancja 2", "tttnttnd", "pyta place H; daty H");
+W("remont, dwie dopisane kwoty", "Pomieszczenie|Ekipa 1|Koszt 1|Ekipa 2|Koszt 2|Dopłata 2|Kaucja 2", "ttntnnn", "pyta place F G");
 module.exports = tables;

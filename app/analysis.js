@@ -2945,122 +2945,224 @@ function formatMonthlyValue(val, metric, measureType) {
   return (typeof formatStatNumber === "function") ? formatStatNumber(rounded) : String(rounded);
 }
 
-function monthlyHeaderBase(header) {
-  const rep = (typeof parseRepeatedHeader === "function") ? parseRepeatedHeader(header) : null;
-  const base = (rep && rep.base) || (typeof cleanSectionLabel === "function" ? cleanSectionLabel(header) : header) || header;
-  return normalizeAnalysisKey(base);
-}
-
 // ── Wspólne z Raportem (report.js): te same grupy, te same kolumny dat, ten sam odczyt daty ──
 
 // Aplikacja numeruje powtórzone nagłówki („od (2)”, makeHeadersUnique) — bez tego dopisku znów są takie same.
 function swbBareHeader(h) {
   return String(h ?? "").replace(/ \(\d+\)$/, "");
 }
-// Bloki wykryte w arkuszu, a gdy nie ma nad nimi etykiet i nagłówki powtarzają się wprost, ten sam
-// wykrywacz na nagłówkach bez dopisanych numerów.
-function swbRepeatingGroup() {
-  return getActiveRepeatingGroup()
-    || detectSignatureRepeatingBlocks(currentHeaders.map(swbBareHeader), currentStartCol, new Map())[0] || null;
-}
 
-// Powtarzające się grupy kolumn, także nierówne: „Osoba, od, do, Uwagi, Osoba2, od2, Osoba3, od3, do3”.
-// Kolumny łączy pole („od”) i numer grupy, a przy nagłówkach bez numerów kolejność pól: grupa zaczyna się od nowa,
-// gdy pole się powtarza albo cofa. Grupy są prawdziwe, gdy powtarzają się co najmniej dwa pola.
-// Wynik: groups = [pole → kolumna], at = kolumna → { group, field }, totals = kolumny „razem” obok swoich części.
-/** @type {{ headers: string[], groups: Map<string, number>[], at: Map<number, { group: Map<string, number>, field: string }>, totals: Set<number> } | null} */
-let _groupsMemo = null; // na czas jednego przeliczenia, bo zmiana nazwy kolumny podmienia nagłówek w tej samej tablicy
-function swbGroups(headers) {
-  if (_groupsMemo?.headers === headers) return _groupsMemo;
-  const fieldOf = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_.:-]+/g, " ").trim(); // „%” i „€” zostają: Marża to nie Marża %
-  const all = headers.map((h, c) => {
-    const bare = cleanSectionLabel(swbBareHeader(h));
-    const { base = "", order = 1 } = parseRepeatedHeader(bare) || {};
-    const field = /^(kolumna|column)$/i.test(base) ? "" : fieldOf(base); // „Kolumna 5” = pusty nagłówek
-    const middle = /^(\p{L}+)\d+[_\-. ]/u.exec(bare); // „Kw1_Plan” i „Data 1” to dwie różne numeracje
-    return { c, field, order, num: base === bare ? null : `${/\d$/.test(bare) || !middle ? "" : middle[1]}${order}` };
-  });
-  const repeats = (list) => {
-    const n = new Map();
-    list.forEach((x) => n.set(x.field, (n.get(x.field) || 0) + 1));
-    return list.filter((x) => x.field && n.get(x.field) > 1);
-  };
-  // „Data1, Data2, Kwota1, Kwota2”: pole stoi obok siebie samego, więc to nie są grupy.
-  const again = repeats(all);
-  const count = (list, field) => list.filter((x) => x.field === field).length;
-  const beside = again.filter((x, i) => i && again[i - 1].field === x.field);
-  const cols = again.filter((x) => count(beside, x.field) * 2 < count(again, x.field));
-  const rank = [...new Set(cols.map((x) => x.field))];
-  /** @type {{ num: string | null, order: number, last: number, bare: boolean, cols: Map<string, number> }[]} */
-  const found = [];
-  cols.forEach((x) => {
-    const pos = rank.indexOf(x.field);
-    let g = found[found.length - 1];
-    if (!g || g.cols.has(x.field) || (x.num === null ? pos < g.last : x.num !== g.num)) {
-      // Ten sam numer dalej w tabeli („Kwota1” za wszystkimi datami) to ta sama grupa.
-      g = x.num === null ? undefined : found.find((y) => (y.num ?? "1") === x.num && !y.cols.has(x.field));
-      if (!g) { g = { num: x.num, order: x.order, last: -1, bare: false, cols: new Map() }; found.push(g); }
+/**
+ * Budowa tabeli dla Raportu, panelu miesięcznego i PDF. Jedyne miejsce, z którego ją biorą.
+ * @typedef {object} SwbStructure
+ * @property {string[]} headers
+ * @property {number[][]} groups wiersz = grupa, pozycja = pole, wartość = kolumna albo -1; puste przed odpowiedzią i bez grup
+ * @property {(string | number)[]} ids numer każdej grupy
+ * @property {Map<number, { g: number, f: number }>} at kolumna → grupa i pole
+ * @property {number[][]} series kolumny z numerem poza grupami („Kw1_Kwota, Kw2_Kwota”)
+ * @property {Set<number>} dates kolumny z datami
+ * @property {Set<number>} serial kolumny dat, w których są tylko gołe numery Excela (46023)
+ * @property {{ kind: string, cols: number[], group?: number, field?: string } | null} question na co czekamy
+ * @property {number[]} asked wszystkie kolumny z pytań tego rodzaju: szybka odpowiedź załatwia je razem
+ * @property {Set<number>} pending kolumny, których dotyczy pytanie; do odpowiedzi każda jest liczona osobno
+ * @property {number[][]} guess przypuszczalne grupy, zanim padnie odpowiedź
+ * @property {number[][][] | null} choices dwie szybkie odpowiedzi
+ * @property {{ g: number[][], k?: Record<string, string> } | null} answer zapisana odpowiedź
+ * @property {string[]} kinds rodzaj każdej kolumny bez poprawek użytkownika
+ * @property {number[]} apart kolumny z numerem albo „całość”, które są poza grupami: wymienia je linia „Układ tabeli”
+ */
+
+/** @type {{ model: any, value: SwbStructure } | null} */
+let _structureMemo = null; // na czas jednego przeliczenia, bo zmiana nazwy kolumny podmienia nagłówek w tej samej tablicy
+/** @type {{ key: string, rows: any, wb: any, value: SwbStructure } | null} */
+let _structureSheet = null; // arkusz: do zmiany danych, nagłówków albo odpowiedzi
+
+/** @param {any} [model] widok panelu; bez niego (i dla zwykłego widoku) cały arkusz, żeby filtr nie zmieniał budowy tabeli
+ * @returns {SwbStructure} */
+function swbStructure(model = null) {
+  if (_structureMemo && _structureMemo.model === model) return _structureMemo.value;
+  const whole = !model || (model.mode !== "long" && model.headers.length === currentHeaders.length && model.headers.every((h, i) => h === currentHeaders[i]));
+  let value;
+  if (whole) {
+    const answer = swbReadStructure();
+    const key = JSON.stringify([sheetDataStamp, currentHeaders, answer]);
+    if (_structureSheet?.key !== key || _structureSheet.rows !== baseRows || _structureSheet.wb !== workbook) {
+      _structureSheet = { key, rows: baseRows, wb: workbook, value: swbReadTable(currentHeaders, baseRows, swbHeaderLabels(), answer) };
     }
-    g.cols.set(x.field, x.c);
-    g.last = pos;
-    g.bare ||= x.num === null;
-  });
-  const whole = found.filter((g) => g.cols.size > 1);
-  const twice = rank.filter((f) => whole.filter((g) => g.cols.has(f)).length > 1);
-  // W zwykłej tabeli „Data, Klient, Cena, Data, Uwagi, Cena” powtórki stoją wśród innych kolumn. Prawdziwe są co najmniej dwie
-  // grupy bez obcych kolumn w środku; przy numerach w nagłówkach wystarczy, że obcych jest mniej niż pól.
-  const width = (g) => all.filter((x) => x.field && x.c >= Math.min(...g.cols.values()) && x.c <= Math.max(...g.cols.values())).length;
-  const sum = (/** @type {number[]} */ list) => list.reduce((a, b) => a + b, 0);
-  const even = whole.slice(1).every((g) => !g.bare) && sum(whole.map(width)) < 2 * sum(whole.map((g) => g.cols.size));
-  const tight = whole.filter((g) => width(g) === g.cols.size);
-  const sure = (/** @type {string} */ f) => tight.filter((g) => g.cols.has(f)).length > 1;
-  const fields = twice.filter((f) => even || tight.some((g) => g.cols.has(f) && [...g.cols.keys()].some(sure)));
-  const groups = fields.length > 1 ? found.map((g) => new Map([...g.cols].filter(([f]) => fields.includes(f)))) : [];
-  const at = new Map(groups.flatMap((group) => [...group].map(([field, c]) => [c, { group, field }])));
-  // Pole bez numeru zaczyna grupy tylko wtedy, gdy numery idą dalej od niego: od, od2, od3 (także bez jednej grupy: od, od3).
-  // „Netto” obok „Netto 8, Netto 23”, „Sprzedaż” obok lat i „Kwota” obok „Kwota1, Kwota2” to suma swoich części. O polu z brakami
-  // (Osoba, Osoba4) decydują też pola z jego grup, a „Osoba” w grupie „od2, do2” do niej należy.
-  const numbers = (/** @type {string} */ field) => [...new Set(cols.filter((x) => x.field === field && x.num !== null).map((x) => x.order))].sort((a, b) => a - b);
-  const goesOn = (/** @type {number[]} */ nos) => nos[0] === 2 || (nos[0] > 2 && nos[nos.length - 1] <= nos.length + 2);
-  const totals = new Set(groups.flatMap((group) => {
-    const bare = [...group].filter(([, c]) => all[c].num === null);
-    const sums = bare.filter(([field]) => {
-      const hasNumber = (/** @type {Map<string, number>} */ g, /** @type {string} */ f) => g.has(f) && all[g.get(f)].num !== null;
-      const parts = groups.filter((g) => hasNumber(g, field));
-      const own = numbers(field);
-      return parts.length && !goesOn(own) && ![...group].some(([f, c]) => parts.some((g) => hasNumber(g, f))
-        && (all[c].num !== null || (own[0] !== 1 && goesOn(numbers(f)))));
-    });
-    // Jedno pole, które zostało obok sum („Data, Plan” przy „Plan1, Plan2”), też dotyczy całego wiersza.
-    return (sums.length && group.size - sums.length < 2 ? bare : sums).map(([, c]) => c);
-  }));
-  // Inny nagłówek w jednej grupie: „Osba5”, „Pracownik5” zamiast „Osoba5”. Musi stać na miejscu brakującego pola i mieć numer tej
-  // grupy albo literówkę. Bez numerów w nagłówkach wystarcza osoba wewnątrz grupy. „Data wpisu” obok uciętej grupy dotyczy całego
-  // wiersza, a „Zaliczka3” to inne pole niż „Długość”: w razie wątpliwości kolumna zostaje poza grupą.
-  const model = groups.find((g) => g.size === fields.length);
-  if (model) groups.forEach((group, i) => fields.filter((f) => !group.has(f)).forEach((f) => {
-    const near = [...group.keys()].sort((p, q) => Math.abs(model.get(p) - model.get(f)) - Math.abs(model.get(q) - model.get(f)))[0];
-    const c = near === undefined ? -1 : group.get(near) + model.get(f) - model.get(near);
-    if (!all[c] || at.has(c) || all.some((x) => x.c !== c && x.field === all[c].field)) return;
-    const kind = classifyAggregationHeader(headers[c]);
-    const numbered = found[i].num !== null;
-    const sameKind = kind !== "other" && kind === classifyAggregationHeader(headers[model.get(f)])
-      && (numbered ? new RegExp(`(^|\\D)${found[i].order}(\\D|$)`).test(headers[c]) && (kind !== "time" || swbTimeName(headers[c]))
-        : kind === "person" && c < Math.max(...group.values()));
-    if (!sameKind && !SimilarNames.oneEditApart(all[c].field, f)) return;
-    group.set(f, c);
-    at.set(c, { group, field: f });
-  }));
-  if (!_groupsMemo) queueMicrotask(() => { _groupsMemo = null; });
-  return _groupsMemo = { headers, groups, at, totals };
+    value = _structureSheet.value;
+  } else value = swbReadTable(model.headers, model.rows, [], null);
+  if (!_structureMemo) queueMicrotask(() => { _structureMemo = null; });
+  _structureMemo = { model, value };
+  return value;
 }
 
-// Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami i dla kolumny „razem” sama kolumna c.
-function swbGroupFieldCols(headers, c) {
-  const { groups, at, totals } = swbGroups(headers);
-  const own = at.get(c);
-  if (!own || totals.has(c)) return [c];
-  return groups.map((g) => g.get(own.field)).filter((x) => x !== undefined && !totals.has(x)).sort((a, b) => a - b);
+// Kolumna bez nagłówka nazywa się w aplikacji swoją literą („C”) albo „Kolumna 3”; dla rozpoznania nie ma nazwy.
+function swbOwnHeader(/** @type {unknown} */ h, /** @type {number} */ i) {
+  const text = String(h ?? "");
+  return text === swbExplainColLetter(currentStartCol + i) || /^(kolumna|column) ?\d+$/i.test(text) ? "" : text;
+}
+
+// Etykiety scalone nad nagłówkiem („1 Cykl” nad czterema kolumnami), powtórzone nad każdą swoją kolumną. Bez scaleń liczą się same
+// napisy w wierszu tuż nad nagłówkiem („Zakup” i „Sprzedaż” nad pierwszą kolumną grupy). Jeden napis w pierwszej kolumnie to tytuł.
+function swbHeaderLabels() {
+  const ws = workbook?.Sheets?.[currentSheetName];
+  const top = (currentHeaderRow || 1) - 1;
+  for (let r = top - 1; ws && r >= Math.max(0, top - 4); r--) {
+    const labels = currentHeaders.map((_, i) => {
+      const c = currentStartCol + i;
+      const m = currentMerges.find((x) => x.s.r <= r && x.e.r >= r && x.s.c <= c && x.e.c >= c && x.e.c > x.s.c);
+      return m ? getCellDisplayText(ws, m.s.r, m.s.c) : "";
+    });
+    if (new Set(labels.filter(Boolean)).size > 1) return labels;
+    if (r !== top - 1) continue;
+    const loose = currentHeaders.map((_, i) => (typeof ws[XLSX.utils.encode_cell({ r, c: currentStartCol + i })]?.v === "string" ? getCellDisplayText(ws, r, currentStartCol + i) : ""));
+    if (loose.some((l, i) => l && i > 0)) return loose;
+  }
+  return [];
+}
+
+const SWB_DOTTED_RE = /^\d{1,2}\.\d{1,2}\.\d{2}$/; // „1.2.24”: data albo numer wersji, rozstrzyga swbDottedDates
+
+/** @returns {SwbStructure} */
+function swbReadTable(headers, rows, labels, answer) {
+  const named = headers.map(swbTimeName);
+  const plainDate = new Set(); // kolumny, w których choć jedna data nie jest gołym numerem
+  const cells = rows.filter((row) => !swbIsSectionRow(row)).map((row) => headers.map((_, c) => {
+    const value = row.values?.[c] ?? getDisplayValue(row, c);
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "string" && (SWB_DOTTED_RE.test(value.trim()) || !/\d/.test(value))) return value;
+    const date = swbDateIn(row, c, named[c]);
+    if (!date) return swbTimeValue(row, c, value, getDisplayValue(row, c)) ?? value;
+    if (!plainDate.has(c) && (typeof value !== "number" || !named[c] || swbDateIn(row, c, false))) plainDate.add(c);
+    return date;
+  }));
+  const found = SwbTableStructure.recognize(headers.map(swbOwnHeader), cells, { labels });
+  const question = answer ? null : found.asks[0] || null;
+  let groups = (answer ? answer.g : question ? [] : found.rows).filter((g) => g.some((c) => c >= 0));
+  if (groups.length < 2) groups = [];
+  const at = new Map(groups.flatMap((row, g) => row.map((c, f) => /** @type {[number, { g: number, f: number }]} */ ([c, { g, f }])).filter(([c]) => c >= 0)));
+  const idOf = (/** @type {number[]} */ row, /** @type {number} */ i) => {
+    const id = found.guess.find((_, k) => found.rows[k].some((c) => c >= 0 && row.includes(c)))?.id ?? i + 1;
+    return id < 100000 ? id : id % 100 ? `${String(id % 100).padStart(2, "0")}.${Math.floor(id / 100)}` : String(id / 100);
+  };
+  const fieldOf = (/** @type {number} */ c) => (at.has(c) ? groups.map((g) => g[at.get(c).f]).filter((x) => x >= 0) : [c]);
+  const dates = new Set(found.dates);
+  swbDottedDates(headers, found.dotted, cells, dates, fieldOf).forEach((c) => dates.add(c));
+  const kinds = headers.map((_, c) => (dates.has(c) ? "date" : cells.some((r) => typeof r[c] === "number") ? "number" : cells.some((r) => r[c] !== null) ? "text" : ""));
+  [...dates].forEach((c) => fieldOf(c).forEach((x) => dates.add(x))); // dalsza grupa bywa prawie pusta
+  Object.entries(answer?.k || {}).forEach(([c, kind]) => { if (kind === "date") dates.add(Number(c)); else dates.delete(Number(c)); });
+  return {
+    headers: headers.slice(),
+    groups,
+    ids: groups.map(idOf),
+    at,
+    series: found.series.map((list) => list.filter((c) => !at.has(c))).filter((list) => list.length > 1),
+    dates,
+    serial: new Set([...dates].filter((c) => !fieldOf(c).some((x) => plainDate.has(x) || found.dotted.includes(x)) && cells.some((r) => r[c] instanceof Date))),
+    question,
+    asked: question ? found.asks.filter((a) => a.kind === question.kind).flatMap((a) => a.cols) : [],
+    pending: new Set(question ? [...found.rows.flat(), ...found.asks.flatMap((a) => a.cols)].filter((c) => c >= 0) : []),
+    guess: found.rows,
+    choices: found.choices,
+    answer,
+    kinds,
+    apart: [...new Set([...found.near, ...found.whole, ...(answer ? [...found.rows.flat(), ...found.asks.flatMap((a) => a.cols)] : [])])]
+      .filter((c) => c >= 0 && !question && !at.has(c)).sort((a, b) => a - b),
+  };
+}
+
+// Które kolumny „1.2.24” to daty, a nie numery wersji. „Wersja”, „Kod” i podobne nigdy. Inne, gdy nazwa mówi o dacie, w tym samym
+// polu jest prawdziwa data albo dzień czy miesiąc ma zero z przodu („05.05.26”). „Wizyta” także bez zera, ale tylko gdy nic temu nie
+// przeczy: jest dzień większy niż 12, każdy tekst to prawdziwa data, a w tabeli nie ma innej kolumny z datami.
+const SWB_VISIT_RE = /(^|[^\p{L}])(wizyta|visit)(?!\p{L})/iu;
+function swbDottedDates(headers, dotted, cells, dates, fieldOf) {
+  const texts = (/** @type {number} */ c) => cells.map((r) => r[c]).filter((v) => typeof v === "string" && /^\d+\.\d/.test(v.trim())).map((v) => v.trim());
+  const isVisit = (/** @type {number[]} */ field) => {
+    const all = field.flatMap(texts);
+    return field.every((x) => SWB_VISIT_RE.test(headers[x]) && !/system|program|\b(nr|numer|number|no)\b/i.test(headers[x]))
+      && all.some((v) => parseInt(v, 10) > 12) && all.every((v) => SWB_DOTTED_RE.test(v) && swbDateIn({ values: [v], display: [v] }, 0))
+      && ![...dates].some((x) => !field.includes(x)) && !dotted.some((x) => !field.includes(x) && rpDateName(headers[x]));
+  };
+  return dotted.filter((/** @type {number} */ c) => {
+    const h = String(headers[c] ?? "");
+    if (/\bdat[ae]\b/i.test(h)) return true;
+    if (/wersj|version|\bver\b|release|rewizj|revision|build/i.test(h) || classifyAggregationHeader(h) === "id") return false;
+    const field = fieldOf(c);
+    return rpDateName(h) || field.some((x) => dates.has(x) || texts(x).some((v) => SWB_DOTTED_RE.test(v) && !/^[1-9]\d?\.[1-9]/.test(v))) || isVisit(field);
+  });
+}
+
+// Kolumny tego samego pola we wszystkich grupach (od, od2, od3…); poza grupami sama kolumna c.
+function swbFieldCols(/** @type {SwbStructure} */ s, /** @type {number} */ c) {
+  const own = s.at.get(c);
+  return own ? s.groups.map((g) => g[own.f]).filter((x) => x >= 0) : [c];
+}
+
+// Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
+// Kolumna spoza grup (Region, termin całego wiersza) jest wspólna dla wszystkich.
+function swbGroupPeer(/** @type {SwbStructure} */ s, /** @type {number} */ c, /** @type {number} */ near) {
+  const own = s.at.get(c);
+  const other = s.at.get(near);
+  return own && other ? s.groups[other.g][own.f] ?? -1 : c;
+}
+
+// ── Pamięć odpowiedzi ──
+// Klucz to skrót nazwy pliku, arkusza i nagłówków, a wartość to same numery kolumn. Treści pliku (nagłówków, nazwisk) tu nie ma,
+// więc plik z hasłem zapisuje się tak samo. Inny plik, arkusz albo zmieniony nagłówek = inny skrót = pytanie od nowa.
+// shortcut: dwa pliki o tej samej nazwie, z tym samym arkuszem i nagłówkami mają wspólną odpowiedź; plik nie ma trwalszego numeru.
+const SWB_STRUCTURE_KEY = "swb-table-structure";
+const SWB_STRUCTURE_MAX = 200;
+/** @type {Record<string, any>} */
+let _structureAnswers = {}; // odpowiedzi z tej karty: działają też bez zapisu w przeglądarce i gdy druga karta nadpisze listę
+
+function swbStructureId() {
+  const real = currentHeaders.slice(0, swbRealHeaderCount()).map(swbOwnHeader);
+  const text = [currentFileName || "", currentSheetName || "", currentHeaderRow || 0, ...real].join("\u001f");
+  let a = 0xdeadbeef, b = 0x41c6ce57; // cyrb53
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    a = Math.imul(a ^ ch, 2654435761);
+    b = Math.imul(b ^ ch, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+function swbStructureAnswers() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SWB_STRUCTURE_KEY) || "{}") || {}; } catch { /* uszkodzony wpis albo brak pamięci */ }
+  return { ...(typeof saved === "object" ? saved : {}), ..._structureAnswers };
+}
+
+/** Zapisana odpowiedź dla tego pliku, arkusza i nagłówków; uszkodzony wpis = brak odpowiedzi. */
+function swbReadStructure() {
+  const hit = swbStructureAnswers()[swbStructureId()];
+  if (!Array.isArray(hit?.g) || !hit.g.every(Array.isArray)) return null;
+  const cols = hit.g.flat();
+  const real = cols.filter((c) => c !== -1);
+  if (!real.every((c) => Number.isInteger(c) && c >= 0 && c < currentHeaders.length) || new Set(real).size !== real.length || hit.g.some((g) => g.length !== hit.g[0].length)) return null;
+  return hit;
+}
+
+/** Zapisz odpowiedź (null = zapomnij) i przelicz panel oraz otwarty Raport.
+ * @param {{ g: number[][], k?: Record<string, string> } | null} answer */
+function swbSaveStructure(answer) {
+  const id = swbStructureId();
+  const all = swbStructureAnswers();
+  delete all[id]; // najnowsza odpowiedź na końcu listy
+  delete _structureAnswers[id];
+  if (answer) all[id] = _structureAnswers[id] = answer;
+  try {
+    localStorage.setItem(SWB_STRUCTURE_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-SWB_STRUCTURE_MAX))));
+  } catch { /* brak miejsca albo prywatne okno: zostaje pamięć tej karty */ }
+  _structureMemo = null;
+  // Panel wybiera kolumny od nowa: stary wybór pochodził z innego układu.
+  monthlySummaryState.dateCols = null;
+  monthlySummaryState.measureCols = null;
+  ANALYSIS_PANELS.monthly.kept = null;
+  renderMonthlySummary();
+  rpStructureChanged();
 }
 
 // Nazwa samej daty: „od”, „C2_od”, „Start”, „Data wpisu”. „Do zapłaty” i „Dopłata od klienta” mają „do” i „od”, ale to kwoty.
@@ -3068,22 +3170,6 @@ function swbTimeName(header) {
   const h = normalizeAnalysisKey(parseRepeatedHeader(swbBareHeader(header).replace(/^\p{L}{1,6}\d+[_\-. ](?=\D)/u, ""))?.base);
   return classifyAggregationHeader(header) === "time" && !/\b(to|na) date\b/.test(h)
     && (/\b(data|date|created|closed)\b/.test(h) || !h.replace(/\b(month|miesiac|week|tydzien|quarter|kwartal|year|rok|start|end|od|do)\b/g, "").trim());
-}
-
-// Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
-// Kolumna spoza grup (Region, termin całego wiersza) jest wspólna dla wszystkich.
-function swbGroupPeer(headers, c, near) {
-  const { at } = swbGroups(headers);
-  const own = at.get(c);
-  const other = at.get(near);
-  return own && other ? other.group.get(own.field) ?? -1 : c;
-}
-
-// Kolumny z listy należące do tego samego pola: z grup i po nazwie z numerem („od”, „od2”).
-function swbSameField(headers, c, list) {
-  const field = swbGroupFieldCols(headers, c);
-  const base = monthlyHeaderBase(headers[c]);
-  return list.map((p) => p.idx).filter((i) => field.includes(i) || monthlyHeaderBase(headers[i]) === base);
 }
 
 // Czy liczba w komórce to data: pokazana jako data (każda liczba na ekranie to jej dzień, miesiąc albo rok, a rok jest),
@@ -3125,11 +3211,15 @@ function swbDateIn(row, c, bare = true) {
   return d;
 }
 
+// Pasek sekcji to sama etykieta. Wiersz z danymi, omyłkowo wzięty za sekcję („1 | Osoba 2 | 16.4.2026”), liczy się.
+function swbIsSectionRow(row) {
+  return !row || (row.isSubheader && row.values.filter((v) => v != null && v !== "").length < 2);
+}
+
 // Każda data z podanych kolumn = jedno wystąpienie: fn(data, klucz miesiąca, wiersz, kolumna, która z kolei kolumna, nr wiersza).
 function swbEachMonthDate(rows, cols, fn) {
   rows.forEach((row, ri) => {
-    // Pasek sekcji to sama etykieta. Wiersz z danymi, omyłkowo wzięty za sekcję („1 | Osoba 2 | 16.4.2026”), liczy się.
-    if (!row || (row.isSubheader && row.values.filter((v) => v != null && v !== "").length < 2)) return;
+    if (swbIsSectionRow(row)) return;
     cols.forEach((c, k) => {
       const d = swbDateIn(row, c);
       if (d) fn(d, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, row, c, k, ri);
@@ -3137,21 +3227,15 @@ function swbEachMonthDate(rows, cols, fn) {
   });
 }
 
-// Kolumny z datami i domyślny wybór: kolumna z największą liczbą dat razem z tym samym polem w dalszych grupach.
-// Poprawia dateCount w profilach, bo „1”, „2” w Nr. i „Jan 1” to nie daty.
-function swbMonthDateCols(model, profiles) {
-  const text = (row, p) => (typeof row.values?.[p.idx] === "string" ? row.values[p.idx].trim() : "");
-  profiles.forEach((p) => {
-    p.dateCount = p.dateCount + p.numericCount ? model.rows.filter((row) => swbDateIn(row, p.idx, p.timeHeader)).length : 0;
-  });
-  const isDate = (p) => p.nonEmptyCount >= 2 && p.dateCount / p.nonEmptyCount >= 0.6;
-  const fields = new Set(profiles.filter(isDate).flatMap((p) => swbGroupFieldCols(model.headers, p.idx)));
-  const cols = profiles.filter((p) => isDate(p) || (p.dateCount > 0 && fields.has(p.idx))); // dalsza grupa bywa prawie pusta
-  // „1.2.24” to zwykle numer wersji: taka kolumna ustępuje kolumnie z prawdziwymi datami.
-  const versions = new Set(cols.filter((p) => inferAggregationValueKind(p.header, null) !== "date" && !p.timeHeader
-    && model.rows.every((row) => !swbDateIn(row, p.idx) || /^[1-9]\d?\.[1-9]\d?\.\d{2}$/.test(text(row, p)))).map((p) => p.idx));
-  const best = cols.slice().sort((a, b) => (Number(versions.has(a.idx)) - Number(versions.has(b.idx))) || (b.dateCount - a.dateCount))[0];
-  return { cols, picked: best ? swbSameField(model.headers, best.idx, cols) : [] };
+// Kolumny z datami i oś czasu: kolumna z największą liczbą dat razem z tym samym polem w dalszych grupach. Kolumna samych gołych
+// numerów Excela („od”: 46023…) tylko wtedy, gdy innej nie ma.
+/** @param {any} model @param {any[]} [profiles] */
+function swbMonthDateCols(model, profiles = model.headers.map((_, idx) => ({ idx }))) {
+  const s = swbStructure(model);
+  profiles.forEach((p) => { p.dateCount = s.dates.has(p.idx) ? model.rows.filter((row) => swbDateIn(row, p.idx)).length : 0; });
+  const cols = profiles.filter((p) => p.dateCount > 0);
+  const best = cols.filter((p) => p.dateCount > 1).sort((a, b) => (Number(s.serial.has(a.idx)) - Number(s.serial.has(b.idx))) || (b.dateCount - a.dateCount))[0];
+  return { cols: best ? cols : [], picked: best ? swbFieldCols(s, best.idx).filter((c) => cols.some((p) => p.idx === c)) : [] };
 }
 
 function renderMonthlySummary() {
@@ -3164,6 +3248,8 @@ function renderMonthlySummary() {
     return;
   }
   const profiles = collectAggregationProfiles(model);
+  const structure = swbStructure(model);
+  if (structure.question) monthlySummaryEl.appendChild(rpStructureNotice());
   const { cols: dateCols, picked } = swbMonthDateCols(model, profiles);
   if (!dateCols.length) {
     monthlySummaryEl.appendChild(createEmptyInsight(t("monthlyNoDate")));
@@ -3185,7 +3271,7 @@ function renderMonthlySummary() {
   // po których grupujemy — bo z 2+ kolumn z datą liczymy ODSTĘP (np. od→do = czas trzymania).
   const allDateIdx = new Set(dateCols.map((p) => p.idx));
   const isMeasure = (p) => p.nonEmptyCount >= 2 && (p.numericCount + p.durationCount) / p.nonEmptyCount >= 0.6;
-  const measureFields = new Set(profiles.filter(isMeasure).flatMap((p) => swbGroupFieldCols(model.headers, p.idx)));
+  const measureFields = new Set(profiles.filter(isMeasure).flatMap((p) => swbFieldCols(structure, p.idx)));
   const measureCandidates = profiles.filter((p) => isMeasure(p) || allDateIdx.has(p.idx)
     || (p.numericCount + p.durationCount > 0 && measureFields.has(p.idx)));
   const aggMetric = (m) => m === "sum" || m === "avg" || m === "min" || m === "max";
@@ -3216,7 +3302,8 @@ function renderMonthlySummary() {
       const pref = nonDate.find((p) => typeOfMeasure(p.idx) === "duration")
         || nonDate.find((p) => !isId(p))
         || nonDate[0] || measureCandidates[0];
-      selectedMeasures = swbSameField(model.headers, pref.idx, measureCandidates);
+      const field = structure.series.find((list) => list.includes(pref.idx)) || swbFieldCols(structure, pref.idx);
+      selectedMeasures = field.filter((c) => measureCandidates.some((p) => p.idx === c));
     }
   }
   selectedMeasures.sort((a, b) => a - b);
@@ -3269,14 +3356,14 @@ function renderMonthlySummary() {
   // wszystkich cykli; za mało miar → ostatnia powtórzona; brak miary/licznik → null.
   // W powtarzających się grupach miara jest z tej samej grupy co data, także gdy grupa jej nie ma (wtedy brak).
   // Jedna miara wskazana ręcznie z kilku zostaje wspólna dla wszystkich dat.
-  const { at } = swbGroups(model.headers);
-  const measureField = at.get(selectedMeasures[0])?.field;
-  const byGroup = !!measureField && selectedMeasures.every((c) => at.get(c)?.field === measureField) && selectedCols.every((c) => at.has(c))
-    && (selectedMeasures.length > 1 || measureCandidates.filter((p) => at.get(p.idx)?.field === measureField).length === 1);
+  const { at } = structure;
+  const measureField = at.get(selectedMeasures[0])?.f;
+  const byGroup = measureField !== undefined && selectedMeasures.every((c) => at.get(c)?.f === measureField) && selectedCols.every((c) => at.has(c))
+    && (selectedMeasures.length > 1 || measureCandidates.filter((p) => at.get(p.idx)?.f === measureField).length === 1);
   const measureForPosition = (k) => {
     if (!aggMetric(metric) || !selectedMeasures.length) return null;
     if (byGroup) {
-      const c = swbGroupPeer(model.headers, selectedMeasures[0], selectedCols[k]);
+      const c = swbGroupPeer(structure, selectedMeasures[0], selectedCols[k]);
       return selectedMeasures.includes(c) ? c : null;
     }
     if (selectedMeasures.length === 1) return selectedMeasures[0];

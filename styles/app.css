@@ -8242,7 +8242,7 @@ body.rp-active { overflow: hidden; }
   .rp-look .rp-swatch { position: relative; }
   .rp-look .rp-swatch::after { content: ""; position: absolute; inset: -8px -3px; }
 }
-.rp-overlay .btn[inert], .rp-look[inert] > *, .rp-scope-bar[inert], .rp-content-panel[inert] { opacity: 0.45; } /* trwa zapis PDF */
+.rp-overlay .btn[inert], .rp-look[inert] > *, .rp-scope-bar[inert], .rp-content-panel[inert], .rp-struct-bar[inert] { opacity: 0.45; } /* trwa zapis PDF */
 .rp-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted-strong); }
 /* Selecty z kolorami motywu — natywny select w ciemnym motywie miał białe tło i jasny tekst. */
 .rp-field select,
@@ -8384,6 +8384,11 @@ body.rp-active { overflow: hidden; }
   background: var(--surface);
   display: grid;
   gap: 10px;
+  /* Telefon: lista sekcji jest wyższa niż ekran, więc przewija się sama, a kartka zostaje widoczna. */
+  max-height: 56dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex-shrink: 0;
 }
 .rp-content-panel.hidden { display: none; }
 /* Kąt raportu (panel „Zawartość”): chipy + opis tego, co wykryto (zgadnięcie widać wprost). */
@@ -8413,6 +8418,55 @@ body.rp-active { overflow: hidden; }
 .rp-sec.is-unavailable { color: var(--muted); cursor: default; }
 .rp-sec-why { font-size: 11.5px; color: var(--muted); }
 .rp-content-hint { margin: 0; font-size: 12px; color: var(--muted-strong); }
+
+/* Układ tabeli (app/report-structure.js): pytanie nad kartką, linia w „Zawartość” i okno „Zmień”. */
+.rp-struct-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  flex-shrink: 0;
+}
+.rp-struct-bar.hidden { display: none; }
+.rp-struct-ask { margin: 0; flex: 1 1 280px; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.rp-struct-answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.rp-struct-bar .btn, .rp-struct-line .btn, .monthly-structure { min-height: 36px; touch-action: manipulation; }
+.rp-struct-bar .btn { max-width: 100%; white-space: normal; }
+.rp-struct-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.rp-struct-line > span { min-width: 0; }
+.monthly-structure { width: 100%; margin-bottom: 8px; }
+.rp-struct-dialog .app-dialog-box { width: min(560px, 100%); }
+.rp-struct-dialog .app-dialog-body, .rp-struct-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+.rp-struct-row { display: grid; grid-template-columns: minmax(0, 1fr) 124px 168px; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--border-subtle); }
+.rp-struct-name { min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.rp-struct-row select {
+  /* bez własnego wyglądu Safari pomija min-height; strzałkę rysujemy sami, jak w .rp-field */
+  -webkit-appearance: none; appearance: none;
+  width: 100%; min-width: 0; min-height: 36px; padding: 3px 28px 3px 10px; overflow: hidden;
+  font: inherit; font-size: 13px; color: var(--ink); text-overflow: ellipsis;
+  border: 1px solid var(--border); border-radius: 6px; color-scheme: light;
+  background-color: var(--surface);
+  background-repeat: no-repeat; background-size: 6px 6px; background-position: right 16px center, right 10px center;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+}
+[data-theme="dark"] .rp-struct-row select { color-scheme: dark; }
+@media (pointer: coarse) {
+  .rp-struct-bar .btn, .rp-struct-row select { min-height: 44px; }
+  .rp-struct-row select { font-size: 16px; } /* <16 px = iOS przybliża stronę */
+}
+@media (max-width: 640px) {
+  .rp-struct-answers { flex: 1 1 100%; }
+  .rp-struct-answers .btn { flex: 1 1 100%; }
+  .rp-struct-row { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 0; }
+  .rp-struct-name { grid-column: 1 / -1; }
+}
+/* Mało miejsca i otwarta „Zawartość”: kartka ma zostać widoczna, a pytanie czeka w linii „Układ tabeli”. */
+@media (max-width: 640px), (max-height: 520px) {
+  .rp-content-panel:not(.hidden) ~ .rp-struct-bar { display: none; }
+}
 
 /* ── Kartka ── */
 .rp-page {
@@ -8676,6 +8730,7 @@ p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
   }
   body.rp-printing .rp-toolbar,
   body.rp-printing .rp-scope-bar,
+  body.rp-printing .rp-struct-bar,
   body.rp-printing .rp-content-panel { display: none !important; }
   body.rp-printing .rp-stage { display: block !important; overflow: visible !important; padding: 0 !important; }
   body.rp-printing .rp-sheet-wrap { width: auto !important; height: auto !important; }

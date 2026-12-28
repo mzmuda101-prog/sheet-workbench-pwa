@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.17.06";
+const CACHE_VERSION = "v1.17.08";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -33,6 +33,7 @@ const SHELL_ASSETS = [
   `./app/office-password.js?v=${ASSET_V}`,
   `./app/theme-early.js?v=${ASSET_V}`,
   `./app/similar-names.js?v=${ASSET_V}`,
+  `./app/table-structure.js?v=${ASSET_V}`,
   `./app/analysis.js?v=${ASSET_V}`,
   `./app/analysis-heavy.js?v=${ASSET_V}`, // leniwy (analysis.js) — offline od pierwszego startu
   `./app/cursor-hint.js?v=${ASSET_V}`, // leniwy (core.js)
@@ -112,6 +113,7 @@ const SHELL_ASSETS = [
   `./app/nl-query.js?v=${ASSET_V}`,
   `./app/report-layout.js?v=${ASSET_V}`,
   `./app/report.js?v=${ASSET_V}`,
+  `./app/report-structure.js?v=${ASSET_V}`,
   `./app/freeze-pane.js?v=${ASSET_V}`,
   `./app/app-frame.js?v=${ASSET_V}`,
   `./app/render-budget.js?v=${ASSET_V}`,
