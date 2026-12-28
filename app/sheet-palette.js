@@ -587,6 +587,16 @@ const swbCommandPalette = (() => {
         run: toggleCheckbox("showConditionalFormatting"),
       },
       {
+        id: "color-rules",
+        label: tr("rbColorRules"),
+        path: tr("cpPathHome"),
+        icon: IC.view,
+        disabled: needsFile,
+        disabledReason: needFileMsg,
+        keywords: ["reguly kolorow", "nowa regula", "formatowanie warunkowe", "koloruj komorki", "powtorzone wartosci", "color rules", "conditional formatting", "highlight cells"],
+        run: openPanel("panel-color-rules"),
+      },
+      {
         id: "zoom-in",
         label: tr("cpCmdZoomIn"),
         path: tr("cpPathView"),

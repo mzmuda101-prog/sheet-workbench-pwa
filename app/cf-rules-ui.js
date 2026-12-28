@@ -1,0 +1,316 @@
+// @ts-check
+// cf-rules-ui.js — panel „Reguły kolorów” (karta Narzędzia główne, na telefonie dolne polecenia).
+//
+// Dodaje, zmienia i usuwa reguły formatowania warunkowego otwartego arkusza. Plik zmienia app/cf-rules.js, a zapis, Cofnij
+// i szkic idą drogą „Formatuj jako tabelę” (sheet-ops-ui.js apply), z historią zachowaną jak przy wierszach i kolumnach.
+// Zakres jak w Excelu: to, co zaznaczone. Przy filtrze tylko widoczne wiersze, więc reguła może mieć kilka kawałków.
+
+const swbCfRulesUi = (() => {
+  const body = document.getElementById("cfRulesBody");
+  const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-color-rules"));
+  // shortcut: tyle osobnych kawałków sprawdziliśmy w Excelu; więcej, gdy sprawdzimy więcej
+  const MAX_RANGES = 2500;
+  const KINDS = ["gt", "lt", "between", "eq", "contains", "dup"];
+  const TYPES = { colorScale: "Scale", dataBar: "Bar", iconSet: "Icons", expression: "Formula", top10: "Top", aboveAverage: "Average", timePeriod: "Date", uniqueValues: "Unique" };
+  const SVG = {
+    pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+    trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  };
+  /** @type {any} */ let editing = null; // reguła z listy, którą zmienia formularz
+  let shownFor = ""; // plik, arkusz i język, dla których stoi formularz
+  let shownList = "";
+  let queued = false;
+
+  /** @param {string} tag @param {Record<string, any>} [props] @param {...(Node | string)} kids @returns {any} */
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const icon = (/** @type {string} */ name) => {
+    const s = el("span", { className: "cf-ico", innerHTML: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[name]}</svg>` });
+    return s.firstChild;
+  };
+  // Po kliknięciu, nie w jego trakcie: przycisk znikający z panelu wyglądał jak klik obok i panel się zamykał (bootstrap.js).
+  const reform = (/** @type {any} */ rule) => setTimeout(() => {
+    startForm(rule);
+    byId("cfForm").scrollIntoView({ block: "nearest" });
+    byId("cfKind").focus({ preventScroll: true });
+  });
+  const byId = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
+  const picked = (/** @type {string} */ name) => /** @type {HTMLInputElement | null} */ (body.querySelector(`input[name="${name}"]:checked`))?.value || "";
+
+  // ── reguły arkusza ───────────────────────────────────────────────────────────
+  // Od najważniejszej, jak w Excelu. Dalszy ciąg paska danych z <extLst> to ta sama reguła, więc go nie pokazujemy.
+  function rules() {
+    /** @type {any[]} */
+    const all = (currentCFRules?.get(currentSheetName) || []).flatMap((/** @type {any} */ b) => b.rules.map((/** @type {any} */ r) => ({ ...r, ranges: b.ranges })));
+    const links = new Set(all.filter((r) => !r.x14 && r.link).map((r) => r.link));
+    return all.filter((r) => !(r.x14 && links.has(r.link))).sort((a, b) => a.priority - b.priority || a.pos - b.pos);
+  }
+  const colorsOf = (/** @type {any} */ r) => r.dxf || (r.dxfId == null ? null : currentDxfs[r.dxfId]) || {};
+  const hex = (/** @type {any} */ c) => String(c || "").replace("#", "").slice(-6).toUpperCase();
+  const styleOf = (/** @type {any} */ r) => {
+    const c = colorsOf(r);
+    return c.borderColor ? "" : Object.keys(swbCfRules.STYLES).find((k) => hex(swbCfRules.STYLES[k].font) === hex(c.fontColor) && hex(swbCfRules.STYLES[k].fill) === hex(c.fillColor)) || "";
+  };
+  // tekst, po którego wpisaniu w pole wyjdzie ta sama wartość (tekst „12” dostaje apostrof, jak w komórce)
+  function shown(/** @type {any} */ v, /** @type {boolean} */ plain) {
+    if (typeof v === "boolean") return v ? (currentLang === "en" ? "TRUE" : "PRAWDA") : (currentLang === "en" ? "FALSE" : "FAŁSZ");
+    if (typeof v === "number") return currentLang === "en" ? String(v) : String(v).replace(".", ",");
+    const back = plain ? null : parseInputValue(v);
+    return plain || (back && back.type === "string" && back.value === v) ? v : `'${v}`;
+  }
+  function title(/** @type {any} */ r, /** @type {any} */ d) {
+    if (!d) return t(`cfType${TYPES[r.type] || (/text|with|blanks|errors/i.test(r.type) ? "Text" : r.type === "cellIs" ? "Value" : "Other")}`);
+    const [a, b] = d.values.map((/** @type {any} */ v) => (typeof v === "string" ? (currentLang === "en" ? `“${v}”` : `„${v}”`) : shown(v, true)));
+    return t(`cfSay_${d.kind}`, { a, b });
+  }
+  function rangesText(/** @type {any[]} */ ranges) {
+    const first = swbCfRules.sqrefOf(ranges.slice(0, 3)).split(" ").join(", ");
+    return ranges.length > 3 ? t("cfRangesMore", { first, n: ranges.length - 3 }) : first;
+  }
+  const cellsIn = (/** @type {any[]} */ ranges) => ranges.reduce((n, g) => n + (g.e.r - g.s.r + 1) * (g.e.c - g.s.c + 1), 0);
+
+  // ── zakres ───────────────────────────────────────────────────────────────────
+  const runs = (/** @type {number[]} */ list) => {
+    /** @type {[number, number][]} */
+    const out = [];
+    for (const n of list) { const last = out[out.length - 1]; if (last && last[1] === n - 1) last[1] = n; else out.push([n, n]); }
+    return out;
+  };
+  /** @returns {{ ranges?: any[], why?: string }} */
+  function scope(/** @type {string} */ mode) {
+    if (mode === "keep") return { ranges: editing.ranges };
+    if (!currentDisplayModel || currentDisplayModel.mode !== "wide") return { why: "cfNotWide" };
+    const lastCol = currentStartCol + swbRealHeaderCount() - 1;
+    const tg = swbRowOpsUi.target({ quiet: true });
+    if (mode === "col" && (editing || tg)) {
+      let r1 = Infinity, r2 = -1;
+      for (const row of baseRows) if (Number.isFinite(row?.rowIndex0)) { r1 = Math.min(r1, row.rowIndex0); r2 = Math.max(r2, row.rowIndex0); }
+      if (r2 < 0) return { why: "cfNoRows" };
+      if (!editing && tg.derived) return { why: "roDerived" };
+      const cols = new Set();
+      for (const g of editing ? editing.ranges : [{ s: { c: tg.c0 }, e: { c: tg.c1 } }]) for (let c = g.s.c; c <= Math.min(g.e.c, lastCol); c++) cols.add(c);
+      const ranges = runs([...cols].sort((a, b) => a - b)).map(([c1, c2]) => ({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } }));
+      return ranges.length ? { ranges } : { why: "cfNoRows" };
+    }
+    if (!tg) return { why: "cfPick" };
+    if (tg.derived) return { why: "roDerived" };
+    const [c1, c2] = tg.wholeRows ? [currentStartCol, lastCol] : [tg.c0, tg.c1];
+    const merge = tg.rows.length === 1 && c1 === c2 && (currentMerges || []).find((/** @type {any} */ m) => m?.s && m.e && m.s.r <= tg.rows[0] && m.e.r >= tg.rows[0] && m.s.c <= c1 && m.e.c >= c1);
+    if (merge) return { ranges: [{ s: { ...merge.s }, e: { ...merge.e } }] };
+    const ranges = runs(tg.rows).map(([r1, r2]) => ({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } }));
+    return ranges.length > MAX_RANGES ? { why: "cfTooMany" } : { ranges };
+  }
+
+  // ── wartości z formularza ────────────────────────────────────────────────────
+  /** @returns {{ values?: any[], why?: string, at?: string }} */
+  function readValues(/** @type {string} */ kind) {
+    if (kind === "dup") return { values: [] };
+    const values = [];
+    for (const id of kind === "between" ? ["cfValue", "cfValue2"] : ["cfValue"]) {
+      const text = byId(id).value.trim();
+      if (!text) return { why: "cfNeedValue", at: id };
+      if (kind === "contains") { values.push(text); continue; }
+      const p = parseInputValue(text);
+      // godzina to liczba w formacie godziny: „8:30” cicho dałoby regułę na 0,354…
+      if (!p || p.type === "formula" || p.type === "error") return { why: "cfNoFormula", at: id };
+      if (p.type === "date" || /\d:\d/.test(text) && p.type === "number") return { why: "cfNoDate", at: id };
+      if (kind !== "eq" && p.type !== "number") return { why: "cfNeedNumber", at: id };
+      values.push(p.value);
+    }
+    if (kind === "between") values.sort((a, b) => a - b);
+    return { values };
+  }
+  function complain(/** @type {string} */ why = "", /** @type {string} */ at = "") {
+    const box = byId("cfError");
+    box.textContent = why ? t(why) : "";
+    box.classList.toggle("hidden", !why);
+    ["cfValue", "cfValue2"].forEach((id) => (id === at ? byId(id).setAttribute("aria-invalid", "true") : byId(id).removeAttribute("aria-invalid")));
+    if (at) byId(at).focus();
+  }
+
+  // ── zapis ────────────────────────────────────────────────────────────────────
+  async function run(/** @type {any} */ change, /** @type {string} */ what) {
+    if (swbSheetOpsUi.isBusy()) return false;
+    const sheet = currentSheetName;
+    return swbSheetOpsUi.apply((/** @type {any} */ zip) => swbCfRules.apply(zip, { sheet, ...change }).catch((err) => {
+      if (/^cfRule/.test(err.message)) err.i18nKey = err.message;
+      throw err;
+    }), () => t(`cfDone${what}`), { undo: t(`cfStep${what}`), undoKey: "roUndone", redoKey: "roRedone", failKey: "cfFailed", stay: true, toast: () => swbRowOpsUi.undoToast() });
+  }
+  async function submit() {
+    const kind = byId("cfKind").value;
+    const { values, why, at } = readValues(kind);
+    if (why) { complain(why, at); return; }
+    const mode = picked("cfScope");
+    const where = scope(mode);
+    if (where.why) { complain(where.why); return; }
+    complain();
+    const style = swbCfRules.STYLES[picked("cfStyle")];
+    const rule = editing;
+    const change = rule
+      ? { edit: { pos: rule.pos, sig: swbCfRules.sigOf(rule), kind, values, ...(mode === "keep" ? {} : { ranges: where.ranges }), ...(style ? { style } : {}) } }
+      : { add: { ranges: where.ranges, kind, values, style } };
+    if (!(await run(change, rule ? "Edit" : "Add"))) return;
+    startForm(null);
+    // na telefonie panel zasłania całą tabelę, a wynik jest w niej
+    if (document.body.classList.contains("ph-on")) setSidebarOpen(false);
+  }
+
+  // ── formularz ────────────────────────────────────────────────────────────────
+  const radio = (/** @type {string} */ name, /** @type {string} */ value, /** @type {string} */ cls, /** @type {boolean} */ checked, /** @type {any} */ face) =>
+    el("label", { className: cls }, el("input", { type: "radio", name, value, checked }), face);
+  function swatch(/** @type {string} */ value, /** @type {string} */ name, /** @type {any} */ c, /** @type {boolean} */ checked) {
+    const face = el("span", { textContent: "Ab" });
+    if (c.fillColor) face.style.background = c.fillColor;
+    if (c.fontColor) face.style.color = c.fontColor;
+    const label = radio("cfStyle", value, "cf-swatch", checked, face);
+    label.firstChild.setAttribute("aria-label", name);
+    label.dataset.hint = "";
+    label.dataset.hintPl = label.dataset.hintEn = name;
+    return label;
+  }
+  function startForm(/** @type {any} */ rule) {
+    editing = rule;
+    const d = rule && swbCfRules.describe(rule);
+    const own = rule ? styleOf(rule) : "red";
+    const field = (/** @type {string} */ id, /** @type {string} */ value) => el("label", { className: "field", id: `${id}Field` }, el("span", { id: `${id}Label` }),
+      el("input", { id, type: "text", value, autocomplete: "off", spellcheck: false, enterKeyHint: "done" }));
+    const value = (/** @type {number} */ i) => (d && d.values[i] != null ? shown(d.values[i], d.kind === "contains") : "");
+    const kind = el("select", { id: "cfKind" }, ...KINDS.map((k) => el("option", { value: k, textContent: t(`cfKind_${k}`) })));
+    kind.value = d ? d.kind : "gt";
+    kind.addEventListener("change", () => { syncKind(); complain(); });
+    const group = (/** @type {string} */ id, /** @type {string} */ label, /** @type {string} */ cls, /** @type {any[]} */ ...kids) => {
+      const g = el("div", { className: cls }, ...kids);
+      g.setAttribute("role", "radiogroup");
+      g.setAttribute("aria-labelledby", id);
+      return el("div", { className: "field" }, el("span", { id, textContent: t(label) }), g);
+    };
+    const form = el("form", { id: "cfForm", className: "stack", noValidate: true },
+      el("div", { className: "field-subtitle", textContent: t(rule ? "cfEditTitle" : "cfNewTitle") }),
+      group("cfScopeLabel", "cfScopeLabel", "cf-scope",
+        ...(rule ? [radio("cfScope", "keep", "cf-pill", true, el("span", { textContent: t("cfScopeKeep") }))] : []),
+        radio("cfScope", "sel", "cf-pill", !rule, el("span", { textContent: t("cfScopeSel") })),
+        radio("cfScope", "col", "cf-pill", false, el("span", { textContent: t("cfScopeCol") }))),
+      el("p", { id: "cfWhere", className: "cf-where" }),
+      el("label", { className: "field" }, el("span", { textContent: t("cfKindLabel") }), kind),
+      el("div", { className: "cf-values" }, field("cfValue", value(0)), field("cfValue2", value(1))),
+      el("p", { id: "cfError", className: "cf-error hidden", role: "alert" }),
+      group("cfStyleLabel", "cfStyleLabel", "cf-swatches",
+        ...(rule && !own ? [swatch("", t("cfColorNow"), colorsOf(rule), true)] : []),
+        ...Object.keys(swbCfRules.STYLES).map((k) => swatch(k, t(`cfColor_${k}`), { fontColor: `#${hex(swbCfRules.STYLES[k].font)}`, fillColor: `#${hex(swbCfRules.STYLES[k].fill)}` }, k === own))),
+      el("div", { className: "cf-actions" },
+        el("button", { className: "btn", type: "submit", id: "cfSubmit", textContent: t(rule ? "cfSave" : "cfAdd") }),
+        ...(rule ? [el("button", { className: "btn ghost", type: "button", id: "cfCancel", textContent: t("cfCancel"), onclick: () => reform(null) })] : [])));
+    form.addEventListener("submit", (/** @type {Event} */ e) => { e.preventDefault(); submit(); });
+    form.addEventListener("change", syncWhere);
+    form.addEventListener("input", () => complain()); // stary błąd znika od pierwszej poprawki
+    byId("cfForm").replaceWith(form);
+    syncKind();
+    syncWhere();
+    shownList = ""; // zaznaczenie zmienianej reguły na liście
+    syncList();
+  }
+  function syncKind() {
+    const kind = byId("cfKind").value;
+    byId("cfValueField").classList.toggle("hidden", kind === "dup");
+    byId("cfValue2Field").classList.toggle("hidden", kind !== "between");
+    byId("cfValueLabel").textContent = t(kind === "between" ? "cfFrom" : kind === "contains" ? "cfText" : kind === "eq" ? "cfEqual" : "cfNumber");
+    byId("cfValue2Label").textContent = t("cfTo");
+  }
+  function syncWhere() {
+    const { ranges, why } = scope(picked("cfScope"));
+    const box = byId("cfWhere");
+    const text = why ? t(why) : t("cfWhere", { ranges: rangesText(ranges), n: cellsIn(ranges).toLocaleString(currentLang === "en" ? "en" : "pl") });
+    if (box.textContent !== text) box.textContent = text;
+    box.classList.toggle("is-off", !!why);
+  }
+
+  // ── lista ────────────────────────────────────────────────────────────────────
+  function chip(/** @type {any} */ r) {
+    const c = colorsOf(r);
+    const n = el("span", { className: "cf-chip", textContent: r.colorScale ? "" : "Ab" });
+    n.setAttribute("aria-hidden", "true");
+    if (r.colorScale) n.style.background = `linear-gradient(90deg, ${r.colorScale.colors.filter(Boolean).join(", ")})`;
+    else if (c.fillColor) n.style.background = c.fillColor;
+    if (c.fontColor) n.style.color = c.fontColor;
+    else if (c.fillColor) n.style.color = isLightColor(c.fillColor) ? "#000000" : "#FFFFFF";
+    if (c.borderColor) n.style.boxShadow = `inset 0 0 0 2px ${c.borderColor}`;
+    return n;
+  }
+  function row(/** @type {any} */ r) {
+    const d = swbCfRules.describe(r);
+    const name = title(r, d);
+    const where = rangesText(r.ranges);
+    const same = !!editing && editing.pos === r.pos;
+    const button = (/** @type {string} */ ico, /** @type {string} */ key, /** @type {() => void} */ onclick) => {
+      const b = el("button", { type: "button", className: `cf-act cf-${ico}`, onclick }, icon(ico));
+      b.setAttribute("aria-label", t(key, { name, where }));
+      b.dataset.hint = "";
+      b.dataset.hintPl = b.dataset.hintEn = t(`${key}Short`);
+      return b;
+    };
+    return el("li", { className: `cf-rule${same ? " is-editing" : ""}` }, chip(r),
+      el("span", { className: "cf-text" }, el("span", { className: "cf-name", textContent: name }),
+        el("span", { className: "cf-range", textContent: d ? where : `${where} · ${t(r.pivot ? "cfFromPivot" : "cfFromExcel")}` })),
+      ...(d ? [button("pencil", "cfEditRule", () => reform(r))] : []),
+      ...(r.pivot ? [] : [button("trash", "cfDelRule", () => remove(r))]));
+  }
+  async function remove(/** @type {any} */ r) {
+    if (!(await run({ remove: { pos: r.pos, sig: swbCfRules.sigOf(r) } }, "Del"))) return;
+    if (editing) startForm(null); // numery reguł się przesunęły
+    syncList();
+    if (document.activeElement === document.body) byId("cfKind").focus({ preventScroll: true }); // przycisk zniknął razem z regułą
+  }
+  function syncList() {
+    const list = rules();
+    const key = JSON.stringify([list.map((r) => [r.pos, swbCfRules.sigOf(r), r.dxfId, r.operator, r.text, swbCfRules.sqrefOf(r.ranges)]), editing?.pos]);
+    if (key === shownList) return;
+    shownList = key;
+    byId("cfListTitle").textContent = list.length ? t("cfListTitle", { n: list.length }) : t("cfListEmpty");
+    byId("cfList").replaceChildren(...list.map(row));
+  }
+
+  // ── całość ───────────────────────────────────────────────────────────────────
+  function build() {
+    const zip = originalFileBytes && originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b;
+    editing = null;
+    shownList = "";
+    if (!workbook || !zip) {
+      body.replaceChildren(el("p", { className: "cf-note", id: "cfNoFile", textContent: t(workbook ? "cfNotXlsx" : "cfNoFile") }));
+      return;
+    }
+    body.replaceChildren(
+      el("div", { className: "cf-note hidden", id: "cfHidden" }, el("span", { textContent: t("cfHidden") }),
+        el("button", { type: "button", className: "btn ghost", textContent: t("cfShow"), onclick: () => showConditionalFormattingEl.click() })),
+      el("form", { id: "cfForm" }),
+      el("div", { className: "field-subtitle", id: "cfListTitle" }),
+      el("ul", { className: "cf-list", id: "cfList" }));
+    startForm(null);
+  }
+  function syncNow() {
+    queued = false;
+    if (!panel.open || !isSidebarOpen()) return;
+    const key = [swbFileId, currentSheetName, currentLang, !!workbook, originalFileBytes?.[0]].join("\u0000");
+    if (key !== shownFor) { shownFor = key; build(); }
+    if (!byId("cfForm")) return;
+    byId("cfHidden").classList.toggle("hidden", showConditionalFormattingEl.checked);
+    // zmieniana reguła zniknęła albo jest już inna (Cofnij, usunięte wiersze)
+    if (editing) {
+      const now = rules().find((r) => r.pos === editing.pos && swbCfRules.sigOf(r) === swbCfRules.sigOf(editing));
+      if (now) editing = now; else startForm(null);
+    }
+    syncWhere();
+    syncList();
+  }
+  /** Zaznaczenie, arkusz albo język się zmienił; zamknięty panel nic nie liczy. */
+  function sync() {
+    if (queued || !panel?.open || !isSidebarOpen()) return;
+    queued = true;
+    requestAnimationFrame(syncNow);
+  }
+  if (panel) {
+    panel.addEventListener("toggle", sync);
+    new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    showConditionalFormattingEl.addEventListener("change", sync);
+  }
+  return { sync };
+})();

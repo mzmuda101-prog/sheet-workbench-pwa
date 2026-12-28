@@ -8,6 +8,17 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.07", pl: [
+    "Nowy panel „Reguły kolorów” w Narzędziach głównych: komórka sama zmienia kolor, gdy wartość jest większa, mniejsza, w podanym przedziale, równa, zawiera tekst albo się powtarza. Działa na komputerze, iPadzie i telefonie.",
+    "Reguła obejmuje to, co zaznaczysz, a przyciskiem „Cała kolumna” całą kolumnę. Zakres widać przed dodaniem. Każdą taką regułę zmienisz, usuniesz i cofniesz, a w Excelu działa tak samo.",
+    "Reguły zrobione w Excelu są na tej samej liście. Rodzaje, których panel jeszcze nie zmienia, np. paski danych, mają dopisek „z Excela” i można je usunąć.",
+    "Kolory z reguł liczą się dokładniej jak w Excelu, gdy w kolumnie są teksty, błędy albo puste wyniki formuł.",
+  ], en: [
+    "New “Color rules” panel on the Home tab: a cell changes color by itself when its value is greater, less, within a range, equal, contains text or repeats. Works on computer, iPad and phone.",
+    "A rule covers what you select, or the whole column with the “Whole column” button. You see the range before adding. You can change, delete and undo every such rule, and it works the same in Excel.",
+    "Rules made in Excel are on the same list. Types the panel cannot change yet, such as data bars, are marked “from Excel” and can be deleted.",
+    "Rule colors now match Excel more closely when a column has text, errors or empty formula results.",
+  ] },
   { v: "v1.17.06", pl: [
     "Wstawianie i usuwanie kolumn oraz wierszy nie psuje już reguł kolorów z Excela, które obejmują kilka zakresów naraz, całe kolumny albo całe wiersze. Kolory zostają przy swoich komórkach.",
     "Po usunięciu kolumn z paskami danych albo regułą nowszego typu Excel znowu otwiera zapisany plik.",
