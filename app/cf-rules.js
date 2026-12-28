@@ -48,17 +48,21 @@ const swbCfRules = (() => {
     return root.kids;
   }
   const all = (/** @type {Node[]} */ nodes, /** @type {string} */ local) => nodes.flatMap((n) => (n.local === local ? [n] : all(n.kids, local)));
+  // atrybuty po kolei od początku znacznika: text="priority='1'" to wartość, nie atrybut
+  const ATTR = /\s([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g;
   const attr = (/** @type {string} */ tag, /** @type {string} */ name) => {
-    const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
-    return m ? decodeXml(m[1] ?? m[2]) : null;
+    const m = [...tag.matchAll(ATTR)].find((x) => x[1] === name);
+    return m ? decodeXml(m[2].slice(1, -1)) : null;
   };
+  const isOn = (/** @type {string} */ tag, /** @type {string} */ name) => /^(?:1|true)$/.test(attr(tag, name) || "");
   const setAttr = (/** @type {string} */ tag, /** @type {string} */ name, /** @type {string | number} */ value) => (attr(tag, name) == null
     ? tag.replace(/\s*(\/?)>$/, (m, slash) => ` ${name}="${value}"${slash}>`)
-    : tag.replace(new RegExp(`(\\s${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`), (m, a) => `${a}"${value}"`));
+    : tag.replace(ATTR, (m, n, old) => (n === name ? `${m.slice(0, -old.length)}"${value}"` : m)));
   // zmiany { start, end, text } na tekście; od końca, żeby pozycje się nie przesuwały
   const splice = (/** @type {string} */ xml, /** @type {{ start: number, end: number, text: string }[]} */ edits) => edits.slice()
     .sort((a, b) => b.start - a.start || b.end - a.end).reduce((s, e) => s.slice(0, e.start) + e.text + s.slice(e.end), xml);
-  const textOf = (/** @type {string} */ xml, /** @type {Node} */ n) => decodeXml(xml.slice(n.openEnd, n.closeStart).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, s) => escText(s)));
+  // koniec wiersza \r\n czytnik XML widzi jako \n: bez tego treść reguły różniła się od tej z panelu
+  const textOf = (/** @type {string} */ xml, /** @type {Node} */ n) => decodeXml(xml.slice(n.openEnd, n.closeStart).replace(/\r\n?/g, "\n").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, s) => escText(s)));
 
   // ── arkusz: reguły w kolejności elementów ────────────────────────────────────
   function sheetTree(/** @type {string} */ xml) {
@@ -76,12 +80,15 @@ const swbCfRules = (() => {
         formulas: node.kids.filter((k) => k.local === "formula" || k.local === "f").map((k) => textOf(xml, k)),
         // zwykła reguła paska danych wskazuje swój ciąg dalszy w <extLst> po identyfikatorze
         link: x14 ? attr(node.tag, "id") : all(node.kids, "id").map((k) => textOf(xml, k))[0] || null,
-        pivot: attr(block.tag, "pivot") === "1",
+        operator: attr(node.tag, "operator") || "",
+        pivot: isOn(block.tag, "pivot"),
       };
     }));
-    return { prefix: open[1], dataEnd, kids, rules };
+    // przedrostek z korzenia: ten z <sheetData> może obowiązywać tylko w nim
+    return { prefix: /<((?:[\w.-]+:)?)worksheet[\s>]/.exec(xml)?.[1] ?? open[1], dataEnd, kids, rules };
   }
-  const sigOf = (/** @type {{ type: string, priority: number, formulas: string[] }} */ r) => JSON.stringify([r.type, r.priority, r.formulas]);
+  // Bez zakresu: po dopisaniu wierszy rośnie w aplikacji osobno od pliku i dobra reguła byłaby odrzucana.
+  const sigOf = (/** @type {{ type: string, priority: number, operator: string, formulas: string[] }} */ r) => JSON.stringify([r.type, r.priority, r.operator, r.formulas]);
 
   // ── co mówi reguła ───────────────────────────────────────────────────────────
   // values: liczby, tekst albo PRAWDA/FAŁSZ. null = reguła, której panel nie umie zmienić („z Excela”).
@@ -153,19 +160,18 @@ const swbCfRules = (() => {
     return {
       id: items.length,
       xml: list.tag.endsWith("/>")
-        ? splice(xml, [{ start: list.start, end: list.end, text: `${open.replace(/\s*\/>$/, ">")}${dxf}</${p}dxfs>` }])
+        ? splice(xml, [{ start: list.start, end: list.end, text: `${open.replace(/\s*\/>$/, ">")}${dxf}</${list.prefix}dxfs>` }])
         : splice(xml, [{ start: list.start, end: list.openEnd, text: open }, { start: list.closeStart, end: list.closeStart, text: dxf }]),
     };
   }
   async function styleId(/** @type {any} */ zip, /** @type {any} */ info, /** @type {{ font: string, fill: string }} */ style) {
     const rel = info.rels.find((/** @type {any} */ r) => /\/styles$/.test(r.type));
-    let path = rel ? resolveTarget("xl", rel.target) : "xl/styles.xml";
+    const path = rel ? resolveTarget("xl", rel.target) : "xl/styles.xml";
     let xml = await read(zip, path);
     if (xml == null) { // plik bez stylów (proste eksporty)
-      path = "xl/styles.xml";
       xml = NO_STYLES;
       const ct = await read(zip, "[Content_Types].xml");
-      if (!ct.includes('"/xl/styles.xml"')) write(zip, "[Content_Types].xml", ct.replace(/<\/((?:[\w-]+:)?)Types>\s*$/, (/** @type {string} */ m, /** @type {string} */ p) => `<${p}Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${m}`));
+      if (!ct.includes(`"/${path}"`)) write(zip, "[Content_Types].xml", ct.replace(/<\/((?:[\w-]+:)?)Types>\s*$/, (/** @type {string} */ m, /** @type {string} */ p) => `<${p}Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${m}`));
       if (!rel) {
         let n = 1;
         while (info.rels.some((/** @type {any} */ r) => r.id === `rId${n}`)) n++;
@@ -240,7 +246,7 @@ const swbCfRules = (() => {
     const oldSqref = attr(rule.block.tag, "sqref") || "";
     const sqref = edit.ranges ? sqrefOf(edit.ranges) : oldSqref;
     const text = ruleXml(p, {
-      ...edit, priority: rule.priority, stop: /^(?:1|true)$/.test(attr(rule.node.tag, "stopIfTrue") || ""),
+      ...edit, priority: rule.priority, stop: isOn(rule.node.tag, "stopIfTrue"),
       dxfId: edit.style ? await styleId(zip, info, edit.style) : attr(rule.node.tag, "dxfId"),
       anchor: anchorOf(sqref),
     });

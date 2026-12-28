@@ -1,5 +1,5 @@
 // cf-rules-panel-playwright.js — panel „Reguły kolorów”: dodaj, zmień, usuń regułę w aplikacji.
-//   node scripts/cf-rules-panel-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)
+//   node scripts/cf-rules-panel-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (iPad pionowo, 820×1180)
 // Co nie może się stać: znika albo zmienia się nieruszana reguła; ruszają się wartości albo zwykłe kolory; Cofnij gubi wcześniejszy
 // wpis, a szkic regułę; ginie wpis z otwartej komórki; reguła trafia w inne komórki niż zaznaczone (filtr, sortowanie, scalone,
 // ukryta kolumna, nagłówek w 3. wierszu, drugi arkusz); CSV kończy się niejasnym błędem; ekran skacze po dodaniu.
@@ -13,7 +13,9 @@ const settled = require("./table-settled.js");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
 const MOBILE = process.env.MOBILE === "1";
-const LABEL = `panel reguł kolorów (${ENGINE}${MOBILE ? ", 390 px" : ""})`;
+const TABLET = process.env.TABLET === "1";
+const TOUCH = MOBILE || TABLET;
+const LABEL = `panel reguł kolorów (${ENGINE}${MOBILE ? ", 390 px" : TABLET ? ", 820 px" : ""})`;
 const fails = [];
 const ok = (name, good, got) => { console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${JSON.stringify(got)}`}`); if (!good) fails.push(name); };
 setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000).unref();
@@ -34,7 +36,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
 (async () => {
   const buffer = await O.book([{ name: "Kwoty", tail: TAIL, data }, { name: "Drugi", tail: "", data: second }]);
   const browser = await pw[ENGINE].launch();
-  const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 860 }, ...(MOBILE ? { hasTouch: true, isMobile: true } : {}) });
+  const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: MOBILE ? { width: 390, height: 844 } : TABLET ? { width: 820, height: 1180 } : { width: 1280, height: 860 }, ...(TOUCH ? { hasTouch: true, isMobile: true } : {}) });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -67,13 +69,13 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
     setFocusedCell(key(a), b, { scroll: false });
     if (a !== c || b !== d) setSelectedCell(key(c), d, { scroll: false });
   }, [r1, c1, r2, c2]);
-  const tap = (sel) => (MOBILE ? page.locator(sel).first().tap() : page.locator(sel).first().click());
+  const tap = (sel) => (TOUCH ? page.locator(sel).first().tap() : page.locator(sel).first().click());
   const openPanel = async () => {
     if (!(await page.evaluate(() => isSidebarOpen() && document.getElementById("panel-color-rules").classList.contains("rb-pane-on")))) {
       if (!MOBILE) await page.click("#rbTab-home");
       const b = page.locator('#rbCmds [data-rb-panel="panel-color-rules"]').first();
       await b.scrollIntoViewIfNeeded();
-      await (MOBILE ? b.tap() : b.click());
+      await (TOUCH ? b.tap() : b.click());
     }
     await page.waitForSelector("#cfListTitle, #cfNoFile");
     await page.waitForTimeout(400); // wysunięcie panelu
@@ -151,6 +153,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await tap("#cfList .cf-trash");
   await page.waitForTimeout(50);
   await settle();
+  ok("po usunięciu panel dalej otwarty", await page.evaluate(() => isSidebarOpen()), null);
   ok("po usunięciu cudze reguły zostają, znika tylko ta", !(await parts()).tail.includes("cellIs") && (await list()).length === 2, await list());
   await undo();
   ok("Cofnij usunięcie", (await parts()).tail === edited.tail, (await parts()).tail);
@@ -225,7 +228,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await tap("#cfHidden .btn");
   await page.waitForTimeout(100);
   ok("„Pokaż” włącza kolory", !(await page.isVisible("#cfHidden")) && (await page.isChecked("#showConditionalFormatting")), null);
-  const small = await page.$$eval("#cfRulesBody :is(.cf-pill span, .cf-swatch span, .cf-act, .btn, select, input[type=text])", (l) => l.map((e) => { const b = e.getBoundingClientRect(); return [e.className || e.id, Math.round(b.width), Math.round(b.height)]; }).filter((b) => b[2] && b[2] < (matchMedia("(pointer: coarse)").matches ? 44 : 32)));
+  const small = await page.$$eval("#cfRulesBody :is(.cf-pill span, .cf-swatch span, .cf-act, .btn, select, input[type=text])", (l) => l.map((e) => { const b = e.getBoundingClientRect(); return [e.className || e.id, Math.round(b.width), Math.round(b.height)]; }).filter((b) => b[2] && b[2] < (matchMedia("(pointer: coarse)").matches ? 44 : 36)));
   ok("cele dotykowe wystarczająco duże", !small.length, small);
   ok("nic nie wystaje w bok", await page.evaluate(() => { const b = document.getElementById("cfRulesBody"); return b.scrollWidth <= b.clientWidth; }), null);
 
@@ -241,6 +244,77 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await load("lista.csv", "text/csv", Buffer.from("Kto;Ile\nAnna;3\nOla;5\n"));
   await openPanel();
   ok("CSV: jasne zdanie zamiast formularza", (await page.textContent("#cfNoFile")).includes(".xlsx") && !(await page.$("#cfForm")), null);
+
+  // ── 10. .ods i .xlsb: też ZIP, ale bez arkuszy w XML-u Excela ──
+  for (const ext of ["ods", "xlsb"]) {
+    await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+    const bytes = await page.evaluate((type) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Kto", "Ile"], ["Anna", 3], ["Ola", 5]]), "A"); return [...new Uint8Array(XLSX.write(wb, { bookType: type, type: "array" }))]; }, ext);
+    await load(`lista.${ext}`, "application/octet-stream", Buffer.from(bytes));
+    await openPanel();
+    ok(`.${ext}: jasne zdanie zamiast formularza`, (await page.$("#cfNoFile")) && (await page.textContent("#cfNoFile")).includes(".xlsx") && !(await page.$("#cfForm")), null);
+  }
+
+  // ── 11. zmiana cudzej reguły: styl, zapisy liczb i tekstu, Cofnij przy otwartym formularzu ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  const is = (sq, op, f, dxf, pri) => `<conditionalFormatting sqref="${sq}"><cfRule type="cellIs" dxfId="${dxf}" priority="${pri}" operator="${op}"><formula>${f}</formula></cfRule></conditionalFormatting>`;
+  const excel = await JSZip.loadAsync(await O.book([{ name: "Kody", tail: is("B2:B5", "greaterThan", "2", 0, 1) + is("A2:A5", "equal", '""', 1, 2) + is("A2:A5", "equal", '"k2 "', 1, 3), data: second }]));
+  const BOLD = '<dxf><font><b/><strike/><color rgb="FF9C0006"/></font><numFmt numFmtId="164" formatCode="0.000"/><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf>';
+  const styles = await excel.file("xl/styles.xml").async("string");
+  excel.file("xl/styles.xml", styles.replace(/<dxfs[^>]*>/, (m) => `${m.replace(/count="(\d+)"/, (_, n) => `count="${Number(n) + 1}"`)}${BOLD}`));
+  await load("kody.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", await excel.generateAsync({ type: "nodebuffer" }));
+  const file = async () => { const bytes = await page.evaluate(async () => { const out = await buildOutputBytes("xlsx"); return [...new Uint8Array(out.bytes || out)]; }); const z = await JSZip.loadAsync(Buffer.from(bytes)); return { tail: O.tailOf(await z.file("xl/worksheets/sheet1.xml").async("string")), styles: await z.file("xl/styles.xml").async("string") }; };
+  const change = async (n, value, style = "") => {
+    await openPanel();
+    await tap(`#cfList .cf-rule:nth-child(${n}) .cf-pencil`);
+    await page.waitForSelector("#cfCancel");
+    const shown = await page.inputValue("#cfValue");
+    if (value != null) await page.fill("#cfValue", value);
+    if (style) await tap(`#cfForm .cf-swatch:has(input[value="${style}"])`);
+    await send();
+    return shown;
+  };
+  await change(1, "3");
+  let now = await file();
+  ok("zmiana samej liczby zostawia styl Excela (pogrubienie, przekreślenie, format)", now.tail.includes('dxfId="0" priority="1" operator="greaterThan"><formula>3<') && now.styles.includes(BOLD), now.tail);
+  await change(1, "1 000 000");
+  ok("„1 000 000” w „większe niż” to milion", (await file()).tail.includes("<formula>1000000</formula>"), (await file()).tail);
+  ok("pusty tekst: pole pokazuje apostrof i da się zapisać bez zmian", (await change(2, null)) === "'" && (await file()).tail.includes('priority="2" operator="equal"><formula>""</formula>'), (await file()).tail);
+  ok("spacja na końcu tekstu przeżywa zapis bez zmian", (await change(3, null)) === "'k2 " && (await file()).tail.includes('<formula>"k2 "</formula>'), (await file()).tail);
+  await change(3, "2 500 000");
+  ok("„2 500 000” w „równe” to liczba", (await file()).tail.includes("<formula>2500000</formula>"), (await file()).tail);
+  await change(3, "'500 600 700");
+  ok("po apostrofie tekst: numer telefonu", (await file()).tail.includes('<formula>"500 600 700"</formula>'), (await file()).tail);
+  ok("numer telefonu wraca do pola jako tekst", (await change(3, null)) === "'500 600 700" && (await file()).tail.includes('<formula>"500 600 700"</formula>'), null);
+  await openPanel();
+  await fill("contains", ["k2 "]);
+  await pick(2, 0, 5, 0);
+  await send();
+  ok("„zawiera” szuka ze spacją na końcu", (await file()).tail.includes('text="k2 "'), (await file()).tail);
+  await undo();
+  // Cofnij zmianę rodzaju i koloru, gdy formularz pokazuje już nowe
+  await openPanel();
+  await tap("#cfList .cf-pencil");
+  await page.waitForSelector("#cfCancel");
+  await page.selectOption("#cfKind", "lt");
+  await send();
+  await openPanel();
+  await tap("#cfList .cf-pencil");
+  await page.waitForSelector("#cfCancel");
+  ok("formularz pokazuje „mniejsze”", (await page.inputValue("#cfKind")) === "lt", null);
+  await undo();
+  await page.waitForTimeout(100);
+  ok("Cofnij: formularz nie trzyma się reguły, której już nie ma", !(await page.$("#cfCancel")) && (await list())[0].startsWith("Większe niż"), await list());
+  // wejście w scalenie: kolumna, z której przyszła strzałka
+  ok("miejsce wejścia w scalenie zostaje po zapisie i po Cofnij", await (async () => {
+    await pick(3, 1);
+    await page.evaluate(() => { swbMergeLane = { rowKey: "wide:2", col: 1 }; });
+    await openPanel();
+    await fill("dup");
+    await send();
+    const after = await page.evaluate(() => swbMergeLane?.col);
+    await undo();
+    return after === 1 && (await page.evaluate(() => swbMergeLane?.col)) === 1;
+  })(), null);
 
   ok("bez błędów na stronie", !errors.length, errors);
   await browser.close();

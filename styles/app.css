@@ -10243,6 +10243,7 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 @media (hover: hover) { .cf-pill:hover span { border-color: var(--accent-border); } }
 .cf-where { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .cf-where.is-off { color: var(--warning); }
+#cfForm .field input[type="text"], #cfForm .field select { min-height: 36px; }
 .cf-values { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 #cfForm input[aria-invalid="true"] { border-color: var(--danger); }
 .cf-error { margin: -4px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--danger); }

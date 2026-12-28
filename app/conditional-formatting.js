@@ -20,6 +20,8 @@ function cfToday() { return cfDateToSerial(new Date()); }
 function cfSerialToDate(s) { return new Date(Date.UTC(1899, 11, 30) + s * 86400000); }
 
 const CF_ERR = { __cfError: true };
+/** @type {Record<string, { __cfError: boolean }>} */
+const cfErrs = {}; // osobny obiekt na każdy kod: „powtórzone” odróżnia #N/D! od #DZIEL/0!
 function cfIsErr(x) { return !!(x && x.__cfError); }
 
 function cfCellValue(sheet, r, c) {
@@ -27,7 +29,7 @@ function cfCellValue(sheet, r, c) {
   const cell = sheet[XLSX.utils.encode_cell({ r, c })];
   if (!cell || cell.v == null) return null;
   const v = cell.v;
-  if (cell.t === "e") return CF_ERR;
+  if (cell.t === "e") return (cfErrs[cell.w || v] ||= { __cfError: true });
   if (v === "" && !cell.f) return null; // pusty wynik formuły to dla Excela tekst, nie pusta komórka
   if (v instanceof Date) return cfDateToSerial(v);
   if (typeof v === "boolean" || typeof v === "number") return v;
@@ -56,12 +58,15 @@ function cfBool(v) {
   if (s === "false" || s === "") return false;
   return CF_ERR;
 }
+// Excel porównuje i pokazuje liczby z 15 cyframi znaczącymi: 1,1*3 to 3,3 (jak compare w formula-engine.js)
+const cf15 = (/** @type {number} */ n) => (Number.isInteger(n) && Math.abs(n) < 1e15 ? n : Number(n.toPrecision(15)));
 function cfEquals(a, b) {
   const ea = a === null, eb = b === null;
   if (ea && eb) return true;
-  if (ea) return b === 0 || b === "";
-  if (eb) return a === 0 || a === "";
+  if (ea) return b === 0 || b === "" || b === false;
+  if (eb) return a === 0 || a === "" || a === false;
   if (typeof a !== typeof b) return false; // „5” wpisane jako tekst nie równa się 5
+  if (typeof a === "number") return cf15(a) === cf15(b);
   return typeof a === "string" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 // Porównanie jak w Excelu (wyrocznia 2026-12-28, scripts/cf-rules-excel.json): każdy tekst jest większy od każdej liczby, a PRAWDA i FAŁSZ od
@@ -72,7 +77,7 @@ function cfCompare(op, a, b) {
   if (op === "<>") return !cfEquals(a, b);
   let cmp = (CF_RANK[typeof (a ?? b)] ?? 0) - (CF_RANK[typeof (b ?? a)] ?? 0);
   if (cmp) { /* różne rodzaje: rozstrzyga sam rodzaj */ }
-  else if (typeof (a ?? b) !== "string") cmp = cfNum(a) - cfNum(b);
+  else if (typeof (a ?? b) !== "string") cmp = cf15(cfNum(a)) - cf15(cfNum(b));
   else cmp = cfStr(a).toLowerCase().localeCompare(cfStr(b).toLowerCase());
   if (op === "<") return cmp < 0;
   if (op === ">") return cmp > 0;
@@ -375,6 +380,7 @@ function cfDecodeRange(ref) {
 }
 function parseSheetCF(sheetXml, wb) {
   const blocks = [];
+  const flag = (/** @type {Element} */ el, /** @type {string} */ name) => /^(?:1|true)$/.test(el.getAttribute(name) || "");
   let doc;
   try { doc = new DOMParser().parseFromString(sheetXml, "application/xml"); } catch { return blocks; }
   // Excel 2010+ zapisuje część reguł (np. odwołania do innego arkusza) w <extLst> jako
@@ -399,21 +405,21 @@ function parseSheetCF(sheetXml, wb) {
       const rule = {
         pos: pos++,
         x14,
-        pivot: cf.getAttribute("pivot") === "1",
+        pivot: flag(cf, "pivot"),
         link: x14 ? re.getAttribute("id") : cfEl(re, "id")?.textContent || null, // pasek danych: ta sama reguła w <extLst>
         type: re.getAttribute("type"),
         dxfId: re.hasAttribute("dxfId") ? parseInt(re.getAttribute("dxfId"), 10) : null,
         priority: re.hasAttribute("priority") ? parseInt(re.getAttribute("priority"), 10) : 0,
         operator: re.getAttribute("operator") || "",
         text: re.getAttribute("text") || "",
-        stopIfTrue: re.getAttribute("stopIfTrue") === "1",
+        stopIfTrue: flag(re, "stopIfTrue"),
         formulas: Array.from(re.children).filter((el) => el.localName === "formula" || el.localName === "f").map((f) => f.textContent),
         dxf: cfEl(re, "dxf") ? parseDxfEl(cfEl(re, "dxf"), wb) : null,
         rank: re.hasAttribute("rank") ? parseInt(re.getAttribute("rank"), 10) : 10,
-        percent: re.getAttribute("percent") === "1",
-        bottom: re.getAttribute("bottom") === "1",
-        aboveAverage: re.getAttribute("aboveAverage") !== "0",
-        equalAverage: re.getAttribute("equalAverage") === "1",
+        percent: flag(re, "percent"),
+        bottom: flag(re, "bottom"),
+        aboveAverage: !re.hasAttribute("aboveAverage") || flag(re, "aboveAverage"),
+        equalAverage: flag(re, "equalAverage"),
         colorScale: null,
         _ast: {},
       };
@@ -536,25 +542,64 @@ function cfRepaintAfterEdit() {
 const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
   && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
 // „Powtórzone” liczy jak LICZ.JEŻELI: 5 i tekst „5” to to samo, * i ? w tekście pasują do innych wartości, a pusty wynik formuły do pustych.
-const cfCountKey = (v) => (typeof v !== "string" ? v : v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : v.toLowerCase());
+function cfCountKey(v) {
+  if (typeof v === "number") return cf15(v);
+  if (typeof v !== "string") return v;
+  const n = typeof FormulaEngine === "undefined" ? null : FormulaEngine.parseNumberText(v); // „1,5” i „5%”, ale nie „0x10”
+  return n === null ? v.toLowerCase() : cf15(n);
+}
 function cfCountOf(counts, v) {
   const key = cfCountKey(v);
   if (typeof key !== "string" || !/[*?]/.test(key)) return counts.get(key) || 0;
   let n = 0;
-  const re = cfWildcard(key, true);
-  counts.forEach((k, x) => { if (typeof x === "string" && re.test(x)) n += k; });
+  const test = cfWildcard(key, true);
+  counts.forEach((k, x) => { if (typeof x === "string" && test(x)) n += k; });
   return n;
 }
-// * = dowolny ciąg, ? = jeden znak, ~ przed nimi = zwykły znak
-function cfWildcard(text, whole) {
-  const body = text.replace(/~([*?~])|[*?]|[.+^${}()|[\]\\]/g, (m, lit) => (lit ? `\\${lit}` : m === "*" ? "[^]*" : m === "?" ? "[^]" : `\\${m}`));
-  return new RegExp(whole ? `^${body}$` : body, "i");
+// * = dowolny ciąg, ? = jeden znak, ~ przed nimi = zwykły znak. Szukamy kawałków między gwiazdkami po kolei, bez cofania:
+// wyrażenie regularne na wzorcu z cudzego pliku (*a*a*a…) potrafiło zawiesić aplikację.
+// whole = cały tekst (LICZ.JEŻELI: ~ przed innym znakiem zostaje znakiem); inaczej fragment (SZUKAJ.TEKST: takie ~ przepada).
+function cfWildcard(/** @type {string} */ text, /** @type {boolean} */ whole) {
+  /** @type {(string | null)[][]} */
+  const parts = whole ? [[]] : [[], []];
+  const put = (/** @type {string | null} */ ch) => parts[parts.length - 1].push(ch);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "*") parts.push([]);
+    else if (ch === "?") put(null);
+    else if (ch !== "~") put(ch);
+    else if (/[*?~]/.test(text[i + 1] || "")) put(text[++i]);
+    else if (whole) put(ch);
+  }
+  if (!whole) parts.push([]);
+  const first = parts[0], last = parts[parts.length - 1], middle = parts.slice(1, -1);
+  return (/** @type {string} */ s) => {
+    const at = (/** @type {(string | null)[]} */ part, /** @type {number} */ from) => part.every((ch, k) => ch === null || s[from + k] === ch);
+    if (parts.length === 1) return s.length === first.length && at(first, 0);
+    const end = s.length - last.length;
+    let pos = first.length;
+    if (pos > end || !at(first, 0) || !at(last, end)) return false;
+    return middle.every((part) => {
+      while (pos + part.length <= end && !at(part, pos)) pos++;
+      pos += part.length;
+      return pos <= end;
+    });
+  };
+}
+// Tekst, w którym szuka „zawiera”: liczby i PRAWDA zapisane jak na ekranie (po polsku „12,5”, po angielsku „12.5”)
+function cfShownText(v) {
+  if (cfIsErr(v)) return "";
+  const pl = typeof currentLang !== "undefined" && currentLang === "pl";
+  if (typeof v === "boolean") return pl ? (v ? "PRAWDA" : "FAŁSZ") : cfStr(v);
+  if (typeof v === "number") return pl ? String(cf15(v)).replace(".", ",") : String(cf15(v));
+  return cfStr(v);
 }
 function cfBlockStats(sheet, block, used) {
   const needs = (...types) => block.rules.some((x) => types.includes(x.type));
   const nums = [];
   let blanks = 0;
   const counts = needs("duplicateValues", "uniqueValues") ? new Map() : null; // przy skali 500 tys. liczb zbędna mapa = pół sekundy
+  if (counts && typeof FormulaEngine !== "undefined") FormulaEngine.setLocale(typeof currentLang === "string" ? currentLang : "pl");
   for (const range of block.ranges) {
     const r1 = used ? Math.max(range.s.r, used.s.r) : range.s.r;
     const r2 = used ? Math.min(range.e.r, used.e.r) : range.e.r;
@@ -658,12 +703,14 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
     matched = cfCellIs(rule, sheet, r, c, dr, dc, sheetName);
   } else if (t === "containsText" || t === "notContainsText" || t === "beginsWith" || t === "endsWith") {
     const val = cfCellValue(sheet, r, c);
-    const str = (cfIsErr(val) ? "" : cfStr(val)).toLowerCase();
+    const str = cfShownText(val).toLowerCase();
     const needle = (rule.text || "").toLowerCase();
     if (needle) {
       // Excel szuka jak SZUKAJ.TEKST: ze znakami * ? ~
-      if (t === "containsText") matched = /[*?~]/.test(needle) ? !!str && (rule._re ||= cfWildcard(needle === "~" ? "" : needle, false)).test(str) : str.includes(needle);
-      else if (t === "notContainsText") matched = !str.includes(needle);
+      if (t === "containsText" || t === "notContainsText") {
+        const has = /[*?~]/.test(needle) ? !!str && (rule._test ||= cfWildcard(needle, false))(str) : str.includes(needle);
+        matched = has === (t === "containsText");
+      }
       else if (t === "beginsWith") matched = str.startsWith(needle);
       else matched = str.endsWith(needle);
     }

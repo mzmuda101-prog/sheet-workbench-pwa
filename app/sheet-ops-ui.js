@@ -193,7 +193,7 @@ const swbSheetOpsUi = (() => {
     const giveBack = holdFile();
     const before = workbook;
     const scroll = (stay || shift.length) && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
-    const picked = stay && scroll ? [focusedCellState, selectedCellState, selectionKind] : null;
+    const picked = stay && scroll ? [focusedCellState, selectedCellState, selectionKind, swbMergeLane] : null;
     try {
       if (typeof swbChangedCarry === "function") swbChangedCarry();
       if (renamed) {
@@ -237,10 +237,11 @@ const swbSheetOpsUi = (() => {
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
     if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
     if (picked && picked[0] && getRowByKey(picked[0].rowKey)) {
-      const [focus, end, kind] = picked;
+      const [focus, end, kind, lane] = picked;
       setSelectionKind(kind, { repaint: false });
       setFocusedCell(focus.rowKey, focus.colIndex0, { scroll: false });
       if (end) setSelectedCell(end.rowKey, end.colIndex0, { scroll: false });
+      swbMergeLane = lane; // wejście w scalenie: strzałka dalej wychodzi tą samą kolumną
     }
   }
   // Jeden dymek: osobne ostrzeżenie zasłaniałoby przycisk „Cofnij”.

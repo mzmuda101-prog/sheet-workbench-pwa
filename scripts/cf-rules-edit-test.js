@@ -250,6 +250,37 @@ const thrown = async (fn) => { try { await fn(); return ""; } catch (e) { return
   for (let i = 0; i < 10; i++) { const r = appRules(await sheetOf(zip))[0]; await C.apply(zip, { sheet: "a", edit: { pos: 0, sig: C.sigOf(r), kind: "gt", values: [i], style: i % 2 ? C.STYLES.red : C.STYLES.blue } }); }
   check("zmiana koloru tam i z powrotem: dwa nowe style, nie jedenaście", dxfsOf(await zip.file("xl/styles.xml").async("string")).list.length === 5);
 
+  // cudze zapisy XML: wartość udająca atrybut, przedrostki zadeklarowane w środku pliku, pivot="true", \r\n
+  const odd = {};
+  const TRICK = `<conditionalFormatting sqref="A1:A9"><cfRule type="containsText" dxfId="0" text="x priority='1' " priority='1' operator="containsText"><formula>NOT(ISERROR(SEARCH("x priority='1' ",A1)))</formula></cfRule></conditionalFormatting>`;
+  zip = odd.apostrofy = await tailBook(TRICK);
+  await C.apply(zip, { sheet: "a", add: ADD });
+  check("tekst reguły z „priority='1'” zostaje, rośnie tylko prawdziwy numer", (await sheetOf(zip)).includes(`${TRICK.slice(0, TRICK.indexOf(" priority='1' operator"))} priority="2" operator`), O.tailOf(await sheetOf(zip)));
+  const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  zip = odd.przedrostki = await tailBook("");
+  const local = (await sheetOf(zip)).replace("<sheetData>", `<y:sheetData xmlns:y="${MAIN}">`).replace("</sheetData>", "</y:sheetData>").replace(/<(\/?)(row|c|v|is|t|f)(?=[ >/])/g, "<$1y:$2");
+  zip.file("xl/worksheets/sheet1.xml", local);
+  zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<dxfs[\s\S]*<\/dxfs>/, `<q:dxfs xmlns:q="${MAIN}" count="0"/>`));
+  await C.apply(zip, { sheet: "a", add: ADD });
+  check("przedrostek tylko w <sheetData>: reguła bez niego", (await sheetOf(zip)).includes('</y:sheetData><conditionalFormatting sqref="A2:A9"><cfRule '), O.tailOf(await sheetOf(zip)));
+  check("przedrostek tylko w pustym <dxfs/>: zamknięty tym samym", /<q:dxfs xmlns:q="[^"]*" count="1"><dxf>.*<\/dxf><\/q:dxfs>/.test(await zip.file("xl/styles.xml").async("string")), await zip.file("xl/styles.xml").async("string"));
+  zip = await tailBook('<conditionalFormatting pivot="true" sqref="B2:B5"><cfRule type="cellIs" dxfId="0" priority="1" stopIfTrue="true" operator="greaterThan"><formula>5</formula></cfRule></conditionalFormatting>');
+  list = appRules(await sheetOf(zip));
+  check('pivot="true" i stopIfTrue="true" czytane jak "1"', list[0].pivot && list[0].stopIfTrue && await thrown(() => C.apply(zip, { sheet: "a", remove: { pos: 0, sig: C.sigOf(list[0]) } })) === "cfRulePivot");
+  const cell5 = (op, f = "5") => `<conditionalFormatting sqref="B2:B5"><cfRule type="cellIs" dxfId="0" priority="1" operator="${op}"><formula>${f}</formula></cfRule></conditionalFormatting>`;
+  zip = await tailBook(cell5("lessThan"));
+  const gtRule = appRules(await sheetOf(await tailBook(cell5("greaterThan"))))[0];
+  check("„większe” zamienione na „mniejsze” od tej samej liczby to już inna reguła", await thrown(() => C.apply(zip, { sheet: "a", remove: { pos: 0, sig: C.sigOf(gtRule) } })) === "cfRuleGone");
+  zip = await tailBook(cell5("equal", '"a\r\nb"'));
+  check("koniec wiersza \\r\\n w regule jak w czytniku XML", await thrown(() => C.apply(zip, { sheet: "a", remove: { pos: 0, sig: C.sigOf({ ...gtRule, operator: "equal", formulas: ['"a\nb"'] }) } })) === "");
+  zip = odd.brakStylow = await tailBook("");
+  zip.remove("xl/styles.xml");
+  for (const f of ["[Content_Types].xml", "xl/_rels/workbook.xml.rels"]) zip.file(f, (await zip.file(f).async("string")).replace("styles.xml", "wyglad.xml"));
+  await C.apply(zip, { sheet: "a", add: ADD });
+  check("brak pliku stylów pod nazwą z odnośnika: powstaje pod tą nazwą", !!zip.file("xl/wyglad.xml") && !zip.file("xl/styles.xml"));
+  for (const [op, z] of Object.entries(odd)) kept.push({ op, buf: await z.generateAsync({ type: "nodebuffer" }) });
+  if (process.env.KEEP) for (const [op, z] of Object.entries(odd)) fs.writeFileSync(path.join(process.env.KEEP, `cf-${op}.xlsx`), await z.generateAsync({ type: "nodebuffer" }));
+
   // które reguły panel umie zmienić
   const say = (rule) => C.describe(appRules(`<worksheet><sheetData/><conditionalFormatting sqref="A1">${rule}</conditionalFormatting></worksheet>`)[0]);
   const is = (op, ...f) => `<cfRule type="cellIs" operator="${op}" priority="1">${f.map((x) => `<formula>${x}</formula>`).join("")}</cfRule>`;

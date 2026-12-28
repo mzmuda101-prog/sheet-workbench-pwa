@@ -17,7 +17,7 @@ const app = vm.createContext({
   currentDxfs: [{ fillColor: "#ff0000" }, { fontColor: "#0000ff" }, { fillColor: "#00ff00" }],
   currentCFRules: null, cfEvalCache: new Map(), currentTables: {}, sheetDataStamp: 0, workbook: null,
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app", "conditional-formatting.js"), "utf8"), app);
+for (const file of ["number-format.js", "formula-engine.js", "conditional-formatting.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app", file), "utf8"), app);
 
 const fails = [];
 const check = (name, ok, got) => { console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : ` — ${JSON.stringify(got)}`}`); if (!ok) fails.push(name); };
@@ -39,16 +39,28 @@ const painted = (refs, key = "fillColor") => { const m = colors(); return refs.f
 const column = (list) => Object.fromEntries(list.map((v, i) => [`A${i + 1}`, v]).filter(([, v]) => v !== null));
 const A = (n) => Array.from({ length: n }, (_, i) => `A${i + 1}`);
 
-const X = require("./cf-rules-excel.json");
-X.rules.forEach(([kind, ...values], i) => {
-  const f = (v) => (typeof v === "string" ? `"${v}"` : String(v).toUpperCase());
-  const rule = kind === "dup" ? { type: "duplicateValues" } : kind === "contains" ? { type: "containsText", text: values[0] }
-    : { type: "cellIs", operator: { gt: "greaterThan", lt: "lessThan", between: "between", eq: "equal" }[kind], formulas: values.map(f) };
-  const sheet = open({}, `A1:A${X.values.length}`, [[`A1:A${X.values.length}`, [rule]]]);
-  X.values.forEach((v, r) => { if (v !== null) sheet[`A${r + 1}`] = v.e ? { t: "e", v: v.e, w: v.e } : v.f === "" ? { t: "s", v: "", f: 'IF(1,"")' } : { t: typeof v === "boolean" ? "b" : "s", v }; });
-  const got = X.values.map((_, r) => (colors().at(r, 0) ? 1 : 0)).join("");
-  check(`jak Excel: ${kind} ${values.join(" i ")}`, got === X.excel[i], `${got} zamiast ${X.excel[i]}`);
-});
+const f = (v) => (typeof v === "string" ? `"${v}"` : String(v).toUpperCase());
+const RAW = (/** @type {string} */ xml) => ({ type: /type="(\w+)"/.exec(xml)[1], rank: Number(/rank="(\d+)"/.exec(xml)[1]), bottom: /bottom="1"/.test(xml) });
+const ruleOf = ([kind, ...v]) => ({ dup: { type: "duplicateValues" }, uniq: { type: "uniqueValues" }, contains: { type: "containsText", text: v[0] }, notContains: { type: "notContainsText", text: v[0] },
+  expr: { type: "expression", formulas: [String(v[0]).replace(/@/g, "A1")] } })[kind]
+  || (kind === "raw" ? RAW(v[0]) : { type: "cellIs", operator: { gt: "greaterThan", lt: "lessThan", between: "between", eq: "equal" }[kind], formulas: v.map(f) });
+const excelCell = (v) => (v.e ? { t: "e", v: v.e, w: v.e } : v.f != null ? { ...cell(v.v ?? ""), f: v.f || 'IF(1,"")' } : { ...cell(v), t: typeof v === "boolean" ? "b" : cell(v).t });
+for (const X of require("./cf-rules-excel.json").sets) {
+  app.currentLang = X.lang;
+  X.rules.forEach((spec, i) => {
+    const sheet = open({}, `A1:A${X.values.length}`, [[`A1:A${X.values.length}`, [ruleOf(spec)]]]);
+    X.values.forEach((v, r) => { if (v !== null) sheet[`A${r + 1}`] = excelCell(v); });
+    const got = X.values.map((_, r) => (colors().at(r, 0) ? 1 : 0)).join("");
+    check(`jak Excel (${X.lang}): ${spec.join(" ")}`, got === X.excel[i], `${got} zamiast ${X.excel[i]}`);
+  });
+}
+// reguła z cudzego pliku pełna gwiazdek nie może zawiesić aplikacji (wyrażenie regularne liczyło to latami)
+{
+  const t = performance.now();
+  open({ A1: "a".repeat(32000) }, "A1:A1", [["A1:A1", [{ type: "containsText", text: `${"*a".repeat(16)}b` }, { type: "notContainsText", text: `${"?*a".repeat(16)}b`, dxfId: 1 }]]]);
+  const hit = colors().at(0, 0), ms = performance.now() - t;
+  check(`16 gwiazdek na 32 tys. znaków: ${ms.toFixed(1)} ms`, !hit.fillColor && hit.fontColor === "#0000ff" && ms < 500, { hit, ms });
+}
 
 const data = [5, 9, 9, -3, "tekst", null, 7, -3];
 const top = (o) => { open(column(data), "A1:A8", [["A1:A8", [{ type: "top10", ...o }]]]); return painted(A(8)); };

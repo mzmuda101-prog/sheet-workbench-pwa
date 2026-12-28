@@ -50,11 +50,18 @@ const swbCfRulesUi = (() => {
     const c = colorsOf(r);
     return c.borderColor ? "" : Object.keys(swbCfRules.STYLES).find((k) => hex(swbCfRules.STYLES[k].font) === hex(c.fontColor) && hex(swbCfRules.STYLES[k].fill) === hex(c.fillColor)) || "";
   };
+  // Wpis jak w komórce, z dwiema różnicami: „1 000 000” to liczba (w komórce bywa numerem telefonu), a po apostrofie
+  // tekst zostaje co do znaku, także pusty i ze spacją na końcu.
+  function parse(/** @type {string} */ raw) {
+    const text = raw.trim();
+    if (text[0] === "'") return { value: raw.trimStart().slice(1), type: "string" };
+    return parseInputValue(/^[-+]?\d{1,3}(?:\s\d{3})+$/.test(text) ? text.replace(/\s/g, "") : text);
+  }
   // tekst, po którego wpisaniu w pole wyjdzie ta sama wartość (tekst „12” dostaje apostrof, jak w komórce)
   function shown(/** @type {any} */ v, /** @type {boolean} */ plain) {
     if (typeof v === "boolean") return v ? (currentLang === "en" ? "TRUE" : "PRAWDA") : (currentLang === "en" ? "FALSE" : "FAŁSZ");
     if (typeof v === "number") return currentLang === "en" ? String(v) : String(v).replace(".", ",");
-    const back = plain ? null : parseInputValue(v);
+    const back = plain ? null : parse(v);
     return plain || (back && back.type === "string" && back.value === v) ? v : `'${v}`;
   }
   function title(/** @type {any} */ r, /** @type {any} */ d) {
@@ -106,12 +113,12 @@ const swbCfRulesUi = (() => {
     if (kind === "dup") return { values: [] };
     const values = [];
     for (const id of kind === "between" ? ["cfValue", "cfValue2"] : ["cfValue"]) {
-      const text = byId(id).value.trim();
-      if (!text) return { why: "cfNeedValue", at: id };
-      if (kind === "contains") { values.push(text); continue; }
-      const p = parseInputValue(text);
+      const text = byId(id).value;
+      const p = kind === "contains" ? text && { value: text } : parse(text); // „zawiera” szuka też spacji, jak Excel
+      if (!p) return { why: "cfNeedValue", at: id };
+      if (kind === "contains") { values.push(p.value); continue; }
       // godzina to liczba w formacie godziny: „8:30” cicho dałoby regułę na 0,354…
-      if (!p || p.type === "formula" || p.type === "error") return { why: "cfNoFormula", at: id };
+      if (p.type === "formula" || p.type === "error") return { why: "cfNoFormula", at: id };
       if (p.type === "date" || /\d:\d/.test(text) && p.type === "number") return { why: "cfNoDate", at: id };
       if (kind !== "eq" && p.type !== "number") return { why: "cfNeedNumber", at: id };
       values.push(p.value);
@@ -144,8 +151,9 @@ const swbCfRulesUi = (() => {
     const where = scope(mode);
     if (where.why) { complain(where.why); return; }
     complain();
-    const style = swbCfRules.STYLES[picked("cfStyle")];
     const rule = editing;
+    // nietknięty kolor zostaje ze stylem z pliku: Excel trzyma w nim też pogrubienie, przekreślenie i format liczby
+    const style = rule && picked("cfStyle") === styleOf(rule) ? null : swbCfRules.STYLES[picked("cfStyle")];
     const change = rule
       ? { edit: { pos: rule.pos, sig: swbCfRules.sigOf(rule), kind, values, ...(mode === "keep" ? {} : { ranges: where.ranges }), ...(style ? { style } : {}) } }
       : { add: { ranges: where.ranges, kind, values, style } };
@@ -262,7 +270,7 @@ const swbCfRulesUi = (() => {
   }
   function syncList() {
     const list = rules();
-    const key = JSON.stringify([list.map((r) => [r.pos, swbCfRules.sigOf(r), r.dxfId, r.operator, r.text, swbCfRules.sqrefOf(r.ranges)]), editing?.pos]);
+    const key = JSON.stringify([list.map((r) => [r.pos, swbCfRules.sigOf(r), r.dxfId, r.text, swbCfRules.sqrefOf(r.ranges)]), editing?.pos]);
     if (key === shownList) return;
     shownList = key;
     byId("cfListTitle").textContent = list.length ? t("cfListTitle", { n: list.length }) : t("cfListEmpty");
@@ -271,7 +279,8 @@ const swbCfRulesUi = (() => {
 
   // ── całość ───────────────────────────────────────────────────────────────────
   function build() {
-    const zip = originalFileBytes && originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b;
+    // .ods, .xlsb i .numbers to też ZIP, ale bez arkuszy w XML-u Excela
+    const zip = originalFileBytes && originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b && !/^(?:ods|xlsb|numbers)$/i.test(workbook?.bookType || currentFileName.split(".").pop());
     editing = null;
     shownList = "";
     if (!workbook || !zip) {
@@ -295,7 +304,7 @@ const swbCfRulesUi = (() => {
     byId("cfHidden").classList.toggle("hidden", showConditionalFormattingEl.checked);
     // zmieniana reguła zniknęła albo jest już inna (Cofnij, usunięte wiersze)
     if (editing) {
-      const now = rules().find((r) => r.pos === editing.pos && swbCfRules.sigOf(r) === swbCfRules.sigOf(editing));
+      const now = rules().find((r) => r.pos === editing.pos && r.dxfId === editing.dxfId && swbCfRules.sigOf(r) === swbCfRules.sigOf(editing));
       if (now) editing = now; else startForm(null);
     }
     syncWhere();
