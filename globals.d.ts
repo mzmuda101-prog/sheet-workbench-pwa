@@ -20,6 +20,7 @@ declare var SimilarNames: any;
 declare var swbKeyBar: any;
 declare var swbSheetOps: any;
 declare var swbRowOps: any;
+declare var swbCfRules: any;
 declare var buildPatchedXlsx: any;
 declare var swbGrow: any;
 declare var SwbAnon: any;

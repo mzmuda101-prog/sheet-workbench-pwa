@@ -1966,6 +1966,7 @@ function updateCellStats() {
   if (typeof updateUndoButtons === "function") updateUndoButtons(); // nowy plik → chowa stare Cofnij
   updateCellActionBar();
   renderCellStats();
+  if (typeof swbCfRulesUi !== "undefined") swbCfRulesUi.sync(); // zakres nowej reguły kolorów
 }
 
 // Sam pasek liczb — bez paska formuły i przycisków, więc bezpieczny także w trakcie pisania (analysis.js).

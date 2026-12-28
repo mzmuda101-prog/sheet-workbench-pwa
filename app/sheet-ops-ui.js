@@ -185,13 +185,15 @@ const swbSheetOpsUi = (() => {
   // nazwy, uchwytu, trybu i stanu „niezapisane”; arkusz `sheet` na wierzchu.
   // keep = { view, ops, anchor }: widok, z którym arkusz ma wrócić (filter-bar.js, swbViews); shift: zmiany
   // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`;
-  // state: stan z fileState, do którego należą `bytes` (Cofnij i Ponów).
-  async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null } = {}) {
+  // state: stan z fileState, do którego należą `bytes` (Cofnij i Ponów); stay: układ arkusza się nie zmienił (reguły kolorów),
+  // więc zostaje też przewinięcie i zaznaczenie.
+  async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null, stay = false } = {}) {
     const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
     swbViews.save();
     const giveBack = holdFile();
     const before = workbook;
-    const scroll = shift.length && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
+    const scroll = (stay || shift.length) && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
+    const picked = stay && scroll ? [focusedCellState, selectedCellState, selectionKind, swbMergeLane] : null;
     try {
       if (typeof swbChangedCarry === "function") swbChangedCarry();
       if (renamed) {
@@ -225,7 +227,7 @@ const swbSheetOpsUi = (() => {
       // „nie tryb szeroki” i kończyła się po cichu (table-undo 3, Chromium).
       // Model tylko na żądanie (Cofnij/Ponów tabeli) — pusty arkusz („Nowy arkusz”) modelu nie ma; po wstawieniu
       // i usunięciu wierszy też, bo zaraz ustawiamy w nim zaznaczenie (chyba że nie ma czego pokazać)
-      await sheetReady(() => model || (shift.length > 0 && viewRows.length > 0), !!scroll);
+      await sheetReady(() => model || ((stay || shift.length > 0) && viewRows.length > 0), !!scroll);
       if (sheetLoadedName === null && document.body.getAttribute("aria-busy") !== "true") throw new Error("sheet"); // wczytanie arkusza przerwał błąd
     } catch (err) {
       await giveBack();
@@ -234,6 +236,13 @@ const swbSheetOpsUi = (() => {
     if (typeof swbEntry !== "undefined" && swbEntry.moved) swbEntry.moved(before, sheet, shift, renamed); // karta i kolejka Wpisywania
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
     if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
+    if (picked && picked[0] && getRowByKey(picked[0].rowKey)) {
+      const [focus, end, kind, lane] = picked;
+      setSelectionKind(kind, { repaint: false });
+      setFocusedCell(focus.rowKey, focus.colIndex0, { scroll: false });
+      if (end) setSelectedCell(end.rowKey, end.colIndex0, { scroll: false });
+      swbMergeLane = lane; // wejście w scalenie: strzałka dalej wychodzi tą samą kolumną
+    }
   }
   // Jeden dymek: osobne ostrzeżenie zasłaniałoby przycisk „Cofnij”.
   function toastDone(text, type, opts) {
@@ -265,12 +274,12 @@ const swbSheetOpsUi = (() => {
       const anon = swbAnonPendingCleanup?.file === swbFileId || undoStack.some((s) => s.workbook === workbook && "anonCleanup" in s);
       const history = opts.undo && !opts.before && !anon ? undoStack.filter((s) => s.workbook === workbook) : null;
       const state = history ? fileState() : { bytes: opts.before || base };
-      await reopen(bytes, target, { keep: view && { view, ops, anchor: opts.anchor || null }, shift: ops, renamed: opts.renamed });
+      await reopen(bytes, target, { keep: view && { view, ops, anchor: opts.anchor || null }, shift: ops, renamed: opts.renamed, stay: opts.stay });
       undoStack = history || [];
       redoStack = [];
       for (const s of undoStack) s.workbook = workbook; // nowy obiekt skoroszytu po wczytaniu
       if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, state, undoKey: opts.undoKey, redoKey: opts.redoKey,
-        shift: swbShiftInverse(ops), sel: opts.sel, view, seen: view && swbViews.get(target) });
+        shift: swbShiftInverse(ops), sel: opts.sel, stay: opts.stay, view, seen: view && swbViews.get(target) });
       trimFileSteps();
       if (typeof updateUndoButtons === "function") updateUndoButtons();
       toastDone(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
@@ -308,7 +317,7 @@ const swbSheetOpsUi = (() => {
       const u = undoStack;
       const r = redoStack;
       let ok = true;
-      try { await reopen(step.state.bytes, step.sheet, { model: true, keep, shift: step.shift, state: step.state }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
+      try { await reopen(step.state.bytes, step.sheet, { model: true, keep, shift: step.shift, state: step.state, stay: step.stay }); if (now) inverse.seen = swbViews.get(step.sheet); } catch (err) {
         ok = false;
         // historia jak sprzed próby: krok odwrotny znika, a ten wraca na swój stos. Inaczej następne Cofnij brało wpis nagrany w innym
         // układzie wierszy i zmieniało cudzą komórkę.

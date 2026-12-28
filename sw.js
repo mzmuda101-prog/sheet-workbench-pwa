@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.17.06";
+const CACHE_VERSION = "v1.17.07";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -68,6 +68,7 @@ const SHELL_ASSETS = [
   `./app/formula-wasm-worker.js?v=${ASSET_V}`,
   `./app/sheet-ops.js?v=${ASSET_V}`,
   `./app/row-ops.js?v=${ASSET_V}`,
+  `./app/cf-rules.js?v=${ASSET_V}`,
   `./app/formula-calc.js?v=${ASSET_V}`,
   `./app/formula-explain.js?v=${ASSET_V}`,
   `./app/data-validation.js?v=${ASSET_V}`,
@@ -100,6 +101,7 @@ const SHELL_ASSETS = [
   `./app/value-filter.js?v=${ASSET_V}`,
   `./app/sheet-ops-ui.js?v=${ASSET_V}`,
   `./app/row-ops-ui.js?v=${ASSET_V}`,
+  `./app/cf-rules-ui.js?v=${ASSET_V}`,
   `./app/move-cells.js?v=${ASSET_V}`,
   `./app/csv-import.js?v=${ASSET_V}`,
   `./app/ui-controls.js?v=${ASSET_V}`,

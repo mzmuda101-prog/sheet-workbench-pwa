@@ -12,11 +12,11 @@ class El {
 class DOMParser {
   parseFromString(xml) {
     const top = new El("#", {}), stack = [top];
-    for (const m of xml.matchAll(/<\/([\w:]+)>|<([\w:]+)((?:\s+[\w:]+="[^"]*")*)\s*(\/?)>|([^<]+)/g)) {
+    for (const m of xml.matchAll(/<\/([\w:]+)>|<([\w:]+)((?:\s+[\w:]+=(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g)) {
       const parent = stack[stack.length - 1];
       if (m[1]) stack.pop();
       else if (m[2]) {
-        const e = new El(m[2], Object.fromEntries([...m[3].matchAll(/([\w:]+)="([^"]*)"/g)].map((a) => [a[1], un(a[2])])));
+        const e = new El(m[2], Object.fromEntries([...m[3].matchAll(/([\w:]+)=(?:"([^"]*)"|'([^']*)')/g)].map((a) => [a[1], un(a[2] ?? a[3])])));
         parent.children.push(e);
         if (!m[4]) stack.push(e);
       } else parent.text += m[5];
