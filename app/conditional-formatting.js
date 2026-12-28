@@ -25,8 +25,10 @@ function cfIsErr(x) { return !!(x && x.__cfError); }
 function cfCellValue(sheet, r, c) {
   if (r < 0 || c < 0) return null;
   const cell = sheet[XLSX.utils.encode_cell({ r, c })];
-  if (!cell || cell.v == null || cell.v === "") return null;
+  if (!cell || cell.v == null) return null;
   const v = cell.v;
+  if (cell.t === "e") return CF_ERR;
+  if (v === "" && !cell.f) return null; // pusty wynik formuły to dla Excela tekst, nie pusta komórka
   if (v instanceof Date) return cfDateToSerial(v);
   if (typeof v === "boolean" || typeof v === "number") return v;
   return String(v);
@@ -59,15 +61,18 @@ function cfEquals(a, b) {
   if (ea && eb) return true;
   if (ea) return b === 0 || b === "";
   if (eb) return a === 0 || a === "";
-  if (typeof a === "number" && typeof b === "number") return a === b;
-  if (typeof a === "boolean" || typeof b === "boolean") return cfNum(a) === cfNum(b);
-  return String(a).toLowerCase() === String(b).toLowerCase();
+  if (typeof a !== typeof b) return false; // „5” wpisane jako tekst nie równa się 5
+  return typeof a === "string" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
+// Porównanie jak w Excelu (wyrocznia 2026-12-28, scripts/cf-rules-excel.json): każdy tekst jest większy od każdej liczby, a PRAWDA i FAŁSZ od
+// tekstu; pusta liczy się jak 0 albo pusty tekst, zależnie od drugiej strony.
+const CF_RANK = { number: 0, string: 1, boolean: 2 };
 function cfCompare(op, a, b) {
   if (op === "=") return cfEquals(a, b);
   if (op === "<>") return !cfEquals(a, b);
-  let cmp;
-  if (typeof a !== "string" && typeof b !== "string") cmp = cfNum(a) - cfNum(b);
+  let cmp = (CF_RANK[typeof (a ?? b)] ?? 0) - (CF_RANK[typeof (b ?? a)] ?? 0);
+  if (cmp) { /* różne rodzaje: rozstrzyga sam rodzaj */ }
+  else if (typeof (a ?? b) !== "string") cmp = cfNum(a) - cfNum(b);
   else cmp = cfStr(a).toLowerCase().localeCompare(cfStr(b).toLowerCase());
   if (op === "<") return cmp < 0;
   if (op === ">") return cmp > 0;
@@ -530,24 +535,43 @@ function cfRepaintAfterEdit() {
 }
 const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
   && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
+// „Powtórzone” liczy jak LICZ.JEŻELI: 5 i tekst „5” to to samo, * i ? w tekście pasują do innych wartości, a pusty wynik formuły do pustych.
+const cfCountKey = (v) => (typeof v !== "string" ? v : v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : v.toLowerCase());
+function cfCountOf(counts, v) {
+  const key = cfCountKey(v);
+  if (typeof key !== "string" || !/[*?]/.test(key)) return counts.get(key) || 0;
+  let n = 0;
+  const re = cfWildcard(key, true);
+  counts.forEach((k, x) => { if (typeof x === "string" && re.test(x)) n += k; });
+  return n;
+}
+// * = dowolny ciąg, ? = jeden znak, ~ przed nimi = zwykły znak
+function cfWildcard(text, whole) {
+  const body = text.replace(/~([*?~])|[*?]|[.+^${}()|[\]\\]/g, (m, lit) => (lit ? `\\${lit}` : m === "*" ? "[^]*" : m === "?" ? "[^]" : `\\${m}`));
+  return new RegExp(whole ? `^${body}$` : body, "i");
+}
 function cfBlockStats(sheet, block, used) {
   const needs = (...types) => block.rules.some((x) => types.includes(x.type));
   const nums = [];
+  let blanks = 0;
   const counts = needs("duplicateValues", "uniqueValues") ? new Map() : null; // przy skali 500 tys. liczb zbędna mapa = pół sekundy
   for (const range of block.ranges) {
     const r1 = used ? Math.max(range.s.r, used.s.r) : range.s.r;
     const r2 = used ? Math.min(range.e.r, used.e.r) : range.e.r;
     const c1 = used ? Math.max(range.s.c, used.s.c) : range.s.c;
     const c2 = used ? Math.min(range.e.c, used.e.c) : range.e.c;
+    blanks += (range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1);
     for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
       const v = cfCellValue(sheet, r, c);
       if (v === null) continue;
+      blanks--;
       if (typeof v === "number") nums.push(v);
       if (!counts) continue;
-      const key = typeof v === "string" ? v.toLowerCase() : v;
+      const key = cfCountKey(v);
       counts.set(key, (counts.get(key) || 0) + 1);
     }
   }
+  if (counts && counts.has("")) counts.set("", counts.get("") + blanks);
   const n = nums.length;
   const avg = n ? nums.reduce((a, b) => a + b, 0) / n : 0;
   // posortowane raz na blok, progi skali raz na regułę (dawniej dla każdej komórki: 10 tys. komórek = kilkanaście sekund)
@@ -634,10 +658,11 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
     matched = cfCellIs(rule, sheet, r, c, dr, dc, sheetName);
   } else if (t === "containsText" || t === "notContainsText" || t === "beginsWith" || t === "endsWith") {
     const val = cfCellValue(sheet, r, c);
-    const str = (val == null ? "" : String(val)).toLowerCase();
+    const str = (cfIsErr(val) ? "" : cfStr(val)).toLowerCase();
     const needle = (rule.text || "").toLowerCase();
     if (needle) {
-      if (t === "containsText") matched = str.includes(needle);
+      // Excel szuka jak SZUKAJ.TEKST: ze znakami * ? ~
+      if (t === "containsText") matched = /[*?~]/.test(needle) ? !!str && (rule._re ||= cfWildcard(needle === "~" ? "" : needle, false)).test(str) : str.includes(needle);
       else if (t === "notContainsText") matched = !str.includes(needle);
       else if (t === "beginsWith") matched = str.startsWith(needle);
       else matched = str.endsWith(needle);
@@ -662,7 +687,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   } else if (t === "duplicateValues" || t === "uniqueValues") {
     const v = cfCellValue(sheet, r, c);
     if (v !== null) {
-      const cnt = stats.counts.get(typeof v === "string" ? v.toLowerCase() : v) || 0;
+      const cnt = cfCountOf(stats.counts, v);
       matched = t === "duplicateValues" ? cnt > 1 : cnt === 1;
     }
   } else {
@@ -675,6 +700,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
 }
 function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   const val = cfCellValue(sheet, r, c);
+  if (cfIsErr(val)) return false;
   const ev = (i) => cfRuleFormula(rule, i, { sheet, sheetName, r, c, dr, dc });
   const v1 = ev(0);
   if (cfIsErr(v1)) return false;
@@ -682,9 +708,8 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   if (op === "between" || op === "notBetween") {
     const v2 = ev(1);
     if (cfIsErr(v2)) return false;
-    const lo = Math.min(cfNum(v1), cfNum(v2)), hi = Math.max(cfNum(v1), cfNum(v2));
-    const x = cfNum(val);
-    const inside = x >= lo && x <= hi;
+    const [lo, hi] = cfCompare("<=", v1, v2) ? [v1, v2] : [v2, v1];
+    const inside = cfCompare(">=", val, lo) && cfCompare("<=", val, hi);
     return op === "between" ? inside : !inside;
   }
   const opMap = { greaterThan: ">", lessThan: "<", equal: "=", notEqual: "<>", greaterThanOrEqual: ">=", lessThanOrEqual: "<=" };

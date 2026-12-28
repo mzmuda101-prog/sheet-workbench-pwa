@@ -3,7 +3,8 @@
 // 1. progi reguł: remisy, teksty, puste, liczby ujemne, kilka zakresów, kolejność reguł i „zatrzymaj”,
 // 2. jeden obiekt kolorów przez zmianę danych: progi liczone od nowa, zmiana koloru narysowanej komórki wykryta,
 // 3. 10 tys. komórek szybko (dawniej kilkanaście sekund: sortowanie dla każdej komórki),
-// 4. 500 tys. komórek pokolorowanych w całości (dawniej kolory urywały się po 400 tys.).
+// 4. 500 tys. komórek pokolorowanych w całości (dawniej kolory urywały się po 400 tys.),
+// 5. reguły z panelu kolorują te same komórki co prawdziwy Excel: puste, teksty, błędy, PRAWDA, znaki * ? ~ (cf-rules-excel.json).
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -37,6 +38,17 @@ const colors = () => app.getSheetCFMap("A");
 const painted = (refs, key = "fillColor") => { const m = colors(); return refs.filter((x) => { const { r, c } = cellAt(x); const v = m.at(r, c); return v && v[key]; }).join(" "); };
 const column = (list) => Object.fromEntries(list.map((v, i) => [`A${i + 1}`, v]).filter(([, v]) => v !== null));
 const A = (n) => Array.from({ length: n }, (_, i) => `A${i + 1}`);
+
+const X = require("./cf-rules-excel.json");
+X.rules.forEach(([kind, ...values], i) => {
+  const f = (v) => (typeof v === "string" ? `"${v}"` : String(v).toUpperCase());
+  const rule = kind === "dup" ? { type: "duplicateValues" } : kind === "contains" ? { type: "containsText", text: values[0] }
+    : { type: "cellIs", operator: { gt: "greaterThan", lt: "lessThan", between: "between", eq: "equal" }[kind], formulas: values.map(f) };
+  const sheet = open({}, `A1:A${X.values.length}`, [[`A1:A${X.values.length}`, [rule]]]);
+  X.values.forEach((v, r) => { if (v !== null) sheet[`A${r + 1}`] = v.e ? { t: "e", v: v.e, w: v.e } : v.f === "" ? { t: "s", v: "", f: 'IF(1,"")' } : { t: typeof v === "boolean" ? "b" : "s", v }; });
+  const got = X.values.map((_, r) => (colors().at(r, 0) ? 1 : 0)).join("");
+  check(`jak Excel: ${kind} ${values.join(" i ")}`, got === X.excel[i], `${got} zamiast ${X.excel[i]}`);
+});
 
 const data = [5, 9, 9, -3, "tekst", null, 7, -3];
 const top = (o) => { open(column(data), "A1:A8", [["A1:A8", [{ type: "top10", ...o }]]]); return painted(A(8)); };
