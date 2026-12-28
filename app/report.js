@@ -215,12 +215,14 @@ function rpColName(c) {
 // Jeden przebieg po wierszach. Które kolumny to daty, mówi swbStructure (analysis.js), wspólne z panelem miesięcznym.
 function rpProfileColumns(rows) {
   const structure = swbStructure();
+  const kindOf = (c) => structure.answer?.k?.[c]; // rodzaj wybrany w oknie „Zmień” wygrywa z rozpoznanym
   const cols = currentHeaders.map((_, c) => /** @type {any} */ ({
     c,
     name: rpColName(c),
     nonEmpty: 0,
     nums: [],
     times: 0, // ile z nums to godziny (doby)
+    all: [], // nums razem z liczbami wpisanymi jako tekst („12,50”); o tym, czy kolumna jest liczbowa, decydują zwykłe liczby
     dates: [],
     serial: structure.serial.has(c), // same gołe numery Excela: oś czasu tylko wtedy, gdy innej nie ma
     counts: new Map(),
@@ -243,9 +245,13 @@ function rpProfileColumns(rows) {
       const value = row.values ? row.values[col.c] : shown;
       const time = row.values ? swbTimeValue(row, col.c, value, shown) : null;
       const date = time == null && structure.dates.has(col.c) ? swbDateIn(row, col.c) : null;
-      if (time != null) { col.nums.push(time); col.times += 1; }
+      if (time != null) { col.nums.push(time); col.all.push(time); col.times += 1; }
       else if (date) col.dates.push(date);
-      else if (typeof value === "number") col.nums.push(value);
+      else {
+        const n = swbNumberIn(row, col.c);
+        if (n != null) col.all.push(n);
+        if (typeof value === "number") col.nums.push(value);
+      }
     });
   });
   cols.forEach((col) => {
@@ -255,7 +261,14 @@ function rpProfileColumns(rows) {
     col.fill = rows.length ? col.nonEmpty / rows.length : 0;
     col.kind = !col.nonEmpty ? "empty"
       : structure.dates.has(col.c) ? "date"
-        : structure.answer?.k?.[col.c] !== "text" && col.nums.length / col.nonEmpty >= 0.8 ? "num" : "text";
+        : kindOf(col.c) === "number" ? (col.all.length ? "num" : "text")
+          : kindOf(col.c) !== "text" && col.nums.length / col.nonEmpty >= 0.8 ? "num" : "text";
+  });
+  // „Kwota 2” z kilkoma „brak” to dalej kwota, skoro „Kwota” nią jest: bez tego jej liczby znikałyby z sumy.
+  const numeric = new Set(cols.filter((col) => col.kind === "num").flatMap((col) => swbSumCols(structure, col.c)));
+  cols.forEach((col) => {
+    if (col.kind === "text" && numeric.has(col.c) && col.all.length && kindOf(col.c) !== "text") col.kind = "num";
+    if (col.kind === "num" && !col.time) col.nums = col.all;
   });
   return cols;
 }
@@ -369,8 +382,9 @@ function rpFieldName(c) {
 function rpNumericCols(cols) {
   // Trzy kolejne długości (10, 11, 12) w ostatniej grupie to nie numeracja, skoro w innych grupach to zwykłe liczby. Także przed
   // odpowiedzią o układ i wtedy, gdy kolumna ma być liczona osobno: linia „Układ tabeli” ją wymienia, więc musi mieć swoją sumę.
-  const { guess } = swbStructure();
+  const { guess, answer } = swbStructure();
   const eligible = cols.filter((col) => {
+    if (col.kind === "num" && answer?.k?.[col.c] === "number") return true; // tak ustawił człowiek
     if (col.kind !== "num" || rpNotAMeasure(col)) return false;
     const f = guess.map((g) => g.indexOf(col.c)).find((i) => i >= 0) ?? -1;
     return [...rpFieldCols(cols, col), ...cols.filter((x) => guess.some((g) => g[f] === x.c))].some((x) => x.kind === "num" && !rpLooksLikeCounter(x));
@@ -654,7 +668,10 @@ function rpRenderScopeBar() {
     suggestions.forEach((s) => chips.push(rpScopeChip({ id: `q:${s.q}`, label: s.label, n: s.n, why: `${s.why} ${t("rpScopeHintQuery", { q: s.q })}`, active: rpScope.kind === "query" && rpScope.q === s.q })));
   }
   const customActive = rpScope.kind === "query" && !isSuggestion;
-  chips.push(rpScopeChip({ id: "custom", label: t("rpScopeCustom"), why: t("rpScopeHintCustom"), active: customActive || (rpScopeCustomOpen && rpScope.kind !== "query") }));
+  const custom = rpScopeChip({ id: "custom", label: t("rpScopeCustom"), why: t("rpScopeHintCustom"), active: customActive || (rpScopeCustomOpen && rpScope.kind !== "query") });
+  custom.setAttribute("aria-expanded", rpScope.kind === "query" || rpScopeCustomOpen ? "true" : "false");
+  if (rpScopeQueryEl) custom.setAttribute("aria-controls", rpScopeQueryEl.id);
+  chips.push(custom);
   rpScopeChipsEl.replaceChildren(...chips);
   // Wybrany chip zawsze w polu widzenia (na telefonie pasek przewija się w bok).
   const on = rpScopeChipsEl.querySelector('[aria-pressed="true"]');
@@ -686,6 +703,19 @@ function rpRenderScopeBar() {
   }
 }
 
+// Zamknij pole „Własny…” i oddaj fokus przyciskowi. Przy włączonym filtrze pole zostaje, bo pokazuje, co jest wybrane.
+function rpCloseScopeCustom() {
+  if (!rpScopeCustomOpen || rpScope.kind === "query") return false;
+  clearTimeout(rpScopeTimer);
+  rpScopeCustomOpen = false;
+  rpScopeMsg = "";
+  const chip = () => /** @type {HTMLElement | null} */ (rpScopeChipsEl.querySelector('[data-scope="custom"]'));
+  chip()?.focus(); // zanim pole zniknie, i jeszcze raz, bo pasek buduje przyciski od nowa
+  rpRenderScopeBar();
+  chip()?.focus();
+  return true;
+}
+
 // Wygaszenie krawędzi tylko tam, gdzie jest co przewinąć (lewa / prawa osobno).
 function rpScopeFade() {
   if (!rpScopeChipsEl) return;
@@ -709,6 +739,7 @@ if (rpScopeChipsEl) {
     if (!btn) return;
     const id = btn.dataset.scope;
     if (id === "custom") {
+      if (rpCloseScopeCustom()) return;
       rpScopeCustomOpen = true;
       rpScopeMsg = "";
       rpRenderScopeBar();
@@ -1164,10 +1195,7 @@ function rpCellDate(row, c) {
 
 // Liczba z komórki (albo suma bloków rodziny Kw1…Kw4).
 function rpCellNum(row, col) {
-  const one = (c) => {
-    const v = row.values ? row.values[c] : undefined;
-    return swbTimeValue(row, c, v, getDisplayValue(row, c)) ?? (typeof v === "number" && Number.isFinite(v) ? v : null);
-  };
+  const one = (c) => (col.time ? swbTimeValue(row, c, row.values?.[c], getDisplayValue(row, c)) : swbNumberIn(row, c));
   if (col.isFamily) {
     let sum = 0;
     let has = false;
@@ -1190,7 +1218,8 @@ function rpPlausibleDates(col) {
 
 function rpDateRoles(cols, rows) {
   const { pending } = swbStructure(); // przed odpowiedzią nie wiadomo, które „od” ma które „do”
-  const dates = cols.filter((c) => c.kind === "date" && !c.serial && !pending.has(c.c) && c.dates.length >= 2 && rpPlausibleDates(c));
+  // Gołe numery Excela (46023) też, gdy nazwa mówi o dacie: „od”, „Data zwrotu”.
+  const dates = cols.filter((c) => c.kind === "date" && (!c.serial || swbTimeName(currentHeaders[c.c])) && !pending.has(c.c) && c.dates.length >= 2 && rpPlausibleDates(c));
   const says = (re, c) => re.test(rpRoleName(c.name));
   const due = dates.find((c) => says(RP_DUE_RE, c)) || null;
   const dues = due ? rpFieldCols(cols, due) : []; // Termin 2 to termin następnej grupy, a nie początek
@@ -1199,6 +1228,12 @@ function rpDateRoles(cols, rows) {
   let start = rest.find((c) => c !== end && says(RP_START_RE, c))
     || rest.find((c) => c !== end && !says(RP_END_RE, c))
     || null;
+  // Nikt jeszcze niczego nie oddał: kolumny „do” są puste we wszystkich grupach, ale to dalej koniec cyklu, a cykle są otwarte.
+  if (start && !end) {
+    const group = swbStructure().at.get(start.c)?.g;
+    end = cols.find((c) => group !== undefined && c !== start && swbStructure().at.get(c.c)?.g === group && says(RP_END_RE, c) && !says(RP_START_RE, c) && !dues.includes(c)
+      && rpFieldCols(cols, c).every((x) => x.kind === "empty" || x.kind === "date")) || null;
+  }
   if (start && !end) {
     const same = rpFieldCols(cols, start); // od2 to początek następnej grupy, a nie koniec tej
     const others = rest.filter((c) => !same.includes(c));
@@ -1671,7 +1706,7 @@ function rpPeriodSources(d) {
     .sort((a, b) => (/** @type {any} */ (RP_DUE_RE.test(a.name)) - /** @type {any} */ (RP_DUE_RE.test(b.name))) || (/** @type {any} */ (d.roles.start === b) - /** @type {any} */ (d.roles.start === a)) || (b.dates.length - a.dates.length));
   // Starty cykli stoją już na liście jako „cykle”; pozostałe pola grup (od, od2…) to jedno źródło, nie kilka.
   const listed = new Set(out.length ? groups.map((g) => g.start.c) : []);
-  dateCols.forEach((col) => {
+  const addField = (/** @type {any} */ col, /** @type {string} */ id, /** @type {string} */ label) => {
     if (listed.has(col.c)) return;
     const field = rpFieldCols(d.cols, col).filter((x) => x.dates.length);
     field.forEach((x) => listed.add(x.c));
@@ -1679,15 +1714,16 @@ function rpPeriodSources(d) {
     const ends = isStart ? d.roles.groups.map((g) => g.end).filter(Boolean) : [];
     const datesIn = (list) => (row) => list.map((x) => rpCellDate(row, x.c)).filter(Boolean);
     out.push({
-      id: `date:${col.c}`,
-      label: t("rpPerSrcCol", { col: rpColNames(field) }),
+      id: `${id}:${col.c}`,
+      label: t(label, { col: rpColNames(field) }),
       what: field.length > 1 ? "dates" : "rows",
       col,
       datesOf: datesIn(field),
       endsOf: ends.length ? datesIn(ends) : null,
       endName: rpColNames(ends),
     });
-  });
+  };
+  dateCols.forEach((col) => addField(col, "date", "rpPerSrcCol"));
   // Rok + Miesiąc w osobnych kolumnach.
   const yearCol = d.cols.find((c) => RP_YEAR_COL_RE.test(c.name) && share(c, (v) => rpYearFromValue(v) != null).r >= 0.8);
   const monthCol = d.cols.find((c) => c !== yearCol && RP_MONTH_COL_RE.test(c.name) && share(c, (v) => rpMonthFromText(v) != null).r >= 0.8);
@@ -1706,15 +1742,7 @@ function rpPeriodSources(d) {
     });
   }
   // Liczby Excela w kolumnie „Data/Start…”.
-  d.cols.filter((c) => c.serial && c.dates.length >= 3).forEach((col) => {
-    out.push({
-      id: `serial:${col.c}`,
-      label: t("rpPerSrcSerial", { col: col.name }),
-      what: "rows",
-      col,
-      datesOf: (row) => { const x = rpCellDate(row, col.c); return x ? [x] : []; },
-    });
-  });
+  d.cols.filter((c) => c.serial && c.dates.length >= 3).forEach((col) => addField(col, "serial", "rpPerSrcSerial"));
   if (yearCol && !monthCol) {
     out.push({
       id: "year",
@@ -3503,12 +3531,12 @@ function rpSyncLayoutControls() {
 // (wołanego przy każdym renderze), więc po N odświeżeniach klik przełączał panel N razy:
 // „Zawartość” / „Wygląd” czasem nic nie robiły, a preset przeliczał raport N razy.
 if (rpContentBtn) rpContentBtn.addEventListener("click", () => rpToggleContentPanel());
-document.getElementById("rpLookBtn")?.addEventListener("click", (e) => {
-  const open = !rpOverlayEl.classList.contains("look-open");
+const rpLookBtn = document.getElementById("rpLookBtn");
+function rpToggleLook(open = !rpOverlayEl.classList.contains("look-open")) {
   rpOverlayEl.classList.toggle("look-open", open);
-  /** @type {HTMLElement} */ (e.currentTarget).setAttribute("aria-expanded", open ? "true" : "false");
-  rpFit();
-});
+  rpLookBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+}
+rpLookBtn?.addEventListener("click", () => { rpToggleLook(); rpFit(); });
 if (rpPresetsEl) {
   rpPresetsEl.addEventListener("click", (e) => {
     const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-preset]"));
@@ -3610,6 +3638,7 @@ function closeReport() {
   if (!rpOverlayEl || !rpIsOpen) return;
   rpAfterPrint();
   rpToggleContentPanel(false);
+  rpToggleLook(false);
   rpOpenedForPrint = false;
   rpIsOpen = false;
   rpRenderNo++;
@@ -4007,6 +4036,14 @@ if (rpOverlayEl) {
       if (rpContentBtn) rpContentBtn.focus();
       return;
     }
+    if (document.activeElement === rpScopeQueryEl && rpCloseScopeCustom()) return;
+    if (rpOverlayEl.classList.contains("look-open") && rpLookBtn?.offsetParent) { // na komputerze te opcje są zawsze na wierzchu
+      rpToggleLook(false);
+      rpFit();
+      rpLookBtn.focus();
+      return;
+    }
+    if (rpCloseScopeCustom()) return;
     closeReport();
   }, true);
 }

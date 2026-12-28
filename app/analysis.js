@@ -263,6 +263,7 @@ const ANALYSIS_CHOICES = {
 function rememberAnalysisSettings(key) {
   const choice = ANALYSIS_CHOICES[key];
   if (!choice) return () => {};
+  if (key === "monthly") forgetOldMonthlyCols();
   const meta = ANALYSIS_PANELS[key];
   const read = () => JSON.stringify(choice.fields.map((f) => choice.state()[f]));
   const place = [currentSheetName, currentHeaderRow, ...currentHeaders].join("\u001f");
@@ -2959,7 +2960,8 @@ function swbBareHeader(h) {
  * @property {number[][]} groups wiersz = grupa, pozycja = pole, wartość = kolumna albo -1; puste przed odpowiedzią i bez grup
  * @property {(string | number)[]} ids numer każdej grupy
  * @property {Map<number, { g: number, f: number }>} at kolumna → grupa i pole
- * @property {number[][]} series kolumny z numerem poza grupami („Kw1_Kwota, Kw2_Kwota”)
+ * @property {number[][]} series kolumny z numerem poza grupami („Kw1_Kwota, Kw2_Kwota”), liczone razem
+ * @property {number[][]} alike te same serie, zanim ktoś rozdzielił je w oknie „Zmień”
  * @property {Set<number>} dates kolumny z datami
  * @property {Set<number>} serial kolumny dat, w których są tylko gołe numery Excela (46023)
  * @property {{ kind: string, cols: number[], group?: number, field?: string } | null} question na co czekamy
@@ -2967,12 +2969,15 @@ function swbBareHeader(h) {
  * @property {Set<number>} pending kolumny, których dotyczy pytanie; do odpowiedzi każda jest liczona osobno
  * @property {number[][]} guess przypuszczalne grupy, zanim padnie odpowiedź
  * @property {number[][][] | null} choices dwie szybkie odpowiedzi
- * @property {{ g: number[][], k?: Record<string, string> } | null} answer zapisana odpowiedź
+ * @property {SwbAnswer | null} answer zapisana odpowiedź
  * @property {string[]} kinds rodzaj każdej kolumny bez poprawek użytkownika
  * @property {number[]} apart kolumny z numerem albo „całość”, które są poza grupami: wymienia je linia „Układ tabeli”
  */
 
-/** @type {{ model: any, value: SwbStructure } | null} */
+/** Odpowiedź o układzie: g = grupy, k = rodzaj wskazanych kolumn, x = kolumny wyjęte z serii, liczone osobno.
+ * @typedef {{ g: number[][], k?: Record<string, string>, x?: number[] }} SwbAnswer */
+
+/** @type {{ model: any, wb: any, stamp: any, value: SwbStructure } | null} */
 let _structureMemo = null; // na czas jednego przeliczenia, bo zmiana nazwy kolumny podmienia nagłówek w tej samej tablicy
 /** @type {{ key: string, rows: any, wb: any, value: SwbStructure } | null} */
 let _structureSheet = null; // arkusz: do zmiany danych, nagłówków albo odpowiedzi
@@ -2980,7 +2985,7 @@ let _structureSheet = null; // arkusz: do zmiany danych, nagłówków albo odpow
 /** @param {any} [model] widok panelu; bez niego (i dla zwykłego widoku) cały arkusz, żeby filtr nie zmieniał budowy tabeli
  * @returns {SwbStructure} */
 function swbStructure(model = null) {
-  if (_structureMemo && _structureMemo.model === model) return _structureMemo.value;
+  if (_structureMemo?.model === model && _structureMemo.wb === workbook && _structureMemo.stamp === sheetDataStamp) return _structureMemo.value;
   const whole = !model || (model.mode !== "long" && model.headers.length === currentHeaders.length && model.headers.every((h, i) => h === currentHeaders[i]));
   let value;
   if (whole) {
@@ -2992,7 +2997,7 @@ function swbStructure(model = null) {
     value = _structureSheet.value;
   } else value = swbReadTable(model.headers, model.rows, [], null);
   if (!_structureMemo) queueMicrotask(() => { _structureMemo = null; });
-  _structureMemo = { model, value };
+  _structureMemo = { model, wb: workbook, stamp: sheetDataStamp, value };
   return value;
 }
 
@@ -3048,15 +3053,23 @@ function swbReadTable(headers, rows, labels, answer) {
   const fieldOf = (/** @type {number} */ c) => (at.has(c) ? groups.map((g) => g[at.get(c).f]).filter((x) => x >= 0) : [c]);
   const dates = new Set(found.dates);
   swbDottedDates(headers, found.dotted, cells, dates, fieldOf).forEach((c) => dates.add(c));
-  const kinds = headers.map((_, c) => (dates.has(c) ? "date" : cells.some((r) => typeof r[c] === "number") ? "number" : cells.some((r) => r[c] !== null) ? "text" : ""));
+  // „Uwagi” z jedną liczbą to tekst: próg ten sam co w Raporcie (rpProfileColumns).
+  const kinds = headers.map((_, c) => {
+    const full = cells.filter((r) => r[c] !== null);
+    return dates.has(c) ? "date" : !full.length ? "" : full.filter((r) => typeof r[c] === "number").length / full.length >= 0.8 ? "number" : "text";
+  });
   [...dates].forEach((c) => fieldOf(c).forEach((x) => dates.add(x))); // dalsza grupa bywa prawie pusta
   Object.entries(answer?.k || {}).forEach(([c, kind]) => { if (kind === "date") dates.add(Number(c)); else dates.delete(Number(c)); });
+  const alike = found.series.map((list) => list.filter((c) => !at.has(c))).filter((list) => list.length > 1);
+  const split = Array.isArray(answer?.x) ? answer.x : [];
+  const series = alike.map((list) => list.filter((c) => !split.includes(c))).filter((list) => list.length > 1);
   return {
     headers: headers.slice(),
     groups,
     ids: groups.map(idOf),
     at,
-    series: found.series.map((list) => list.filter((c) => !at.has(c))).filter((list) => list.length > 1),
+    series,
+    alike,
     dates,
     serial: new Set([...dates].filter((c) => !fieldOf(c).some((x) => plainDate.has(x) || found.dotted.includes(x)) && cells.some((r) => r[c] instanceof Date))),
     question,
@@ -3066,8 +3079,8 @@ function swbReadTable(headers, rows, labels, answer) {
     choices: found.choices,
     answer,
     kinds,
-    apart: [...new Set([...found.near, ...found.whole, ...(answer ? [...found.rows.flat(), ...found.asks.flatMap((a) => a.cols)] : [])])]
-      .filter((c) => c >= 0 && !question && !at.has(c)).sort((a, b) => a - b),
+    apart: [...new Set([...found.near, ...found.whole, ...alike.flat(), ...(answer ? [...found.rows.flat(), ...found.asks.flatMap((a) => a.cols)] : [])])]
+      .filter((c) => c >= 0 && !question && !at.has(c) && !series.some((list) => list.includes(c))).sort((a, b) => a - b),
   };
 }
 
@@ -3098,6 +3111,11 @@ function swbFieldCols(/** @type {SwbStructure} */ s, /** @type {number} */ c) {
   return own ? s.groups.map((g) => g[own.f]).filter((x) => x >= 0) : [c];
 }
 
+// Kolumny liczone razem z kolumną c: to samo pole w innych grupach albo seria („Rata 1, Rata 2”).
+function swbSumCols(/** @type {SwbStructure} */ s, /** @type {number} */ c) {
+  return s.series.find((list) => list.includes(c)) || swbFieldCols(s, c);
+}
+
 // Pole kolumny c w tej grupie, w której stoi `near` (osoba z tego samego cyklu co data); -1 = ta grupa go nie ma.
 // Kolumna spoza grup (Region, termin całego wiersza) jest wspólna dla wszystkich.
 function swbGroupPeer(/** @type {SwbStructure} */ s, /** @type {number} */ c, /** @type {number} */ near) {
@@ -3113,7 +3131,7 @@ function swbGroupPeer(/** @type {SwbStructure} */ s, /** @type {number} */ c, /*
 const SWB_STRUCTURE_KEY = "swb-table-structure";
 const SWB_STRUCTURE_MAX = 200;
 /** @type {Record<string, any>} */
-let _structureAnswers = {}; // odpowiedzi z tej karty: działają też bez zapisu w przeglądarce i gdy druga karta nadpisze listę
+let _structureAnswers = {}; // odpowiedzi z tej karty: działają też bez zapisu w przeglądarce i gdy druga karta nadpisze listę; null = skasowana, choć zapis się nie udał
 
 function swbStructureId() {
   const real = currentHeaders.slice(0, swbRealHeaderCount()).map(swbOwnHeader);
@@ -3129,15 +3147,16 @@ function swbStructureId() {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
-function swbStructureAnswers() {
+/** @returns {Record<string, any>} */
+function swbSavedStructures() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(SWB_STRUCTURE_KEY) || "{}") || {}; } catch { /* uszkodzony wpis albo brak pamięci */ }
-  return { ...(typeof saved === "object" ? saved : {}), ..._structureAnswers };
+  return typeof saved === "object" ? saved : {};
 }
 
 /** Zapisana odpowiedź dla tego pliku, arkusza i nagłówków; uszkodzony wpis = brak odpowiedzi. */
 function swbReadStructure() {
-  const hit = swbStructureAnswers()[swbStructureId()];
+  const hit = { ...swbSavedStructures(), ..._structureAnswers }[swbStructureId()];
   if (!Array.isArray(hit?.g) || !hit.g.every(Array.isArray)) return null;
   const cols = hit.g.flat();
   const real = cols.filter((c) => c !== -1);
@@ -3145,24 +3164,38 @@ function swbReadStructure() {
   return hit;
 }
 
-/** Zapisz odpowiedź (null = zapomnij) i przelicz panel oraz otwarty Raport.
- * @param {{ g: number[][], k?: Record<string, string> } | null} answer */
+/** Zapisz odpowiedź (null = zapomnij) i przelicz panel oraz otwarty Raport. Zwraca, czy zapis w przeglądarce się udał.
+ * @param {SwbAnswer | null} answer */
 function swbSaveStructure(answer) {
   const id = swbStructureId();
-  const all = swbStructureAnswers();
+  const all = swbSavedStructures(); // świeżo z przeglądarki i zmieniamy tylko swój wpis: resztę mogła zmienić druga karta
   delete all[id]; // najnowsza odpowiedź na końcu listy
-  delete _structureAnswers[id];
-  if (answer) all[id] = _structureAnswers[id] = answer;
+  _structureAnswers[id] = answer;
+  if (answer) all[id] = answer;
+  let saved = false;
   try {
     localStorage.setItem(SWB_STRUCTURE_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-SWB_STRUCTURE_MAX))));
+    saved = true;
+    if (!answer) delete _structureAnswers[id];
   } catch { /* brak miejsca albo prywatne okno: zostaje pamięć tej karty */ }
   _structureMemo = null;
-  // Panel wybiera kolumny od nowa: stary wybór pochodził z innego układu.
-  monthlySummaryState.dateCols = null;
-  monthlySummaryState.measureCols = null;
-  ANALYSIS_PANELS.monthly.kept = null;
+  _monthlyLayout = { wb: null, key: "" }; // panel wybiera kolumny od nowa, także po samej zmianie rodzaju
   renderMonthlySummary();
   rpStructureChanged();
+  return saved;
+}
+
+// Wybór kolumn w panelu miesięcznym to numery, więc ważne są tylko w tym arkuszu i układzie, w którym powstały.
+/** @type {{ wb: any, key: string } | null} */
+let _monthlyLayout = null;
+function forgetOldMonthlyCols() {
+  const key = JSON.stringify([swbStructureId(), swbStructure().groups]);
+  if (_monthlyLayout && (_monthlyLayout.wb !== workbook || _monthlyLayout.key !== key)) {
+    monthlySummaryState.dateCols = null;
+    monthlySummaryState.measureCols = null;
+    ANALYSIS_PANELS.monthly.kept = null;
+  }
+  _monthlyLayout = { wb: workbook, key };
 }
 
 // Nazwa samej daty: „od”, „C2_od”, „Start”, „Data wpisu”. „Do zapłaty” i „Dopłata od klienta” mają „do” i „od”, ale to kwoty.
@@ -3211,6 +3244,18 @@ function swbDateIn(row, c, bare = true) {
   return d;
 }
 
+// Liczba z komórki w kolumnie liczbowej, tak samo w panelu miesięcznym i w Raporcie. „12,50” i „100 zł” wpisane jako tekst też się
+// liczą, a „Umowa 12” i „12 (było 15)” nie, chyba że człowiek ustawił kolumnie rodzaj „Liczba”.
+function swbNumberIn(row, c) {
+  const raw = row.values ? row.values[c] : null;
+  const shown = getDisplayValue(row, c);
+  const forced = !row.isLongViewRow && swbStructure().answer?.k?.[c] === "number";
+  const time = swbTimeValue(row, c, raw, shown);
+  if (time != null) return time;
+  if (raw instanceof Date) return forced ? fcFileSerial(raw) : null;
+  return typeof raw === "number" || forced || /^[^\p{L}\d]*\d[\d\s.,]*\D*$/u.test(String(shown ?? raw ?? "")) ? parseCellNumber(raw, shown) : null;
+}
+
 // Pasek sekcji to sama etykieta. Wiersz z danymi, omyłkowo wzięty za sekcję („1 | Osoba 2 | 16.4.2026”), liczy się.
 function swbIsSectionRow(row) {
   return !row || (row.isSubheader && row.values.filter((v) => v != null && v !== "").length < 2);
@@ -3247,9 +3292,11 @@ function renderMonthlySummary() {
     monthlySummaryEl.appendChild(createEmptyInsight(t("monthlyNoData")));
     return;
   }
+  forgetOldMonthlyCols();
   const profiles = collectAggregationProfiles(model);
   const structure = swbStructure(model);
-  if (structure.question) monthlySummaryEl.appendChild(rpStructureNotice());
+  // Pytanie dotyczy całego arkusza, więc nie w widoku „szeroka na długą”, który ma inne kolumny.
+  if (structure.question && structure === swbStructure()) monthlySummaryEl.appendChild(rpStructureNotice());
   const { cols: dateCols, picked } = swbMonthDateCols(model, profiles);
   if (!dateCols.length) {
     monthlySummaryEl.appendChild(createEmptyInsight(t("monthlyNoDate")));
@@ -3270,10 +3317,11 @@ function renderMonthlySummary() {
   // Kandydaci na miarę: kolumny LICZBOWE/DURACJA oraz DATOWE. Daty można wskazać także te,
   // po których grupujemy — bo z 2+ kolumn z datą liczymy ODSTĘP (np. od→do = czas trzymania).
   const allDateIdx = new Set(dateCols.map((p) => p.idx));
-  const isMeasure = (p) => p.nonEmptyCount >= 2 && (p.numericCount + p.durationCount) / p.nonEmptyCount >= 0.6;
-  const measureFields = new Set(profiles.filter(isMeasure).flatMap((p) => swbFieldCols(structure, p.idx)));
-  const measureCandidates = profiles.filter((p) => isMeasure(p) || allDateIdx.has(p.idx)
-    || (p.numericCount + p.durationCount > 0 && measureFields.has(p.idx)));
+  const kindOf = (p) => structure.answer?.k?.[p.idx]; // rodzaj wybrany w oknie „Zmień” wygrywa z rozpoznanym
+  const isMeasure = (p) => kindOf(p) === "number" ? p.nonEmptyCount > 0 : p.nonEmptyCount >= 2 && (p.numericCount + p.durationCount) / p.nonEmptyCount >= 0.6;
+  const measureFields = new Set(profiles.filter(isMeasure).flatMap((p) => swbSumCols(structure, p.idx)));
+  const measureCandidates = profiles.filter((p) => kindOf(p) !== "text" && (isMeasure(p) || allDateIdx.has(p.idx)
+    || (measureFields.has(p.idx) && (p.numericCount + p.durationCount > 0 || model.rows.some((row) => swbNumberIn(row, p.idx) != null)))));
   const aggMetric = (m) => m === "sum" || m === "avg" || m === "min" || m === "max";
   const levelMetric = (m) => m === "avg" || m === "min" || m === "max";
   const countMetric = (m) => m === "occurrences" || m === "rows";
@@ -3282,6 +3330,7 @@ function renderMonthlySummary() {
     if (allDateIdx.has(idx)) return "date";
     const pr = profiles.find((p) => p.idx === idx);
     if (pr && pr.timeCount > 0 && pr.timeCount >= pr.nonEmptyCount / 2) return "time";
+    if (pr && kindOf(pr) === "number") return "number";
     if (pr && pr.durationCount / pr.nonEmptyCount >= 0.5 && pr.durationCount >= pr.numericCount) return "duration";
     return "number";
   };
@@ -3302,8 +3351,7 @@ function renderMonthlySummary() {
       const pref = nonDate.find((p) => typeOfMeasure(p.idx) === "duration")
         || nonDate.find((p) => !isId(p))
         || nonDate[0] || measureCandidates[0];
-      const field = structure.series.find((list) => list.includes(pref.idx)) || swbFieldCols(structure, pref.idx);
-      selectedMeasures = field.filter((c) => measureCandidates.some((p) => p.idx === c));
+      selectedMeasures = swbSumCols(structure, pref.idx).filter((c) => measureCandidates.some((p) => p.idx === c));
     }
   }
   selectedMeasures.sort((a, b) => a - b);
@@ -3339,7 +3387,7 @@ function renderMonthlySummary() {
     if (measureType === "date") return swbDateIn(row, colIdx)?.getTime() ?? null;
     if (measureType === "duration") return parseDurationDaysFlexible(raw);
     if (measureType === "time") return swbTimeValue(row, colIdx, raw, getDisplayValue(row, colIdx));
-    return parseCellNumber(row.values ? row.values[colIdx] : null, getDisplayValue(row, colIdx));
+    return swbNumberIn(row, colIdx);
   };
   // Odstęp dat: span (max − min) wybranych kolumn z datą w wierszu, w dniach (→ duracja „Xm Yd").
   const DAY_MS = 86400000;
@@ -3369,10 +3417,13 @@ function renderMonthlySummary() {
     if (selectedMeasures.length === 1) return selectedMeasures[0];
     return selectedMeasures[k] != null ? selectedMeasures[k] : selectedMeasures[selectedMeasures.length - 1];
   };
+  // Jedna data w wierszu, a miary nie są podzielone na grupy razem z nią („Data, Magazyn 1..3”): liczą się wszystkie, jak w Raporcie.
+  const allMeasures = selectedCols.length === 1 && (!at.has(selectedCols[0]) || selectedMeasures.every((c) => !at.has(c)));
   const newAgg = () => ({ occ: 0, rows: new Set(), sum: 0, n: 0, min: Infinity, max: -Infinity });
-  const addToAgg = (a, rowId, mv) => {
+  const addToAgg = (a, rowId, values) => {
     a.occ += 1; a.rows.add(rowId);
-    if (aggMetric(metric) && mv != null) { a.sum += mv; a.n += 1; if (mv < a.min) a.min = mv; if (mv > a.max) a.max = mv; }
+    if (!aggMetric(metric)) return;
+    values.forEach((mv) => { if (mv == null) return; a.sum += mv; a.n += 1; if (mv < a.min) a.min = mv; if (mv > a.max) a.max = mv; });
   };
   const aggValue = (a) => {
     if (!a) return 0;
@@ -3393,7 +3444,7 @@ function renderMonthlySummary() {
   swbEachMonthDate(model.rows, selectedCols, (_d, key, row, ci, k, ri) => {
     const rowId = (typeof row.rowIndex0 === "number") ? row.rowIndex0 : ri;
     if (measureIsGap && gapRow !== row) { gapRow = row; gap = gapValueOf(row); }
-    const mv = measureIsGap ? gap : measureValueOfCol(row, measureForPosition(k)); // odstęp lub miara cyklu
+    const mv = measureIsGap ? [gap] : (allMeasures ? selectedMeasures : [measureForPosition(k)]).map((c) => measureValueOfCol(row, c)); // odstęp lub miara cyklu
     let b = buckets.get(key);
     if (!b) { b = newAgg(); b.byCol = {}; buckets.set(key, b); }
     addToAgg(b, rowId, mv);

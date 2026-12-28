@@ -8205,6 +8205,7 @@ body.rp-active { overflow: hidden; }
   padding: max(10px, env(safe-area-inset-top)) 14px 10px;
   border-bottom: 1px solid var(--border-subtle);
 }
+.rp-toolbar .btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-border); background: var(--accent-light); }
 .rp-toolbar-main { min-width: 0; flex: 1 1 160px; }
 .rp-heading { font-weight: 700; font-size: 15px; }
 .rp-fit { font-size: 12px; color: var(--muted-strong); }
@@ -8454,7 +8455,7 @@ body.rp-active { overflow: hidden; }
 }
 [data-theme="dark"] .rp-struct-row select { color-scheme: dark; }
 @media (pointer: coarse) {
-  .rp-struct-bar .btn, .rp-struct-row select { min-height: 44px; }
+  .rp-struct-bar .btn, .rp-struct-line .btn, .monthly-structure, .rp-struct-row select { min-height: 44px; }
   .rp-struct-row select { font-size: 16px; } /* <16 px = iOS przybliża stronę */
 }
 @media (max-width: 640px) {

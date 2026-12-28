@@ -35,8 +35,11 @@ const SwbTableStructure = (() => {
 
   const MOST = 0.6; // tyle wypełnionych komórek musi być datą, żeby kolumna była kolumną dat
   const SURE = 0.8; // w tylu wierszach pierwsza liczba musi pokrywać resztę, żeby mogła być ich sumą (reszta to nadpłaty i błędy)
+  const FEW = 3; // mniej wierszy z dalszą grupą to dopiero początek drugiego cyklu, chyba że to połowa tabeli
+  const WHO = /\b(imie|nazwisko|osoba|pracownik|kto|opiekun|uzytkownik|person|employee|user|assignee)\b/;
   const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
+  const raised = (/** @type {string} */ text) => text.replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(d)]); // cyfra, której readHeader nie weźmie za numer
   const fieldOf = (/** @type {string} */ text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l").replace(/[\s_.:-]+/g, " ").trim();
 
   // Aplikacja dopisuje „ (2)”, „ (3)” tylko do powtórzonej nazwy (makeHeadersUnique). Każda inna liczba w nawiasie jest z pliku.
@@ -48,7 +51,9 @@ const SwbTableStructure = (() => {
       const name = m && seen.get(m[1]) === Number(m[2]) - 1 && !texts.includes(`${m[1]} (1)`) ? m[1] : text;
       seen.set(name, (seen.get(name) || 0) + 1);
       return name;
-    });
+    }).map((name, _, all) => (all.some((x) => /(?<![\p{L}\d])(m|CO)1(?![\p{L}\d])/iu.test(x)) ? name
+      // Cyfra w „Powierzchnia m2” i „Emisja CO2” to jednostka, a nie numer grupy, chyba że w tabeli jest też „m1”.
+      : name.replace(/(?<=[^\p{L}\d])[cdkm]?m[23](?![\p{L}\d])|(?<![\p{L}\d])CO2(?![\p{L}\d])/gu, raised)));
   }
 
   /** @returns {Column} */
@@ -56,7 +61,7 @@ const SwbTableStructure = (() => {
     if (/^(kolumna|column) ?\d+$/i.test(name)) return { c, field: "", id: null, how: "" }; // pusty nagłówek
     // W „Dawka 1 (500mg)” numerem jest tylko 1, więc cyfry jednostki zapisujemy jako ⁵⁰⁰.
     const unit = /\([^)]*\p{L}[^)]*\)/gu;
-    if (/\d/.test(name.replace(unit, ""))) name = name.replace(unit, (u) => u.replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(d)]));
+    if (/\d/.test(name.replace(unit, ""))) name = name.replace(unit, raised);
     const text = /\d/.test(name) ? name : name.replace(/(?<=^|[\s_])[IVX]+(?=$|[\s_.])/, (r) => (ROMAN.includes(r) ? String(ROMAN.indexOf(r)) : r)); // „Etap II koszt”
     const year = (/** @type {string} */ field, /** @type {string} */ period) => {
       const [y, month = 0] = period.split(/[./-]/).map(Number).sort((a, b) => b - a);
@@ -283,14 +288,22 @@ const SwbTableStructure = (() => {
     function isText(/** @type {string} */ f) { return ["text", "mixed"].includes(fieldKind(f)); }
     function fits(/** @type {string} */ a, /** @type {string} */ b) { return !a || !b || a === b || a === "mixed" || b === "mixed"; }
     // Pierwsza para „Data, Kwota” przy „Data 2, Kwota 2, Data 3, Kwota 3” bywa całą fakturą. Pytamy, gdy choć jedna jej liczba
-    // pokrywa resztę razem.
+    // pokrywa resztę razem. Inna osoba w dalszej grupie mówi, że to osobny wpis. Status albo opis
+    // tego nie mówi, bo całość i jej części też miewają różne.
     function canDouble() {
+      const others = groups.filter((g) => g !== opening);
+      const differ = (/** @type {string} */ f) => {
+        const both = rows.flatMap((r) => others.filter((g) => g.cols.has(f)).map((g) => [r[opening.cols.get(f)], r[g.cols.get(f)]])).filter(([a, b]) => a && b);
+        return both.length > 0 && both.filter(([a, b]) => a !== b).length * 2 >= both.length;
+      };
+      if (fields.some((f) => WHO.test(f) && fieldKind(f) === "text" && opening.cols.has(f) && differ(f))) return false;
       return fields.some((f) => {
         if (fieldKind(f) !== "number" || !opening.cols.has(f)) return false;
-        const rest = groups.filter((g) => g !== opening && g.cols.has(f)).map((g) => g.cols.get(f));
+        const rest = others.filter((g) => g.cols.has(f)).map((g) => g.cols.get(f));
         const num = (/** @type {unknown} */ v) => (typeof v === "number" ? v : 0);
         const pairs = rows.map((r) => [num(r[opening.cols.get(f)]), rest.reduce((sum, c) => sum + num(r[c]), 0)]).filter(([, b]) => b);
-        return pairs.length > 0 && pairs.filter(([a, b]) => Math.abs(a) < Math.abs(b)).length <= pairs.length * (1 - SURE);
+        if (!pairs.length || (pairs.length < FEW && pairs.length * 2 < rows.filter((r) => num(r[opening.cols.get(f)])).length)) return false;
+        return pairs.filter(([a, b]) => Math.abs(a) < Math.abs(b)).length <= pairs.length * (1 - SURE);
       });
     }
 
@@ -312,7 +325,7 @@ const SwbTableStructure = (() => {
       const next = groups[groups.length - 1].id + 1; // „Data 3, Koszt 3” za dwiema grupami to pewnie trzecia
       // „Gwarancja 2” dopisana za „Koszt 2” ma numer ostatniej grupy, ale pierwsza takiego pola nie ma.
       const last = groups.find((g) => edges(g)[1] === hi).id;
-      const added = (/** @type {number} */ c) => c >= hi && last !== null && raw.slice(hi, c + 1).every((y) => y.id === last);
+      const added = (/** @type {number} */ c) => byNumbers && c >= hi && last !== null && raw.slice(hi, c + 1).every((y) => y.id === last);
       const lost = all.filter((x) => exists(x) && !placed(x.c) && (marked.has(x.c) || raw[x.c].id === next || (x.c > lo && x.c < hi) || added(x.c)));
       if (lost.length) ask("place", lost);
     }
@@ -373,6 +386,8 @@ const SwbTableStructure = (() => {
         if (adds.some(({ c, to }) => opener(without[to]) === c && words(c))) {
           without.forEach((g, to) => { const c = opener(g); if (Number.isFinite(c) && c >= 0 && words(c) && !asked.includes(c)) adds.push({ c, to }); });
         }
+        const to = adds.find((x) => x.c === asks[0].cols[0])?.to ?? 0;
+        asks[0].group = ids[to] ?? to + 1; // numer z nagłówka: po grupach 1, 2 i 4 trzecia to „grupa 4”
         filled = arrange(headers, info.map((x) => x.kind), without, adds);
       }
       return [filled, without];
@@ -382,8 +397,8 @@ const SwbTableStructure = (() => {
 
   /**
    * Dołóż kolumny do grup: do pola o tej samej nazwie, tekst („Prac. 3” przy „Osoba, Osoba2”) do pola tekstowego, którego grupa nie ma,
-   * a w nowej grupie („Data 3, Koszt 3” za „Etap 1 data, Etap 1 koszt…”) do jedynego pola tego rodzaju. Każda inna to osobne pole,
-   * bo „Zaliczka3” to nie brakująca „Długość”.
+   * a w nowej grupie („Data 3, Koszt 3” za „Etap 1 data, Etap 1 koszt…”) po kolei do pól tego samego rodzaju. Każda inna to osobne
+   * pole, bo „Zaliczka3” to nie brakująca „Długość”.
    * @param {unknown[]} headers @param {string[]} kinds rodzaj każdej kolumny @param {number[][]} base @param {{ c: number, to: number }[]} adds
    */
   function arrange(headers, kinds, base, adds) {
@@ -394,13 +409,17 @@ const SwbTableStructure = (() => {
       while (table.length <= to) table.push((table[0] || []).map(() => -1));
       const free = table[0].map((_, f) => f).filter((f) => table[to][f] < 0);
       const members = (/** @type {number} */ f) => table.map((g) => g[f]).filter((x) => x >= 0);
-      const alike = free.filter((i) => kinds[c] && members(i).some((x) => kinds[x] === kinds[c]));
-      const f = free.find((i) => members(i).some((x) => names[x] === names[c]))
-        ?? (["text", "mixed"].includes(kinds[c]) || (alike.length === 1 && fresh(to)) ? alike[0] : undefined);
+      const named = (/** @type {number} */ f, /** @type {number} */ c) => members(f).some((x) => names[x] === names[c]);
+      // Pole, które ma dostać inna dokładana kolumna, bo ma jego nazwę, na nią czeka.
+      const alike = free.filter((i) => kinds[c] && members(i).some((x) => kinds[x] === kinds[c]) && !adds.some((a) => a.to === to && a.c !== c && named(i, a.c)));
+      const f = free.find((i) => named(i, c)) ?? (["text", "mixed"].includes(kinds[c]) || fresh(to) ? alike[0] : undefined);
       if (f !== undefined) table[to][f] = c;
       else table.forEach((g, i) => g.push(i === to ? c : -1));
     });
-    return table;
+    // Pole bez żadnej kolumny znika, a reszta stoi w kolejności z tabeli.
+    const first = (/** @type {number} */ f) => Math.min(...table.map((g) => g[f]).filter((c) => c >= 0));
+    const order = (table[0] || []).map((_, f) => f).filter((f) => first(f) < Infinity).sort((a, b) => first(a) - first(b));
+    return table.map((g) => order.map((f) => g[f]));
   }
 
   return { recognize, arrange };

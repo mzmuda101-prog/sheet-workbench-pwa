@@ -87,7 +87,7 @@ T("warianty literami", "Produkt|Cena A|Ilość A|Cena B|Ilość B", "tnnnn", "be
 T("stawki z procentem", "Towar|Netto 5%|VAT 5%|Netto 8%|VAT 8%", "tnnnn", "bez grup");
 T("stawki bez procentu", "Towar|Netto 5|VAT 5|Netto 23|VAT 23", "tnnnn", "pyta numbers B C D E");
 T("progi ilości", "Produkt|Cena 1|Rabat 1|Cena 10|Rabat 10|Cena 100|Rabat 100", "tnnnnnn", "pyta numbers B C D E F G");
-T("jednostki", "Materiał|Cena m2|Ilość m2|Cena m3|Ilość m3", "tnnnn", "pyta numbers B C D E");
+T("jednostki", "Materiał|Cena m2|Ilość m2|Cena m3|Ilość m3", "tnnnn", "bez grup");
 T("waluty", "Faktura|Kwota EUR|Kwota PLN|Kurs", "xnnn", "bez grup");
 T("dwa pola na dwa lata", "Miasto|Sprzedaż 2024|Zysk 2024|Sprzedaż 2025|Zysk 2025", "tnnnn", "pyta years B C D E");
 T("jedno pole na dwa lata", "Miasto|Sprzedaż 2024|Sprzedaż 2025|Zmiana %", "tnnn", "bez grup");
@@ -207,4 +207,16 @@ W("opieka, recepta tylko z drugiej wizyty", "Senior|Wizyta 1 data|Wizyta 1 lekar
 W("hodowla, dawka tylko z drugiego szczepienia", "Miot|Szczepienie|Data|Szczepienie 2|Data 2|Dawka 2", "xtdtdn", "pyta place F; daty C E");
 W("remont, gwarancja tylko drugiej ekipy", "Pomieszczenie|Ekipa 1|Zakres 1|Koszt 1|Ekipa 2|Zakres 2|Koszt 2|Gwarancja 2", "tttnttnd", "pyta place H; daty H");
 W("remont, dwie dopisane kwoty", "Pomieszczenie|Ekipa 1|Koszt 1|Ekipa 2|Koszt 2|Dopłata 2|Kaucja 2", "ttntnnn", "pyta place F G");
+// ── recenzje PR 107 ──
+const R = (...a) => add("recenzje PR 107", ...a);
+const once = (v) => Array.from({ length: 20 }, (_, i) => (i ? null : v));
+for (const v of [20, 31, 60]) R(`jeden wpis w drugim cyklu, ${v} dni`, "Osoba|od|do|Długość|Osoba2|od2|do2|Długość2", "tddntddn", "osoba A E, od B F, do C G, dlugosc D H; daty B C F G", { rows: 20, own: { 3: [31], 4: once("Ewa"), 5: once(new Date(2026, 5, 1)), 6: once(new Date(2026, 6, 1)), 7: once(v) } });
+R("jeden wpis w drugim cyklu, bez osoby", "Nr|od|do|Długość|od2|do2|Długość2", "nddnddn", "od B E, do C F, dlugosc D G; daty B C E F", { rows: 20, own: { 3: [31], 4: once(new Date(2026, 5, 1)), 5: once(new Date(2026, 6, 1)), 6: once(20) } });
+R("inne osoby w pełnych cyklach", "Osoba|od|do|Długość|Osoba2|od2|do2|Długość2", "tddntddn", "osoba A E, od B F, do C G, dlugosc D H; daty B C F G", { own: { 3: [31], 7: [20] } });
+R("ta sama osoba: całość czy pierwsza rata", "Osoba|Kwota|Osoba 2|Kwota 2", "tntn", "pyta whole A B", { own: { 0: ["Ala"], 1: [100], 2: ["Ala"], 3: [40] } });
+R("dwie faktury z ratami", "Klient|Data|Kwota|Data 2|Kwota 2", "tdndn", "pyta whole B C; daty B D", { rows: 2, own: { 2: [100], 4: [60] } });
+R("metry kwadratowe za cyklami bez numerów", "Lokal|Osoba|od|do|Osoba|od|do|Powierzchnia m2", "xtddtddn", "osoba B E, od C F, do D G; daty C D F G");
+R("numer za cyklami bez numerów", "Lokal|Osoba|od|do|Osoba|od|do|Piętro 2", "xtddtddn", "osoba B E, od C F, do D G; daty C D F G");
+R("emisja CO2 za dwiema grupami", "Zakład|Data 1|Koszt 1|Data 2|Koszt 2|Emisja CO2", "tdndnn", "data B D, koszt C E; daty B D");
+R("m1, m2, m3 to numery", "Lokal|Czynsz m1|Prąd m1|Czynsz m2|Prąd m2|Czynsz m3|Prąd m3", "xnnnnnn", "czynsz m B D F, prad m C E G");
 module.exports = tables;

@@ -11,12 +11,12 @@ const SWB_WHATS_NEW = [
   { v: "v1.17.08", pl: [
     "Raport, „Podsumowanie miesięczne” i PDF czytają tabelę w ten sam sposób, więc pokazują te same liczby. Dotyczy to też tabel, w których te same kolumny powtarzają się kilka razy, np. „Osoba, od, do” dla kolejnych cykli.",
     "Gdy nie da się poznać, co z czym liczyć (np. „Kwota” obok „Kwota 1” i „Kwota 2”), Raport pyta raz, w pasku nad kartką. Do czasu odpowiedzi liczy każdą kolumnę osobno. Odpowiedź zostaje dla tego arkusza, dopóki nie zmienisz nagłówków.",
-    "W „Zawartości” Raportu widać teraz „Układ tabeli” i przycisk „Zmień”, którym poprawisz podział kolumn na grupy.",
+    "W „Zawartości” Raportu widać teraz „Układ tabeli” i przycisk „Zmień”, którym poprawisz podział kolumn na grupy i rodzaj kolumny albo rozdzielisz „Rata 1, Rata 2”, gdy nie chcesz ich sumować.",
     "Kolumny z różnymi latami, np. „Sprzedaż 2025” i „Sprzedaż 2026”, Raport pokazuje osobno zamiast dodawać je do siebie.",
   ], en: [
     "The report, “Monthly summary” and PDF read the table in the same way, so they show the same numbers. This also covers tables where the same columns repeat, e.g. “Person, from, to” for each cycle.",
     "When it is not clear what belongs together (e.g. “Amount” next to “Amount 1” and “Amount 2”), the report asks once, in a bar above the page. Until you answer, it counts each column separately. The answer stays for this sheet until you change the headers.",
-    "The report’s “Content” now shows “Table layout” with a “Change” button, where you can correct how columns are split into groups.",
+    "The report’s “Content” now shows “Table layout” with a “Change” button, where you can correct the column groups and column type, or separate “Instalment 1, Instalment 2” if you do not want them added up.",
     "Columns for different years, e.g. “Sales 2025” and “Sales 2026”, are shown separately instead of being added together.",
   ] },
   { v: "v1.17.07", pl: [

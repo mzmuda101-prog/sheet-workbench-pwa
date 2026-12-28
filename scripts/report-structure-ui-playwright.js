@@ -207,7 +207,7 @@ async function panel(page) {
   check("po odpowiedzi panel i Raport liczą te same kolumny", !r.notice && r.cols.join() === "1,3,5" && r.report.join() === "1,3,5", r);
 
   // Filtr wybiera wiersze, ale nie zmienia budowy tabeli: tu po filtrze „Kwota” nie pokrywa już reszty.
-  const mixed = { head: ["Klient", "Kwota", "Osoba", "Kwota 2", "Osoba 2"], rows: N(20, (i) => [`K${i}`, i < 17 ? 100 : 1, people[i % 3], 50, people[(i + 1) % 3]]) };
+  const mixed = { head: ["Klient", "Kwota", "Osoba", "Kwota 2", "Osoba 2"], rows: N(20, (i) => [`K${i}`, i < 17 ? 100 : 1, people[i % 3], 50, people[i % 3]]) };
   await load(page, { A: mixed });
   const kind = () => page.evaluate(() => swbStructure(currentDisplayModel).question?.kind || JSON.stringify(swbStructure().groups));
   const first = await kind();
@@ -264,10 +264,216 @@ async function roles(page) {
   check("bez kolumny początku Raport nie udaje, że Termin 2 nim jest", !s.pairs.length && !s.counts, s);
 }
 
+// Suma z panelu i z Raportu dla tego samego arkusza; panel zostaje taki, jaki był, bez zerowania wyboru kolumn.
+const both = (page, metric = "sum") => page.evaluate((metric) => {
+  /** @type {any} */ (document.getElementById("panel-monthly-summary")).open = true;
+  Object.assign(monthlySummaryState, { metric, months: 36 });
+  runAnalysis("monthly");
+  if (!window.__report.isOpen()) window.__report.open();
+  const number = (/** @type {Element} */ x) => Number(x.textContent.replace(/\s/g, "").replace(",", ".")) || 0;
+  return {
+    sum: Math.round([...monthlySummaryEl.querySelectorAll(".monthly-value")].reduce((all, x) => all + number(x), 0) * 100) / 100,
+    dates: monthlySummaryState.dateCols?.join(),
+    measures: monthlySummaryState.measureCols?.join(),
+    chips: [...monthlySummaryEl.querySelectorAll("[data-monthly-measurecol]")].map((x) => /** @type {any} */ (x).dataset.monthlyMeasurecol).join(),
+    report: Object.fromEntries(window.__report.data().numericCols.map((m) => [m.col.name, Math.round(m.sum * 100) / 100])),
+    reportDates: window.__report.data().date?.cols.map((c) => c.c).join(),
+  };
+}, metric);
+const editDialog = (page) => page.evaluate(() => { rpEditStructure(); });
+const row = (page, name) => page.locator(".rp-struct-row").filter({ has: page.locator(".rp-struct-name", { hasText: new RegExp(`^${name}$`) }) }).locator("select");
+const save = (page) => page.locator(".rp-struct-dialog [data-kind=primary]").click();
+
+// Panel i Raport mają te same liczby po zmianie arkusza, nagłówka i rodzaju kolumny.
+async function numbers(page) {
+  await load(page, { Faktury: invoice(), Kopia: invoice() });
+  await open(page);
+  await answer(page, 1);
+  let r = await both(page, "occurrences");
+  check("po odpowiedzi panel liczy trzy grupy", r.dates === "1,3,5" && r.sum === 18, r);
+  await page.evaluate(() => { window.__report.close(); sheetSelect.value = "Kopia"; window.__loaded = baseRows; document.getElementById("loadBtn").click(); });
+  await page.waitForFunction(() => currentSheetName === "Kopia" && baseRows !== window.__loaded && currentDisplayModel?.rows[0]?.values === baseRows[0].values);
+  r = await both(page, "occurrences");
+  check("inny arkusz: panel nie zostaje przy starych kolumnach", r.dates === r.reportDates && r.dates === "1" && r.sum === 6, r);
+  await load(page, { Faktury: invoice(), Kopia: invoice() });
+  await both(page, "occurrences");
+  await page.evaluate(() => { window.__report.close(); swbRenameColumn(0, "Płatnik"); });
+  await page.waitForFunction(() => currentHeaders[0] === "Płatnik");
+  r = await both(page, "occurrences");
+  check("zmieniony nagłówek: panel i Raport wracają do pytania z tymi samymi kolumnami", r.dates === r.reportDates && r.dates === "1" && r.sum === 6, r);
+
+  await load(page, { A: { head: ["Klient", "Data", "Kwota", "Przecinki", "Mieszana", "Opis"], rows: N(5, (i) => [people[i % 3], [2026, 1 + (i % 2), 1 + i], 100, ["100,50", "1 200,25", "0", "0", "0"][i], [10, 20, 30, 40, "12,50"][i], i ? "Umowa 12" : "x"]) } }, { file: "rodzaje.xlsx" });
+  await both(page);
+  await page.evaluate(() => { window.__report.close(); monthlySummaryState.measureCols = [4]; });
+  r = await both(page);
+  check("„12,50” wśród liczb liczy się w panelu i w Raporcie", r.sum === 112.5 && r.report.Mieszana === 112.5, r);
+  await editDialog(page);
+  await row(page, "Kwota").nth(1).selectOption("text");
+  await row(page, "Przecinki").nth(1).selectOption("number");
+  await save(page);
+  r = await both(page);
+  check("„Tekst” wyłącza kolumnę w Raporcie i w panelu", !("Kwota" in r.report) && !r.chips.split(",").includes("2") && r.measures !== "2", r);
+  check("„Liczba” czyta polskie przecinki w obu miejscach", r.measures === "3" && r.sum === 1300.75 && r.report.Przecinki === 1300.75, r);
+
+  await load(page, { A: { head: ["Towar", "Data", "Magazyn 1", "Magazyn 2", "Magazyn 3"], rows: N(12, (i) => [`T${i}`, [2026, 1 + (i % 3), 1 + i], 10, 20, 5]) } }, { file: "magazyny.xlsx" });
+  r = await both(page);
+  check("seria przy jednej dacie: panel dodaje wszystkie kolumny, jak Raport", r.sum === 420 && r.report["Magazyn (3 kol.)"] === 420, r);
+  let s = await state(page);
+  check("linia mówi, że seria jest liczona razem", s.line === "Układ tabeli: bez powtarzających się grup · Liczone razem: Magazyn 1, Magazyn 2, Magazyn 3Zmień", s.line);
+  await editDialog(page);
+  check("okno pokazuje serię jako liczoną razem", (await row(page, "Magazyn 2").first().evaluate((x) => /** @type {any} */ (x).selectedOptions[0].textContent)) === "Razem");
+  await shot(page, "seria");
+  for (const n of [1, 2, 3]) await row(page, `Magazyn ${n}`).first().selectOption("-1");
+  await save(page);
+  s = await state(page);
+  r = await both(page);
+  check("serię da się rozdzielić, a Raport i panel liczą kolumny osobno", eq(s.sums, { "Magazyn 1": 120, "Magazyn 2": 240, "Magazyn 3": 60 }) && r.measures === "2" && r.sum === 120, [s.sums, r]);
+  check("linia wymienia rozdzielone kolumny", s.line.includes("Liczone osobno: Magazyn 1, Magazyn 2, Magazyn 3"), s.line);
+  await editDialog(page);
+  await row(page, "Magazyn 1").first().selectOption("");
+  await row(page, "Magazyn 3").first().selectOption("");
+  await save(page);
+  s = await state(page);
+  check("dwie kolumny wracają do serii, trzecia zostaje osobno", eq(s.sums, { "Magazyn (2 kol.)": 180, "Magazyn 2": 240 }), s);
+
+  await load(page, { A: { head: ["Nr", "Osoba", "Data", "Kwota", "Osoba2", "Data2", "Kwota2"], rows: N(6, (i) => [i, people[i % 3], [2026, 1, 1 + i], 10, people[(i + 1) % 3], [2026, 2, 1 + i], i < 3 ? "brak" : 7]) } }, { file: "braki.xlsx" });
+  r = await both(page);
+  check("„Kwota2” z tekstem „brak” dalej się liczy", r.sum === 81 && r.report["Kwota (2 kol.)"] === 81, r);
+
+  await load(page, { A: { head: ["Klient", "Telefon 1", "Telefon 2", "Kwota"], rows: N(6, (i) => [people[i % 3], 500100200 + i * 7, 600100200 + i * 11, 10]) } }, { file: "telefony.xlsx" });
+  await open(page);
+  s = await state(page);
+  check("telefony to nie seria liczona razem", s.line === "Układ tabeli: bez powtarzających się grupZmień" && eq(s.sums, { Kwota: 60 }), s);
+
+  // Daty jako gołe numery Excela.
+  const day = 46023;
+  await load(page, { A: { head: ["Nr", ...N(3, (g) => [`Osoba ${g + 1}`, `od ${g + 1}`, `do ${g + 1}`]).flat()], rows: N(120, (i) => [i + 1, ...N(3, (g) => (i % (g + 1) ? [null, null, null] : [people[(i + g) % 3], day + g * 30 + (i % 20), g === 0 || i % 4 ? day + g * 30 + 25 : null])).flat()]) } }, { file: "numery.xlsx" });
+  const serial = await page.evaluate(() => {
+    window.__report.open();
+    const d = window.__report.data();
+    return { counts: d.state?.counts, starts: d.roles.groups.map((g) => g.start.name), sources: rpPeriodSources(d).map((x) => x.label) };
+  });
+  check("cykle z datami jako numery mają „Stan teraz”", serial.starts.join() === "od 1,od 2,od 3" && serial.counts?.open === 30 && serial.counts?.closed === 90, serial);
+  check("porównanie okresów ma jedno źródło „od” i jedno „do”", serial.sources.length === 2 && /od 1, od 2, od 3/.test(serial.sources[0]) && /do 1, do 2, do 3/.test(serial.sources[1]), serial.sources);
+
+  // Nikt jeszcze niczego nie oddał.
+  await load(page, { A: { head: ["Osoba", "od", "do", "Osoba2", "od2", "do2"], rows: N(8, (i) => [people[i % 3], [2026, 1, 1 + i], null, ...(i < 5 ? [people[(i + 1) % 3], [2026, 2, 1 + i], null] : [null, null, null])]) } }, { file: "otwarte.xlsx" });
+  await open(page);
+  const openOnly = await page.evaluate(() => { const d = window.__report.data(); return { counts: d.state?.counts, ends: d.roles.groups.map((g) => g.end?.name) }; });
+  check("puste kolumny „do”: wszystkie cykle są otwarte", openOnly.counts?.open === 8 && openOnly.ends.join() === "do,do2", openOnly);
+}
+
+// Pamięć: nieudany zapis i druga karta.
+async function storage(page) {
+  await load(page, { Faktury: invoice() });
+  await open(page);
+  await answer(page, 1);
+  const r = await page.evaluate((k) => {
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new Error("pełna"); };
+    const reset = [swbSaveStructure(null), !!swbStructure().question];
+    const kept = [swbSaveStructure({ g: [[1, 2], [3, 4], [5, 6]] }), swbStructure().groups.length];
+    Storage.prototype.setItem = real;
+    // Druga karta w tym czasie dopisała swój wpis i skasowała nasz stary.
+    localStorage.setItem(k, JSON.stringify({ inny: { g: [[0, 1], [2, 3]] } }));
+    _structureAnswers.stary = { g: [[0], [1]] };
+    const ok = swbSaveStructure({ g: [[1, 2], [3, 4], [5, 6]] });
+    return { reset, kept, ok, keys: Object.keys(JSON.parse(localStorage.getItem(k))).filter((x) => x !== swbStructureId()) };
+  }, KEY);
+  check("nieudany zapis: skasowana odpowiedź nie wraca, a nowa działa w tej karcie", r.reset.join() === "false,true" && r.kept.join() === "false,3", r);
+  check("zapis nie rusza wpisów drugiej karty", r.ok && r.keys.join() === "inny", r);
+  const view = await page.evaluate(() => {
+    window.__report.close();
+    swbSaveStructure(null);
+    const long = { ...currentDisplayModel, mode: "long", headers: ["A", "Data", "Kwota", "Data 2", "Kwota 2"], rows: currentDisplayModel.rows.map((x) => ({ ...x, isLongViewRow: true, values: x.values.slice(0, 5), display: x.display?.slice(0, 5) })) };
+    const real = currentDisplayModel;
+    const has = () => { runAnalysis("monthly"); return !!document.getElementById("monthlyStructure"); };
+    /** @type {any} */ (document.getElementById("panel-monthly-summary")).open = true;
+    const wide = has();
+    currentDisplayModel = long;
+    const own = !!swbStructure(long).question;
+    const inLong = has();
+    currentDisplayModel = real;
+    return { wide, own, inLong };
+  });
+  check("notka w panelu tylko dla zwykłego widoku", view.wide && view.own && !view.inLong, view);
+  await page.evaluate(() => { applyLanguage("en"); window.__report.open(); });
+  const en = await state(page);
+  check("angielskie cudzysłowy", en.ask.includes("“Data, Kwota”") && !en.ask.includes("„"), en.ask);
+  await page.evaluate(() => applyLanguage("pl"));
+  await load(page, { A: { head: ["Nr", "Osoba 1", "od 1", "Osoba 2", "od 2", "Osoba 4", "od 4", "Koszt 4"], rows: N(5, (i) => [i, "Ala", [2026, 1, 1 + i], "Jan", [2026, 2, 1 + i], "Ewa", [2026, 4, 1 + i], 7]) } }, { file: "luka.xlsx" });
+  await open(page);
+  check("przycisk mówi o prawdziwym numerze grupy", (await state(page)).buttons[0] === "Do grupy 4", await state(page));
+}
+
+// Fokus, cele dotykowe i stany przycisków.
+async function focus(page) {
+  const now = () => page.evaluate(() => { const a = /** @type {HTMLElement} */ (document.activeElement); return a.id || a.dataset.scope || (a.closest("#rpStructLine") ? "zmien" : a.closest("#panel-monthly-summary") ? "panel" : a.tagName); });
+  await load(page, { Faktury: invoice() });
+  await open(page);
+  check("przyciski okna są opisane jako okno", await page.evaluate(() => [...document.querySelectorAll("#rpStructBar .ghost, #rpStructLine button")].every((b) => b.getAttribute("aria-haspopup") === "dialog")));
+  await page.locator("#rpStructBar button", { hasText: "Inaczej…" }).click();
+  await save(page);
+  check("po zapisie z „Inaczej…” fokus zostaje w Raporcie", (await now()) === "rpContentBtn", await now());
+  const look = () => page.evaluate(() => ["rpContentBtn", "rpLookBtn"].map((id) => getComputedStyle(document.getElementById(id)).backgroundColor));
+  const shut = await look();
+  await page.locator("#rpContentBtn").click();
+  if (MOBILE) await page.locator("#rpLookBtn").click();
+  await page.waitForFunction((was) => getComputedStyle(document.getElementById("rpContentBtn")).backgroundColor !== was, shut[0], { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(250);
+  const opened = await look();
+  check("otwarte przyciski wyglądają inaczej niż zamknięte", shut[0] !== opened[0] && (!MOBILE || shut[1] !== opened[1]), [shut, opened]);
+  await shot(page, "otwarte");
+  if (MOBILE) {
+    const h = await page.evaluate(() => document.querySelector("#rpStructLine button").getBoundingClientRect().height);
+    check("„Zmień” ma co najmniej 44 px na dotyku", h >= 44, h);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    check("Escape zamyka „Wygląd” przed Raportem i oddaje fokus", (await now()) === "rpLookBtn" && await page.evaluate(() => window.__report.isOpen() && !document.getElementById("reportOverlay").classList.contains("look-open")), await now());
+    await page.locator("#rpLookBtn").click();
+    await page.evaluate(() => { window.__report.close(); window.__report.open(); });
+    check("zamknięcie Raportu zamyka też „Wygląd”", await page.evaluate(() => document.getElementById("rpLookBtn").getAttribute("aria-expanded") === "false" && !document.getElementById("reportOverlay").classList.contains("look-open")));
+    await page.locator("#rpContentBtn").click();
+  }
+  await page.locator("#rpStructLine button").click();
+  await save(page);
+  check("po zapisie z „Zmień” fokus wraca na „Zmień”", (await now()) === "zmien", await now());
+  await page.locator("#rpStructLine button").click();
+  await page.locator(".rp-struct-dialog button", { hasText: "Rozpoznaj od nowa" }).click();
+  check("po „Rozpoznaj od nowa” też", (await now()) === "zmien", await now());
+
+  const field = () => page.evaluate(() => [!document.getElementById("rpScopeQuery").classList.contains("hidden"), document.querySelector('[data-scope="custom"]').getAttribute("aria-expanded")].join());
+  await page.evaluate(() => rpToggleContentPanel(false));
+  const chip = page.locator('[data-scope="custom"]');
+  await chip.click();
+  check("„Własny…” otwiera pole", (await field()) === "true,true" && (await now()) === "rpScopeQuery", [await field(), await now()]);
+  await chip.click();
+  check("drugi klik zamyka pole", (await field()) === "false,false" && (await now()) === "custom", [await field(), await now()]);
+  await chip.click();
+  await page.keyboard.press("Escape");
+  check("Escape zamyka pole, a nie Raport", (await field()) === "false,false" && (await now()) === "custom" && await page.evaluate(() => window.__report.isOpen()), [await field(), await now()]);
+  await chip.click();
+  await page.locator("#rpScopeQuery").fill("Kowalska");
+  await page.keyboard.press("Enter");
+  await chip.click();
+  check("z włączonym filtrem pole zostaje", (await field()) === "true,true", await field());
+  await page.evaluate(() => { rpSetScope({ kind: "view" }); window.__report.close(); });
+
+  await page.evaluate(() => { swbRibbon.openPanel("panel-monthly-summary"); });
+  await page.waitForFunction(() => document.getElementById("monthlyStructure")?.offsetParent, null, { timeout: 5000 });
+  await page.waitForTimeout(500);
+  if (MOBILE) check("notka w panelu ma co najmniej 44 px na dotyku", await page.evaluate(() => document.getElementById("monthlyStructure").getBoundingClientRect().height >= 44));
+  await page.locator("#monthlyStructure").click();
+  await page.locator(".rp-struct-dialog button", { hasText: "Pierwsza z 3 grup" }).click();
+  await page.waitForFunction(() => !swbStructure().question);
+  // Na telefonie dotknięcie okna zamyka szufladę, a ta oddaje fokus swojemu przyciskowi.
+  check("po odpowiedzi z panelu fokus nie ginie", (await now()) === (MOBILE ? "panelToggle" : "panel"), await now());
+}
+
 (async () => {
   const browser = await (process.env.ENGINE === "webkit" ? webkit : chromium).launch();
   const errors = [];
-  await Promise.all([bar, memory, panel, cycles, roles].filter((p) => !process.env.PART || p.name === process.env.PART).map(async (part) => {
+  await Promise.all([bar, memory, panel, cycles, roles, numbers, storage, focus].filter((p) => !process.env.PART || p.name === process.env.PART).map(async (part) => {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", ...(MOBILE ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 900 } }) });
     await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
     const page = await context.newPage();
