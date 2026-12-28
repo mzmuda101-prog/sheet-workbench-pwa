@@ -9353,10 +9353,10 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
   --app-max: calc(var(--content-max, 1380px) + var(--rail-w) + var(--rail-gap));
   --rail-left: max(16px, calc((100vw - var(--app-max)) / 2 + 16px));
 }
-:root.sidebar-docked.sidebar-open.panel-pinned { --app-max: calc(var(--content-max, 1380px) + var(--rail-w) + var(--rail-gap) + var(--sidebar-w, 320px) + 14px); }
+:root.sidebar-docked.sidebar-open:is(.panel-pinned, .panel-beside) { --app-max: calc(var(--content-max, 1380px) + var(--rail-w) + var(--rail-gap) + var(--sidebar-w, 320px) + 14px); }
 :root.sidebar-docked .app { max-width: var(--app-max); }
 :root.sidebar-docked .main { margin-left: calc(var(--rail-w) + var(--rail-gap)); }
-:root.sidebar-docked.sidebar-open.panel-pinned .main { margin-left: calc(var(--rail-w) + var(--rail-gap) + var(--sidebar-w, 320px) + 14px); }
+:root.sidebar-docked.sidebar-open:is(.panel-pinned, .panel-beside) .main { margin-left: calc(var(--rail-w) + var(--rail-gap) + var(--sidebar-w, 320px) + 14px); }
 :root.sidebar-docked .sidebar { left: calc(var(--rail-left) + var(--rail-w) + var(--rail-gap)); }
 :root.sidebar-docked .sidebar-handle { display: none; }
 :root.sidebar-docked .table-toolbar > .panel-toggle { display: none; }
@@ -9389,7 +9389,7 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
 }
 .rail-count[hidden] { display: none; }
 /* panel wysunięty z paska (nieprzypięty): nad tabelą, z własnym tłem — tabela się nie przesuwa */
-:root.sidebar-docked:not(.panel-pinned) .sidebar {
+:root.sidebar-docked:not(.panel-pinned, .panel-beside) .sidebar {
   z-index: 45;
   background: var(--bg); /* pełne krycie — przy 97% prześwitywała tabela (iPad, 2026-10-31) */
   border: 1px solid var(--border);
@@ -9479,7 +9479,7 @@ button.fx-label:focus-visible { background: var(--accent-light); color: var(--ac
 /* Panel z paska ikon (rail-focus): poszerza się tylko od „gęstej” sekcji BIEŻĄCEJ grupy.
    Otwarta sekcja w schowanej grupie (np. Agregacje) zostawiała szeroki panel także dla
    „Plik i arkusz” (zgłoszenie Mateusza 2026-10-11). */
-:root.rail-focus .sidebar:not(:has(.sidebar-group.rail-current :is(#panel-sheet-inspector, #panel-aggregation-workbench, #panel-formula-workbench, #panel-workbench-analysis, #panel-kpi-extractor, #panel-sort-workbench, #panel-monthly-summary, #panel-shortcuts)[open])) {
+:root.rail-focus .sidebar:not(:has(.sidebar-group.rail-current :is(#panel-sheet-inspector, #panel-aggregation-workbench, #panel-formula-workbench, #panel-workbench-analysis, #panel-kpi-extractor, #panel-sort-workbench, #panel-monthly-summary, #panel-shortcuts, #panel-charts)[open])) {
   width: min(clamp(280px, 5.5vw + 255px, 360px), calc(100vw - 24px));
 }
 /* „Auto wykryj” obok pola wiersza nagłówka (na dole rzędu, równo z polem) */
@@ -10330,3 +10330,38 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
   #cfForm .field input[type="text"], #cfForm .field select { min-height: 44px; }
 }
 [data-theme="dark"] .cf-error { color: #f1948a; }
+
+/* ── Wykresy (app/charts-ui.js) ── */
+#chartsBody { padding-top: 10px; }
+.ch-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ch-type span { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 2px; font-size: 12px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.ch-range { display: flex; flex-wrap: wrap; gap: 8px; }
+.ch-range input { flex: 1 1 130px; min-width: 0; font-variant-numeric: tabular-nums; }
+.ch-range .btn { min-height: 36px; }
+#chForm .field input[type="text"] { min-height: 36px; }
+#chForm input[aria-invalid="true"] { border-color: var(--danger); }
+.ch-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.ch-card { min-width: 0; padding: 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: #ffffff; }
+.ch-list { gap: 12px; }
+.ch-head { display: flex; align-items: flex-start; gap: 2px; margin-bottom: 8px; }
+.ch-other { display: flex; align-items: center; gap: 4px; padding: 6px 0; }
+.ch-plot { position: relative; min-height: 120px; border-radius: 4px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.ch-plot svg { display: block; font-variant-numeric: tabular-nums; }
+.ch-plot:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+.ch-mark { position: absolute; transform: translate(-50%, -50%); border-radius: 3px; background: color-mix(in srgb, var(--ink) 9%, transparent); pointer-events: none; }
+.ch-mark[hidden] { display: none; }
+.ch-mark.is-dot { width: 14px; height: 14px; border-radius: 50%; background: none; box-shadow: 0 0 0 2px var(--ink); }
+.ch-empty { margin: 0; padding: 48px 8px; text-align: center; font-size: 12.5px; color: var(--muted-strong); }
+.ch-read { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 8px 0 0; min-height: 34px; align-content: flex-start; font-size: 12.5px; line-height: 17px; color: var(--muted-strong); font-variant-numeric: tabular-nums; }
+.ch-read.is-on { color: var(--ink); }
+.ch-read b { flex: 1 0 100%; font-weight: 600; overflow-wrap: anywhere; }
+.ch-read span { overflow-wrap: anywhere; }
+.ch-read i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
+.ch-dialog .app-dialog-box { width: min(1100px, 100%); max-height: 100%; }
+.ch-dialog .app-dialog-body { grid-template-columns: minmax(0, 1fr); }
+.ch-dialog .app-dialog-actions { display: none; } /* zamyka krzyżyk, Esc i stuknięcie obok */
+.ch-dialog .ch-read { height: 72px; overflow-y: auto; }
+@media (pointer: coarse) {
+  .ch-range .btn, .ch-check, #chForm .field input[type="text"], #chNew { min-height: 44px; }
+}
+[data-theme="dark"] .ch-card, [data-theme="dark"] .ch-dialog .app-dialog-box { background: #161d18; }

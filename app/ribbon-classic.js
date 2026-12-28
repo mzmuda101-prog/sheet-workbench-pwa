@@ -37,7 +37,7 @@ const swbRibbonClassic = (() => {
       G("rbG_tools", B(pan("panel-edit-tools")), B(pan("panel-color-rules"))),
     ],
     ins: [
-      G("rbG_data", B(pan("panel-derived-columns"))),
+      G("rbG_data", B(pan("panel-derived-columns")), B(pan("panel-charts"))),
       G("rbG_cell", B(act("note"))),
     ],
     data: [

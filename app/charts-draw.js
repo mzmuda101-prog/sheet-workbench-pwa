@@ -11,7 +11,7 @@ const swbChartsDraw = (() => {
   /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string) => string | null }} Book */
   /** @typedef {{ name: string, vals: (number | string | null)[], texts: (string | null)[], xs: (number | null)[], src: SwbChartSeries }} Line */
   /** @typedef {{ chart: SwbChart, cats: string[], ordinal: boolean, series: Line[], fmt: string, xFmt: string }} Model */
-  /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string }} Opts */
+  /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string, units?: string[] }} Opts */
 
   const MAX_R = 1048575, MAX_C = 16383;
   /** @param {string} s */
@@ -53,7 +53,7 @@ const swbChartsDraw = (() => {
 
   // ── wartości ─────────────────────────────────────────────────────────────────
   /** @param {Cell | null} x @returns {number | string | null} */
-  const valueOf = (x) => (!x ? null : x.kind === "e" ? (x.text === "#N/A" || x.text === "#N/D" ? "#N/A" : 0) : x.num);
+  const plotted = (x) => (!x ? null : x.kind === "e" ? (x.text === "#N/A" || x.text === "#N/D" ? "#N/A" : 0) : x.num);
   /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @returns {(Cell | null)[] | null} */
   function cellsOf(src, book, visibleOnly) {
     let areas = parseRef(src.f);
@@ -109,10 +109,10 @@ const swbChartsDraw = (() => {
       if (cat && !words) xFmt ||= cat.find((x) => x?.z && x.z !== "General")?.z || "";
       return {
         src, name: read(src.name)?.map((x) => x?.text ?? "").join(" ") || "",
-        vals: cells.map(valueOf), texts: cells.map((x) => (x ? x.text || null : null)),
+        vals: cells.map(plotted), texts: cells.map((x) => (x ? x.text || null : null)),
         xs: chart.kind !== "scatter" ? [] : cells.map((_, i) => (!cat || words ? i + 1 : cat[i] ? /** @type {Cell} */ (cat[i]).num : null)),
       };
-    });
+    }).filter((s) => s.vals.length); // cała seria w ukrytej kolumnie znika, jak w Excelu
     const count = Math.max(0, ...series.map((s) => s.vals.length));
     return {
       chart, series, fmt: chart.axisFmt && chart.axisFmt !== "General" ? chart.axisFmt : fmt, xFmt,
@@ -165,7 +165,7 @@ const swbChartsDraw = (() => {
       for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) cells.push(book.cell(area.sheet, r, c));
       const plain = as === "value" || (cells.some(Boolean) && cells.every((x) => !x || x.kind === "n" || x.kind === "d"));
       const fmt = plain ? cells.find((x) => x?.z && x.z !== "General")?.z : "";
-      return { f: refOf({ sheet: area.sheet, r1: ra, c1: ca, r2: rb, c2: cb }), pts: cells.map((x) => (as === "value" ? valueOf(x) : !x ? null : plain ? x.num : x.text)), ...(fmt ? { fmt } : {}) };
+      return { f: refOf({ sheet: area.sheet, r1: ra, c1: ca, r2: rb, c2: cb }), pts: cells.map((x) => (as === "value" ? plotted(x) : !x ? null : plain ? x.num : x.text)), ...(fmt ? { fmt } : {}) };
     };
     /** @param {number} r @param {number} c */
     const nameAt = (r, c) => { const x = r >= 0 && c >= 0 ? at(r, c) : null; return x ? { f: refOf({ sheet: area.sheet, r1: r, c1: c, r2: r, c2: c }), pts: [x.text] } : null; };
@@ -283,7 +283,7 @@ const swbChartsDraw = (() => {
     let drawLegend = null;
     if (chart.legend && !empty) {
       const total = byPoint ? cats.length : series.length;
-      const maxW = Math.min(200, W * 0.46);
+      const maxW = Math.min(200, W / 2 - 23), deep = pie ? 7 : 3; // dwa wpisy w rzędzie nawet w wąskim panelu
       /** @type {{ x: number, row: number, label: string, color: string }[]} */
       const items = [];
       let x = 0, row = 0, i = 0;
@@ -291,12 +291,12 @@ const swbChartsDraw = (() => {
         const label = cut(byPoint ? cats[i] || String(i + 1) : nameOf(i), maxW);
         const w = 16 + measure(label) + 14;
         if (x && x + w - 14 > W) { x = 0; row++; }
-        if (row > 3) break;
+        if (row > deep) break;
         items.push({ x, row, label, color: byPoint ? colorAt(0, i) : colors[i] });
         x += w;
       }
       const more = total - i;
-      const lines = Math.min(row, 3) + 1;
+      const lines = Math.min(row, deep) + 1;
       legendH = lines * 20 + (more ? 20 : 0) + 6;
       drawLegend = () => {
         for (const it of items) {
@@ -373,7 +373,7 @@ const swbChartsDraw = (() => {
       else for (const s of series) for (const v of s.vals) if (typeof v === "number") all.push(v); else if (v == null && zeroGaps) all.push(0);
       const [min, max] = domain(all, bars);
       const fmt = stack === "percent" ? "0%" : model.fmt;
-      const compact = (/** @type {number} */ v) => { const abs = Math.abs(v), k = abs >= 1e9 ? 1e9 : abs >= 1e6 ? 1e6 : abs >= 1e4 ? 1e3 : 1; return k === 1 ? num(v, "") : `${num(Number((v / k).toPrecision(4)), "")} ${k === 1e9 ? "mld" : k === 1e6 ? "mln" : "tys."}`; };
+      const compact = (/** @type {number} */ v) => { const abs = Math.abs(v), k = abs >= 1e9 ? 1e9 : abs >= 1e6 ? 1e6 : abs >= 1e4 ? 1e3 : 1; return k === 1 ? num(v, "") : `${num(Number((v / k).toPrecision(4)), "")} ${(o.units || ["tys.", "mln", "mld"])[k === 1e9 ? 2 : k === 1e6 ? 1 : 0]}`; };
       /** Podpisy podziałki; za szerokie w skrócie („1,2 mln”). @param {{ lo: number, hi: number, step: number }} s @param {string} f @param {number} room */
       const tickText = (s, f, room) => {
         const list = ticksOf(s);
@@ -520,7 +520,7 @@ const swbChartsDraw = (() => {
         const i = Math.min(n - 1, Math.max(0, Math.floor(((flat ? y - top : x - left)) / step)));
         return backwards ? n - 1 - i : i;
       };
-      spot = (i) => (flat ? { x: left, y: mid(i), w: pw, h: step } : { x: mid(i), y: top, w: step, h: ph });
+      spot = (i) => (flat ? { x: left + pw / 2, y: mid(i), w: pw, h: step } : { x: mid(i), y: top + ph / 2, w: step, h: ph });
     }
     if (drawLegend) drawLegend();
     const say = (/** @type {number} */ i) => ({

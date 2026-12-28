@@ -746,6 +746,7 @@ function bumpSheetDataStamp() {
   if (typeof dcDataChanged === "function") dcDataChanged(); // kolumny wyliczane (derived-columns.js)
   if (typeof scheduleColumnProfiles === "function") scheduleColumnProfiles(); // Σ w pasku i profile kolumn (analysis.js)
   if (typeof scheduleAnalyses === "function") scheduleAnalyses(); // otwarte panele analiz (analysis.js)
+  if (typeof swbChartsUi !== "undefined") swbChartsUi.sync(); // wykresy na żywo (charts-ui.js)
 }
 
 // <Relationship …/> → Map(Id → Target) BEZ względu na kolejność atrybutów. Excel pisze

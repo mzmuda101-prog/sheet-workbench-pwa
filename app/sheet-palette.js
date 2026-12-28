@@ -461,6 +461,16 @@ const swbCommandPalette = (() => {
         keywords: ["kolumna wyliczana", "nowa kolumna", "obliczona kolumna", "derived column", "calculated column"],
         run: openPanel("panel-derived-columns"),
       },
+      {
+        id: "charts",
+        label: tr("rbChart"),
+        path: tr("cpPathInsert"),
+        icon: IC.chart,
+        disabled: needsFile,
+        disabledReason: needFileMsg,
+        keywords: ["wykres", "wykresy", "wstaw wykres", "kolumnowy", "slupkowy", "liniowy", "kolowy", "punktowy", "chart", "graph", "plot"],
+        run: openPanel("panel-charts"),
+      },
 
       // ── Formuły i analiza ──
       {
