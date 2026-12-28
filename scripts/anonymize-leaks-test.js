@@ -270,6 +270,14 @@ async function book() {
   await place("filtr tabeli", (n) => table("T1", "Osoba", `<autoFilter ref="A1:A2"><filterColumn colId="0"><filters><filter val="${n}"/></filters></filterColumn></autoFilter>`));
 }
 
+// Tabela ma dwie nazwy (name i displayName) i bywają różne: obie są nazwami i obie wymienia raport.
+async function tableNames() {
+  for (const [n, d] of [["TabKowalski", "T1"], ["T1", "TabKowalski"]]) {
+    const r = await report({ "xl/tables/table1.xml": `${HEAD}<table xmlns="${NS}" id="1" name="${n}" displayName="${d}" ref="A1:A2"><tableColumns count="1"><tableColumn id="1" name="Osoba"/></tableColumns></table>`, [S1]: row3('<c r="A3"><f>ROWS(TabKowalski)</f><v>1</v></c>') });
+    check(`tabela name=${n}, displayName=${d}: odwołanie w formule to nazwa, nie dane`, !r.leaks.length && termsOf(r.structural).includes("Kowalski"), [r.leaks, r.structural]);
+  }
+}
+
 async function linksAndCaches() {
   const R1 = "xl/worksheets/_rels/sheet1.xml.rels", EXT = ' TargetMode="External"';
   await place("relacje: mailto", (n) => ({ [R1]: rels(rel("rId1", "hyperlink", `mailto:jan.${n.toLowerCase()}@firma.pl`, EXT)) }));
@@ -455,6 +463,51 @@ async function whole() {
   }
   const lost = await saved("arkusz, którego nie da się znaleźć", { "xl/_rels/workbook.xml.rels": rels(rel("rId2", "sharedStrings", "sharedStrings.xml")) });
   check("nieodczytany arkusz: jego napisy zostają", /<t>Osoba 001<\/t>/.test(lost.text[SST]), lost.text[SST]);
+  // Arkusz z prefiksem, którego nie da się zdjąć, bo domyślna przestrzeń jest inna (cała część albo sam dodatek w extLst).
+  const px = (x) => x.replace(/<(\/?)(?=[a-z])/g, "<$1x:");
+  const foreignNs = (rows, root = ' xmlns="urn:inne"', tail = "") => `${HEAD}<x:worksheet xmlns:x="${NS}"${root}><x:sheetData>${px(rows)}</x:sheetData>${tail}</x:worksheet>`;
+  const kept = (r) => [...r.text[SST].matchAll(/<si>(.*?)<\/si>/g)].map((m) => m[1].replace(/<[^>]*>/g, "")).join("|");
+  const FOREIGN = {
+    "obca przestrzeń domyślna": foreignNs(ROWS),
+    "obca przestrzeń w dodatku": foreignNs(ROWS, "", '<x:extLst><x:ext uri="{1}"><dane xmlns="urn:inne"/></x:ext></x:extLst>'),
+    "prefiks z kropką": foreignNs(ROWS).replace(/(<\/?|xmlns:)x\b/g, "$1x.1"),
+  };
+  for (const [name, xml] of Object.entries(FOREIGN)) {
+    const r = await saved(name, { ...TABLE, [S1]: xml, [SST]: sst("<t>Jan Kowalski</t>") });
+    check(`${name}: używane napisy zostają, a stary znika`, kept(r) === "Osoba|Osoba 001|" && !r.leaks.length, [r.text[SST], r.leaks]);
+    check(`${name}: arkusz bez zmian`, r.text[S1] === xml, r.text[S1]);
+    const head = await saved(`${name}, zmieniony nagłówek`, { ...TABLE, [S1]: xml, [SST]: sst().replace("Osoba<", "Pracownik<") });
+    check(`${name}: nazwa kolumny tabeli idzie za nagłówkiem`, /<tableColumn id="1" name="Pracownik"/.test(head.text["xl/tables/table1.xml"]), head.text["xl/tables/table1.xml"]);
+    const leak = await report({ [S1]: xml, [SST]: sst().replace("Osoba 001", "Jan Kowalski") }, { opts: {} });
+    check(`${name}: ślad w komórce ma adres`, leak.leaks.some(at("A2")), leak.leaks);
+  }
+  // Komórka, której nie da się odczytać do końca: napisy zostają wszystkie.
+  const UNSURE = {
+    "numer napisu z innym prefiksem": `${HEAD}<worksheet xmlns="${NS}" xmlns:y="${NS}"><sheetData>${ROWS.replace(/<(\/?)v>/g, "<$1y:v>")}</sheetData><extLst><ext uri="{1}"><dane xmlns="urn:inne"/></ext></extLst></worksheet>`,
+    "komórki z innym prefiksem niż arkusz": `${HEAD}<worksheet xmlns="${NS}" xmlns:y="${NS}"><sheetData>${ROWS.replace(/<(\/?)(row|c|v)(?=[ >])/g, "<$1y:$2")}</sheetData><extLst><ext uri="{1}"><dane xmlns="urn:inne"/></ext></extLst></worksheet>`,
+    "komórki poza pierwszym sheetData": `${HEAD}<worksheet xmlns="${NS}"><sheetData></sheetData><sheetData>${ROWS}</sheetData></worksheet>`,
+  };
+  for (const [name, xml] of Object.entries(UNSURE)) check(`${name}: napisy zostają`, kept(await saved(name, { [S1]: xml, [SST]: sst("<t>Stary</t>") })) === "Osoba|Osoba 001|Stary", name);
+  // Deklaracja kodowania po zapisie w UTF-8 musi mówić UTF-8, inaczej Excel czyta krzaki albo nie otwiera pliku.
+  const latin2 = (x) => Uint8Array.from(x, (ch) => ({ "ł": 0xb3, "Ł": 0xa3 })[ch] || ch.charCodeAt(0));
+  const bom = (x) => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(x)]);
+  const declared = (e) => sst("<t>Łódź</t>".replace("ódź", "ał")).replace('encoding="UTF-8"', e);
+  const ENC = {
+    'UTF-16 i encoding = "utf-16"': utf16(declared('encoding = "utf-16"')),
+    "UTF-16 i encoding = 'UTF-16'": utf16(declared("encoding = 'UTF-16'")),
+    'ISO-8859-2 i encoding = "…"': latin2(declared('encoding = "ISO-8859-2"')),
+    'znacznik BOM i encoding="ISO-8859-2"': bom(declared('encoding="ISO-8859-2"')),
+    'UTF-8 podpisane encoding="utf-16"': new TextEncoder().encode(declared('encoding="utf-16"')),
+  };
+  const three = sheet(`${ROWS}<row r="3"><c r="A3" t="s"><v>2</v></c></row>`);
+  for (const [name, bytes] of Object.entries(ENC)) {
+    const r = await saved(name, { [S1]: three, [SST]: bytes });
+    check(`${name}: po zapisie UTF-8, treść bez zmian, bez uwag`, /^<\?xml version="1\.0" encoding\s*=\s*"UTF-8"/.test(r.text[SST]) && /<t>Łał<\/t>/.test(r.text[SST]) && !r.warnings.length, [r.text[SST], r.warnings]);
+  }
+  await place("UTF-8 podpisane utf-16", (n) => ({ [S1]: three, [SST]: new TextEncoder().encode(sst(`<t>${n}</t>`).replace("UTF-8", "utf-16")) }), { where: at("A3") });
+  // prefiks z kropką nie może pasować do innego prefiksu (x.1 i x21)
+  const dot = await saved("prefiksy x.1 i x21", { [S1]: `${HEAD}<x.1:worksheet xmlns:x.1="${NS}" xmlns:x21="urn:inne">${`<sheetData>${ROWS}</sheetData>`.replace(/<(\/?)(?=[a-z])/g, "<$1x.1:")}<x21:dane/></x.1:worksheet>` });
+  check("prefiksy x.1 i x21: obcy znacznik zostaje", /<x21:dane\/>/.test(dot.text[S1]) && /<sheetData>/.test(dot.text[S1]), dot.text[S1]);
 }
 
 (async () => {
@@ -468,6 +521,7 @@ async function whole() {
   await split();
   await props();
   await book();
+  await tableNames();
   await linksAndCaches();
   await opaque();
   await forms();

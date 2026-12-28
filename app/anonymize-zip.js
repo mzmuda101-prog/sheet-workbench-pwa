@@ -268,19 +268,27 @@ function swbAnonPaths(s) {
   for (const m of s.matchAll(/\.(?:xls[xmb]?|csv|docx?|pdf|txt|accdb|mdb)\b/gi)) out.push(s.slice(Math.max(0, m.index - 120), m.index).split(/[\s"<>|\\/\u0001]/).pop());
   return out.join("\u0001");
 }
+// Nazwy z atrybutów name i displayName (tabela ma oba i bywają różne).
+function swbAnonTagNames(xml, tags) {
+  return (xml.match(new RegExp(`<(?:${tags})(?=\\s)[^>]*>`, "g")) || []).flatMap((tag) => [...tag.matchAll(/\s(?:name|displayName)="([^"]*)"/g)].map((m) => swbAnonDecode(m[1])));
+}
 // Nazwy i ścieżki pisze się bez odstępów: „TabelaKowalski”, „JanKowalski2024.xlsx”.
 function swbAnonNameWords(s) {
   return `${s}\u0001${s.replace(/\p{Ll}(?=\p{Lu})/gu, "$& ").replace(/\d+/g, " ")}`;
 }
+// Deklaracja kodowania XML: [1] wszystko przed wartością, [2] wartość. Spacje wokół = są dozwolone.
+const SWB_ANON_ENC_RE = /^([^<]*<\?xml[^>]*?\sencoding\s*=\s*)["']([\w.-]+)["']/i;
 // Bajty części → tekst; null, gdy to nie jest tekst. unread.embedded: tekst jest, ale nie cały dało się odczytać (błędne bajty, PDF).
 /** @param {Uint8Array} bytes @param {{ embedded?: boolean }} [unread] */
 function swbAnonBytesText(bytes, unread = {}) {
-  const [a, b] = bytes;
+  const [a, b, c] = bytes;
   let enc = (a === 0xff && b === 0xfe) || (a && b === 0) ? "utf-16le" : (a === 0xfe && b === 0xff) || (a === 0 && b) ? "utf-16be" : "";
   if (enc && !(a >= 0xfe || a === 0x3c || b === 0x3c)) return null; // UTF-16 bez znacznika musi zaczynać się od „<”
   if (!enc) {
     if (bytes.includes(0)) return null;
-    enc = (new TextDecoder("latin1").decode(bytes.subarray(0, 200)).match(/^[^<]*<\?xml[^>]*\bencoding=["']([\w.-]+)/i) || [])[1] || "utf-8";
+    enc = (new TextDecoder("latin1").decode(bytes.subarray(0, 200)).match(SWB_ANON_ENC_RE) || [])[2] || "utf-8";
+    // znacznik BOM jest ważniejszy niż deklaracja, a „utf-16” przy tekście bez bajtów 0 to pomyłka programu, który zapisał plik
+    if ((a === 0xef && b === 0xbb && c === 0xbf) || /^(?:utf-?16|ucs|iso-10646|unicode)/i.test(enc)) enc = "utf-8";
   }
   let text;
   try { text = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { unread.embedded = true; text = new TextDecoder().decode(bytes); }
@@ -311,9 +319,9 @@ async function swbAnonNormalizeZip(zip) {
     const bytes = await zip.file(p).async("uint8array"), seen = { embedded: false };
     const text = swbAnonBytesText(bytes, seen);
     if (text === null || seen.embedded) continue; // nie do końca czytelnej części nie przepisujemy, żeby jej nie zepsuć; zgłosi ją kontrola
-    const recoded = !/^(?:<\?xml[^>]*\sencoding=["']utf-8["']|(?!<\?xml[^>]*\sencoding=))/i.test(text) || bytes.includes(0);
+    const recoded = bytes.includes(0) || !/^utf-8$/i.test((text.match(SWB_ANON_ENC_RE) || [])[2] || "utf-8");
     let out = swbAnonCanonXml(text, false);
-    if (recoded) out = out.replace(/^(<\?xml[^>]*?\sencoding=)["'][^"']*["']/, '$1"UTF-8"');
+    if (recoded) out = out.replace(SWB_ANON_ENC_RE, '$1"UTF-8"');
     for (const ns of /\.rels$/i.test(p) ? [SWB_ANON_RELS_NS] : p === "[Content_Types].xml" ? [SWB_ANON_TYPES_NS] : /^xl\//i.test(p) ? [SWB_ANON_MAIN_NS] : []) out = swbAnonUnprefix(out, ns) || out;
     if (recoded || out !== text) zipWriteUtf8Xml(zip, p, out);
   }
@@ -426,7 +434,7 @@ function swbAnonUnprefix(xml, ns) {
   if (!m) return null;
   const defaults = [...xml.matchAll(/\bxmlns="([^"]*)"/g)].map((d) => d[1]);
   if (defaults.some((d) => d !== ns)) return null;
-  const p = m[1];
+  const p = m[1].replace(/\./g, "\\.");
   let out = xml.replace(new RegExp(`<(\\/?)${p}:`, "g"), "<$1");
   if (!defaults.length) out = out.replace(m[0], `xmlns="${ns}" ${m[0]}`);
   return out === xml ? null : out;
@@ -593,11 +601,12 @@ async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
       const used = new Set(), seen = { embedded: false };
       let sure = !report.warnings.includes("unresolvedSheets");
       for (const p of new Set([...Object.values(sheetPaths), ...Object.keys(zip.files).filter((x) => /^xl\/(?:work|dialog|macro)sheets\/[^/]+\.xml$/i.test(x))])) {
-        swbAnonEachCell((await swbAnonScanText(zip, p, seen)) || "", (ref, attrs, inner) => {
+        const rest = swbAnonEachCell((await swbAnonScanText(zip, p, seen)) || "", (ref, attrs, inner) => {
           if (!/\bt="s"/.test(attrs)) return;
           const v = (inner.match(/<v\b[^>]*>\s*(\d+)\s*<\/v>/) || [])[1];
-          if (v) used.add(+v); else if (/<v\b/.test(inner)) sure = false;
+          if (v) used.add(+v); else if (/<(?:[\w.-]+:)?v\b/.test(inner)) sure = false;
         });
+        if (/<(?:[\w.-]+:)?c(?=[\s/>])/.test(rest)) sure = false; // została komórka, której nie umiemy odczytać
       }
       let sst = await swbAnonText(zip, sstPath);
       let i = -1, blanked = 0;
@@ -750,10 +759,11 @@ function swbAnonCellText(attrs, inner, sst) {
   return swbAnonDecode(v);
 }
 // Woła fn(adres, atrybuty, treść) dla każdej komórki; bez atrybutu r adres wynika z kolejności. Zwraca XML bez odczytanych komórek.
-// Tylko <sheetData>: <c:item> w rozszerzeniach arkusza to nie komórka.
+// Tylko <sheetData>: <c:item> w rozszerzeniach arkusza to nie komórka. Prefiks zostaje w arkuszu z obcą przestrzenią domyślną
+// (swbAnonUnprefix go nie rusza), więc zdejmujemy go tu, do odczytu.
 function swbAnonEachCell(xml, fn) {
   let row = 0, prev = null;
-  return xml.replace(/<sheetData(?=[\s>])[^>]*(?<!\/)>[\s\S]*?<\/sheetData>/, (data) => data.replace(/<row(?=[\s/>])([^>]*)>|<c(?=[\s/>])([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (all, rowAttrs, attrs, inner) => {
+  return xml.replace(/<((?:[\w.-]+:)?)sheetData(?=[\s>])[^>]*(?<!\/)>[\s\S]*?<\/\1sheetData>/, (data, prefix) => (prefix ? data.replaceAll(`<${prefix}`, "<").replaceAll(`</${prefix}`, "</") : data).replace(/<row(?=[\s/>])([^>]*)>|<c(?=[\s/>])([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (all, rowAttrs, attrs, inner) => {
     if (attrs === undefined) { row = Number((rowAttrs.match(/\br="(\d+)"/) || [])[1]) || row + 1; prev = null; return ""; }
     const ref = (attrs.match(/\br="([A-Z]+\d+)"/) || [])[1] || XLSX.utils.encode_cell({ r: Math.max(row, 1) - 1, c: prev ? XLSX.utils.decode_cell(prev).c + 1 : 0 });
     prev = ref;
@@ -849,7 +859,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
   for (const p of Object.keys(zip.files)) {
     if (!/^xl\/tables\/[^/]+\.xml$/i.test(p)) continue;
     const tx = await swbAnonScanText(zip, p);
-    [...tx.matchAll(/<(?:tableColumn|table)\b[^>]*\b(?:name|displayName)="([^"]*)"/g)].forEach((m) => structNames.add(swbAnonDecode(m[1]).toLowerCase()));
+    swbAnonTagNames(tx, "tableColumn|table").forEach((n) => structNames.add(n.toLowerCase()));
   }
   const quote = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/'/g, "''?");
   const structRe = structNames.size ? new RegExp(`(?<![\\p{L}\\p{N}_\\]])(?:${[...structNames].filter(Boolean).sort((a, b) => b.length - a.length).map(quote).join("|")})(?![\\p{L}\\p{N}_])`, "giu") : null;
@@ -952,7 +962,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
       unread.parts++;
       const raw = await swbAnonScanText(zip, p, unread);
       const tname = swbAnonDecode((raw.match(/<table\b[^>]*\bdisplayName="([^"]*)"/) || [])[1] || p);
-      push({ kind: "tableName", label: tname, structural: true, items: [] }, swbAnonLeaksIn(swbAnonNameWords(tname), res));
+      push({ kind: "tableName", label: tname, structural: true, items: [] }, swbAnonTagNames(raw, "table").flatMap((n) => swbAnonLeaksIn(swbAnonNameWords(n), res)));
       push({ kind: "tableColumn", label: tname, structural: true, items: [] }, [...raw.matchAll(/<tableColumn\b[^>]*\bname="([^"]*)"/g)].flatMap((m) => swbAnonLeaksIn(swbAnonNameWords(swbAnonDecode(m[1])), res)));
       // filtr i formuły tabeli to dane, nie nazwy: dawniej nazwisko w zapamiętanym filtrze przechodziło jako „czysto”
       push({ kind: "part", label: p, items: [] }, strays(...swbAnonSplitNames(raw)));
