@@ -225,6 +225,7 @@ async function cycles(page) {
   // Dwa ostatnie cykle są puste, więc liczby są w sześciu kolumnach.
   check("suma długości ze wszystkich cykli", s.sums["Długość (6 kol.)"] === want, [s.sums, want]);
   const time = await page.evaluate(() => { const t = performance.now(); for (let i = 0; i < 5; i++) { sheetDataStamp += 1; swbSaveStructure(null); } return (performance.now() - t) / 5; });
+  console.log(`   przeliczenie całego Raportu: ${Math.round(time)} ms`);
   check("przeliczenie całego Raportu trwa krótko", time < 1500, time);
   await shot(page, "cykle");
   // Tytuł nad pierwszą kolumną to nie etykieta grupy.
@@ -301,6 +302,12 @@ async function numbers(page) {
   await page.waitForFunction(() => currentHeaders[0] === "Płatnik");
   r = await both(page, "occurrences");
   check("zmieniony nagłówek: panel i Raport wracają do pytania z tymi samymi kolumnami", r.dates === r.reportDates && r.dates === "1" && r.sum === 6, r);
+
+  await load(page, { A: { head: ["Klient", "Data", "Kwota", "Koszt"], rows: N(5, (i) => [people[i % 3], [2026, 1, 1 + i], 100, 7]) } }, { file: "wiersz.xlsx" });
+  await both(page);
+  await page.evaluate(() => { window.__report.close(); monthlySummaryState.measureCols = [3]; workbook = { ...workbook }; }); // tak robi wstawienie wiersza
+  r = await both(page);
+  check("wstawienie wiersza nie kasuje wybranej miary", r.measures === "3" && r.sum === 35, r);
 
   await load(page, { A: { head: ["Klient", "Data", "Kwota", "Przecinki", "Mieszana", "Opis"], rows: N(5, (i) => [people[i % 3], [2026, 1 + (i % 2), 1 + i], 100, ["100,50", "1 200,25", "0", "0", "0"][i], [10, 20, 30, 40, "12,50"][i], i ? "Umowa 12" : "x"]) } }, { file: "rodzaje.xlsx" });
   await both(page);
@@ -473,7 +480,7 @@ async function focus(page) {
 (async () => {
   const browser = await (process.env.ENGINE === "webkit" ? webkit : chromium).launch();
   const errors = [];
-  await Promise.all([bar, memory, panel, cycles, roles, numbers, storage, focus].filter((p) => !process.env.PART || p.name === process.env.PART).map(async (part) => {
+  const run = (...parts) => Promise.all(parts.filter((p) => !process.env.PART || p.name === process.env.PART).map(async (part) => {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", ...(MOBILE ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 900 } }) });
     await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
     const page = await context.newPage();
@@ -484,6 +491,8 @@ async function focus(page) {
     await part(page);
     await context.close();
   }));
+  await run(cycles); // sama, bo mierzy czas: obok siedmiu innych stron na małym serwerze mierzyłaby tłok, a nie Raport
+  await run(bar, memory, panel, roles, numbers, storage, focus);
   check("bez błędów w konsoli", errors.length === 0, errors);
   await browser.close();
   console.log(failed ? `✗ report-structure-ui: ${failed} błędów` : "report-structure-ui: OK");

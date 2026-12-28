@@ -247,10 +247,10 @@ function rpProfileColumns(rows) {
       const date = time == null && structure.dates.has(col.c) ? swbDateIn(row, col.c) : null;
       if (time != null) { col.nums.push(time); col.all.push(time); col.times += 1; }
       else if (date) col.dates.push(date);
-      else {
+      else if (typeof value === "number") { col.nums.push(value); col.all.push(value); }
+      else if (/\d/.test(shown)) {
         const n = swbNumberIn(row, col.c);
         if (n != null) col.all.push(n);
-        if (typeof value === "number") col.nums.push(value);
       }
     });
   });

@@ -3179,23 +3179,24 @@ function swbSaveStructure(answer) {
     if (!answer) delete _structureAnswers[id];
   } catch { /* brak miejsca albo prywatne okno: zostaje pamięć tej karty */ }
   _structureMemo = null;
-  _monthlyLayout = { wb: null, key: "" }; // panel wybiera kolumny od nowa, także po samej zmianie rodzaju
+  _monthlyLayout = ""; // panel wybiera kolumny od nowa, także po samej zmianie rodzaju
   renderMonthlySummary();
   rpStructureChanged();
   return saved;
 }
 
-// Wybór kolumn w panelu miesięcznym to numery, więc ważne są tylko w tym arkuszu i układzie, w którym powstały.
-/** @type {{ wb: any, key: string } | null} */
+// Wybór kolumn w panelu miesięcznym to numery, więc ważne są tylko w tym arkuszu i układzie, w którym powstały. Obiektu `workbook`
+// tu nie porównujemy: wstawienie wiersza podmienia go na nowy, choć plik i kolumny są te same.
+/** @type {string | null} */
 let _monthlyLayout = null;
 function forgetOldMonthlyCols() {
   const key = JSON.stringify([swbStructureId(), swbStructure().groups]);
-  if (_monthlyLayout && (_monthlyLayout.wb !== workbook || _monthlyLayout.key !== key)) {
+  if (_monthlyLayout !== null && _monthlyLayout !== key) {
     monthlySummaryState.dateCols = null;
     monthlySummaryState.measureCols = null;
     ANALYSIS_PANELS.monthly.kept = null;
   }
-  _monthlyLayout = { wb: workbook, key };
+  _monthlyLayout = key;
 }
 
 // Nazwa samej daty: „od”, „C2_od”, „Start”, „Data wpisu”. „Do zapłaty” i „Dopłata od klienta” mają „do” i „od”, ale to kwoty.
@@ -3249,11 +3250,14 @@ function swbDateIn(row, c, bare = true) {
 function swbNumberIn(row, c) {
   const raw = row.values ? row.values[c] : null;
   const shown = getDisplayValue(row, c);
-  const forced = !row.isLongViewRow && swbStructure().answer?.k?.[c] === "number";
   const time = swbTimeValue(row, c, raw, shown);
   if (time != null) return time;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const text = String(shown ?? raw ?? "");
+  if (!/\d/.test(text)) return null; // o rodzaj kolumny pytamy dopiero, gdy jest co czytać: ta funkcja działa na każdej komórce
+  const forced = !row.isLongViewRow && swbStructure().answer?.k?.[c] === "number";
   if (raw instanceof Date) return forced ? fcFileSerial(raw) : null;
-  return typeof raw === "number" || forced || /^[^\p{L}\d]*\d[\d\s.,]*\D*$/u.test(String(shown ?? raw ?? "")) ? parseCellNumber(raw, shown) : null;
+  return forced || /^[^\p{L}\d]*\d[\d\s.,]*\D*$/u.test(text) ? parseCellNumber(raw, shown) : null;
 }
 
 // Pasek sekcji to sama etykieta. Wiersz z danymi, omyłkowo wzięty za sekcję („1 | Osoba 2 | 16.4.2026”), liczy się.
