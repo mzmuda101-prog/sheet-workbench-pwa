@@ -36,7 +36,8 @@ function check(name, cond, got) {
 
 let fileNo = 0;
 // sheets: [{ top?, head, rows, merges?, fmt?: { kolumna: format liczby } }] — pierwszy jest wczytany, chyba że podano `open`.
-async function load(page, sheets, open = 0) {
+// answer: która szybka odpowiedź pada, gdy Raport pyta o układ (0 = pierwsza, 1 = druga).
+async function load(page, sheets, open = 0, answer = 0) {
   const file = `miesiace-${++fileNo}.xlsx`;
   await page.evaluate(({ sheets, open, file }) => {
     const cell = (v) => (Array.isArray(v) ? new Date(v[0], v[1] - 1, v[2]) : v && typeof v === "object" ? v.t : v);
@@ -63,6 +64,12 @@ async function load(page, sheets, open = 0) {
   await page.waitForFunction(({ n, file, name }) => baseRows !== window.__loaded && baseRows.length === n && currentFileName === file && currentSheetName === name && currentDisplayModel?.rows.length === n
     && currentDisplayModel.rows[0].values === baseRows[0].values,
     { n: sheets[open].rows.length, file, name: `Arkusz${open + 1}` });
+  const asked = await page.evaluate((k) => {
+    const ask = rpStructureQuestion();
+    if (ask) swbSaveStructure({ g: ask.options[k].groups });
+    return ask && `${ask.text} → ${ask.options[k].label}`;
+  }, answer);
+  if (asked && process.env.ASKED) console.log(`   ${sheets[open].head.join(", ").slice(0, 200)}\n   ? ${asked}`);
 }
 
 // To, co widać: słupki Raportu z kartki, wartości panelu z ekranu (okno 36 miesięcy), kolumny obu stron.
@@ -232,7 +239,7 @@ async function otherSections(page) {
 async function lookAlikes(page) {
   const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const eq = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), got);
-  const get = async (sheet) => { await load(page, [sheet]); return read(page); };
+  const get = async (sheet, answer = 0) => { await load(page, [sheet], 0, answer); return read(page); };
   const region = (i) => (i % 2 ? "A" : "B");
   let r;
 
@@ -250,7 +257,7 @@ async function lookAlikes(page) {
   check("Data 1 zostaje źródłem okresów", r.periods && r.periods.sources.includes("„Data 1”"), r.periods);
   r = await get({ head: ["Klient", "Region", "Start1", "Start2", "Koniec"], rows: N(6, (i) => [`K${i}`, region(i), [2026, 1 + i, 1], [2026, 1 + i, 11], [2026, 1 + i, 21]]) });
   eq("wspólny koniec liczy się raz: 20 dni", (r.compare || []).map(([, d]) => d && [d.n, d.avg]), [[3, 20], [3, 20]]);
-  r = await get({ head: ["Region", "Klient", "Data od", "Kwota", "Data od2", "Kwota2", "Data do"], rows: N(6, (i) => [region(i), `K${i}`, [2026, 1 + i, 1], 5, [2026, 1 + i, 11], 5, [2026, 1 + i, 21]]) });
+  r = await get({ head: ["Region", "Klient", "Data od", "Kwota", "Data od2", "Kwota2", "Data do"], rows: N(6, (i) => [region(i), `K${i}`, [2026, 1 + i, 1], 5, [2026, 1 + i, 11], 5, [2026, 1 + i, 21]]) }, 1);
   eq("wspólny koniec obok prawdziwych grup też raz", [(r.compare || []).map(([, d]) => d && d.n), Object.values(r.all)], [[3, 3], [2, 2, 2, 2, 2, 2]]);
 
   // 2. Co jest datą.
@@ -399,7 +406,7 @@ async function uneven(page) {
   };
   for (const [name, groups] of Object.entries(cases)) {
     const { sheet, want } = groupSheet(groups);
-    await load(page, [sheet]);
+    await load(page, [sheet], 0, /2\. grupa bez Długość|bez Długość2/.test(name) ? 1 : 0); // „Pierwsza z trzech grup”
     const r = await read(page);
     same(name, r, want.months);
     check(`${name}: suma długości ${want.total}`, r.nums[Object.keys(r.nums)[0]] === want.total, r.nums);
@@ -421,7 +428,7 @@ async function uneven(page) {
   await load(page, [{ head: ["Klient", "Kwota", "Ilość", "Kwota1", "Ilość1", "Kwota2", "Ilość2"], rows: N(4, (i) => [`K${i}`, 30 + 5 * i, 3, 10 + 5 * i, 1, 20, 2]) }]);
   let x = await read(page);
   check("suma obok swoich części liczona raz", sorted(x.nums) === sorted({ Kwota: 150, "Kwota (2 kol.)": 150, "Ilość": 12, "Ilość (2 kol.)": 12 }), x.nums);
-  await load(page, [{ head: ["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2"], rows: N(9, (i) => [i + 1, `O${i % 3}`, [2026, 1, 1 + i], 20 + (i % 4), ...(i < 3 ? ["O0", [2026, 2, 1 + i], 10 + i] : [null, null, null])]) }]);
+  await load(page, [{ head: ["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2"], rows: N(9, (i) => [i + 1, `O${i % 3}`, [2026, 1, 1 + i], 20 + (i % 4), ...(i < 3 ? ["O0", [2026, 2, 1 + i], 10 + i] : [null, null, null])]) }], 0, 1);
   x = await read(page);
   check("długości 10, 11, 12 w drugiej grupie nie znikają", x.nums["Długość (2 kol.)"] === 192 + 33, x.nums);
 
@@ -498,7 +505,7 @@ async function formats(page) {
 // Runda 3 recenzji: suma obok części, numery wersji, kwoty z „do” i „od” w nazwie, data całego wiersza obok uciętej grupy.
 async function roundThree(page) {
   const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-  const get = async (head, rows, extra = {}) => { await load(page, [{ head, rows, ...extra }]); return read(page); };
+  const get = async (head, rows, extra = {}, answer = 0) => { await load(page, [{ head, rows, ...extra }], 0, answer); return read(page); };
   const has = (name, got, want) => check(name, Object.entries(want).every(([k, v]) => sorted({ x: got[k] }) === sorted({ x: v })), Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])));
   const region = (i) => (i % 2 ? "A" : "B");
   const list = (o) => sorted(o || {});
@@ -530,9 +537,10 @@ async function roundThree(page) {
   r = await get(["Klient", "Region", "Kwota"], N(4, (i) => [`K${i}`, region(i), [100, 1905, 250, 400][i]]));
   check("kwota 1905 to nie data z 1905 roku", r.nums.Kwota === 2655, r.nums);
   // Cały projekt 100 dni, etap 1: 10 dni, etap 2: 20 dni. Czas trwania to 100 dni; miesiące jak w panelu z main (wszystkie starty).
-  r = await get(["Projekt", "Region", "Start", "Koniec", "Start 1", "Koniec 1", "Start 2", "Koniec 2"],
-    N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]));
-  same("projekt i jego etapy", r, { "2026-01": 12, "2026-02": 6 });
+  const stages = (k) => get(["Projekt", "Region", "Start", "Koniec", "Start 1", "Koniec 1", "Start 2", "Koniec 2"],
+    N(6, (i) => [`P${i}`, region(i), [2026, 1, 1 + i], [2026, 4, 11 + i], [2026, 1, 1 + i], [2026, 1, 11 + i], [2026, 2, 1 + i], [2026, 2, 21 + i]]), {}, k);
+  same("projekt i jego etapy", await stages(1), { "2026-01": 12, "2026-02": 6 });
+  r = await stages(0);
   check("projekt i jego etapy: czas projektu, bez etapów", JSON.stringify((r.compare || []).map(([, d]) => d && [d.n, d.avg])) === "[[3,100],[3,100]]", r.compare);
   // Osoba przy częściach zostaje swoja: „Osoba 1” ma Długość 1, a nie „Osoba” z całości.
   r = await get(["Nr.", "Osoba", "Długość", "Osoba 1", "Długość 1", "Osoba 2", "Długość 2"], N(4, (i) => [i + 1, "Szef", 30 + 5 * i, "Ala", 10 + 5 * i, "Jan", 20]));
@@ -593,11 +601,11 @@ async function roundThree(page) {
   };
   const G = (n) => ["Osoba", "od", "do"].map((h) => h + n);
   for (const h of ["Data wpisu", "Data aktualizacji", "Do kiedy", "Do zapłaty3"]) {
-    ten(`„${h}” za uciętą grupą`, await get(["Nr.", "Typ", ...G(""), ...G("2"), "Osoba3", "od3", h], N(6, (i) => row(i, [h === "Do zapłaty3" ? 47000 : [2026, 12, 1]]))));
+    ten(`„${h}” za uciętą grupą`, await get(["Nr.", "Typ", ...G(""), ...G("2"), "Osoba3", "od3", h], N(6, (i) => row(i, [h === "Do zapłaty3" ? 47000 : [2026, 12, 1]])), {}, 1)); // „Nie, licz osobno”
   }
-  ten("te same nagłówki, „Data wpisu” za uciętą grupą", await get(["Nr.", "Typ", ...G(""), ...G(""), "Osoba", "od", "Data wpisu"], N(6, (i) => row(i, [[2026, 12, 1]]))));
+  ten("te same nagłówki, „Data wpisu” za uciętą grupą", await get(["Nr.", "Typ", ...G(""), ...G(""), "Osoba", "od", "Data wpisu"], N(6, (i) => row(i, [[2026, 12, 1]])), {}, 1));
   // To samo w środku tabeli: druga grupa bez do2, za nią „Data wpisu”.
-  r = await get(["Nr.", "Typ", ...G(""), "Osoba2", "od2", "Data wpisu", ...G("3")], N(6, (i) => { const x = row(i, []); return [...x.slice(0, 5), "Ola", i < 2 ? [2026, 5, 1] : null, [2026, 12, 1], ...x.slice(5, 8)]; }));
+  r = await get(["Nr.", "Typ", ...G(""), "Osoba2", "od2", "Data wpisu", ...G("3")], N(6, (i) => { const x = row(i, []); return [...x.slice(0, 5), "Ola", i < 2 ? [2026, 5, 1] : null, [2026, 12, 1], ...x.slice(5, 8)]; }), {}, 1);
   ten("„Data wpisu” w środku, po grupie bez do2", r);
   // Trzeci cykl nie ma jeszcze „do”, a po pierwszym stoi „Uwagi”: blok cyklu sięga poza tabelę, a Raport i tak się otwiera.
   for (const [name, of] of [["od2", (h, g) => h + (g || "")], ["od 1", (h, g) => `${h} ${g + 1}`], ["C1_od", (h, g) => `C${g + 1}_${h}`]]) {
@@ -609,7 +617,7 @@ async function roundThree(page) {
     if (!r.error) same(`ucięty trzeci cykl i Uwagi, nagłówki ${name}: 30 dat`, r, { "2026-01": 10, "2026-02": 10, "2026-03": 10 });
   }
   // Obca kwota z numerem grupy nie jest brakującą długością: 6 × 10 + 6 × 20 = 180, zaliczki 3000 osobno.
-  r = await get(["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2", "Osoba3", "od3", "Zaliczka3"], N(6, (i) => [i + 1, "Ala", [2026, 1, 1 + i], 10, "Jan", [2026, 2, 1 + i], 20, "Ola", [2026, 3, 1 + i], 500]));
+  r = await get(["Nr.", "Osoba", "od", "Długość", "Osoba2", "od2", "Długość2", "Osoba3", "od3", "Zaliczka3"], N(6, (i) => [i + 1, "Ala", [2026, 1, 1 + i], 10, "Jan", [2026, 2, 1 + i], 20, "Ola", [2026, 3, 1 + i], 500]), {}, 1);
   check("„Zaliczka3” to nie Długość3", list(r.nums) === list({ "Długość (2 kol.)": 180, Zaliczka3: 3000 }), r.nums);
 }
 

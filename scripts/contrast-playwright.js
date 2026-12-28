@@ -159,6 +159,19 @@ async function run() {
     await sleep(150);
     check(`${label}: raport — porównanie okresów`, await page.evaluate(AUDIT, "#reportOverlay"));
     await page.evaluate(() => { window.__report.setAngle("overview"); window.__report.setScope({ kind: "view" }); window.__report.close(); });
+    // „Kwota” obok „Kwota_1, Kwota_2”: Raport pyta o układ tabeli.
+    await page.evaluate(() => {
+      const row = (i) => [`Klient ${i}`, new Date(2026, 0, i), 100, new Date(2026, 1, i), 60, new Date(2026, 2, i), 40];
+      workbook.Sheets.Zlecenia = XLSX.utils.aoa_to_sheet([["Klient", "Data", "Kwota", "Data_1", "Kwota_1", "Data_2", "Kwota_2"], ...[1, 2, 3, 4, 5, 6].map(row)], { cellDates: true });
+      document.getElementById("loadBtn").click();
+    });
+    await page.waitForFunction(() => baseRows.length === 6 && currentDisplayModel?.rows[0]?.values === baseRows[0].values);
+    await page.evaluate(() => window.__report.open());
+    await page.waitForSelector("#rpStructBar button");
+    check(`${label}: raport — pytanie o układ tabeli`, await page.evaluate(AUDIT, "#rpStructBar"));
+    await page.locator("#rpStructBar .ghost").click();
+    await sleep(400);
+    check(`${label}: okno „Układ tabeli”`, await page.evaluate(AUDIT, ".rp-struct-dialog"));
     await context.close();
   }
 
