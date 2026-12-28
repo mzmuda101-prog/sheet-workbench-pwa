@@ -4,7 +4,10 @@
 // 1. zielone „czysto”, gdy nazwisko zostało w formule, w notatce w kawałkach albo w nazwie arkusza,
 // 2. zielone „czysto” bez zastrzeżenia, gdy pliku nie dało się przeczytać w całości (obrazy),
 // 3. kopia po niezapisanym przebiegu „w otwartym pliku” nie szuka danych z tamtego przebiegu,
-// 4. czysty plik przestaje być zgłaszany jako czysty.
+// 4. czysty plik przestaje być zgłaszany jako czysty,
+// 5. zielone „czysto” w kopii po odzyskanym szkicu (danych z poprzedniej sesji apka już nie zna), przy łączach do innych plików, podpisie albo historii zmian,
+// 6. ciche „Zapisano”, gdy po zapisie „w otwartym pliku” nazwisko zostało w nazwie arkusza albo części pliku nie dało się przeczytać,
+// 7. nazwisko w nazwie zapisanego pliku bez słowa w raporcie.
 const playwright = require("playwright");
 require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
@@ -108,6 +111,58 @@ async function file(name, { sheet = "Klienci", formula, note, edit } = {}) {
   check("kopia po przebiegu „w otwartym pliku” szuka też danych z tamtego przebiegu", !r.green && /Notatki i komentarze[\s\S]*Jan Kowalski/.test(r.all), r);
   const toast = await page.evaluate(async () => { await swbAnon.cleanOnSave(new Uint8Array(originalFileBytes)); return swbAnon.lastReport.leaks.length; });
   check("zapis po tym samym przebiegu też to zgłasza", toast > 0, toast);
+
+  // co mówią dymki po zapisie „w otwartym pliku”
+  const saveToasts = () => page.evaluate(async () => {
+    const said = [], real = window.toast;
+    window.toast = (m, kind) => { said.push(`${kind}: ${m}`); };
+    try { await swbAnon.cleanOnSave(await buildPatchedXlsx(originalFileBytes, pendingEdits, buildSheetFormulaMaps(), {})); await new Promise((ok) => setTimeout(ok, 700)); } finally { window.toast = real; }
+    return said;
+  });
+  await open(await file("w miejscu", { sheet: "Karta Kowalski" }));
+  await anonymize("inplace");
+  let said = await saveToasts();
+  check("zapis: nazwisko w nazwie arkusza daje ostrzeżenie", said.length === 1 && /^warning: .*nazwach/.test(said[0]), said);
+  said = await saveToasts();
+  check("zapis: to samo ostrzeżenie nie wraca przy każdym zapisie", !said.length, said);
+  await open(await file("w miejscu obraz", { edit: async (z) => z.file("xl/media/image1.png", Buffer.from([137, 80, 78, 71, 0])) }));
+  await anonymize("inplace");
+  said = await saveToasts();
+  check("zapis: obrazy dają ostrzeżenie", said.length === 1 && /^warning: .*obrazy/.test(said[0]), said);
+  await open(await file("w miejscu czysty"));
+  await anonymize("inplace");
+  said = await saveToasts();
+  check("zapis czystego pliku: bez ostrzeżeń", !said.length, said);
+
+  // szkic odzyskany po zamknięciu karty: pamięć zamian przepadła
+  await open(await file("szkic", { note: "Zapytać: Jan Kowalski" }));
+  await anonymize("inplace", { traces: { notes: "keep" }, only: "person" });
+  await page.evaluate(() => { const d = JSON.parse(JSON.stringify(swbAnon.draftState())); swbAnonPendingCleanup = null; swbAnon.restoreDraftState(d); });
+  r = await anonymize("copy", { traces: { notes: "keep" }, only: "phone" });
+  check("kopia po odzyskanym szkicu: bez zielonego, z uwagą", !r.green && /odzyskanego szkicu/.test(r.all), r);
+  await shot("szkic");
+  said = await saveToasts();
+  check("zapis po odzyskanym szkicu: ostrzeżenie", said.some((x) => /^warning: .*szkic/.test(x)), said);
+
+  for (const [name, part, re] of [["łącza", "xl/externalLinks/externalLink1.xml", /łącza do innych plików/], ["historia", "xl/revisions/revisionLog1.xml", /historię zmian/]]) {
+    await open(await file(name, { edit: async (z) => z.file(part, "<a/>") }));
+    r = await anonymize("copy");
+    check(`${name}: bez zielonego, z uwagą`, !r.green && re.test(r.all), r);
+  }
+  const signed = async (z) => { z.file("_xmlsignatures/sig1.xml", "<Signature/>"); };
+  await open(await file("podpis", { edit: signed }));
+  r = await anonymize("copy", { traces: { metadata: false } });
+  check("podpis cyfrowy, który zostaje: bez zielonego, z uwagą", !r.green && /podpis cyfrowy/.test(r.all), r);
+  r = await anonymize("copy");
+  check("podpis cyfrowy usunięty: czysto", !!r.green && /podpis cyfrowy/.test(r.all), r);
+
+  await open(await file("Umowa Jan Kowalski"));
+  r = await anonymize("copy");
+  check("nazwisko w nazwie zapisanej kopii: ostrzeżenie", !r.green && /Nazwa pliku zawiera/.test(r.all) && /Jan Kowalski/.test(r.all), r);
+  await shot("nazwa-pliku");
+  await open(await file("UmowaKowalski2024"));
+  r = await anonymize("inplace");
+  check("nazwisko w nazwie otwartego pliku: ostrzeżenie przed zapisem", /Nazwa pliku zawiera/.test(r.all), r);
 
   check("bez błędów strony", !errors.length, errors);
   await browser.close();

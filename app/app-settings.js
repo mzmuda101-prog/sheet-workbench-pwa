@@ -11,11 +11,13 @@ const SWB_WHATS_NEW = [
   { v: "v1.17.10", pl: [
     "Test szczelności po anonimizacji sprawdza teraz cały plik: także formuły w komórkach, właściwości, ustawienia skoroszytu, osadzone pliki oraz nazwiska rozbite na kawałki w notatkach, rysunkach i wykresach. Rozpoznaje też ten sam numer zapisany inaczej, np. 600-123-456 i +48600123456.",
     "Zielone „nie ma już oryginalnych danych” pojawia się tylko wtedy, gdy naprawdę nic nie zostało. Gdy nazwisko jest w nazwie arkusza lub nagłówku albo plik ma obrazy, których apka nie czyta, raport mówi o tym wprost.",
-    "Czyszczenie właściwości usuwa też miniaturę pierwszej strony sprzed anonimizacji.",
+    "Czyszczenie właściwości usuwa też miniaturę pierwszej strony sprzed anonimizacji i podpis cyfrowy, bo ma nazwisko podpisującego.",
+    "„Przesuń daty” zmienia też daty urodzenia wpisane tekstem, np. 12.03.1985. Raport ostrzega, gdy nazwisko jest w nazwie pliku.",
   ], en: [
     "The leak test after anonymization now checks the whole file: also cell formulas, properties, workbook settings, embedded files, and names split into pieces in notes, drawings and charts. It also recognizes the same number written differently, e.g. 600-123-456 and +48600123456.",
     "The green “no original data left” appears only when nothing really is left. If a name is in a sheet name or header, or the file has images the app can't read, the report says so.",
-    "Cleaning file properties also removes the thumbnail of the first page from before anonymization.",
+    "Cleaning file properties also removes the thumbnail of the first page from before anonymization and the digital signature, because it carries the signer's name.",
+    "“Shift dates” also changes birth dates typed as text, e.g. 12.03.1985. The report warns when a name is in the file name.",
   ] },
   { v: "v1.17.09", pl: [
     "Przyciski, które coś otwierają (kolory, obramowania, autosuma, Wstaw, Usuń, panele na wstążce), widać teraz jako wciśnięte, dopóki to jest otwarte.",

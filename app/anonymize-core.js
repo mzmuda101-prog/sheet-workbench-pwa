@@ -968,24 +968,56 @@ const SwbAnon = (() => {
         default: return fakeAlnum(value, r);
       }
     }
+    // Co ma znaleźć kontrola śladów: sama wartość, jej inne zapisy i dane z wnętrza dłuższej komórki.
+    // leakTerms: teksty (szukane wszędzie) i liczby (typ number, krótsze niż 7 cyfr — patrz addLeakNumber).
+    const leakSeen = new Set();
+    const LEAK_LOOSE = ["address", "postcode", "place", "dob", "ip"]; // w środku innej danej to za mało, żeby szukać tego w całym pliku
     function addLeak(type, value) {
-      const v = String(value).trim();
+      const v = String(value).replace(/\p{Cf}/gu, "").trim(); // skopiowane ze strony znaki niewidoczne; w pliku też ich nie bierzemy pod uwagę
+      if (leakSeen.has(`${type}|${v}`)) return;
+      leakSeen.add(`${type}|${v}`);
       if (v.length >= 3) leakTerms.add(v);
       if (type === "person") {
-        const p = parsePerson(v);
-        if (p) p.surnameIdx.forEach((i) => { const w = p.tokens[i].replace(/[.,]$/, ""); if (w.length >= 4) leakTerms.add(w); });
-        else findInText(v, compiled).forEach((h) => { if (h.type === "person" && h.value !== v) addLeak("person", h.value); }); // „Jan Kowalski, brygada 2, noc”: szukamy też samej osoby
+        const p = parsePerson(v), words = v.split(/\s+/);
+        if (p) p.surnameIdx.forEach((i) => { const w = p.tokens[i].replace(/[.,]$/, ""); if (w.length >= 4) leakTerms.add(w); else if (words.length === 2) leakTerms.add(`${words[1]} ${words[0]}`); }); // „Lis Ewa”
       }
-      if (/^(?:PL)?[\d\s+().-]+$/i.test(v) && digits(v).length >= 7) leakTerms.add(digits(v));
-      if (type === "phone" && /^48\d{9}$/.test(digits(v))) leakTerms.add(digits(v).slice(2)); // ten sam numer bez +48
+      // „Jan Kowalski, brygada 2”, „kom. 600 123 456”, „PESEL 44051401359”: komórka zmienia się cała, więc szukamy też samej danej
+      findInText(v, compiled, type).forEach((h) => {
+        if (h.value === v || (h.type !== type && (LEAK_LOOSE.includes(h.type) || methods[h.type] === "keep"))) return;
+        if (h.type === "person" && ["address", "place", "postcode"].includes(type)) return; // „Adama Mickiewicza 5”
+        addLeak(h.type, h.value);
+      });
+      if (["pesel", "nip", "regon", "phone", "iban", "card"].includes(type)) {
+        for (const m of v.matchAll(/(?<![\p{L}\p{N}])\+?\d[\d\s().-]{5,}\d(?![\p{L}\p{N}])/gu)) if (m[0] !== v && digits(m[0]).length >= 7) addLeak(type, m[0]); // także z błędną cyfrą kontrolną
+      }
+      if (type !== "dob" && /^(?:PL)?[\d\s+().-]+$/i.test(v) && digits(v).length >= 7) leakTerms.add(digits(v));
+      if (type === "phone" && /^(?:00)?48\d{9}$/.test(digits(v))) leakTerms.add(digits(v).slice(-9)); // ten sam numer bez +48
       if (type === "pesel" && /^0\d{10}$/.test(digits(v))) leakTerms.add(digits(v).slice(1));
+      if (type === "pesel" && /^\d{10}$/.test(digits(v))) leakTerms.add(`0${digits(v)}`);
+      if (type === "dob") { const d = parseDateText(v); if (d) addLeakDate(d.date); }
+    }
+    // Liczby krótsze niż 7 cyfr („50000”, „164”, „2006”) są też w motywie, stylach i adresach XML, więc kontrola szuka ich
+    // tylko w kopiach danych: w pamięci tabel przestawnych i wykresów (typ number na liście).
+    function addLeakNumber(type, value) {
+      if (digits(value).length >= 7) addLeak(type, value); else if (Math.abs(value) >= 100) leakTerms.add(value);
     }
 
-    // Data w pliku bywa zapisana jako 1985-03-12 (pamięć przestawna) albo 12.03.1985 (tekst).
+    // Data w pliku bywa zapisana jako 1985-03-12 (pamięć przestawna) albo 12.03.1985, 12.3.1985 (tekst).
     function addLeakDate(date) {
       const d = new Date(date.getTime() + 60000); // daty z pliku są lokalną północą, bywają o sekundy wcześniejsze
-      const [y, m, day] = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0"));
-      leakTerms.add(`${y}-${m}-${day}`).add(`${day}.${m}.${y}`);
+      const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate(), two = (n) => String(n).padStart(2, "0");
+      leakTerms.add(`${y}-${two(m)}-${two(day)}`).add(`${two(day)}.${two(m)}.${y}`).add(`${y}-${m}-${day}`).add(`${day}.${m}.${y}`);
+    }
+    // Data wpisana tekstem: { date, write(inna data) → ten sam zapis }; null, gdy to nie „12.03.1985” ani „1985-03-12” (z godziną albo bez).
+    function parseDateText(text) {
+      const m = String(text).trim().match(/^(\d{4}|\d{1,2})([./-])(\d{1,2})\2(\d{4}|\d{1,2})((?:T|\s+)\d{1,2}:\d\d.*)?$/);
+      if (!m || (m[1].length === 4) === (m[4].length === 4)) return null;
+      const iso = m[1].length === 4, [y, mo, d] = iso ? [+m[1], +m[3], +m[4]] : [+m[4], +m[3], +m[1]];
+      const date = new Date(y, mo - 1, d);
+      if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d) return null;
+      const pad = [iso ? m[4] : m[1], m[3]].every((x) => x.length === 2) ? 2 : 1;
+      const write = (x) => { const [dd, mm] = [x.getDate(), x.getMonth() + 1].map((n) => String(n).padStart(pad, "0")); return (iso ? [x.getFullYear(), mm, dd] : [dd, mm, x.getFullYear()]).join(m[2]) + (m[5] || ""); };
+      return { date, write };
     }
 
     // Wartość CAŁEJ komórki w kolumnie typu `type` (np. kolumna „Właściciel”).
@@ -995,7 +1027,7 @@ const SwbAnon = (() => {
       if (m === "keep") return null;
       if (value instanceof Date) {
         addLeakDate(value);
-        if (m === "shift") return { value: new Date(value.getTime() + dateShiftDays * 86400000), type: "date" };
+        if (m === "shift") { const d = new Date(value.getTime()); d.setDate(d.getDate() + dateShiftDays); return { value: d, type: "date" }; } // dni kalendarza: +n×24 h gubiło godzinę przy zmianie czasu, a z nią dzień
         if (m === "generalize" || m === "mask") {
           // dokładność: opts.dateGeneralize „year”/„month” (polecenie „daty do miesiąca”); domyślnie data urodzenia → rok, inne → rok-miesiąc
           const g = opts.dateGeneralize || (type === "dob" ? "year" : "month");
@@ -1018,11 +1050,11 @@ const SwbAnon = (() => {
           }
         }
         const s = String(value);
-        if (m === "remove") { addLeak(type, s); return { value: null, type: null }; }
+        if (m === "remove") { addLeakNumber(type, value); return { value: null, type: null }; }
         if (m === "generalize" && !["pesel", "nip", "regon", "phone", "iban", "card"].includes(type)) {
           const mag = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.abs(value) || 1)) - 1));
           const rounded = Math.round(value / mag) * mag;
-          if (rounded !== value && digits(s).length >= 7) addLeak(type, s); // krótszych liczb kontrola nie odróżni od numerów w samym pliku
+          if (rounded !== value) addLeakNumber(type, value);
           return { value: rounded, type: "number" };
         }
         const out = replaceText(type, s, m);
@@ -1032,7 +1064,12 @@ const SwbAnon = (() => {
       const str = String(value);
       if (!str.trim()) return null;
       if (m === "remove") { addLeak(type, str.trim()); return { value: null, type: null }; } // kontrola śladów ma szukać także usuniętych
-      if (m === "shift" && type === "dob") return null;
+      if (m === "shift" && type === "dob") {
+        const d = parseDateText(str);
+        if (d) { addLeakDate(d.date); return { value: d.write(new Date(d.date.getFullYear(), d.date.getMonth(), d.date.getDate() + dateShiftDays)), type: "string" }; }
+        if (digits(str).length >= 5) addLeak(type, str); // „12 marca 1985”: przesunąć nie umiemy, więc raport ma pokazać, że data została
+        return null;
+      }
       return { value: replaceText(type, str.trim(), m), type: "string" };
     }
 

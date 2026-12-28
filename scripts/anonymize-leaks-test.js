@@ -14,6 +14,8 @@
 // 11. części, których nie da się czytać wprost: UTF-16, osadzony plik Office, Power Query, ustawienia drukarki; nieczytelne dają uwagę,
 // 12. inny zapis tej samej danej: 600-123-456, +48600123456, PL + NIP, NFD, twarda spacja, miękki łącznik,
 // 13. dana usunięta metodą „Usuń” (liczba, data) albo ukryta w dłuższej komórce nie trafia na listę szukanych.
+// 14. plik po czyszczeniu (opcje domyślne) jest cały: każda część to poprawny XML, żaden używany napis nie znika, nazwy kolumn zostają,
+//     także gdy plik ma inny zapis XML (apostrofy, <a></a>, UTF-16, prefiksy); autor, firma, podpis cyfrowy i miniatura naprawdę znikają.
 // Dla każdego miejsca sprawdzamy też to samo z niewinnym słowem: kontrola nie może wtedy nic zgłosić.
 const fs = require("fs");
 const path = require("path");
@@ -88,6 +90,26 @@ const row3 = (c) => sheet(`${ROWS}<row r="3">${c}</row>`);
 const at = (ref) => (e) => e.kind === "cells" && e.items.some((i) => i.refs.some((r) => r.ref === ref));
 const utf16 = (s) => { const b = new Uint8Array(2 + s.length * 2); b.set([0xff, 0xfe]); for (let i = 0; i < s.length; i++) { b[2 + 2 * i] = s.charCodeAt(i) & 255; b[3 + 2 * i] = s.charCodeAt(i) >> 8; } return b; };
 
+// Czy XML jest domknięty: każdy znacznik ma parę, a poza znacznikami nie ma gołych < i &.
+function broken(xml) {
+  const stack = [];
+  const rest = xml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>/g, "").replace(/<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/g, (m, close, name, a, single) => {
+    if (close) { if (stack.pop() !== name) stack.push(`!${name}`); } else if (!single) stack.push(name);
+    return "";
+  });
+  return stack.length ? stack.join(">") : /[<]|&(?!(?:#\d+|#x[\da-f]+|\w+);)/i.test(rest) ? rest.slice(0, 80) : "";
+}
+// Zapis z domyślnym czyszczeniem: raport, tekst części po czyszczeniu i sprawdzenie, że każda część jest poprawna.
+async function saved(name, files, o = {}) {
+  const r = await report(files, { opts: {}, ...o });
+  const z = await JSZip.loadAsync(r.bytes);
+  const text = {};
+  for (const p of Object.keys(z.files)) if (/\.(?:xml|rels|psmdcp|vml)$/i.test(p) && !/^customXml/.test(p)) text[p] = await z.file(p).async("string");
+  const bad = Object.entries(text).map(([p, x]) => [p, broken(x)]).filter((x) => x[1]);
+  check(`${name}: plik po czyszczeniu to poprawny XML`, !bad.length, bad);
+  return { ...r, z, text };
+}
+
 async function cells() {
   await place("komórka: tekst z tabeli napisów", (n) => ({ [S1]: row3('<c r="A3" t="s"><v>2</v></c>'), [SST]: sst(`<t>Pan ${n}</t>`) }), { where: at("A3") });
   await place("komórka: napis w kawałkach", (n) => ({ [S1]: row3('<c r="A3" t="s"><v>2</v></c>'), [SST]: sst(runs(n)) }), { where: at("A3") });
@@ -110,6 +132,18 @@ async function cells() {
   const ownRep = await report(own);
   check("formuła: nazwa własnego arkusza to nie dane, ale raport wymienia ją przy nazwach", !ownRep.leaks.length && termsOf(ownRep.structural).includes("Kowalski"), ownRep);
 
+  await place("formuła: CONCATENATE z kawałków", (n) => ({ [S1]: row3(`<c r="A3"><f>CONCATENATE("${cut(n).join('","')}")</f><v>0</v></c>`) }), { where: at("A3") });
+  await place("formuła: _xlfn.CONCAT z kawałków obok adresu", (n) => ({ [S1]: row3(`<c r="A3"><f>_xlfn.CONCAT(A1,"${cut(n).join('", "')}",B1)</f><v>0</v></c>`) }), { where: at("A3") });
+  const near = await report({ [WB]: workbook("", "Raport Kowalski"), [S1]: row3("<c r=\"A3\"><f>IF('Raport Kowalski'!A1=\"a\"&amp;\"b\",1,0)</f><v>0</v></c>") });
+  check("formuła: sklejanie napisów nie robi danych z nazwy własnego arkusza", !near.leaks.length, near.leaks);
+  // arkusz nazywa się tak samo jak folder w ścieżce innego pliku
+  for (const f of ["'[C:\\Users\\Kowalski\\tajne.xlsx]Arkusz1'!A1", "'C:\\Users\\Kowalski\\[tajne.xlsx]Arkusz1'!A1", "[Kowalski.xlsx]Arkusz1!A1", "[1]Kowalski!A1", "'[C:\\Users\\JanKowalski\\a.xlsx]Arkusz1'!A1"]) {
+    const r = await report({ [WB]: workbook("", "Kowalski"), [S1]: row3(`<c r="A3"><f>${f}</f><v>0</v></c>`) });
+    check(`formuła: nazwa własnego arkusza nie zasłania ścieżki ${f}`, r.leaks.some(at("A3")), r.leaks);
+  }
+  const plainCell = await report({ [S1]: row3('<c r="A3" t="inlineStr"><is><t>Kowalski</t></is>\n  </c><c r="B3" t="inlineStr"><is><t>x</t><rPh sb="0" eb="1"><t>Kowalski</t></rPh></is></c>') });
+  check("komórka bez formuły nie ma dopisku o formule", plainCell.leaks.length === 1 && plainCell.leaks[0].items[0].refs.length === 2 && plainCell.leaks[0].items[0].refs.every((r) => !r.formula && !r.inFormula), plainCell.leaks);
+
   await place("tabela napisów: tekst bez komórki", (n) => ({ [SST]: sst(`<t>${n}</t>`) }));
   await place("tabela napisów: tekst bez komórki, w kawałkach", (n) => ({ [SST]: sst(runs(n)) }));
   await place("tabela napisów: zapis fonetyczny", (n) => ({ [S1]: row3('<c r="A3" t="s"><v>2</v></c>'), [SST]: sst(`<t>ok</t><rPh sb="0" eb="1"><t>${n}</t></rPh>`) }));
@@ -123,6 +157,15 @@ async function sheetParts() {
   await place("nagłówek wydruku", (n) => hf(`&amp;L&amp;B${n}&amp;R&amp;P`));
   await place("nagłówek wydruku rozcięty kodem formatu", (n) => hf(`&amp;L${cut(n).join("&amp;B")}`));
   await place("nagłówek wydruku rozcięty czcionką", (n) => hf(`&amp;C${cut(n).join('&amp;"Arial,Bold"&amp;12')}`));
+  for (const color of ["&amp;K01+049", "&amp;K05-040", "&amp;KFF0000"]) {
+    await place(`nagłówek wydruku z kolorem ${color}`, (n) => hf(`&amp;L${color}${n}`));
+    const c = await saved(`nagłówek wydruku z kolorem ${color}`, hf(`&amp;L${color}Jan Kowalski`));
+    check(`nagłówek wydruku z kolorem ${color}: czyszczenie zmienia nazwisko, a kolor zostaje`, !/Kowalski/.test(c.text[S1]) && c.text[S1].includes(`&amp;L${color}`) && !c.leaks.length, c.text[S1]);
+  }
+  await place("rozszerzenie arkusza z prefiksem c:", (n) => tail(`<extLst><ext uri="{1}"><c:item xmlns:c="urn:c" val="${n}"/></ext></extLst>`));
+  await place("znak > w atrybucie", (n) => tail(`<dataValidations><dataValidation prompt="a > b ${n}" sqref="A2"/></dataValidations>`));
+  const cf = await report({ [WB]: workbook("", "Raport Kowalski"), ...tail("<conditionalFormatting sqref=\"A2\"><cfRule type=\"expression\" priority=\"1\"><formula>'Raport Kowalski'!A1=1</formula></cfRule></conditionalFormatting>") });
+  check("reguła z nazwą własnego arkusza: nazwa, nie dane", !cf.leaks.length && cf.structural.some((e) => e.kind === "sheetOther"), [cf.leaks, cf.structural]);
   await place("hiperłącze: podpis", (n) => tail(`<hyperlinks><hyperlink ref="A1" location="Dane!A1" tooltip="${n}"/></hyperlinks>`));
   await place("lista wyboru", (n) => tail(`<dataValidations><dataValidation type="list" sqref="A2"><formula1>"${n},Inny"</formula1></dataValidation></dataValidations>`));
   await place("reguła kolorów", (n) => tail(`<conditionalFormatting sqref="A2"><cfRule type="expression" priority="1"><formula>A2="${n}"</formula></cfRule></conditionalFormatting>`));
@@ -151,6 +194,12 @@ async function split() {
   await place("wykres: tytuł w kawałkach", (n) => ({ "xl/charts/chart1.xml": `${HEAD}<c:chartSpace xmlns:c="urn:c" ${A_NS}><c:chart><c:title><c:tx><c:rich>${para(n)}</c:rich></c:tx></c:title></c:chart></c:chartSpace>` }));
   await place("wykres: pamięć etykiet", (n) => ({ "xl/charts/chart1.xml": `${HEAD}<c:chartSpace xmlns:c="urn:c"><c:strCache><c:pt idx="0"><c:v>${n}</c:v></c:pt></c:strCache></c:chartSpace>` }));
   await place("pole tekstowe VML w kawałkach", (n) => ({ "xl/drawings/vmlDrawing1.vml": `<xml xmlns:v="urn:v"><v:shape><v:textbox><div style='text-align:left'><font face="Arial">${cut(n).join('</font><font face="Arial" color="red">')}</font></div></v:textbox></v:shape></xml>` }));
+  const vml = (x) => ({ "xl/drawings/vmlDrawing1.vml": `<xml xmlns:v="urn:v"><v:shape><v:textbox><div>${x}</div></v:textbox></v:shape></xml>` });
+  await place("pole tekstowe VML pogrubione w środku, bez <font>", (n) => vml(cut(n).join("<b>") + "</b>"));
+  for (const [value, x] of [[["person", "Ewa Lis"], "<font>Ewa&nbsp;Lis</font>"], [["phone", "600 123 456"], "600&nbsp;123&nbsp;456"], [["person", "Jan Kowalski"], "Kowal&shy;ski"], [["person", "Adam Wójcik"], "W&oacute;jcik"]]) {
+    const r = await report(vml(x), { s: session([value]) });
+    check(`pole tekstowe VML z zapisem HTML: ${x}`, r.leaks.length === 1, r.leaks);
+  }
   await place("SmartArt w kawałkach", (n) => ({ "xl/diagrams/data1.xml": `${HEAD}<dgm:dataModel xmlns:dgm="urn:d" ${A_NS}><dgm:t>${para(n)}</dgm:t></dgm:dataModel>` }));
   const apart = await report({ "xl/drawings/drawing1.xml": `${HEAD}<x ${A_NS}><a:p><a:r><a:t>Kowal</a:t></a:r></a:p><a:p><a:r><a:t>ski stok</a:t></a:r></a:p></x>` });
   check("osobne akapity nie sklejają się w nazwisko", !apart.leaks.length, apart.leaks);
@@ -169,6 +218,32 @@ async function props() {
   const cleaned = await report({ [P]: CORE("Zenon Obcy"), "docProps/thumbnail.jpeg": new Uint8Array([255, 216, 255, 224, 0, 16]), "_rels/.rels": rels(rel("rId1", "officeDocument", "xl/workbook.xml"), rel("rId2", "metadata/thumbnail", "docProps/thumbnail.jpeg")) }, { opts: {} });
   const z = await JSZip.loadAsync(cleaned.bytes);
   check("czyszczenie właściwości obejmuje .psmdcp i miniaturę pierwszej strony", !/Obcy/.test(await z.file(P).async("string")) && !z.file("docProps/thumbnail.jpeg") && !/thumbnail/.test(await z.file("_rels/.rels").async("string")), Object.keys(z.files));
+  // System.IO.Packaging pisze pola bez prefiksu, inne programy z własnym
+  const MS = `${HEAD}<coreProperties xmlns="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="urn:dc"><dc:creator>Zenon Obcy</dc:creator><lastModifiedBy>Zenon Obcy</lastModifiedBy><keywords>Obcy</keywords><category>Obcy</category><revision>3</revision></coreProperties>`;
+  const AP = `${HEAD}<ap:Properties xmlns:ap="urn:p"><ap:Application>Excel</ap:Application><ap:Company>Obcy SA</ap:Company><ap:Manager>Zenon Obcy</ap:Manager><ap:HyperlinkBase>C:\\Obcy</ap:HyperlinkBase></ap:Properties>`;
+  const ms = await saved("właściwości bez prefiksu i z ap:", { [P]: MS, "docProps/core.xml": MS, "docProps/app.xml": AP });
+  check("właściwości bez prefiksu i z ap: pola są puste", [P, "docProps/core.xml", "docProps/app.xml"].every((p) => !/Obcy/.test(ms.text[p])) && /<revision>3</.test(ms.text[P]) && /<ap:Application>Excel</.test(ms.text["docProps/app.xml"]), [ms.text[P], ms.text["docProps/app.xml"]]);
+  const JPG = new Uint8Array([255, 216, 255, 224, 0, 16]);
+  const OPEN = (id, type, target) => rel(id, type, target).replace("/>", "></Relationship>");
+  for (const [name, part, rl] of [
+    ["długi zapis relacji", "docProps/thumbnail.jpeg", OPEN("rId2", "metadata/thumbnail", "docProps/thumbnail.jpeg")],
+    ["inna wielkość liter i ukośnik", "docProps/thumbnail.jpeg", rel("rId2", "metadata/thumbnail", "/docProps/Thumbnail.JPEG")],
+    ["kropka w ścieżce", "docProps/thumbnail.jpeg", rel("rId2", "metadata/thumbnail", "./docProps/thumbnail.jpeg")],
+    ["LibreOffice", "Thumbnails/thumbnail.png", rel("rId2", "metadata/thumbnail", "Thumbnails/thumbnail.png")],
+    ["własne właściwości pod inną nazwą", "docProps/moje.xml", OPEN("rId2", "custom-properties", "docProps/moje.xml")],
+  ]) {
+    const c = await saved(`usuwana część (${name})`, { [part]: /xml$/.test(part) ? `${HEAD}<Properties>Obcy</Properties>` : JPG, "_rels/.rels": rels(rel("rId1", "officeDocument", "xl/workbook.xml"), rl), "[Content_Types].xml": BASE["[Content_Types].xml"].replace("</Types>", `<Override PartName="/${part}" ContentType="x/y"></Override></Types>`) });
+    check(`usuwana część (${name}): znika z pliku, relacji i spisu typów`, !c.z.file(part) && !/rId2/.test(c.text["_rels/.rels"]) && /rId1/.test(c.text["_rels/.rels"]) && !/x\/y/.test(c.text["[Content_Types].xml"]) && !c.warnings.length, [Object.keys(c.z.files), c.text["_rels/.rels"], c.text["[Content_Types].xml"], c.warnings]);
+  }
+  // podpis cyfrowy: certyfikat w base64 ma nazwisko podpisującego
+  const cert = Buffer.concat([Buffer.from([0x30, 0x82, 3, 0]), Buffer.alloc(200, 7), Buffer.from("Jan Kowalski"), Buffer.alloc(200, 9)]).toString("base64");
+  const signed = { "_xmlsignatures/origin.sigs": "", "_xmlsignatures/_rels/origin.sigs.rels": rels(rel("rId1", "digital-signature/signature", "sig1.xml")), "_xmlsignatures/sig1.xml": `${HEAD}<Signature><X509Certificate>${cert}</X509Certificate></Signature>`, "_rels/.rels": rels(rel("rId1", "officeDocument", "xl/workbook.xml"), rel("rId9", "digital-signature/origin", "_xmlsignatures/origin.sigs")) };
+  const sigOff = await report(signed);
+  check("podpis cyfrowy, który zostaje, daje uwagę", sigOff.warnings.includes("signature"), sigOff.warnings);
+  const sigOn = await saved("podpis cyfrowy", signed);
+  check("czyszczenie usuwa podpis cyfrowy z relacją", !Object.keys(sigOn.z.files).some((p) => /_xmlsignatures/.test(p)) && !/rId9/.test(sigOn.text["_rels/.rels"]) && !sigOn.warnings.length, [Object.keys(sigOn.z.files), sigOn.warnings]);
+  const zc = await saved("komentarz archiwum", {}, { comment: "przygotował Jan Kowalski" });
+  check("czyszczenie usuwa komentarz archiwum", !zc.leaks.length && !zc.z.comment, zc.leaks);
   const thumb = await report({ "docProps/thumbnail.jpeg": new Uint8Array([255, 216, 255, 224, 0, 16]) });
   check("miniatura strony, która zostaje, daje uwagę o obrazach", thumb.warnings.includes("images"), thumb.warnings);
 }
@@ -186,6 +261,12 @@ async function book() {
   const table = (name, col, more = "") => ({ "xl/tables/table1.xml": `${HEAD}<table xmlns="${NS}" id="1" name="T1" displayName="${name}" ref="A1:A2">${more}<tableColumns count="1"><tableColumn id="1" name="${col}"/></tableColumns></table>` });
   await place("nazwa tabeli", (n) => table(`Tabela${n}`, "Osoba"), { structural: true });
   await place("nazwa kolumny tabeli", (n) => table("T1", n), { structural: true });
+  await place("nazwa kolumny tabeli bez odstępów", (n) => table("T1", `Telefon${n}`), { structural: true });
+  await place("wielowyrazowe nazwy tabeli i kolumny", (n) => table(`Tabela ${n}`, `Klient ${n}`), { structural: true });
+  await place("treść nazwy: własny arkusz", (n) => ({ [WB]: workbook(`<definedNames><definedName name="zakres">'Raport ${n}'!$A$1</definedName></definedNames>`, `Raport ${n}`) }), { structural: true });
+  await place("skoroszyt: ścieżka pliku bez odstępów", (n) => ({ [WB]: workbook("", "Dane", `<x15ac:absPath xmlns:x15ac="urn:x" url="C:\\Users\\Jan${n}\\Dokumenty\\"/>`) }));
+  const prefixed = await report({ [WB]: `${HEAD}<x:workbook xmlns:x="${NS}" xmlns:r="${RNS}" xmlns="urn:inne"><x:sheets><x:sheet name="Dane" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>`, "xl/_rels/workbook.xml.rels": rels() });
+  check("skoroszyt z prefiksem i bez relacji: uwaga o nieodczytanych arkuszach", prefixed.warnings.includes("unresolvedSheets"), prefixed.warnings);
   await place("filtr tabeli", (n) => table("T1", "Osoba", `<autoFilter ref="A1:A2"><filterColumn colId="0"><filters><filter val="${n}"/></filters></filterColumn></autoFilter>`));
 }
 
@@ -201,6 +282,11 @@ async function linksAndCaches() {
   check("komentarz archiwum", termsOf(zc.leaks).includes("Jan Kowalski"), zc.leaks);
   await place("pamięć przestawna: tekst", (n) => ({ "xl/pivotCache/pivotCacheRecords1.xml": `${HEAD}<pivotCacheRecords><r><s v="${n}"/></r></pivotCacheRecords>` }));
   await place("pamięć przestawna: kto odświeżył", (n) => ({ "xl/pivotCache/pivotCacheDefinition1.xml": `${HEAD}<pivotCacheDefinition refreshedBy="${n}"/>` }));
+  await place("połączenie: ścieżka bez odstępów", (n) => ({ "xl/connections.xml": `${HEAD}<connections><connection id="1" name="k"><dbPr connection="Data Source=C:\\Users\\Jan${n}\\baza.accdb;"/></connection></connections>` }));
+  for (const d of ["1985-03-12T08:30:00", "1985-03-12T08:30:00Z", "1985-03-12T00:00:00"]) {
+    const r = await report({ "xl/pivotCache/pivotCacheRecords1.xml": `${HEAD}<pivotCacheRecords><r><d v="${d}"/></r></pivotCacheRecords>` }, { s: session([["dob", new Date(1985, 2, 12)]], "shift") });
+    check(`pamięć przestawna: data z godziną ${d}`, r.leaks.length === 1, r.leaks);
+  }
   await place("historia zmian", (n) => ({ "xl/revisions/revisionLog1.xml": `${HEAD}<revisions><rcc><oc r="A1" t="inlineStr"><is>${runs(n)}</is></oc></rcc></revisions>` }));
   await place("rozszerzenie sieciowe z zapisem \\uXXXX", (n) => ({ "xl/webextensions/webextension1.xml": `${HEAD}<we><property name="d" value="{&quot;k&quot;:&quot;\\u00${n.charCodeAt(0).toString(16)}${n.slice(1)}&quot;}"/></we>` }));
 }
@@ -217,6 +303,31 @@ async function opaque() {
     return { "customXml/item1.xml": utf16(`<?xml version="1.0" encoding="utf-16"?><DataMashup xmlns="http://schemas.microsoft.com/DataMashup">${all.toString("base64")}</DataMashup>`) };
   };
   await place("zapytanie Power Query", mashup);
+  // pełny układ MS-QDEFF: pakiet z zapytaniami, uprawnienia, opis z DRUGIM archiwum w środku, powiązania
+  const zipBytes = async (files) => { const z = new JSZip(); for (const [p, x] of Object.entries(files)) z.file(p, x); return Buffer.from(await z.generateAsync({ type: "uint8array", compression: "DEFLATE" })); };
+  const sized = (b) => Buffer.concat([Buffer.from(Uint32Array.of(b.length).buffer), b]);
+  const qdeff = async ({ m = "", perm = "<PermissionList/>", meta = "<LocalPackageMetadataFile/>", inner = "" }, cutAt) => {
+    const metadata = Buffer.concat([Buffer.alloc(4), sized(Buffer.from(meta)), sized(await zipBytes({ "opis.txt": inner || "x" }))]);
+    const all = Buffer.concat([Buffer.alloc(4), sized(await zipBytes({ "Formulas/Section1.m": m || "x", "Config/Package.xml": "<Package/>" })), sized(Buffer.isBuffer(perm) ? perm : Buffer.from(perm)), sized(metadata), sized(Buffer.from([1, 0, 0, 0, 208, 140, 157, 223, 1, 21]))]);
+    return { "customXml/item1.xml": utf16(`<?xml version="1.0" encoding="utf-16"?><DataMashup xmlns="http://schemas.microsoft.com/DataMashup">${all.subarray(0, cutAt).toString("base64")}</DataMashup>`) };
+  };
+  await place("Power Query: zapytanie, gdy w opisie jest drugie archiwum", (n) => qdeff({ m: `let a = File.Contents("C:\\Users\\${n}\\a.xlsx") in a` }));
+  await place("Power Query: folder bez odstępów", (n) => qdeff({ m: `let a = File.Contents("C:\\Users\\Jan${n}\\a.xlsx") in a` }));
+  await place("Power Query: uprawnienia w UTF-16", (n) => qdeff({ perm: Buffer.from(utf16(`<a>C:\\Users\\${n}\\a.xlsx</a>`).slice(2)) }));
+  await place("Power Query: opis", (n) => qdeff({ meta: `<ItemPath>Section1/${n}</ItemPath>` }));
+  await place("Power Query: archiwum w opisie", (n) => qdeff({ inner: n }));
+  const pq = await report(await qdeff({ m: "let a = 1 in a" }));
+  check("zwykłe Power Query: bez śladów i bez uwag", !pq.leaks.length && !pq.warnings.length, [pq.leaks, pq.warnings]);
+  const torn = await report(await qdeff({ perm: "<a>Kowalski</a>" }, -30));
+  check("Power Query z uszkodzonym układem daje uwagę i nie gubi tego, co widać", torn.warnings.includes("embedded") && termsOf(torn.leaks).includes("Kowalski"), torn);
+  await place("dane w base64 poza Power Query", (n) => ({ "customXml/item3.xml": `<a><b>${Buffer.from(`<x>${"nic ".repeat(60)}${n}</x>`).toString("base64")}</b></a>` }));
+
+  for (const [name, bytes] of [["PDF bez zera na początku", Buffer.concat([Buffer.from(`%PDF-1.7\n${"% ".repeat(3000)}`), Buffer.from([0, 1, 2])])], ["PDF z samych liter", Buffer.from(`%PDF-1.7\n${"% ".repeat(3000)}`)], ["bajty 0x91", Buffer.alloc(5000, 0x91)], ["znaki sterujące", Buffer.from("abc\x02\x03 def")]]) {
+    const r = await report({ "xl/model/item.data": bytes });
+    check(`część nie do odczytania (${name}) daje uwagę`, r.warnings.includes("embedded"), r.warnings);
+  }
+  await place("arkusz z jednym błędnym bajtem", (n) => ({ [S1]: Buffer.concat([Buffer.from(row3(`<c r="A3" t="inlineStr"><is><t>${n}</t></is></c>`).replace("</worksheet>", "")), Buffer.from("<x>"), Buffer.from([0xb3]), Buffer.from("</x></worksheet>")]) }), { where: at("A3") });
+
   await place("ustawienia drukarki", (n) => ({ "xl/printerSettings/printerSettings1.bin": new Uint8Array([1, 4, 0, 6, ...utf16(`\\\\PC-${n}\\HP`).slice(2), 0, 0]) }));
   const bin = await report({ "xl/model/item.data": new Uint8Array([1, 0, 2, 0, 3]) });
   check("część nie do odczytania daje uwagę", bin.warnings.includes("embedded"), bin.warnings);
@@ -244,8 +355,30 @@ async function forms() {
   await found("miękki łącznik w środku", ["person", "Jan Kowalski"], "Kowal\u00adski");
   await found("nowa linia zapisana _x000a_", ["person", "Ewa Lis"], "Ewa_x000a_Lis");
   await found("nazwisko dwuczłonowe ze spacją", ["person", "Anna Kowalska-Nowak"], "Kowalska Nowak");
+  // niewidoczny znak albo zapis z procentem jest w samej danej (skopiowanej ze strony), nie tylko w przeszukiwanym tekście
+  for (const [type, dirty, plain] of [["phone", "600 123 456\u200b", "600123456"], ["phone", "\u202a+48 600 123 456\u202c", "600 123 456"], ["email", "\u200bjan.k@firma.pl", "jan.k@firma.pl"], ["person", "Ewa\u200b Lis", "Ewa Lis"], ["custom", "Projekt\u00adowy", "Projektowy"], ["custom", "AB%20C1", "AB C1"], ["custom", "\u2067Tajne\u2069", "Tajne"], ["custom", "\u200eTajne\u200f", "Tajne"]]) {
+    await found(`${JSON.stringify(dirty)} w tym samym zapisie`, [type, dirty], dirty);
+    await found(`${JSON.stringify(dirty)} bez tych znaków`, [type, dirty], plain);
+    await found(`${JSON.stringify(plain)} z tymi znakami w pliku`, [type, plain], dirty);
+  }
+  // dana w dłuższej komórce, zamienionej w całości
+  await found("telefon z dopiskiem", ["phone", "kom. 600 123 456"], "600123456");
+  await found("dwa telefony w komórce: pierwszy", ["phone", "600 123 456, 601 234 567"], "600 123 456");
+  await found("dwa telefony w komórce: drugi", ["phone", "600 123 456, 601 234 567"], "601234567");
+  await found("e-mail z dopiskiem", ["email", "praca: jan.k@firma.pl"], "jan.k@firma.pl");
+  await found("PESEL z dopiskiem", ["pesel", "PESEL 44051401359"], "44051401359");
+  await found("PESEL z błędną cyfrą i dopiskiem", ["pesel", "PESEL 44051401358"], "44051401358");
+  await found("telefon w komórce osoby", ["person", "Jan Kowalski 600 123 456"], "600123456");
+  await found("telefon z 0048", ["phone", "0048 600 123 456"], "600123456");
+  await found("NIP sklejony z podpisem", ["nip", "526-104-08-28"], "NIP5261040828");
+  const label = await report(cellText("tel. 600123456"), { s: session([["phone", "600 123 456"]]) });
+  check("raport pokazuje sam numer, bez słowa obok", termsOf(label.leaks).join() === "600123456", label.leaks);
+  await found("krótkie nazwisko na początku", ["person", "Ewa Lis"], "Lis Ewa");
+  await found("PESEL z zerem na początku", ["pesel", 2270803624], "02270803624");
   const quiet = async (name, value, text, type) => { const r = await report(cellText(text, type), { s: session([value]) }); check(`bez alarmu: ${name}`, !r.leaks.length, r.leaks); };
   await quiet("dłuższy numer zawierający telefon", ["phone", "600 123 456"], "9600123456789");
+  await quiet("goła liczba o cyfrach daty bez zer", ["dob", "12.3.1985"], "1231985", "n");
+  await quiet("kod pocztowy z zamienionego adresu", ["address", "Długa 5, 00-950 Warszawa"], "00-950");
   await quiet("nazwisko w środku innego słowa", ["person", "Jan Nowak"], "Nowakowski");
 
   // dane usunięte: kontrola musi wiedzieć, czego szukać
@@ -258,7 +391,70 @@ async function forms() {
     check(`data urodzenia w pamięci przestawnej (${m})`, r.leaks.length === 1, r.leaks);
   }
   await gone("data zapisana tekstem", ["dob", born], "shift", "ur. 12.03.1985");
+  await gone("data bez zer", ["dob", born], "shift", "ur. 12.3.1985");
+  // data urodzenia wpisana tekstem: przesunięta w tym samym zapisie, a stara szukana w obu zapisach
+  for (const [was, re] of [["12.03.1985", /^\d\d\.\d\d\.\d{4}$/], ["1985-03-12", /^\d{4}-\d\d-\d\d$/], ["12.3.1985", /^\d{1,2}\.\d{1,2}\.\d{4}$/], ["12/03/1985", /^\d\d\/\d\d\/\d{4}$/]]) {
+    for (const m of ["shift", "redact", "generalize", "remove"]) {
+      const s = session([], m), out = s.replaceWholeCell("dob", was, m);
+      if (m === "shift") {
+        const real = s.replaceWholeCell("dob", born, m).value, [d, mo, y] = [real.getDate(), real.getMonth() + 1, real.getFullYear()];
+        check(`data tekstem ${was}: przesunięta tak samo jak data w komórce z datą`, out && re.test(out.value) && [...out.value.matchAll(/\d+/g)].map(Number).sort((a, b) => a - b).join() === [d, mo, y].sort((a, b) => a - b).join(), [out, real]);
+      }
+      const only = SwbAnon.createSession({ seed: 5 });
+      only.replaceWholeCell("dob", was, m);
+      const r = await report({ [S1]: row3(`<c r="A3" t="inlineStr"><is><t>ur. ${was}</t></is></c>`), "xl/pivotCache/pivotCacheRecords1.xml": `${HEAD}<pivotCacheRecords><r><d v="1985-03-12T00:00:00"/></r></pivotCacheRecords>` }, { s: only });
+      check(`data tekstem ${was} (${m}): szukana w komórkach i pamięci przestawnej`, r.leaks.length === 2, r.leaks);
+    }
+  }
+  // data letnia przesunięta na zimową (zmiana czasu): dalej północ i ten sam dzień co w dacie tekstem
+  const dst = SwbAnon.createSession({ seed: 5, dateShiftDays: 200 }), moved = dst.replaceWholeCell("dob", new Date(1985, 6, 12), "shift").value;
+  check("przesunięcie daty przez zmianę czasu", moved.getHours() === 0 && dst.replaceWholeCell("dob", "12.07.1985", "shift").value === `${moved.getDate()}.${String(moved.getMonth() + 1).padStart(2, "0")}.${moved.getFullYear()}`, moved);
+  const words = session([], "shift");
+  check("data słownie zostaje, ale kontrola ją zgłasza", words.replaceWholeCell("dob", "12 marca 1985", "shift") === null && (await report(cellText("12 marca 1985"), { s: words })).leaks.length === 1, [...words.leakTerms]);
+  const none = session([], "shift");
+  none.replaceWholeCell("dob", "nie podano", "shift");
+  check("opis zamiast daty nie trafia na listę szukanych", !(await report(cellText("nie podano"), { s: none })).leaks.length, [...none.leakTerms]);
+  // krótkie liczby: w motywie, stylach i adresach XML są zawsze, więc szukamy ich tylko w pamięci tabel przestawnych i wykresów
+  const THEME = { "xl/theme/theme1.xml": `${HEAD}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:lumMod val="50000"/></a:theme>`, "xl/styles.xml": `${HEAD}<styleSheet xmlns="${NS}"><numFmts><numFmt numFmtId="164"/></numFmts></styleSheet>` };
+  for (const m of ["remove", "generalize"]) {
+    const s = () => session([["other", 50000], ["other", 52345], ["other", 164], ["other", 2006]], m);
+    const short = await report(THEME, { s: s() });
+    check(`krótkie liczby (${m}): bez alarmu w motywie i stylach`, !short.leaks.length, short.leaks);
+    const pivot = await report({ ...THEME, "xl/pivotCache/pivotCacheRecords1.xml": `${HEAD}<pivotCacheRecords><r><n v="52345"/><x v="164"/></r></pivotCacheRecords>`, "xl/charts/chart1.xml": `${HEAD}<c:chartSpace xmlns:c="urn:c"><c:numCache><c:pt idx="164"><c:v>52345</c:v></c:pt></c:numCache></c:chartSpace>` }, { s: s() });
+    check(`krótkie liczby (${m}): ślad w pamięci przestawnej i w wykresie`, pivot.leaks.length === 2 && termsOf(pivot.leaks).every((t) => t === "52345"), pivot.leaks);
+  }
   await gone("nazwisko z dłuższej komórki", ["person", "Jan Kowalski, brygada 2, zmiana nocna"], "pseudo", "Kowalski");
+}
+
+// Plik po czyszczeniu z opcjami domyślnymi: nic poza starymi tekstami nie może zniknąć.
+async function whole() {
+  const TABLE = { "xl/worksheets/_rels/sheet1.xml.rels": rels(rel("rId1", "table", "../tables/table1.xml")), "xl/tables/table1.xml": `${HEAD}<table xmlns="${NS}" id="1" name="T1" displayName="T1" ref="A1:A2"><tableColumns count="1"><tableColumn id="1" name="Osoba"/></tableColumns></table>` };
+  const FILE = { ...TABLE, [S1]: sheet(`${ROWS}<row r="3"><c r="A3"><f>SUM(T1[Osoba])</f><v>1</v></c></row>`, '<headerFooter><oddHeader>&amp;LJan Kowalski</oddHeader></headerFooter>'), [SST]: sst("<t>Jan Kowalski</t>"), "docProps/core.xml": `${HEAD}<cp:coreProperties xmlns:cp="urn:cp" xmlns:dc="urn:dc"><dc:creator>Zenon Obcy</dc:creator></cp:coreProperties>` };
+  const quote = (x) => x.replace(/<\w(?:[^<>"]|"[^"]*")*>/g, (t) => t.replace(/="([^"]*)"/g, "='$1'"));
+  const open = (x) => x.replace(/<(Relationship|Override|Default|tableColumn)\b([^>]*)\/>/g, "<$1$2></$1>");
+  const all = (fn) => Object.fromEntries(Object.entries({ ...BASE, ...FILE }).map(([p, x]) => [p, fn(x, p)]));
+  const variants = {
+    "zwykły zapis": all((x) => x),
+    "apostrofy": all(quote),
+    "apostrofy tylko w arkuszu": all((x, p) => (p === S1 ? quote(x) : x)),
+    "apostrofy i spacje przy =": all((x) => quote(x).replace(/ (r|t|name|ref|Target|Id|Type)='/g, " $1 = '")),
+    "znaczniki otwarte i zamknięte osobno": all(open),
+    "spacja przed końcem znacznika": all((x) => x.replace(/<(v|si|t|c [^>]*[^/])>/g, "<$1 >").replace(/<\/(v|si|t|c)>/g, "</$1 >")),
+    "atrybuty przy si, t i v": all((x) => x.replace(/<si>/g, '<si xml:space="preserve">').replace(/<v>/g, '<v xml:space="preserve">')),
+    "komentarze XML": all((x) => x.replace(/<si>/, "<!-- <si><t>x</t></si> --><si>").replace(/<c r="A1"/, '<!-- <c r="A9" t="s"><v>9</v></c> --><c r="A1"')),
+    "UTF-16": all((x, p) => (/^xl\/(worksheets|sharedStrings|tables)/.test(p) ? utf16(x.replace("UTF-8", "UTF-16")) : x)),
+    "prefiks x:": all((x, p) => (/^xl\/(worksheets\/s|sharedStrings|tables)/.test(p) ? x.replace(/<(\/?)(?=[a-zA-Z])/g, "<$1x:").replace(`xmlns="${NS}"`, `xmlns:x="${NS}"`) : x)),
+  };
+  for (const [name, files] of Object.entries(variants)) {
+    const c = await saved(name, files);
+    const strings = [...c.text[SST].replace(/<!--[\s\S]*?-->/g, "").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map((m) => (m[1] || "").replace(/<[^>]*>/g, ""));
+    check(`${name}: używane napisy zostają, a stary znika`, strings.join("|") === "Osoba|Osoba 001|", strings);
+    check(`${name}: nazwa kolumny tabeli i odwołanie bez zmian`, /\bname="Osoba"/.test(c.text["xl/tables/table1.xml"].replace(/'/g, '"')) && /T1\[Osoba\]/.test(c.text[S1]), [c.text["xl/tables/table1.xml"], c.text[S1]]);
+    check(`${name}: nagłówek wydruku i autor wyczyszczone`, !/Kowalski/.test(c.text[S1]) && !/Obcy/.test(c.text["docProps/core.xml"]), c.text[S1]);
+    check(`${name}: czysto, bez uwag`, !c.leaks.length && !c.warnings.length, [c.leaks, c.warnings]);
+  }
+  const lost = await saved("arkusz, którego nie da się znaleźć", { "xl/_rels/workbook.xml.rels": rels(rel("rId2", "sharedStrings", "sharedStrings.xml")) });
+  check("nieodczytany arkusz: jego napisy zostają", /<t>Osoba 001<\/t>/.test(lost.text[SST]), lost.text[SST]);
 }
 
 (async () => {
@@ -275,6 +471,9 @@ async function forms() {
   await linksAndCaches();
   await opaque();
   await forms();
+  await whole();
+  const mix = await report({ "a.psmdcp": "<a/>", "xl/printerSettings/printerSettings1.bin": new Uint8Array([1, 0, 2, 0, 3]), "xl/embeddings/a.xlsx": await (await zipOf({})).generateAsync({ type: "uint8array" }) });
+  check("licznik sprawdzonych części liczy wszystkie przeczytane, także w środku osadzonego pliku", mix.partsChecked === 14, mix.partsChecked);
   if (fails.length) { console.error(`✗ anonymize-leaks: ${fails.length} z ${count} nie przeszło`); process.exit(1); }
   console.log(`✓ anonymize-leaks: ${count} sprawdzeń`);
 })();

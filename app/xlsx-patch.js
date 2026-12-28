@@ -1243,7 +1243,7 @@ function ctAddOverride(ct, partName, type) {
   return ct.replace(/<\/Types>\s*$/, (end) => `<Override PartName="${partName}" ContentType="${type}"/>${end}`);
 }
 function ctRemoveOverride(ct, partName) {
-  return ct.replace(new RegExp(`<Override\\b[^>]*PartName="${partName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*\\/>`), "");
+  return ct.replace(new RegExp(`<Override\\b[^>]*PartName="${partName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*?(?:\\/>|>\\s*</Override>)`, "i"), ""); // także <Override …></Override>
 }
 function relsAdd(xml, type, target) {
   const ids = new Set(parseRelsList(xml).map((r) => r.id));
@@ -1253,7 +1253,7 @@ function relsAdd(xml, type, target) {
   return { id, xml: xml.replace(/<\/Relationships>\s*$/, (end) => `<Relationship Id="${id}" Type="${type}" Target="${target}"/>${end}`) };
 }
 function relsRemove(xml, id) {
-  return xml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*\\/>`), "");
+  return xml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*?(?:\\/>|>\\s*</Relationship>)`), "");
 }
 
 // Nanosi notatki jednego arkusza. Zwraca nowy XML arkusza (zmienia się tylko <legacyDrawing>).

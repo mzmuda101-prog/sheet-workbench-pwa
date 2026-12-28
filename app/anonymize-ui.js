@@ -76,7 +76,7 @@ const swbAnon = (() => {
       reportSaved: "Zapisano: {name}",
       reportInPlace: "Zmiany są w otwartym pliku. Zapisz plik (Zapisz / Zapisz jako) — przy zapisie apka wyczyści też ślady poza komórkami. Cofnij: Ctrl/⌘+Z.",
       leakOk: "Test szczelności: w żadnej części pliku nie ma już oryginalnych danych ({parts} sprawdzonych części).",
-      leakOkPartial: "Test szczelności: w sprawdzonych częściach pliku ({parts}) nie ma już oryginalnych danych. Uwaga niżej mówi, czego apka nie umie sprawdzić.",
+      leakOkPartial: "Test szczelności: w sprawdzonych częściach pliku ({parts}) nie ma już oryginalnych danych, ale jest uwaga niżej: coś trzeba sprawdzić samemu.",
       leakOnlyNames: "Test szczelności: w danych nie ma już oryginałów, ale nadal są w nazwach lub nagłówkach (miejsca: {n}, lista niżej).",
       leakFound: "Test szczelności: oryginalne dane zostały jeszcze w {n} miejscach (lista niżej). Często to komórki poza wybranym zakresem — wybierz „Cały plik”, żeby je też objąć.",
       leakFoundFile: "Test szczelności: zanonimizowane wartości zostały jeszcze w {n} miejscach z danymi (lista niżej, z adresami komórek).",
@@ -103,13 +103,18 @@ const swbAnon = (() => {
       warnExternalLinks: "Plik ma łącza do innych plików — ścieżki mogą zawierać nazwę użytkownika.",
       warnEmbedded: "Plik ma makra albo osadzone obiekty — ich treści apka nie sprawdza.",
       warnUnresolvedSheets: "Nie udało się odczytać wszystkich arkuszy pliku — test szczelności ich nie objął. Nie udostępniaj tego pliku jako zanonimizowanego.",
+      warnSignature: "Plik ma podpis cyfrowy z danymi osoby, która podpisała. Po zmianach i tak jest nieważny. Usuwa go czyszczenie właściwości pliku.",
+      warnRestored: "Część zmian pochodzi z odzyskanego szkicu. Apka nie zna już danych, które wtedy zamieniła, więc nie mogła ich poszukać. Sprawdź notatki i wykresy albo zacznij jeszcze raz od oryginalnego pliku.",
+      warnFileName: "Nazwa pliku zawiera zamienione dane ({terms}). Zmień ją przed wysłaniem.",
       cleaned: "Wyczyszczone ślady: {list}.",
-      cl_metadata: "właściwości pliku", cl_authors: "autorzy", cl_formulaResults: "wyniki formuł", cl_formulaConstants: "stałe w formułach",
+      cl_metadata: "właściwości pliku", cl_signature: "podpis cyfrowy", cl_authors: "autorzy", cl_formulaResults: "wyniki formuł", cl_formulaConstants: "stałe w formułach",
       cl_links: "łącza i nazwy", cl_rules: "reguły kolorów i listy wyboru", cl_filters: "zapamiętane filtry", cl_headersFooters: "nagłówki/stopki", cl_notes: "notatki", cl_notesRemoved: "usunięte notatki",
       cl_unusedStrings: "stare teksty", cl_charts: "wykresy", cl_pivots: "tabele przestawne", cl_tablesSynced: "nazwy kolumn tabel",
       sharedStrings: "teksty komórek pliku", inSheet: "arkusz „{s}”",
       toastInPlace: "Zanonimizowano {n} komórek. Zapisz plik, żeby zmiany trafiły na dysk.",
       toastLeakOnSave: "Zapisano, ale oryginalne dane zostały jeszcze w {n} miejscach pliku (poza zakresem anonimizacji).",
+      toastNamesOnSave: "Zapisano, ale zamienione dane są jeszcze w nazwach arkuszy, zakresów, tabel lub w nagłówkach (miejsca: {n}).",
+      toastNoteOnSave: "Zapisano. Sprawdź jeszcze: {list}",
       toastDraftAnon: "Ten szkic był anonimizowany w otwartym pliku. Przy zapisie apka wyczyści metadane i nieużywane teksty, ale pamięć zamian przepadła — przed udostępnieniem uruchom anonimizację jeszcze raz.",
       toastCleanRestored: "Zapisano szkic po anonimizacji: ślady wyczyszczone bez pamięci zamian z poprzedniej sesji — sprawdź notatki albo uruchom anonimizację jeszcze raz.",
       cleanFailedTitle: "Zapisać ten plik?",
@@ -183,7 +188,7 @@ const swbAnon = (() => {
       reportSaved: "Saved: {name}",
       reportInPlace: "The changes are in the open file. Save it (Save / Save as) — saving also cleans traces outside cells. Undo: Ctrl/⌘+Z.",
       leakOk: "Leak test: no original data left in any part of the file ({parts} parts checked).",
-      leakOkPartial: "Leak test: no original data left in the checked parts of the file ({parts}). The note below says what the app can't check.",
+      leakOkPartial: "Leak test: no original data left in the checked parts of the file ({parts}), but see the note below: something needs your own check.",
       leakOnlyNames: "Leak test: no original data left in the data itself, but it is still in names or headers (places: {n}, listed below).",
       leakFound: "Leak test: original data is still in {n} places (listed below). Often these are cells outside the chosen scope — choose “Whole file” to cover them.",
       leakFoundFile: "Leak test: anonymized values are still in {n} places with data (listed below, with cell addresses).",
@@ -210,13 +215,18 @@ const swbAnon = (() => {
       warnExternalLinks: "The file links to other files — paths may contain a user name.",
       warnEmbedded: "The file has macros or embedded objects — the app doesn't check their content.",
       warnUnresolvedSheets: "Some sheets of the file could not be read — the leak test didn't cover them. Don't share this file as anonymized.",
+      warnSignature: "The file has a digital signature with the signer's personal data. After the changes it is invalid anyway. Cleaning file properties removes it.",
+      warnRestored: "Some changes come from a recovered draft. The app no longer knows the data it replaced then, so it couldn't look for it. Check notes and charts, or start again from the original file.",
+      warnFileName: "The file name contains replaced data ({terms}). Change it before sending.",
       cleaned: "Cleaned traces: {list}.",
-      cl_metadata: "file properties", cl_authors: "authors", cl_formulaResults: "formula results", cl_formulaConstants: "formula constants",
+      cl_metadata: "file properties", cl_signature: "digital signature", cl_authors: "authors", cl_formulaResults: "formula results", cl_formulaConstants: "formula constants",
       cl_links: "links and names", cl_rules: "color rules and dropdown lists", cl_filters: "saved filters", cl_headersFooters: "headers/footers", cl_notes: "notes", cl_notesRemoved: "removed notes",
       cl_unusedStrings: "old texts", cl_charts: "charts", cl_pivots: "pivot tables", cl_tablesSynced: "table column names",
       sharedStrings: "file cell texts", inSheet: "sheet “{s}”",
       toastInPlace: "Anonymized {n} cells. Save the file to write the changes to disk.",
       toastLeakOnSave: "Saved, but original data is still in {n} places of the file (outside the anonymized scope).",
+      toastNamesOnSave: "Saved, but replaced data is still in sheet, range or table names or in headers (places: {n}).",
+      toastNoteOnSave: "Saved. Still to check: {list}",
       toastDraftAnon: "This draft was anonymized in the open file. Saving will clean metadata and unused text, but the replacement memory is gone — run anonymization again before sharing.",
       toastCleanRestored: "Saved a draft after anonymization: traces cleaned without the previous session's replacement memory — check notes or run anonymization again.",
       cleanFailedTitle: "Save this file?",
@@ -764,9 +774,17 @@ const swbAnon = (() => {
       Object.entries(out.report.cleaned).forEach(([k, n]) => { cleaned[k] = (cleaned[k] || 0) + n; });
     }
     out.report.cleaned = cleaned;
+    out.leakTerms = leakTerms;
+    if (chain.some((x) => x.restored)) out.report.warnings.push("restored"); // danych z przebiegu sprzed odzyskania szkicu nikt już nie zna
     if (cutLists.size) out.report.cutLists = [...cutLists];
     return out;
   }
+
+  // Które z zamienionych danych są w nazwie pliku („Umowa Jan Kowalski — zanonimizowany.xlsx”).
+  function namesInFileName(name, leakTerms) {
+    return [...new Set(swbAnonLeaksIn(swbAnonNameWords(name || ""), swbAnonLeakRegex(leakTerms)))];
+  }
+  const warnText = (w) => tx(`warn${w[0].toUpperCase()}${w.slice(1)}`);
 
   async function saveCopy(bytes, { base, name }) {
     const ext = /\.xlsm$/i.test(name || "") ? "xlsm" : "xlsx";
@@ -803,8 +821,15 @@ const swbAnon = (() => {
       const chain = pendingChain(c);
       out = await cleanChain(bytes, chain, (step) => { out = step; }); // gdy padnie dalszy przebieg, zostaje to, co już wyczyszczone
       if (out.report.warnings.includes("unresolvedSheets")) throw new Error("unresolvedSheets"); // części arkuszy nie znalazł, więc ich nie wyczyścił
-      if (out.report.leaks.length) setTimeout(() => toast(tx("toastLeakOnSave", { n: out.report.leaks.length }), "warning"), 400);
-      else if (chain.some((x) => x.restored)) setTimeout(() => toast(tx("toastCleanRestored"), "warning"), 400);
+      const { leaks, structural, warnings } = out.report, names = structural.reduce((n, e) => n + e.items.length, 0);
+      if (leaks.length) setTimeout(() => toast(tx("toastLeakOnSave", { n: leaks.length }), "warning"), 400);
+      else if (warnings.includes("restored")) setTimeout(() => toast(tx("toastCleanRestored"), "warning"), 400);
+      else if (names || warnings.length) {
+        // to nie błąd zapisu, więc mówimy o tym raz, a nie przy każdym zapisie
+        const said = names ? tx("toastNamesOnSave", { n: names }) : tx("toastNoteOnSave", { list: warnings.map(warnText).join(" ") });
+        if (c.said !== said) setTimeout(() => toast(said, "warning"), 400);
+        c.said = said;
+      }
       if (out.report.cutLists) setTimeout(() => toast(tx("warnCutLists", { s: out.report.cutLists.join(", ") }), "warning"), 500);
       swbAnon.lastReport = out.report;
       return out.bytes;
@@ -1723,13 +1748,14 @@ const swbAnon = (() => {
     return box;
   }
 
-  /** @param {{ changed: number, savedName?: any, report?: any, inPlace?: boolean, links?: any }} o */
-  function renderReport({ changed, savedName, report, inPlace, links }) {
+  /** @param {{ changed: number, savedName?: any, report?: any, inPlace?: boolean, links?: any, inName?: string[] }} o */
+  function renderReport({ changed, savedName, report, inPlace, links, inName = [] }) {
     const sec = section(tx("reportTitle"), "anon-report");
     sec.id = "anonReport";
     sec.appendChild(el("p", null, tx("reportCells", { n: fmtN(changed) })));
     if (savedName) sec.appendChild(el("p", null, tx("reportSaved", { name: savedName })));
     if (inPlace) sec.appendChild(el("p", null, tx("reportInPlace")));
+    if (inName.length) sec.appendChild(el("p", "anon-warn", tx("warnFileName", { terms: inName.map((x) => `„${x}”`).join(", ") })));
     if (report) {
       const cl = Object.entries(report.cleaned).map(([k, n]) => `${tx(`cl_${k}`)} (${fmtN(n)})`);
       if (cl.length) sec.appendChild(el("p", "field-note", tx("cleaned", { list: cl.join(", ") })));
@@ -1739,8 +1765,8 @@ const swbAnon = (() => {
         // „czysto” tylko wtedy, gdy naprawdę nic nie zostało i wszystko dało się przeczytać
         const parts = fmtN(report.partsChecked || 0);
         if (names) sec.appendChild(el("p", "anon-warn", tx("leakOnlyNames", { n: fmtN(names) })));
-        else if (report.warnings.some((w) => w === "images" || w === "embedded")) sec.appendChild(el("p", null, tx("leakOkPartial", { parts })));
-        else sec.appendChild(el("p", "anon-ok", tx("leakOk", { parts })));
+        else if (report.warnings.length) sec.appendChild(el("p", null, tx("leakOkPartial", { parts })));
+        else sec.appendChild(el("p", inName.length ? null : "anon-ok", tx("leakOk", { parts })));
       }
       if (names) {
         // nazwy i nagłówki: zwinięte — do przejrzenia
@@ -1751,7 +1777,7 @@ const swbAnon = (() => {
         sec.appendChild(det);
       }
       if (report.cutLists) sec.appendChild(el("p", "anon-warn", tx("warnCutLists", { s: report.cutLists.join(", ") })));
-      report.warnings.forEach((w) => sec.appendChild(el("p", "field-note", tx(`warn${w[0].toUpperCase()}${w.slice(1)}`))));
+      report.warnings.forEach((w) => sec.appendChild(el("p", "field-note", warnText(w))));
     }
     if (links) sec.appendChild(renderLinks(links));
     R.report = sec;
@@ -1776,7 +1802,7 @@ const swbAnon = (() => {
       if (st.keyOn) await saveReverseKey(plan);
       st.scan = null; st.plan = null;
       render();
-      renderReport({ changed: plan.changes.length, inPlace: true, links });
+      renderReport({ changed: plan.changes.length, inPlace: true, links, inName: namesInFileName(currentFileName, plan.session.leakTerms) });
       return;
     }
     if (!originalFileBytes || typeof buildPatchedXlsx !== "function") { toast(tx("noBytes"), "warning"); return; }
@@ -1787,7 +1813,7 @@ const swbAnon = (() => {
       R.run.disabled = true;
       R.status.textContent = tx("working");
       if (typeof ensureXlsxLibs === "function") await ensureXlsxLibs(false);
-      const { bytes, report } = await buildCopyBytes(plan, st.traces, false, target);
+      const { bytes, report, leakTerms } = await buildCopyBytes(plan, st.traces, false, target);
       target.check();
       report.partsChecked = report.partsChecked || 0;
       const savedName = await saveCopy(bytes, target);
@@ -1797,7 +1823,7 @@ const swbAnon = (() => {
       if (savedName === null) { R.run.disabled = false; return; }
       log(`Anonimizacja: zapisano kopie ${savedName} (${plan.changes.length} komorek)`, "success");
       if (st.keyOn) await saveReverseKey(plan, target);
-      renderReport({ changed: plan.changes.length, savedName, report, links });
+      renderReport({ changed: plan.changes.length, savedName, report, links, inName: namesInFileName(savedName, leakTerms) });
     } catch (err) {
       R.status.textContent = "";
       if (!err || err.name !== "AbortError") toast(`${tx("noBytes")} (${err && err.message})`, "error");
