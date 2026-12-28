@@ -140,6 +140,14 @@ const order = (xml) => { const at = ORDER.map((n) => xml.search(new RegExp(`<(?:
   const none = await edit(all, { sheet: "Nie ma", add: F.chart("col") }).then(() => null, (e) => e.message);
   check("nieistniejący arkusz odrzucony", !!none, none);
 
+  // ── wstawiony wiersz i kolumna przesuwają dane i miejsce nowego wykresu ──
+  const R = require("../app/row-ops.js");
+  const JSZip = require("../lib/jszip.min.js");
+  const moved = await JSZip.loadAsync(await edit(books["czysty"], { sheet: "Dane", add: F.chart("line") }));
+  for (const axis of ["row", "col"]) check(`wstawienie (${axis}) przyjęte`, (await R.apply(moved, { sheet: "Dane", axis, kind: "ins", at: 1, count: 1 })).ok !== false);
+  const m = (await C.read(moved, "Dane"))[0];
+  check("po wstawieniu wiersza i kolumny wykres czyta te same dane", m.series[0].val.f === "Dane!$C$3:$C$6" && m.series[0].cat.f === "Dane!$B$3:$B$6" && m.at.r1 === 1 && m.at.c1 === 5, [m.series[0], m.at]);
+
   // ── walidator Office ──
   if (V.available()) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swb-charts-"));

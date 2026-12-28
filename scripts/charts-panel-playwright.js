@@ -1,5 +1,5 @@
 // charts-panel-playwright.js — panel „Wykresy”: podgląd, dodawanie, odświeżanie, zapis, usuwanie, Cofnij.
-//   node scripts/charts-panel-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (820×1180)     SHOTS=folder (zrzuty)
+//   node scripts/charts-panel-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (820×1180)     SHOTS=folder (zrzuty)     SAVE=folder (pliki dla Excela)
 // Co nie może się stać: znika albo zmienia się cudzy wykres; arkusz dostaje drugi <drawing>; wykres pokazuje stare liczby po zmianie komórki
 // albo formuły; Cofnij gubi wcześniejszy wpis; dane wykresu idą z innych komórek niż zaznaczone (filtr, sortowanie, scalone, drugi arkusz);
 // zapis torem WASM i JSZip daje co innego; etykiety wychodzą poza ekran telefonu; CSV kończy się błędem; plik bez wykresów się zmienia.
@@ -165,6 +165,8 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   // ── 5. zapis i ponowne otwarcie obiema ścieżkami ──
   const saved = await save();
   const savedParts = await partsOf(saved);
+  const keep = (name, buf) => { if (process.env.SAVE) require("fs").writeFileSync(`${process.env.SAVE}/${name}.xlsx`, buf); }; // do scripts/excel-real-check.py
+  keep("wykresy-szesc", saved);
   const texts = async (n) => { const out = []; for (let i = 1; i <= n; i++) out.push(await svg(i)); return out; };
   const drawn = await texts(6), listed = await cards();
   ok("zwykły zapis nie rusza części wykresów", Object.keys(all).filter((k) => /charts|drawings/.test(k)).every((k) => all[k] === savedParts[k]), null);
@@ -271,7 +273,8 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await page.waitForSelector("#chList .ch-card");
   await newForm();
   await add();
-  const rich = await parts();
+  const richFile = await save(), rich = await partsOf(richFile);
+  keep("wykresy-obok-obrazka", richFile);
   const sheetXml = rich["xl/worksheets/sheet1.xml"];
   ok("obok obrazka, notatki i tabeli: jeden <drawing> przed <legacyDrawing> i <tableParts>", (sheetXml.match(/<drawing\b/g) || []).length === 1 && sheetXml.indexOf("<drawing") < sheetXml.indexOf("<legacyDrawing") && sheetXml.indexOf("<legacyDrawing") < sheetXml.indexOf("<tableParts") && (await cards()).length === 2, sheetXml.slice(-500));
 
