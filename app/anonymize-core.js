@@ -974,9 +974,18 @@ const SwbAnon = (() => {
       if (type === "person") {
         const p = parsePerson(v);
         if (p) p.surnameIdx.forEach((i) => { const w = p.tokens[i].replace(/[.,]$/, ""); if (w.length >= 4) leakTerms.add(w); });
+        else findInText(v, compiled).forEach((h) => { if (h.type === "person" && h.value !== v) addLeak("person", h.value); }); // „Jan Kowalski, brygada 2, noc”: szukamy też samej osoby
       }
-      if (/^[\d\s+()-]+$/.test(v) && digits(v).length >= 7) leakTerms.add(digits(v));
+      if (/^(?:PL)?[\d\s+().-]+$/i.test(v) && digits(v).length >= 7) leakTerms.add(digits(v));
+      if (type === "phone" && /^48\d{9}$/.test(digits(v))) leakTerms.add(digits(v).slice(2)); // ten sam numer bez +48
       if (type === "pesel" && /^0\d{10}$/.test(digits(v))) leakTerms.add(digits(v).slice(1));
+    }
+
+    // Data w pliku bywa zapisana jako 1985-03-12 (pamięć przestawna) albo 12.03.1985 (tekst).
+    function addLeakDate(date) {
+      const d = new Date(date.getTime() + 60000); // daty z pliku są lokalną północą, bywają o sekundy wcześniejsze
+      const [y, m, day] = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0"));
+      leakTerms.add(`${y}-${m}-${day}`).add(`${day}.${m}.${y}`);
     }
 
     // Wartość CAŁEJ komórki w kolumnie typu `type` (np. kolumna „Właściciel”).
@@ -985,6 +994,7 @@ const SwbAnon = (() => {
       const m = method || methods[type] || "redact";
       if (m === "keep") return null;
       if (value instanceof Date) {
+        addLeakDate(value);
         if (m === "shift") return { value: new Date(value.getTime() + dateShiftDays * 86400000), type: "date" };
         if (m === "generalize" || m === "mask") {
           // dokładność: opts.dateGeneralize „year”/„month” (polecenie „daty do miesiąca”); domyślnie data urodzenia → rok, inne → rok-miesiąc
@@ -1007,11 +1017,13 @@ const SwbAnon = (() => {
             return r;
           }
         }
-        const s = Number.isInteger(value) ? String(value) : String(value);
-        if (m === "remove") return { value: null, type: null };
+        const s = String(value);
+        if (m === "remove") { addLeak(type, s); return { value: null, type: null }; }
         if (m === "generalize" && !["pesel", "nip", "regon", "phone", "iban", "card"].includes(type)) {
           const mag = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.abs(value) || 1)) - 1));
-          return { value: Math.round(value / mag) * mag, type: "number" };
+          const rounded = Math.round(value / mag) * mag;
+          if (rounded !== value && digits(s).length >= 7) addLeak(type, s); // krótszych liczb kontrola nie odróżni od numerów w samym pliku
+          return { value: rounded, type: "number" };
         }
         const out = replaceText(type, s, m);
         if (m === "fake" && /^\d+$/.test(out) && out.length < 16 && out[0] !== "0") return { value: Number(out), type: "number" };
