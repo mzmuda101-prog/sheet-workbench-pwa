@@ -340,8 +340,9 @@ let dcNumFmt = { loc: "", fmt: /** @type {Intl.NumberFormat | null} */ (null) };
 function dcFormatNumber(n) {
   const loc = (typeof I18N !== "undefined" && I18N[currentLang] && I18N[currentLang].locale) || "pl-PL";
   try {
-    if (!dcNumFmt.fmt || dcNumFmt.loc !== loc) dcNumFmt = { loc, fmt: new Intl.NumberFormat(loc, { maximumFractionDigits: 6 }) };
-    return dcNumFmt.fmt.format(n);
+    const fmt = (dcNumFmt.loc === loc && dcNumFmt.fmt) || new Intl.NumberFormat(loc, { maximumFractionDigits: 6 });
+    dcNumFmt = { loc, fmt };
+    return fmt.format(n);
   } catch { return String(n); }
 }
 function dcDisplayValue(v) {

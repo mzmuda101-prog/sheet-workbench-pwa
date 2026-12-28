@@ -1451,12 +1451,12 @@ function criterionColumnMap(criterion) {
   /** @type {Map<string, number[]> | null} */
   let map = null;
   if (Array.isArray(criterion.headers) && criterion.headers.length) {
-    map = new Map();
+    const byKey = map = new Map();
     criterion.headers.forEach((h, i) => {
       const key = normalizeHeaderKey(h);
       if (!key) return;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(i);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(i);
     });
   }
   criterion._colMap = map;
@@ -2158,7 +2158,7 @@ function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, 
   const smartScoped = smartActive && smartNeedsRecordScope(smartState);
   const scopeCache = preview ? new Map() : null; // podgląd: własna pamięć zakresów rekordów
   const hitRecords = preview ? new Map() : null; // podgląd: trafione rekordy (dowód trafienia)
-  const remember = (row, recs) => { if (preview) hitRecords.set(row, recs); else smartRememberMatch(row, recs); };
+  const remember = (row, recs) => { if (hitRecords) hitRecords.set(row, recs); else smartRememberMatch(row, recs); };
 
   const valuesPass = swbValueRowTest(exceptValues);
   const rowPasses = (row) => {

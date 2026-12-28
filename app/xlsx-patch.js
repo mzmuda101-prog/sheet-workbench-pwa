@@ -1352,12 +1352,13 @@ function collectCalcColumnUpdates() {
   if (typeof swbGrow === "undefined" || typeof currentTables === "undefined" || !currentTables || typeof workbook === "undefined" || !workbook) {
     return [];
   }
+  const book = workbook;
   return [...new Set(Object.values(currentTables))]
-    .filter((t) => t && Array.isArray(t.calcNew) && t.path && t.sheetName && workbook.Sheets[t.sheetName])
+    .filter((t) => t && Array.isArray(t.calcNew) && t.path && t.sheetName && book.Sheets[t.sheetName])
     .map((t) => {
       let g;
       try { g = XLSX.utils.decode_range(t.ref); } catch { return null; }
-      const ws = workbook.Sheets[t.sheetName];
+      const ws = book.Sheets[t.sheetName];
       const r1 = g.s.r + (t.headerRows ?? 1);
       const calcNew = t.calcNew.map((f, i) => {
         const x = ws[XLSX.utils.encode_cell({ r: r1, c: g.s.c + i })];
@@ -1516,8 +1517,8 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
   // Pisarz stylów tylko gdy jakaś edycja zapisuje datę albo zmienia format
   // (zwykły zapis tekstu nie rusza styles.xml).
   const needsStyles = Object.values(edits || {}).some((cells) => cells && Object.values(cells).some((p) => p && (p.t === "d" || p.fmt)));
-  let dateStyler = null;
   /** @type {{ ensure(sIdx: any, ...rest: any[]): any, readonly changed: boolean, apply(xml: any): any } | null} */
+  let dateStyler = null;
   let stylesPath = null;
   let stylesXml = null;
   if (needsStyles) {
@@ -1589,9 +1590,10 @@ async function buildPatchedXlsx(originalBytes, edits, formulaMaps = {}, opts = {
   // kolumny obliczeniowe utworzone w aplikacji → opis tabeli (row-grow.js calcColumn). Tylko te, które
   // dalej nimi są: po Cofnij wypełnienia 1. wiersz danych nie ma już tej formuły — wtedy bez zmian.
   if (typeof swbGrow !== "undefined" && typeof currentTables !== "undefined" && currentTables && typeof workbook !== "undefined" && workbook) {
-    const list = [...new Set(Object.values(currentTables))].filter((t) => t && Array.isArray(t.calcNew) && t.path && t.sheetName && workbook.Sheets[t.sheetName]).map((t) => {
+    const book = workbook;
+    const list = [...new Set(Object.values(currentTables))].filter((t) => t && Array.isArray(t.calcNew) && t.path && t.sheetName && book.Sheets[t.sheetName]).map((t) => {
       let g; try { g = XLSX.utils.decode_range(t.ref); } catch { return null; }
-      const ws = workbook.Sheets[t.sheetName];
+      const ws = book.Sheets[t.sheetName];
       const r1 = g.s.r + (t.headerRows ?? 1);
       const calcNew = t.calcNew.map((f, i) => { const x = ws[XLSX.utils.encode_cell({ r: r1, c: g.s.c + i })]; return f && x && x.f === f ? f : null; });
       return calcNew.some(Boolean) ? { path: t.path, calcNew } : null;

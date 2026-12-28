@@ -408,9 +408,9 @@ function smartRecordPasses(row, rec, model, state = smartActiveState()) {
   }
   if (state.only === "last" && !rec.isLast) return false;
   if (state.only === "first" && !rec.isFirst) return false;
-  if (Number.isFinite(state.minDays)) {
+  if (state.minDays != null && Number.isFinite(state.minDays)) {
     const days = smartRecordDays(row, rec, model);
-    if (!Number.isFinite(days) || days < state.minDays) return false;
+    if (days == null || !Number.isFinite(days) || days < state.minDays) return false;
   }
   return true;
 }
@@ -453,8 +453,7 @@ let _smartScopeCache = null;
 
 /** @param {any[]} criteria @param {any} rec @param {any} model @param {Map<number, any[]> | null} [cache] */
 function smartScopeCriteria(criteria, rec, model, cache = null) {
-  if (!cache && !_smartScopeCache) _smartScopeCache = new Map();
-  const memo = cache || _smartScopeCache; // podgląd szukania ma własną (inne kryteria niż widok)
+  const memo = cache || (_smartScopeCache ??= new Map()); // podgląd szukania ma własną (inne kryteria niż widok)
   const hit = memo.get(rec.blockIndex);
   if (hit) return hit;
   const scoped = criteria.map((criterion) => (
@@ -479,8 +478,8 @@ function smartRecordAccepted(row, blockIndex) {
 }
 
 // Start przebiegu filtrowania: zapamiętujemy stan efektywny (chipy + tokeny)
-/** @param {SmartFilterState | null} [state] */
 // i czyścimy mapę trafionych bloków.
+/** @param {SmartFilterState | null} [state] */
 function smartBeginFilterPass(state = null) {
   smartEffectiveState = state;
   smartMatchedBlocksByRow = new Map();
@@ -574,7 +573,7 @@ function resolveEffectiveSmartState(queries = []) {
   let tokenFound = false;
   const cleanedQueries = queries.map((q) => {
     const parsed = extractSmartTokens(q);
-    if (!parsed.found) return q;
+    if (!parsed.found || !parsed.state) return q;
     tokenFound = true;
     parsed.state.states.forEach((s) => { if (!merged.states.includes(s)) merged.states.push(s); });
     parsed.state.rowFlags.forEach((f) => { if (!merged.rowFlags.includes(f)) merged.rowFlags.push(f); });

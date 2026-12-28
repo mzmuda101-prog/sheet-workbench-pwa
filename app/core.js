@@ -949,7 +949,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.10";
+const APP_BUILD_VERSION = "v1.17.11";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1058,7 +1058,7 @@ function log(msg, type = "info") {
   line.className = `log-line log-${type}`;
   line.textContent = `${_logTimeFmt.format(new Date())} ${msg}`;
   logEl.prepend(line);
-  while (logEl.childElementCount > LOG_MAX_LINES) logEl.lastElementChild.remove();
+  while (logEl.childElementCount > LOG_MAX_LINES) logEl.lastElementChild?.remove();
 }
 
 // ── WYŁĄCZONE 2026-09-21 (decyzja Mateusza, po testach na iPhonie) ─────────────

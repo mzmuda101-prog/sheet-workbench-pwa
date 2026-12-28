@@ -17,7 +17,9 @@
 const FC = typeof FormulaEngine !== "undefined" ? FormulaEngine : null;
 
 // ── kontekst liczenia ────────────────────────────────────────────────────────
-let fcTablesCache = { src: null, out: null };
+/** @typedef {{ wb: any, entries: Map<string, any>, bySheet: Map<string, any[]>, subs: Set<string>, wasmCount: number, spills?: Set<string> }} FcIndex indeks zależności formuł */
+/** @type {{ src: any, out: Record<string, any> }} */
+let fcTablesCache = { src: undefined, out: {} };
 function fcTables() {
   const src = typeof currentTables !== "undefined" ? currentTables : null;
   if (fcTablesCache.src === src) return fcTablesCache.out;
@@ -45,34 +47,35 @@ function fcCellValue(cell) {
   return String(cell.v);
 }
 
-let fcSheetLookup = { wb: null, map: null };
+/** @type {{ wb: SwbWorkbook | null, map: Map<string, string> }} */
+let fcSheetLookup = { wb: null, map: new Map() };
 function fcSheetFor(name) {
-  if (fcSheetLookup.wb !== workbook) fcSheetLookup = { wb: workbook, map: new Map(workbook.SheetNames.map((n) => [n.toLowerCase(), n])) };
+  if (fcSheetLookup.wb !== workbook) fcSheetLookup = { wb: workbook, map: new Map((workbook?.SheetNames || []).map((n) => [n.toLowerCase(), n])) };
   return fcSheetLookup.map.get(String(name).toLowerCase()) ?? null;
 }
 
+/** @type {Record<string, any> | null} */
 let fcBaseCtx = null;
+/** @returns {Record<string, any>} */
 function fcContext(sheetName, r, c) {
   if (!fcBaseCtx || fcBaseCtx.wb !== workbook || fcBaseCtx.tablesSrc !== (typeof currentTables !== "undefined" ? currentTables : null)) {
-/** @type {Record<string, any> | null} */
     const boundsCache = new Map();
-/** @returns {Record<string, any>} */
     fcBaseCtx = {
       wb: workbook,
       tablesSrc: typeof currentTables !== "undefined" ? currentTables : null,
       depth: 0,
       get: (sh, rr, cc) => {
-        const ws = workbook.Sheets[sh];
+        const ws = workbook?.Sheets[sh];
         return ws ? fcCellValue(ws[XLSX.utils.encode_cell({ r: rr, c: cc })]) : null;
       },
       // tekst formuły komórki (SUMY.CZĘŚCIOWE pomija komórki z własnym SUBTOTAL)
       formula: (sh, rr, cc) => {
-        const ws = workbook.Sheets[sh];
+        const ws = workbook?.Sheets[sh];
         const cell = ws && ws[XLSX.utils.encode_cell({ r: rr, c: cc })];
         return cell && cell.f ? String(cell.f) : "";
       },
       bounds: (sh) => {
-        const ws = workbook.Sheets[sh];
+        const ws = workbook?.Sheets[sh];
         const ref = ws && ws["!ref"];
         let b = boundsCache.get(sh);
         if (!b || b.ref !== ref) {
@@ -85,7 +88,7 @@ function fcContext(sheetName, r, c) {
       // SUMY.CZĘŚCIOWE / AGREGUJ: 0 widoczny, 1 ukryty ręcznie, 2 ukryty filtrem. Wyrocznia Excela (2026-12-22): przy
       // filtrze z warunkiem, także w tabeli, ręcznie ukryty wiersz jego zakresu liczy się jak odfiltrowany.
       rowHidden: (sh, rr) => {
-        const ws = workbook.Sheets[sh];
+        const ws = workbook?.Sheets[sh];
         const row = ws && ws["!rows"] && ws["!rows"][rr];
         const hidden = !!(row && row.hidden);
         const own = fcFilterOff || fcFilter.tooBig || fcFilter.wb !== workbook ? null : fcFilter.rows.get(sh);
@@ -98,7 +101,7 @@ function fcContext(sheetName, r, c) {
       },
       // operator zakresu rozlanego A1# — zwraca pełny zakres { r1, c1, r2, c2 } kotwicy rozlania
       spillRange: (sh, rr, cc) => {
-        const ws = workbook.Sheets[sh];
+        const ws = workbook?.Sheets[sh];
         const ref = XLSX.utils.encode_cell({ r: rr, c: cc });
         const cell = ws && ws[ref];
         if (!cell || !cell.F) return null;
@@ -111,7 +114,7 @@ function fcContext(sheetName, r, c) {
       sheetFor: fcSheetFor,
       now: () => FC.jsDateToSerial(new Date()),
       structured: FC.makeStructuredResolver(fcTables()),
-      name: FC.makeNameResolver((workbook.Workbook && workbook.Workbook.Names) || [], workbook.SheetNames),
+      name: FC.makeNameResolver((workbook?.Workbook && workbook?.Workbook.Names) || [], workbook?.SheetNames),
       formatNumber: (fmt, n) => { try { return SwbNumberFormat.format(fmt, n, XLSX.SSF); } catch { return null; } },
     };
   }
@@ -125,10 +128,10 @@ const fcBackend = typeof SwbFormulaBackend !== "undefined" ? SwbFormulaBackend.c
 const FC_DYNAMIC_REF_FNS = new Set(["INDIRECT", "OFFSET", "CELL", "INFO", "SHEET", "SHEETS"]);
 const FC_OOXML_VALID_ERRORS = new Set(["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CALC!"]);
 
+/** @type {SwbWorkbook | null} */
 let fcWasmWb = null;
 let fcWasmVersion = 0;
 /** @type {Map<string, Set<number>|null>|null} */
-/** @type {SwbWorkbook | null} */
 let fcWasmLoadedCols = null;
 /** @type {string[]|null} */
 let fcWasmLoadedSheets = null;
@@ -197,10 +200,10 @@ if (typeof window !== "undefined") {
 // ── indeks zależności ───────────────────────────────────────────────────────
 // entries: key "arkusz\u0000A1" → { sheet, r, c, f, ast|null, ok, wasm, hasUnknown, dynamicRef, deps:[{sheet,r1,c1,r2,c2}] }
 // bySheet: arkusz → [{ r1,c1,r2,c2, key }] (zakresy CZYTANE przez formuły)
+/** @type {FcIndex | null} */
 let fcIndex = null;
 const fcAstCache = new Map();
 
-/** @type {FcIndex | null} */
 function fcParseFile(f, r, c) {
   let e = fcAstCache.get(f);
   if (e === undefined) {
@@ -354,6 +357,7 @@ function fcDepsOf(ast, sheet, r, c, info = {}) {
 }
 
 function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
+  if (!idx) return;
   const { r, c } = XLSX.utils.decode_cell(ref);
   const key = `${sheet}\u0000${ref}`;
   const p = fcParseFile(cell.f, r, c);
@@ -385,22 +389,24 @@ function fcIndexAdd(sheet, ref, cell, idx = fcIndex) {
     if (!idx.spills) idx.spills = new Set();
     idx.spills.add(key);
   }
-  deps.forEach((d) => {
-    if (!idx.bySheet.has(d.sheet)) idx.bySheet.set(d.sheet, []);
-    idx.bySheet.get(d.sheet).push({ ...d, key });
-  });
+  for (const d of deps) {
+    const list = idx.bySheet.get(d.sheet);
+    if (list) list.push({ ...d, key });
+    else idx.bySheet.set(d.sheet, [{ ...d, key }]);
+  }
 }
 
 function fcIndexRemove(key) {
-  const e = fcIndex && fcIndex.entries.get(key);
-  if (!e) return;
-  if (e.wasm) fcIndex.wasmCount = Math.max(0, (fcIndex.wasmCount || 0) - 1);
-  fcIndex.entries.delete(key);
-  fcIndex.subs.delete(key);
-  if (fcIndex.spills) fcIndex.spills.delete(key);
+  const idx = fcIndex;
+  const e = idx && idx.entries.get(key);
+  if (!idx || !e) return;
+  if (e.wasm) idx.wasmCount = Math.max(0, (idx.wasmCount || 0) - 1);
+  idx.entries.delete(key);
+  idx.subs.delete(key);
+  if (idx.spills) idx.spills.delete(key);
   new Set(e.deps.map((d) => d.sheet)).forEach((sh) => {
-    const list = fcIndex.bySheet.get(sh);
-    if (list) fcIndex.bySheet.set(sh, list.filter((x) => x.key !== key));
+    const list = idx.bySheet.get(sh);
+    if (list) idx.bySheet.set(sh, list.filter((x) => x.key !== key));
   });
 }
 
@@ -410,13 +416,14 @@ function fcIndexRemove(key) {
 // fcEnsureIndex dokańcza resztę od razu (nigdy gorzej niż dawniej). Do końca budowy
 // fcIndex zostaje pusty — swbFormulaCellChanged nic nie psuje, a budowa czyta stan
 // komórek z chwili, w której do nich dochodzi.
+/** @type {{ wb: SwbWorkbook, idx: FcIndex, sheets: string[], sheetI: number, refs: string[] | null, refI: number, ms: number } | null} */
 let fcIndexBuild = null; // { wb, idx, sheets, sheetI, refs, refI, ms }
 function fcBuildStep(budgetMs) {
   const b = fcIndexBuild;
+  if (!b) return true;
   const t0 = performance.now();
   const end = t0 + budgetMs;
   while (b.sheetI < b.sheets.length) {
-/** @type {{ wb: SwbWorkbook, idx: FcIndex, sheets: string[], sheetI: number, refs: string[] | null, refI: number, ms: number } | null} */
     const sn = b.sheets[b.sheetI];
     const ws = b.wb.Sheets[sn];
     if (!b.refs) { b.refs = ws ? Object.keys(ws) : []; b.refI = 0; }
@@ -433,6 +440,7 @@ function fcBuildStep(budgetMs) {
 }
 function fcFinishBuild() {
   const b = fcIndexBuild;
+  if (!b) return;
   fcIndexBuild = null;
   fcIndex = b.idx;
   // filtr założony, zanim indeks był gotowy (np. widok przywrócony razem z arkuszem)
@@ -440,6 +448,7 @@ function fcFinishBuild() {
   if (typeof log === "function" && fcIndex.entries.size) log(`Formuły: indeks zależności ${fcIndex.entries.size} kom. (${Math.round(b.ms)} ms)`, "info");
 }
 function fcStartBuild() {
+  if (!workbook) return;
   fcIndexBuild = { wb: workbook, idx: { wb: workbook, entries: new Map(), bySheet: new Map(), subs: new Set(), wasmCount: 0 }, sheets: workbook.SheetNames.slice(), sheetI: 0, refs: null, refI: 0, ms: 0 };
 }
 
@@ -488,7 +497,7 @@ function swbFormulaCellChanged(sheet, ref) {
   const hadSpill = !!(fcIndex.spills && fcIndex.spills.has(key))
     || !!(fcFileSpills && fcFileSpills.wb === workbook && fcFileSpills.list.some((x) => x.sheet === sheet && x.ref === ref));
   fcIndexRemove(key);
-  const ws = workbook.Sheets[sheet];
+  const ws = workbook?.Sheets[sheet];
   const cell = ws && ws[ref];
   if (cell && cell.f) {
     fcIndexAdd(sheet, ref, cell);
@@ -559,7 +568,7 @@ function swbFormulaTablesChanged(names) {
 }
 
 function swbFormulaRowHiddenChanged(sheet, row0, hidden) {
-  if (!fcBackend || !fcBackend.isActive() || fcWasmWb !== workbook || !workbook) return;
+  if (!workbook || !fcBackend || !fcBackend.isActive() || fcWasmWb !== workbook) return;
   const si = workbook.SheetNames.indexOf(sheet);
   if (si < 0) return;
   let set = fcWasmHiddenRowsBySheet.get(sheet);
@@ -626,7 +635,7 @@ function fcFilterKeys(idx) {
   }
   const hit = fcReaders(idx, seeds);
   fcFilter.reach = new Set(hit); // także te, które zostaną bez filtra: mogą czytać komórkę z wynikiem z filtra
-  const fixed = (/** @type {any} */ e) => !e.ok || !e.ast || e.spill || (e.unresolved && fcHasSavedResult(workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref], e));
+  const fixed = (/** @type {any} */ e) => !e.ok || !e.ast || e.spill || (e.unresolved && fcHasSavedResult(workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref], e));
   // zależności niepełne (ADR.POŚR, nazwa z formułą): mogą czytać sumę częściową, więc też liczą się bez filtra
   const stay = [];
   idx.entries.forEach((e, key) => { if (hit.has(key) ? fixed(e) : e.inexact) stay.push(key); });
@@ -688,7 +697,7 @@ function fcRangeFinder(list) {
 
 // Wynik bez filtra dla komórki, która na ekranie pokazuje wynik z filtrem; null = to już inna formuła.
 function fcFilterBase(b) {
-  const ws = fcFilter.wb === workbook && workbook.Sheets[b.sheet];
+  const ws = fcFilter.wb === workbook && workbook?.Sheets[b.sheet];
   const cell = ws && ws[b.ref];
   if (!cell || cell.f !== b.f) return null;
   const own = { t: b.t, v: b.v, w: b.w };
@@ -721,7 +730,7 @@ function fcFilterApply(idx) {
   if (!keys.size) return false;
   keys.forEach((key) => {
     const e = idx.entries.get(key);
-    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
     if (cell && cell.f) fcFilter.base.set(key, { sheet: e.sheet, ref: e.ref, r: e.r, c: e.c, f: cell.f, t: cell.t, v: cell.v, w: cell.w, z: cell.z, calc: cell._calc });
   });
   return fcEvalOrder(fcTopoOrder([...keys], idx), idx, { screen: true }).changedCount > 0;
@@ -835,7 +844,7 @@ function fcAutoDate(sheet, ref, cell, ast, value) {
   if (typeof value !== "number" || !ast || (cell.z && cell.z !== "General") || typeof cfmtRecord !== "function") return;
   let z = "yyyy-mm-dd";
   const isDateRef = (n) => {
-    const ws = workbook.Sheets[n.sheet == null ? sheet : fcSheetFor(n.sheet)];
+    const ws = workbook?.Sheets[n.sheet == null ? sheet : fcSheetFor(n.sheet)];
     const src = ws && ws[XLSX.utils.encode_cell({ r: n.r, c: n.c })];
     if (!src || !(src.v instanceof Date || fcIsDateFormat(src.z))) return false;
     z = fcIsDateFormat(src.z) ? src.z : "m/d/yy"; // data świeżo wpisana w komórkę Ogólną nie ma jeszcze formatu
@@ -855,7 +864,8 @@ function fcHasSavedResult(cell, e) {
 }
 
 // Odświeża wiersz tabeli (bieżący arkusz) po zmianie komórki r,c.
-let fcRowMapCache = { rows: null, len: -1, last: null, map: null };
+/** @type {{ rows: any[] | null, len: number, last: any, map: Map<number, any> }} */
+let fcRowMapCache = { rows: null, len: -1, last: null, map: new Map() };
 function fcRowFor(r) {
   // nowy wiersz (row-grow.js) jest DOPISYWANY do tej samej tablicy baseRows — sama tożsamość tablicy
   // nie wystarcza: pamięć bez nowych wierszy zostawiała wyniki formuł w arkuszu, a w tabeli puste
@@ -872,7 +882,7 @@ function fcRowFor(r) {
   // wiersz nad nagłówkiem (tytuł/KPI) — ten sam obiekt, który trzyma widok zaznaczenia i edytor
   if (typeof swbSelView === "function" && typeof currentHeaderRow === "number" && r < currentHeaderRow - 1) {
     const view = swbSelView();
-    for (let i = 0; i < (view?.preCount || 0); i++) if (view.rows[i].rowIndex0 === r) return view.rows[i];
+    if (view) for (let i = 0; i < (view.preCount || 0); i++) if (view.rows[i].rowIndex0 === r) return view.rows[i];
   }
   return null;
 }
@@ -881,7 +891,7 @@ function fcRefreshRow(sheet, r, c) {
   const row = fcRowFor(r);
   const col = c - currentStartCol;
   if (!row || col < 0 || !Array.isArray(row.values) || col >= row.values.length) return false;
-  const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
+  const cell = workbook?.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
   const v = cell?.v ?? null; // błąd zostaje swoim kodem („#DIV/0!”), jak po otwarciu pliku (buildRows)
   row.values[col] = v;
   if (Array.isArray(row.rawValues) && row.rawValues !== row.values) row.rawValues[col] = v;
@@ -902,7 +912,7 @@ function fcRefreshRow(sheet, r, c) {
 // nowy wypełniamy; gdy w nowym zakresie stoi coś obcego (wpis, inna formuła) — kotwica #ROZLANIE!
 // jak w Excelu, a zakres pusty. Zwraca listę komórek (poza kotwicą), których wartość się zmieniła.
 function fcSpill(sheet, r, c, cell, m) {
-  const ws = workbook.Sheets[sheet];
+  const ws = workbook?.Sheets[sheet];
   const enc = (rr, cc) => XLSX.utils.encode_cell({ r: rr, c: cc });
   let old;
   try { old = cell.F ? XLSX.utils.decode_range(cell.F) : { s: { r, c }, e: { r, c } }; } catch { old = { s: { r, c }, e: { r, c } }; }
@@ -1190,7 +1200,7 @@ function fcSentSpec(cell, entry) {
 }
 // Lista z formuły, której Worker nie liczy: jej pozycje idą do niego jako zwykłe wartości.
 function fcSpillIsFrozen(sheet, cell) {
-  const a = workbook.Sheets[sheet][cell._spill];
+  const a = workbook?.Sheets[sheet][cell._spill];
   return !!a && !!fcIndex && fcIsFrozenFormula(a, fcIndex.entries.get(`${sheet}\u0000${cell._spill}`));
 }
 
@@ -1563,7 +1573,7 @@ function fcFinishInJs(idx) {
     if (e.inexact) loose.push(key);
     if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
     seeds.push(key);
-    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
     const mine = pendingEdits[e.sheet] && pendingEdits[e.sheet][e.ref];
     if (cell && !cell.F && mine && mine.f && FC.isSpillFormula(e.ast)) { // wpisana lista, np. FILTRUJ z progiem z AGREGUJ
       cell.F = `${e.ref}:${e.ref}`;
@@ -1579,13 +1589,13 @@ function fcFinishInJs(idx) {
   const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
   textBefore.forEach((v, key) => {
     const e = idx.entries.get(key);
-    if (workbook.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker formatuje inaczej: od teraz dostaje gotowy tekst
+    if (workbook?.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker formatuje inaczej: od teraz dostaje gotowy tekst
   });
   let onlyWorker = false, looseWorker = false;
   let stale = [];
   keys.forEach((key) => {
     const e = idx.entries.get(key);
-    const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+    const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
     if (!cell || !cell.f) return;
     if (e.ok) fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
     if (!fcIsFrozenFormula(cell, e)) {
@@ -1595,13 +1605,13 @@ function fcFinishInJs(idx) {
     } else if (e.ok && e.sent !== fcSpecKey(fcStaticValueSpec(cell))) stale.push([e.sheet, e.r, e.c]);
   });
   done.spillTouched.forEach(([sheet, r, c]) => {
-    const cell = workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
+    const cell = workbook?.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
     if (cell && (cell.f || !cell._spill || !fcSpillIsFrozen(sheet, cell))) return;
     stale.push([sheet, r, c]);
     onlyWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
   });
   // „354,625” z TEKST() Worker przeczytałby jako 354625. Dla samego ADR.POŚR zostaje więc jego własny tekst, z kropką.
-  if (!onlyWorker && looseWorker) stale = stale.filter(([sheet, r, c]) => !FC_PL_NUM_TEXT.test(String(workbook.Sheets[sheet][XLSX.utils.encode_cell({ r, c })].v)));
+  if (!onlyWorker && looseWorker) stale = stale.filter(([sheet, r, c]) => !FC_PL_NUM_TEXT.test(String(workbook?.Sheets[sheet][XLSX.utils.encode_cell({ r, c })].v)));
   if (onlyWorker || looseWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
   return { ...done, again: onlyWorker || looseWorker ? stale.map((x) => x.join("\u0000")) : [] };
 }
@@ -1674,6 +1684,7 @@ function fcRunWasmEvalNow(wb, idx, run) {
 }
 
 // ── przeliczenie ────────────────────────────────────────────────────────────
+/** @type {Set<string> | null} */
 let fcPending = null; // Set "arkusz\u0000r\u0000c"
 let fcRecalcing = false;
 let fcUncachedOnly = false; // true = wyłącznie przeliczenie brakujących <v> po otwarciu pliku
@@ -1684,7 +1695,6 @@ function swbFormulaTouched(sheet, r, c) {
   if (!FC || fcRecalcing) return;
   fcUncachedOnly = false;
   if (fcWasmWb === workbook) fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c });
-/** @type {Set<string> | null} */
   if (!fcPending) {
     fcPending = new Set();
     queueMicrotask(fcFlush);
@@ -1695,6 +1705,7 @@ function swbFormulaTouched(sheet, r, c) {
 
 // Przelicz same te formuły (i ich zależne) — np. po usunięciu arkusza odwołania w pliku są już „#REF!”,
 // a w komórce została stara wartość (sheet-ops-ui.js). keys = ["arkusz\u0000A1", …]
+/** @type {string[] | null} */
 let fcForce = null;
 function swbFormulaRecalcCells(keys, opts = {}) {
   if (!FC || !keys || !keys.length) return;
@@ -1705,12 +1716,12 @@ function swbFormulaRecalcCells(keys, opts = {}) {
     fcPending = new Set();
     queueMicrotask(fcFlush);
     if (typeof cfRepaintAfterEdit === "function") queueMicrotask(cfRepaintAfterEdit);
-/** @type {string[] | null} */
   }
 }
 
 // Przelicz wszystkie formuły skoroszytu (otwarcie pliku z fullCalcOnLoad, przywrócona wersja robocza).
 let fcForceAll = false;
+/** @type {string[] | null} */
 let fcAllUnlessWasm = null; // klucze formuł bez wyniku: tylko one, gdyby pełne przeliczenie miało budzić Workera
 function swbFormulaRecalcAll() {
   if (!FC || typeof workbook === "undefined" || !workbook) return;
@@ -1721,7 +1732,6 @@ function swbFormulaRecalcAll() {
     queueMicrotask(fcFlush);
     if (typeof cfRepaintAfterEdit === "function") queueMicrotask(cfRepaintAfterEdit);
   }
-/** @type {string[] | null} */
 }
 
 // Komórki zmieniono poza zwykłą edycją (przywrócona wersja robocza) — indeks od zera i wszystko od nowa.
@@ -1742,7 +1752,7 @@ function swbFormulaIsSpill(f) {
 // przeliczeniu. null = brak <calcPr> (pliki ze skryptów; starsze wersje aplikacji nic tam nie dopisywały):
 // nie wiadomo, więc liczymy jak Excel, ale tylko naszym silnikiem — bez budzenia Workera przy otwarciu.
 function fcFileWantsRecalc() {
-  const cp = workbook.Workbook && workbook.Workbook.CalcPr;
+  const cp = workbook?.Workbook && workbook?.Workbook.CalcPr;
   return cp ? /^(1|true)$/i.test(String(cp.fullCalcOnLoad)) : null;
 }
 
@@ -1769,6 +1779,7 @@ function fcMarkUncomputed(/** @type {any} */ cell, /** @type {string} */ ref) {
   if (!FC_CATCHES_ERRORS.test(cell.f) && fcMissingFns([...FC.unboundFunctionsOf(p.ast)].filter((n) => !FC.isEngineSupported(n)), cell.f).length) fcStore(cell, FC.ERR["#NAME?"]);
   else Object.assign(cell, { t: "s", v: "", w: t("formulaExcelWillCalc") });
 }
+/** @type {{ wb: SwbWorkbook, list: any[] } | null} */
 let fcFileSpills = null; // { wb, list: [{ sheet, ref, F }] } — zakresy tablic zapisane w pliku
 function swbFormulaRecalcUncached() {
   if (!FC || typeof workbook === "undefined" || !workbook) return 0;
@@ -1779,7 +1790,6 @@ function swbFormulaRecalcUncached() {
     const ws = workbook.Sheets[name];
     if (!ws) continue;
     for (const ref in ws) {
-/** @type {{ wb: SwbWorkbook, list: any[] } | null} */
       if (ref.charCodeAt(0) === 33) continue;
       const cell = ws[ref];
       if (!cell || !cell.f) continue;
@@ -1844,7 +1854,7 @@ function fcSaveEdits(edits) {
     }
   };
   fcIndex.entries.forEach((e, key) => {
-    const ws = workbook.Sheets[e.sheet];
+    const ws = workbook?.Sheets[e.sheet];
     const cell = ws && ws[e.ref];
     if (!cell || !cell.f || !cell._calc) return;
     const pe = edits[e.sheet] && edits[e.sheet][e.ref];
@@ -1922,7 +1932,7 @@ function fcTopoOrder(keys, idx) {
   // rozlane wyniki: kto czyta komórkę listy, czeka na jej kotwicę
   const spills = [];
   if (idx.spills && idx.spills.size) nodes.forEach((n) => {
-    const cell = idx.spills.has(n.key) && workbook.Sheets[n.e.sheet][n.e.ref];
+    const cell = idx.spills.has(n.key) && workbook?.Sheets[n.e.sheet][n.e.ref];
     if (cell && cell.F) { try { const g = XLSX.utils.decode_range(cell.F); spills.push({ n, g }); } catch { /* zły zakres */ } }
   });
   const nextDep = (n) => {
@@ -1978,7 +1988,7 @@ function fcEvalOrder(order, idx, { screen = false } = {}) {
   // bo każda formuła budowała od nowa ten sam zakres komórka po komórce)
   fcContext(currentSheetName, 0, 0);
   const matrixCache = FC.makeMatrixCache ? FC.makeMatrixCache() : null;
-  fcBaseCtx.matrixCache = matrixCache;
+  if (fcBaseCtx) fcBaseCtx.matrixCache = matrixCache;
   try {
     // kolejność jest topologiczna, więc zwykle wystarcza jeden przebieg; następne tylko dla formuł, których
     // zależności nie znamy do końca (ADR.POŚR, PRZESUNIĘCIE, nazwy z formułą) albo które się rozlewają
@@ -1988,7 +1998,7 @@ function fcEvalOrder(order, idx, { screen = false } = {}) {
       for (const key of order) {
         const e = idx.entries.get(key);
         if (!e || !e.ok || !e.ast) continue;
-        const cell = workbook.Sheets[e.sheet] && workbook.Sheets[e.sheet][e.ref];
+        const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
         if (!cell || !cell.f) continue;
         if (e.unresolved && fcHasSavedResult(cell, e)) continue; // nie umiemy policzyć — zapisany wynik zostaje
         let v;
@@ -2097,7 +2107,7 @@ function fcFlush() {
     if (exitedWasm) {
       const ref = XLSX.utils.encode_cell({ r: +r, c: +c });
       const selfKey = `${sheet}\u0000${ref}`;
-      const selfCell = workbook.Sheets[sheet] && workbook.Sheets[sheet][ref];
+      const selfCell = workbook?.Sheets[sheet] && workbook?.Sheets[sheet][ref];
       if (selfCell && selfCell.f && selfCell.w === "" && idx.entries.has(selfKey) && !seen.has(selfKey)) {
         seen.add(selfKey);
         queue.push(selfKey);
@@ -2108,7 +2118,7 @@ function fcFlush() {
     if (idx.spills) idx.spills.forEach((key) => {
       if (seen.has(key)) return;
       const e = idx.entries.get(key);
-      const cell = e && e.sheet === sheet && workbook.Sheets[sheet] && workbook.Sheets[sheet][e.ref];
+      const cell = e && e.sheet === sheet && workbook?.Sheets[sheet] && workbook?.Sheets[sheet][e.ref];
       const span = cell && (cell._spillWant || cell.F);
       if (!span) return;
       try {
@@ -2182,9 +2192,9 @@ function fcMissingFns(names, text) {
   const up = String(text).toUpperCase();
   const bad = names.filter((n) => FC.isLikelyTypo(n) && !n.startsWith("_XL") && !up.includes(`_XLFN.${n}(`) && !up.includes(`_XLWS.${n}(`));
   if (!bad.length || /\.xlsm$/i.test(currentFileName || "")) return [];
-  const defined = new Set(((workbook.Workbook && workbook.Workbook.Names) || []).map((/** @type {any} */ x) => String(x.Name).toUpperCase()));
-  const inFile = (/** @type {string} */ n) => workbook.SheetNames.some((/** @type {string} */ sn) => {
-    const ws = workbook.Sheets[sn];
+  const defined = new Set(((workbook?.Workbook && workbook?.Workbook.Names) || []).map((/** @type {any} */ x) => String(x.Name).toUpperCase()));
+  const inFile = (/** @type {string} */ n) => workbook?.SheetNames.some((/** @type {string} */ sn) => {
+    const ws = workbook?.Sheets[sn];
     const own = pendingEdits[sn] || {};
     return Object.keys(ws || {}).some((ref) => ws[ref] && ws[ref].f && !/^[ez]$/.test(ws[ref].t) && ws[ref].v !== "" && !(own[ref] && own[ref].f) && String(ws[ref].f).toUpperCase().includes(`${n}(`));
   });
@@ -2258,6 +2268,7 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
     const prevF = anchor.F;
     if (!prevF || prevF.split(":")[0] !== ref) anchor.F = `${ref}:${ref}`;
     swbFormulaCellChanged(currentSheetName, ref); // indeks: kotwica rozlania (e.spill)
+    /** @type {any[][] | null} */
     let m = null;
     try { m = swbFormulaForFile(() => FC.evaluateArray(ast, fcContext(currentSheetName, r, c))); } catch { m = null; }
     if (m && m !== FC.UNSUPPORTED) {
@@ -2268,7 +2279,6 @@ function swbFormulaCommitAt(rowIndex0, col, text, { silent = false } = {}) {
         spans.forEach((g) => { for (let rr = g.s.r; rr <= g.e.r; rr++) for (let cc = g.s.c; cc <= g.e.c; cc++) if (rr !== r || cc !== c) undoCaptureCell(rr, cc - currentStartCol); });
       }
       const res = fcSpill(currentSheetName, r, c, anchor, m);
-    /** @type {any[][] | null} */
       let rebuild = false;
       res.changed.forEach(([rr, cc]) => {
         if (!fcRefreshRow(currentSheetName, rr, cc)) rebuild = true;
@@ -2397,7 +2407,7 @@ function fcTotalNode(n, sheet, r, c, depth) {
   if (SWB_TOTAL_WRAP.has(n.name)) return go(n.args[0]);
   const plain = SWB_TOTAL_PLAIN.has(n.name);
   if (!plain && !SWB_TOTAL_COND.has(n.name)) return false;
-  const ws = workbook.Sheets[sheet];
+  const ws = workbook?.Sheets[sheet];
   const deps = fcDepsOf(n, sheet, r, c);
   const own = fcOwnColumnDeps(deps, sheet, r, c);
   // liczby spoza podsumowań w podanym zakresie: → null, gdy zakres za duży, żeby to stwierdzić
@@ -2438,6 +2448,7 @@ const fcOwnColumnDeps = (deps, sheet, r, c) => deps.filter((d) => d.sheet === sh
 // Podsumowania bieżącego arkusza naraz (klucz: wiersz * 16384 + kolumna), liczone raz na zmianę danych — profile
 // kolumn pytają o każdą liczbę przy każdym filtrze. Podsumowanie zaczyna się od funkcji zbierającej, więc zwykłe
 // formuły (60 tys. =C2*0,23) sprawdzamy tylko w wierszach i kolumnach, w których już jakieś znaleziono.
+/** @type {{ ws: any, stamp: number, rows: any[] | null, n: number, set: Set<any> }} */
 let fcTotalSet = { ws: null, stamp: -1, rows: null, n: -1, set: new Set() };
 function swbTotalCells() {
   const ws = workbook && workbook.Sheets[currentSheetName];
@@ -2448,7 +2459,6 @@ function swbTotalCells() {
   const inRow = new Set();
   const inCol = new Set();
   const rest = [];
-/** @type {{ ws: any, stamp: number, rows: any[] | null, n: number, set: Set<any> }} */
   const ask = (/** @type {number} */ r, /** @type {number} */ c) => {
     if (!swbIsTotalCell(currentSheetName, r, c)) return;
     set.add(r * 16384 + c);

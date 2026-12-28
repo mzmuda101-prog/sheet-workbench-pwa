@@ -35,7 +35,8 @@ const swbSpill = (() => {
   // domyślnej siatki Excela. To samo dotyczy daty wyglądającej jak liczba („2026”, „13”, „9,2026”).
   const NUMBER_LIKE_RE = /^\d+(?:[.,]\d+)?$/;
   const MAX_REACH = 4000; // px — dalej i tak nikt nie czyta jednej linii
-  let widths = null; // szerokości kolumn widoku (px), indeks = data-col-index
+  /** @type {number[]} */
+  let widths = []; // szerokości kolumn widoku (px), indeks = data-col-index
   let fontPx = 13;
   let raf = 0;
   let fullPending = false;       // przelicz wszystkie wiersze
@@ -46,7 +47,7 @@ const swbSpill = (() => {
     if (!guide) return false;
     widths = [];
     for (const th of guide.children) {
-      const i = parseInt(/** @type {HTMLElement} */ (th).dataset.colIndex, 10);
+      const i = parseInt(/** @type {HTMLElement} */ (th).dataset.colIndex ?? "", 10);
       if (Number.isFinite(i)) widths[i] = th.getBoundingClientRect().width;
     }
     // litery nie mają data-col-index? — pozycja w rzędzie (0 = narożnik)
@@ -112,7 +113,7 @@ const swbSpill = (() => {
   const ctx2d = document.createElement("canvas").getContext("2d");
   /** @type {Map<string, { font: string, fs: number, padX: number, hashW: number }>} */
   const hashStyleCache = new Map();
-  function hashMetricsOf(td) {
+  function hashMetricsOf(td, /** @type {CanvasRenderingContext2D} */ ctx2d) {
     const padCls = td.classList.contains("cell-narrow") ? "n" : td.classList.contains("cell-tight") ? "t" : "d";
     const pre = td.classList.contains("pre-cell") ? "1" : "0";
     const tr = td.parentElement;
@@ -152,7 +153,7 @@ const swbSpill = (() => {
     for (let k = 1; k < td.colSpan; k++) w += widths[i + k] || 0;
     const scale = parseFloat(td.style.getPropertyValue("--cell-font-scale")) || 1;
     if (text.length * fontPx * Math.max(1, scale) * 0.62 <= w - 6) return ""; // tani szacunek: na pewno się mieści
-    const m = hashMetricsOf(td);
+    const m = hashMetricsOf(td, ctx2d);
     ctx2d.font = m.font;
     const inner = w - m.padX;
     const textW = ctx2d.measureText(text).width;
@@ -214,9 +215,10 @@ const swbSpill = (() => {
     }
   }
 
-  let zoomCache = null;
+  /** @type {string} */
+  let zoomCache = "";
   function getComputedStyleZoom() {
-    if (zoomCache === null) zoomCache = getComputedStyle(tableEl).getPropertyValue("--table-zoom") || "1";
+    if (!zoomCache) zoomCache = getComputedStyle(tableEl).getPropertyValue("--table-zoom") || "1";
     return zoomCache;
   }
 
@@ -236,10 +238,10 @@ const swbSpill = (() => {
   function runAll() {
     raf = 0;
     const full = fullPending;
-    const rows = full ? null : [...pendingRows];
+    const rows = full ? [] : [...pendingRows];
     fullPending = false;
     pendingRows.clear();
-    if (!widths && !measure()) return;
+    if (!widths.length && !measure()) return;
     const opts = context();
     if (full) {
       for (const tr of tableEl.querySelectorAll("tbody > tr[data-row-key], thead > tr.pre-row[data-row-key]")) {
@@ -263,8 +265,8 @@ const swbSpill = (() => {
   }
   // nowy układ kolumn (render, zoom, zmiana szerokości, obrót ekranu) → zmierz od nowa
   function invalidate() {
-    widths = null;
-    zoomCache = null;
+    widths = [];
+    zoomCache = "";
     hashStyleCache.clear();
     schedule();
   }

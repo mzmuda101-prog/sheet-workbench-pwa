@@ -83,10 +83,11 @@ function undoCaptureCell(rowIndex0, colIndex0) {
     queueMicrotask(undoCloseStep);
   }
   const step = undoOpenStep;
-  if (step.sheet !== currentSheetName || step.seen.has(cellRef)) return; // liczy się PIERWSZY stan „przed"
+  const seen = (step.seen ??= new Set());
+  if (step.sheet !== currentSheetName || seen.has(cellRef)) return; // liczy się PIERWSZY stan „przed"
   // edycja w wierszach danych nie przestawia wierszy (table.js); nagłówek i wiersze nad nim się nie liczą
   if (rowIndex0 >= currentHeaderRow && typeof swbHoldRowOrder === "function") swbHoldRowOrder();
-  step.seen.add(cellRef);
+  seen.add(cellRef);
   if (!step.rowMap) step.rowMap = undoRowMap();
   const ch = { cellRef, rowIndex0, col: colIndex0, snap: undoSnapshot(step.sheet, cellRef, rowIndex0, colIndex0, step.rowMap) };
   if (undoAutoDepth > 0) ch.auto = true;
@@ -173,8 +174,8 @@ function undoApplyStep(step) {
   }
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
-  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
   /** @type {SwbUndoStep} */
+  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
@@ -231,7 +232,7 @@ let undoTrialOn = false; // nowy wiersz nie rozszerza wtedy tabel ani nie pokazu
 function undoTrial(write, read) {
   undoCloseStep(); // wcześniejsze zmiany z tego zadania to osobny krok
   const undo = undoStack, redo = redoStack;
-  const sheet = workbook.Sheets[currentSheetName], ref = sheet["!ref"];
+  const sheet = workbook?.Sheets[currentSheetName], ref = sheet["!ref"];
   undoStack = [];
   undoTrialOn = true;
   try {

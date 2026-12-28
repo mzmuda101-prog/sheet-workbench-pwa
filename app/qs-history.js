@@ -134,10 +134,10 @@ async function swbSaveCurrentView() {
 
 function swbApplySavedView(view, ctx) {
   const res = applyViewState(view.vs);
-  if (!res.ok) { toast(t("viewsBlocked", { name: view.name, why: res.problems.join(" ") }), "warning"); return; }
+  if (!res.ok) { toast(t("viewsBlocked", { name: view.name, why: (res.problems || []).join(" ") }), "warning"); return; }
   if (ctx) hideQsLive(ctx);
   const loc = typeof currentLang !== "undefined" && currentLang === "en" ? "en-US" : "pl-PL";
-  toast(t("viewsApplied", { name: view.name, shown: res.shown.toLocaleString(loc), total: baseRows.length.toLocaleString(loc) }), "success");
+  toast(t("viewsApplied", { name: view.name, shown: (res.shown ?? 0).toLocaleString(loc), total: baseRows.length.toLocaleString(loc) }), "success");
 }
 
 function swbViewRow(ctx, view) {

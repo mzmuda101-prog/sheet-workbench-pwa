@@ -130,7 +130,7 @@ const swbGrow = (() => {
     if (!ref) return xml;
     const grownRef = growRange(ref[1], g);
     if (grownRef === ref[1]) return xml;
-    const colsGrew = colsOn(g) && CELL_RE.exec(grownRef.split(":")[1])[2] !== CELL_RE.exec(ref[1].split(":")[1])[2];
+    const colsGrew = colsOn(g) && CELL_RE.exec(grownRef.split(":")[1])?.[2] !== CELL_RE.exec(ref[1].split(":")[1])?.[2];
     let out = xml.slice(0, root.index) + growAttr(tag, "ref", g) + xml.slice(root.index + tag.length);
     out = out.replace(/<(?:\w+:)?autoFilter\s[^>]*>/, (t) => growAttr(t, "ref", g));
     if (colsGrew) {

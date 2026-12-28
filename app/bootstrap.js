@@ -114,7 +114,7 @@ if (monthlySummaryEl) {
     if (!chip) return;
     e.stopPropagation();
     const stateKey = dateChip ? "dateCols" : "measureCols";
-    const idx = parseInt(chip.dataset[dateChip ? "monthlyDatecol" : "monthlyMeasurecol"], 10);
+    const idx = parseInt(chip.dataset[dateChip ? "monthlyDatecol" : "monthlyMeasurecol"] ?? "", 10);
     const cur = Array.isArray(monthlySummaryState[stateKey]) ? monthlySummaryState[stateKey].slice() : [];
     const pos = cur.indexOf(idx);
     if (pos >= 0) { if (cur.length > 1) cur.splice(pos, 1); } // zostaw co najmniej jedną
@@ -474,7 +474,7 @@ document.addEventListener("click", (e) => {
     document.body.classList.remove("drag-active");
     if (e.defaultPrevented || !hasFiles(e)) return;
     e.preventDefault();
-    const file = e.dataTransfer.files[0];
+    const file = e.dataTransfer?.files[0];
     if (!file) return;
     if (typeof confirmReloadWithUnsaved === "function" && typeof hasUnsavedChanges !== "undefined" && hasUnsavedChanges && !(await confirmReloadWithUnsaved())) return;
     handleFile(file).then((ok) => { if (ok) openDefaultSheet(); });
@@ -493,7 +493,7 @@ dropZone.addEventListener("dragleave", () => {
 dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropZone.classList.remove("dragover");
-  const file = e.dataTransfer.files[0];
+  const file = e.dataTransfer?.files[0];
   // drag-drop nie daje uchwytu FSA → zapis przez picker / pobranie; arkusz otwiera się od razu
   handleFile(file).then((ok) => { if (ok) openDefaultSheet(); });
 });

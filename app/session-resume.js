@@ -46,7 +46,7 @@ const swbSessionResume = (() => {
   const tableReady = () => typeof currentDisplayModel !== "undefined" && currentDisplayModel && currentDisplayModel.rows && !!currentSheetName;
 
   async function jumpTo(rec) {
-    if (rec.sheet && rec.sheet !== currentSheetName && workbook.Sheets[rec.sheet] && typeof sheetSelect !== "undefined" && sheetSelect) {
+    if (rec.sheet && rec.sheet !== currentSheetName && workbook?.Sheets[rec.sheet] && typeof sheetSelect !== "undefined" && sheetSelect) {
       sheetSelect.value = rec.sheet;
       loadBtn.click();
       await waitFor(() => currentSheetName === rec.sheet && tableReady());
@@ -59,7 +59,7 @@ const swbSessionResume = (() => {
     if (!rec || !rec.sheet) return;
     if (!(await waitFor(tableReady))) return;
     if (fileKey !== key) return; // w międzyczasie inny plik
-    if (!workbook.Sheets[rec.sheet]) return;
+    if (!workbook?.Sheets[rec.sheet]) return;
     const sameSheet = rec.sheet === currentSheetName;
     if (sameSheet && (!rec.ref || rec.ref === currentRef())) return; // i tak jesteśmy w tym miejscu
     const multi = (workbook.SheetNames || []).length > 1;

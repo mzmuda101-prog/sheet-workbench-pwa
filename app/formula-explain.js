@@ -33,9 +33,9 @@ function swbExplainHeader(sheet, c) {
 
 function swbExplainCriterion(node, describe) {
   if (node.t !== "str") return `warunek ${describe(node)}`;
-  const m = String(node.v).match(/^(<>|>=|<=|=|>|<)?(.*)$/);
-  const op = m[1] || "=";
-  const val = m[2];
+  const m = String(node.v).match(/^(<>|>=|<=|=|>|<)/);
+  const op = m ? m[1] : "=";
+  const val = String(node.v).slice(m ? op.length : 0); // także z nową linią w środku
   const shown = /^-?\d+([.,]\d+)?$/.test(val) ? val : `„${val}”`;
   if (val === "" && op === "=") return "jest puste";
   if (val === "" && op === "<>") return "nie jest puste";
@@ -291,7 +291,7 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
     }
     // liczba w zakresie dat (1970–2100) w kolumnie o „datowej” nazwie → data, nie numer seryjny
     const dateLike = typeof value === "number" && value > 25569 && value < 73051 && /dat|^od$|^do$|start|koniec|termin|date|from|to$/i.test(x.header || "");
-    const shown = dateLike ? new Date(Math.round((value - 25569) * 86400000)).toISOString().slice(0, 10) : swbExplainValue(value);
+    const shown = dateLike ? new Date(Math.round((Number(value) - 25569) * 86400000)).toISOString().slice(0, 10) : swbExplainValue(value);
     return { addr: x.addr, header: x.kind.startsWith("sref") ? "" : x.header, value: single ? shown : null };
   });
   return { ok: true, ast, sentence, steps, refs, result: result == null ? null : swbExplainValue(result), unknown, selfRef };
@@ -302,12 +302,12 @@ function swbExplainFormula(text, { sheet = currentSheetName, r = 0, c = 0 } = {}
 let swbExplainDialog = null;
 function swbExplainEnsureDialog() {
   if (swbExplainDialog) return swbExplainDialog;
-  swbExplainDialog = document.createElement("dialog");
-  swbExplainDialog.className = "lai-dialog fx-explain-dialog";
-  swbExplainDialog.setAttribute("aria-labelledby", "fxExplainTitle");
-  swbExplainDialog.addEventListener("click", (e) => { if (e.target === swbExplainDialog) swbExplainDialog.close(); });
-  document.body.appendChild(swbExplainDialog);
-  return swbExplainDialog;
+  const dlg = swbExplainDialog = document.createElement("dialog");
+  dlg.className = "lai-dialog fx-explain-dialog";
+  dlg.setAttribute("aria-labelledby", "fxExplainTitle");
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  document.body.appendChild(dlg);
+  return dlg;
 }
 
 function swbExplainRender(box, formula, info) {
@@ -466,7 +466,7 @@ async function swbWriteFormula(description, target, { allowAi = true } = {}) {
   if (!formula) return { error: t("fxWriteNoFormula") };
   const info = swbExplainFormula(formula, { sheet: currentSheetName, r: target.r, c: target.c });
   if (!info.ok) return { error: t("fxExplainSyntax", { msg: info.error }), formula };
-  if (info.unknown.length) return { error: t("fxExplainUnknown", { fns: info.unknown.join(", ") }), formula };
+  if (info.unknown?.length) return { error: t("fxExplainUnknown", { fns: info.unknown.join(", ") }), formula };
   if (info.selfRef) return { error: t("fxExplainSelfRef"), formula };
   const lang = typeof currentLang === "string" ? currentLang : "pl";
   return { formula: "=" + FormulaEngine.serialize(info.ast, { lang }), info, source: tpl ? "rule" : "ai" };

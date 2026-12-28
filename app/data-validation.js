@@ -182,8 +182,8 @@ function dvResolveValues(rule, defaultSheet) {
 // Publiczny lookup: zwróć regułę listy dla komórki (r,c absolutne w arkuszu) albo null.
 // { values:[…], mode:"stop"|"warning"|"info", allowBlank:bool }.
 function getCellDataValidation(sheetName, r, c) {
-  if (!dvRulesBySheet || !dvRulesBySheet.has(sheetName)) return null;
-  const rules = dvRulesBySheet.get(sheetName);
+  const rules = dvRulesBySheet?.get(sheetName);
+  if (!rules) return null;
   for (const rule of rules) {
     if (rule.type !== "list") continue;
     const hit = rule.ranges.some((rg) => r >= rg.s.r && r <= rg.e.r && c >= rg.s.c && c <= rg.e.c);
@@ -199,12 +199,12 @@ function getCellDataValidation(sheetName, r, c) {
 /** @param {any} bytes @param {any} wb @param {any} [wasmMeta] */
 async function buildDataValidations(bytes, wb, wasmMeta = null) {
   dvRulesBySheet = null;
-  dvNameRefs = new Map();
+  const refs = dvNameRefs = new Map();
   if (!wb) return;
   try {
     const names = wb.Workbook && wb.Workbook.Names;
     if (Array.isArray(names)) {
-      names.forEach((n) => { if (n && n.Name && n.Ref && !dvNameRefs.has(n.Name)) dvNameRefs.set(n.Name, n.Ref); });
+      names.forEach((n) => { if (n && n.Name && n.Ref && !refs.has(n.Name)) refs.set(n.Name, n.Ref); });
     }
     // Szybki tor z jednego przebiegu Rust/WASM (bez ponownego JSZip.loadAsync na głównym wątku).
     if (wasmMeta && typeof wasmMeta === "object") {
@@ -265,8 +265,7 @@ function addManualDvRule(sheetName, values, colIdx, startColOffset, mode, colNam
     _colName: colName || "",
   };
   if (!dvRulesBySheet) dvRulesBySheet = new Map();
-  if (!dvRulesBySheet.has(sheetName)) dvRulesBySheet.set(sheetName, []);
-  const arr = dvRulesBySheet.get(sheetName);
+  const arr = dvRulesBySheet.get(sheetName) || [];
   // Usuń poprzednią ręczną regułę dla tej samej kolumny (replace).
   const kept = arr.filter((r) => !(r._manual && r.ranges[0]?.s.c === absCol));
   kept.push(rule);
@@ -277,16 +276,15 @@ function addManualDvRule(sheetName, values, colIdx, startColOffset, mode, colNam
 // Zwróć listę ręcznych reguł dla arkusza jako { colIdx, colName(?), mode }[].
 // colName jest ustawiany przez wywołującego lub brak.
 function getDvManualRules(sheetName) {
-  if (!dvRulesBySheet || !dvRulesBySheet.has(sheetName)) return [];
-  return dvRulesBySheet.get(sheetName)
+  return (dvRulesBySheet?.get(sheetName) || [])
     .filter((r) => r._manual)
     .map((r) => ({ colIdx: r.ranges[0]?.s.c ?? -1, colName: r._colName || `kol.${(r.ranges[0]?.s.c ?? 0) + 1}`, mode: r.mode }));
 }
 
 // Usuń ręczne reguły DV dla danego arkusza i kolumny (lub wszystkie jeśli absCol=-1).
 function removeManualDvRule(sheetName, absCol) {
-  if (!dvRulesBySheet || !dvRulesBySheet.has(sheetName)) return;
-  const arr = dvRulesBySheet.get(sheetName);
+  const arr = dvRulesBySheet?.get(sheetName);
+  if (!dvRulesBySheet || !arr) return;
   const filtered = absCol === -1
     ? arr.filter((r) => !r._manual)
     : arr.filter((r) => !(r._manual && r.ranges[0]?.s.c === absCol));

@@ -261,7 +261,7 @@ function swbHeaderTab(col, step, start) {
 }
 function swbHeaderEnter(start) {
   scheduleViewRefresh({ sync: true });
-  const first = currentDisplayModel.rows[0];
+  const first = currentDisplayModel?.rows[0];
   if (first) setFocusedCell(getRowSelectionKey(first), start, { scroll: true });
   else swbRowGrow.addDraft({ col: start });
 }

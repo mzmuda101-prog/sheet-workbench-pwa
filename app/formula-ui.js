@@ -134,27 +134,27 @@ let swbFormulaKeepsArrow = () => false;
     const cell = refFromTd(td);
     if (!cell) return;
     const pos = input.selectionStart ?? input.value.length;
-    const continuing = point && point.input === input && pos === point.end;
-    if (!continuing && !insertable(input.value.slice(0, pos))) return;
+    const last = point && point.input === input && pos === point.end ? point : null; // dalszy ciąg tego samego wskazania
+    if (!last && !insertable(input.value.slice(0, pos))) return;
     e.preventDefault();
     e.stopPropagation();
     swbFormulaPointingUntil = Date.now() + 600;
     swallowClick = true;
     let text = XLSX.utils.encode_cell(cell);
     let start = pos;
-    if (continuing) {
-      start = point.start;
-      if (e.shiftKey && point.anchor) {
-        const a = point.anchor;
+    if (last) {
+      start = last.start;
+      if (e.shiftKey && last.anchor) {
+        const a = last.anchor;
         const r1 = Math.min(a.r, cell.r), r2 = Math.max(a.r, cell.r), c1 = Math.min(a.c, cell.c), c2 = Math.max(a.c, cell.c);
         text = r1 === r2 && c1 === c2 ? text : `${XLSX.utils.encode_cell({ r: r1, c: c1 })}:${XLSX.utils.encode_cell({ r: r2, c: c2 })}`;
       }
     }
     const v = input.value;
-    const endOld = continuing ? point.end : pos;
+    const endOld = last ? last.end : pos;
     const next = v.slice(0, start) + text + v.slice(endOld);
     setInput(input, next, start + text.length);
-    point = { input, start, end: start + text.length, anchor: continuing && e.shiftKey ? point.anchor : cell };
+    point = { input, start, end: start + text.length, anchor: last && e.shiftKey ? last.anchor : cell };
     td.classList.add("fx-pointed");
     setTimeout(() => td.classList.remove("fx-pointed"), 500);
     setTimeout(() => input.focus(), 0);
@@ -427,7 +427,7 @@ let swbFormulaKeepsArrow = () => false;
   // Klawisze listy idą PRZED obsługą edytora (Enter/Tab zatwierdzałyby komórkę).
   document.addEventListener("keydown", (e) => {
     if (box.hidden || !boxInput || e.target !== boxInput || !items.length) {
-      if (!box.hidden && e.key === "Escape" && e.target === boxInput) {
+      if (!box.hidden && e.key === "Escape" && boxInput && e.target === boxInput) {
         // Sam dymek składni (bez otwartej listy autouzupełniania): schowaj dymek
         // i pozwól Esc normalnie anulować edycję formuły jednym naciśnięciem.
         dismissedState = `${boxInput.value}|${boxInput.selectionStart ?? ""}`;
@@ -469,6 +469,7 @@ let swbFormulaKeepsArrow = () => false;
       const row = getRowByKey(focusedCellState.rowKey);
       if (!td || !row) return;
       const text = swbAutoSumFormula(fn, row.rowIndex0, currentStartCol + focusedCellState.colIndex0);
+      if (!text) return;
       openCellEditor(td);
       const input = /** @type {HTMLInputElement | null} */ (td.querySelector("input.cell-editor"));
       if (!input) return;
@@ -480,10 +481,10 @@ let swbFormulaKeepsArrow = () => false;
     }
     // zakres: suma pod każdą kolumną zaznaczenia (wiersze muszą być ciągłe w arkuszu)
     const rows = [];
-    for (let i = rect.rowStart; i <= rect.rowEnd; i++) { const r = rect.model.rows[i]; if (r && Number.isFinite(r.rowIndex0)) rows.push(r.rowIndex0); }
+    for (let i = rect.rowStart; i <= rect.rowEnd; i++) { const r = rect.model?.rows[i]; if (r && Number.isFinite(r.rowIndex0)) rows.push(r.rowIndex0); }
     rows.sort((a, b) => a - b);
     if (!rows.length || rows[rows.length - 1] - rows[0] + 1 !== rows.length) { toast(t("autoSumNeedEmpty"), "info"); return; }
-    const ws = workbook.Sheets[currentSheetName];
+    const ws = workbook?.Sheets[currentSheetName];
     const below = rows[rows.length - 1] + 1;
     let added = 0;
     const name = fnLabel(fn);
@@ -654,7 +655,7 @@ let swbFormulaKeepsArrow = () => false;
         render(fxInput);
       })
       : null;
-    dlg.replaceChildren(...[head, writer, search, tabs, list, hint].filter(Boolean));
+    dlg.replaceChildren(head, ...(writer ? [writer] : []), search, tabs, list, hint);
     fill();
     if (typeof attachOverflowFade === "function") attachOverflowFade(tabs);
     return search;

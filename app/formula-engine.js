@@ -956,7 +956,7 @@
     // B1 liczy zera (sprawdzone w Excelu 2026-11-01). Puste liczy dopiero kryterium "" (tekst).
     if (crit === null || crit === undefined) return makeCriterion(0);
     const s = String(crit);
-    const m = s.match(/^(<=|>=|<>|<|>|=)?([\s\S]*)$/);
+    const m = /** @type {RegExpMatchArray} */ (s.match(/^(<=|>=|<>|<|>|=)?([\s\S]*)$/)); // wzorzec pasuje do każdego tekstu
     const op = m[1] || "=";
     const rhs = m[2];
     if (op === "=" && rhs === "" && m[1]) return (v) => v === null || v === "";
@@ -1874,7 +1874,8 @@
         continue;
       }
       if (ch === ";") { out += ch; continue; }
-      if (/^(am\/pm|a\/p)/i.test(fmt.slice(i))) { const m = /^(am\/pm|a\/p)/i.exec(fmt.slice(i))[0]; out += m; i += m.length - 1; isDate = true; continue; }
+      const ampm = /^(am\/pm|a\/p)/i.exec(fmt.slice(i));
+      if (ampm) { const m = ampm[0]; out += m; i += m.length - 1; isDate = true; continue; }
       const lower = ch.toLowerCase();
       if ((lower === "e") && (fmt[i + 1] === "+" || fmt[i + 1] === "-")) { out += "E" + fmt[i + 1]; i++; continue; } // 0,00E+00
       if (lower === "d" || lower === "m") {
@@ -2593,22 +2594,22 @@
   }
   // Jak functionsOf, ale pomija lokalne nazwy zmiennych związanych przez LET(...) i LAMBDA(...),
   // dzięki czemu wywołania np. LET(f; LAMBDA(x; x*2); f(5)) nie są mylone z nieznaną funkcją „F”.
-  function unboundFunctionsOf(ast, bound = null, acc = new Set()) {
   /** @param {any} ast @param {Set<string> | null} [bound] @param {Set<string>} [acc] */
+  function unboundFunctionsOf(ast, bound = null, acc = new Set()) {
     if (!ast || typeof ast !== "object") return acc;
     if (ast.t === "call") {
       if (!bound || !bound.has(ast.name)) acc.add(ast.name);
       if (ast.name === "LET" && ast.args.length >= 3) {
-        const next = new Set(bound || []);
         /** @type {Set<string>} */
+        const next = new Set(bound || []);
         for (let i = 0; i + 1 < ast.args.length; i += 2) {
           unboundFunctionsOf(ast.args[i + 1], next, acc);
           if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
         }
         unboundFunctionsOf(ast.args[ast.args.length - 1], next, acc);
       } else if (ast.name === "LAMBDA" && ast.args.length >= 1) {
-        const next = new Set(bound || []);
         /** @type {Set<string>} */
+        const next = new Set(bound || []);
         for (let i = 0; i < ast.args.length - 1; i++) {
           if (ast.args[i] && ast.args[i].t === "name") next.add(String(ast.args[i].v).toUpperCase());
         }
@@ -2643,8 +2644,8 @@
   const DATE_RESULT_FNS = new Set(["TODAY", "NOW", "DATE", "EDATE", "EOMONTH", "WORKDAY", "DATEVALUE"]);
   // isDateRef(odwołanie): czy komórka ma format daty. Wyrocznia Excela (2026-12-22, A2 i A3 = daty): =A2+1, =1+A2,
   // =A2, =MAX(A2:A3) dostają format daty; =A2-A3, =A2+A3, =A2*2, =JEŻELI.BŁĄD(A2+1;0) — Ogólny.
-  function resultLooksLikeDate(ast, isDateRef = null) {
   /** @param {any} ast @param {((ref: any) => boolean) | null} [isDateRef] */
+  function resultLooksLikeDate(ast, isDateRef = null) {
     let n = ast;
     while (n && n.t === "paren") n = n.a;
     if (!n) return false;

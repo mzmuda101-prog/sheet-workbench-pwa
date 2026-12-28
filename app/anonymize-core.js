@@ -625,7 +625,8 @@ const SwbAnon = (() => {
       // „Faustyna Grabowska”: żadne słowo nie jest w słowniku imion → imię = słowo bez końcówki
       // nazwiska (zwykle pierwsze: kolejność „Imię Nazwisko”)
       if (p.firstIdx < 0 && p.initialIdx < 0 && p.surnameIdx.length === 2) {
-        const [a, b] = p.surnameIdx.map((i) => p.tokens[i].replace(/[.,]$/, ""));
+        const { tokens } = p;
+        const [a, b] = p.surnameIdx.map((i) => tokens[i].replace(/[.,]$/, ""));
         const strongA = SURNAME_SUFFIX_STRONG.test(a) || knownSurname(a);
         const strongB = SURNAME_SUFFIX_STRONG.test(b) || knownSurname(b);
         const first = strongA && !strongB ? b : a;
@@ -740,7 +741,7 @@ const SwbAnon = (() => {
       const fullFirst = key.split("|")[1];
       const gender = p.gender || (fullFirst && firstGender(fullFirst)) || null;
       const tokens = p.tokens.slice();
-      if (p.firstIdx >= 0) tokens[p.firstIdx] = caseLike(p.first, fakeFirst(p.first, gender)) + tokens[p.firstIdx].slice(p.first.length);
+      if (p.firstIdx >= 0 && p.first) tokens[p.firstIdx] = caseLike(p.first, fakeFirst(p.first, gender)) + tokens[p.firstIdx].slice(p.first.length);
       if (p.initialIdx >= 0) {
         const src = tokens[p.initialIdx];
         const base = fullFirst && !fullFirst.endsWith(".") ? fakeFirst(fullFirst, gender) : fakeFirst(`ini:${src}`, gender);
@@ -1109,12 +1110,12 @@ const SwbAnon = (() => {
       for (const x of spans) { out += gap(str.slice(pos, x.start)) + x.out; pos = x.end; }
       return out + gap(str.slice(pos));
     }
-    let surnameRe = null; // poznane nazwiska z pliku — ostatnia linia obrony w śladach poza komórkami
     /** @type {RegExp | null} */
+    let surnameRe = null; // poznane nazwiska z pliku — ostatnia linia obrony w śladach poza komórkami
     const exactMap = new Map();
     const knownMap = new Map();
-    let knownRe = null;
     /** @type {RegExp | null} */
+    let knownRe = null;
     let knownStale = false; // remember() po freezeKnown() (np. autorzy notatek przy czyszczeniu zipa)
     function remember(original, replaced) {
       const k = norm(original);

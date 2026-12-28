@@ -15,7 +15,7 @@ const swbLayoutEdit = (() => {
 
   // Stan jednej pozycji (do Cofnij): ręczny rozmiar w widoku, metadane SheetJS, wpis do zapisu.
   function capture(sheet, kind, key) {
-    const ws = workbook.Sheets[sheet];
+    const ws = workbook?.Sheets[sheet];
     const own = sheet === currentSheetName;
     const i = kind === "cols" ? key - currentStartCol : key;
     const manual = own ? (kind === "cols" ? manualColumnWidths[i] : manualRowHeights[i]) : undefined;
@@ -23,7 +23,7 @@ const swbLayoutEdit = (() => {
     return { manual, meta: clone(sheetMeta(ws, kind)[key]), has: !!pend && key in pend, pending: pend ? pend[key] : undefined };
   }
   function restore(sheet, kind, key, st) {
-    const ws = workbook.Sheets[sheet];
+    const ws = workbook?.Sheets[sheet];
     const own = sheet === currentSheetName;
     const i = kind === "cols" ? key - currentStartCol : key;
     const meta = sheetMeta(ws, kind);
@@ -50,7 +50,7 @@ const swbLayoutEdit = (() => {
     const before = capture(sheet, kind, key);
     before.manual = prevManual;
     const base = kind === "cols" ? px / zoom() : px;
-    const ws = workbook.Sheets[sheet];
+    const ws = workbook?.Sheets[sheet];
     if (!pendingLayout[sheet]) pendingLayout[sheet] = { cols: {}, rows: {} };
     if (kind === "cols") {
       const width = swbLayout.pxToWidth(base);
@@ -74,7 +74,7 @@ const swbLayoutEdit = (() => {
   // Krok Cofnij/Ponów z undo.js: przywraca stan sprzed zmiany i zwraca krok odwrotny.
   function applyStep(step) {
     const { kind, key, prev } = step.layout;
-    if (!workbook.Sheets[step.sheet]) return null;
+    if (!workbook?.Sheets[step.sheet]) return null;
     const now = capture(step.sheet, kind, key);
     restore(step.sheet, kind, key, prev);
     return { workbook: step.workbook, sheet: step.sheet, changes: [], layout: { kind, key, prev: now } };

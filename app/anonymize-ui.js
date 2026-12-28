@@ -410,7 +410,7 @@ const swbAnon = (() => {
   // ── zakres → komórki ─────────────────────────────────────────────────
   function headerRow0Of(sheetName) {
     if (sheetName === currentSheetName && typeof currentHeaderRow === "number") return currentHeaderRow - 1;
-    const ws = workbook.Sheets[sheetName];
+    const ws = workbook?.Sheets[sheetName];
     try { return detectHeaderRowSimple(ws) - 1; } catch { return 0; }
   }
   // { sheets:[{name, header0, ranges:{rows:Set|null, cols:Set|null, r0,r1,c0,c1}}] } albo { err }
@@ -418,7 +418,7 @@ const swbAnon = (() => {
     if (!workbook) return { err: "noFile" };
     const out = [];
     if (st.scope === "file") {
-      workbook.SheetNames.forEach((name) => { if (workbook.Sheets[name] && workbook.Sheets[name]["!ref"]) out.push({ name, rows: null, cols: null }); });
+      workbook.SheetNames.forEach((name) => { if (workbook?.Sheets[name] && workbook?.Sheets[name]["!ref"]) out.push({ name, rows: null, cols: null }); });
       return { sheets: out };
     }
     const name = currentSheetName;
@@ -428,7 +428,7 @@ const swbAnon = (() => {
       if (!rect) return { err: "noSelection" };
       const rows = new Set();
       for (let i = rect.rowStart; i <= rect.rowEnd; i++) {
-        const row = rect.model.rows[i];
+        const row = rect.model?.rows[i];
         if (row && Number.isInteger(row.rowIndex0)) rows.add(row.rowIndex0);
       }
       const cols = new Set();
@@ -438,8 +438,8 @@ const swbAnon = (() => {
     /** @type {Set<number> | null} */
     let rows = null;
     if (st.filteredOnly && Array.isArray(viewRows)) {
-      rows = new Set();
-      viewRows.forEach((row) => { if (row && !row.isLongViewRow && Number.isInteger(row.rowIndex0)) rows.add(row.rowIndex0); });
+      const seen = rows = new Set();
+      viewRows.forEach((row) => { if (row && !row.isLongViewRow && Number.isInteger(row.rowIndex0)) seen.add(row.rowIndex0); });
     }
     /** @type {Set<number> | null} */
     let cols = null;
@@ -454,14 +454,14 @@ const swbAnon = (() => {
   // Skan: dla każdej kolumny w zakresie — nagłówek, profil, komórki (bez formuł).
   async function scan(onProgress) {
     const sc = resolveScope();
-    if (sc.err) return { err: sc.err };
+    if (!sc.sheets) return { err: sc.err };
     SwbAnon.resetLearned();
     const compiled = SwbAnon.compileRules({ terms: lines(st.rules.terms), patterns: lines(st.rules.patterns), exceptions: lines(st.rules.exceptions) });
     /** @type {Record<string, any>} */
     const result = { cols: [], cells: 0, formulas: 0, sheets: sc.sheets.length, compiled, protectedCells: new Set(), headerCells: new Set() };
     let total = 0;
     const plans = sc.sheets.map((s) => {
-      const ws = workbook.Sheets[s.name];
+      const ws = workbook?.Sheets[s.name];
       const range = XLSX.utils.decode_range(ws["!ref"]);
       const header0 = s.selection ? -1 : headerRow0Of(s.name);
       total += (range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1);
@@ -559,7 +559,7 @@ const swbAnon = (() => {
     if (reservedCache && reservedCache.wb === workbook && reservedCache.stamp === stamp && reservedCache.lang === lang) return reservedCache.out;
     const values = [];
     (workbook?.SheetNames || []).forEach((n) => {
-      const ws = workbook.Sheets[n];
+      const ws = workbook?.Sheets[n];
       if (ws) for (const ref in ws) { const c = ref.charCodeAt(0) !== 33 && ws[ref]; if (c && typeof c.v === "string") values.push(c.v); }
     });
     const out = SwbAnon.collectReservedPseudo(values, labels());
@@ -687,7 +687,7 @@ const swbAnon = (() => {
     const group = [];
     const rowMap = typeof undoRowMap === "function" ? undoRowMap() : new Map();
     for (const [sheetName, list] of bySheet) {
-      const ws = workbook.Sheets[sheetName];
+      const ws = workbook?.Sheets[sheetName];
       const isCur = sheetName === currentSheetName;
       /** @type {SwbUndoStep} */
       const step = { workbook, sheet: sheetName, changes: [] };
@@ -741,6 +741,7 @@ const swbAnon = (() => {
   // traces/noClean — warianty do testów (szukanie, który krok czyszczenia psuje plik)
   /** @returns {Promise<{ bytes: any, report: Record<string, any> | null, leakTerms?: Set<string> }>} */
   async function buildCopyBytes(plan, traces = st.traces, noClean = false, target = saveTarget()) {
+    const scanned = st.scan; // okno otwarte na nowo w trakcie składania kopii zeruje st.scan
     const merged = {};
     Object.entries(pendingEdits || {}).forEach(([sn, cells]) => { Object.assign(pendingSheetEdits(sn, merged), cells); });
     plan.changes.forEach((ch) => {
@@ -760,7 +761,7 @@ const swbAnon = (() => {
     const patched = await buildPatchedXlsx(originalFileBytes, merged, buildSheetFormulaMaps(), { layout: pendingLayout });
     if (noClean) return { bytes: patched, report: null };
     // przebiegi „w otwartym pliku”, których jeszcze nie zapisano, zostawiły ślady także dla tej kopii
-    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: st.scan.headerCells, protectedCells: st.scan.protectedCells }]);
+    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: scanned?.headerCells, protectedCells: scanned?.protectedCells }]);
   }
 
   function pendingChain(c = swbAnonPendingCleanup) {
@@ -771,8 +772,8 @@ const swbAnon = (() => {
   // Czyści po kolei każdy przebieg; ostatnia kontrola śladów szuka oryginałów ze WSZYSTKICH przebiegów.
   async function cleanChain(bytes, chain, onStep = (/** @type {any} */ _step) => {}) {
     const leakTerms = new Set(), headerCells = new Set(), protectedCells = new Set(), cutLists = new Set(), cleaned = {};
-    let out = null;
     /** @type {{ bytes: any, report: Record<string, any>, leakTerms?: Set<string> } | null} */
+    let out = null;
     for (const x of chain) {
       (x.headerCells || []).forEach((k) => headerCells.add(k));
       (x.protectedCells || []).forEach((k) => protectedCells.add(k));
@@ -782,6 +783,7 @@ const swbAnon = (() => {
       (out.report.cutLists || []).forEach((n) => cutLists.add(n));
       Object.entries(out.report.cleaned).forEach(([k, n]) => { cleaned[k] = (cleaned[k] || 0) + n; });
     }
+    if (!out) throw new Error("brak przebiegu do czyszczenia");
     out.report.cleaned = cleaned;
     out.leakTerms = leakTerms;
     if (chain.some((x) => x.restored)) out.report.warnings.push("restored"); // danych z przebiegu sprzed odzyskania szkicu nikt już nie zna
@@ -823,12 +825,12 @@ const swbAnon = (() => {
   // Wpięte w buildOutputBytes (ui-controls.js): czyszczenie śladów przy zapisie po anonimizacji „w miejscu”.
   // Gdy się nie uda, pyta; „Nie zapisuj” rzuca AbortError, czyli zapis kończy się jak po anulowaniu wyboru miejsca.
   // c: czyszczenie z chwili składania pliku (Cofnij w trakcie zapisu go nie zdejmie)
+  /** @param {Uint8Array | ArrayBuffer} bytes @returns {Promise<Uint8Array | ArrayBuffer>} */
   async function cleanOnSave(bytes, c = swbAnonPendingCleanup) {
     if (!c || c.file !== swbFileId) return bytes;
-  /** @param {Uint8Array | ArrayBuffer} bytes @returns {Promise<Uint8Array | ArrayBuffer>} */
+    /** @type {{ bytes: any, report: Record<string, any>, leakTerms?: Set<string> } | null} */
     let out = null;
     try {
-    /** @type {{ bytes: any, report: Record<string, any>, leakTerms?: Set<string> } | null} */
       const chain = pendingChain(c);
       out = await cleanChain(bytes, chain, (step) => { out = step; }); // gdy padnie dalszy przebieg, zostaje to, co już wyczyszczone
       if (out.report.warnings.includes("unresolvedSheets")) throw new Error("unresolvedSheets"); // części arkuszy nie znalazł, więc ich nie wyczyścił
@@ -841,7 +843,8 @@ const swbAnon = (() => {
         if (c.said !== said) setTimeout(() => toast(said, "warning"), 400);
         c.said = said;
       }
-      if (out.report.cutLists) setTimeout(() => toast(tx("warnCutLists", { s: out.report.cutLists.join(", ") }), "warning"), 500);
+      const { cutLists } = out.report;
+      if (cutLists) setTimeout(() => toast(tx("warnCutLists", { s: cutLists.join(", ") }), "warning"), 500);
       swbAnon.lastReport = out.report;
       return out.bytes;
     } catch (err) {
@@ -861,10 +864,10 @@ const swbAnon = (() => {
   }
 
   // ── UI ──────────────────────────────────────────────────────────────
+  /** @type {HTMLElement | null} */
   let modal = null;
   const R = {};
   function methodOptions(type) {
-  /** @type {HTMLElement | null} */
     const list = ["keep", "pseudo", "fake", "mask", "generalize", "redact", "remove", "hash"];
     if (type === "dob" || type === "custom" || type === "other") list.push("shift");
     return list;
@@ -893,11 +896,11 @@ const swbAnon = (() => {
   }
 
   function buildModal() {
-    modal = el("div", "modal hidden anon-modal");
-    modal.id = "anonModal";
-    modal.setAttribute("role", "dialog");
-    modal.setAttribute("aria-modal", "true");
-    modal.setAttribute("aria-labelledby", "anonTitle");
+    const win = modal = el("div", "modal hidden anon-modal");
+    win.id = "anonModal";
+    win.setAttribute("role", "dialog");
+    win.setAttribute("aria-modal", "true");
+    win.setAttribute("aria-labelledby", "anonTitle");
     const content = el("div", "modal-content anon-content");
     const head = el("div", "modal-head");
     R.title = el("div", "modal-title"); R.title.id = "anonTitle";
@@ -914,10 +917,11 @@ const swbAnon = (() => {
     R.run = el("button", "btn"); R.run.type = "button"; R.run.id = "anonRunBtn"; R.run.addEventListener("click", run);
     actions.append(R.status, R.cancel, R.run);
     content.append(head, R.body, actions);
-    modal.appendChild(content);
-    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
-    modal.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeModal(); } });
-    document.body.appendChild(modal);
+    win.appendChild(content);
+    win.addEventListener("click", (e) => { if (e.target === win) closeModal(); });
+    win.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeModal(); } });
+    document.body.appendChild(win);
+    return win;
   }
 
   // ── Etap 3: profile ────────────────────────────────────────────────
@@ -1194,24 +1198,25 @@ const swbAnon = (() => {
   }
 
   // ── Etap 4: przywracanie z klucza ─────────────────────────────────
+  /** @type {HTMLElement | null} */
   let restoreModal = null;
   function openRestore() {
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
+    const win = restoreModal || el("div", "modal hidden anon-modal anon-restore-modal");
     if (!restoreModal) {
-  /** @type {HTMLElement | null} */
-      restoreModal = el("div", "modal hidden anon-modal anon-restore-modal");
-      restoreModal.id = "anonRestoreModal";
-      restoreModal.setAttribute("role", "dialog"); restoreModal.setAttribute("aria-modal", "true"); restoreModal.setAttribute("aria-labelledby", "anonRestoreTitle");
-      restoreModal.addEventListener("click", (e) => { if (e.target === restoreModal) restoreModal.classList.add("hidden"); });
-      restoreModal.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); restoreModal.classList.add("hidden"); } });
-      document.body.appendChild(restoreModal);
+      restoreModal = win;
+      win.id = "anonRestoreModal";
+      win.setAttribute("role", "dialog"); win.setAttribute("aria-modal", "true"); win.setAttribute("aria-labelledby", "anonRestoreTitle");
+      win.addEventListener("click", (e) => { if (e.target === win) win.classList.add("hidden"); });
+      win.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); win.classList.add("hidden"); } });
+      document.body.appendChild(win);
     }
     const content = el("div", "modal-content anon-content");
     const head = el("div", "modal-head");
     const title = el("div", "modal-title", tx("restoreTitle")); title.id = "anonRestoreTitle";
     const close = el("button", "modal-close"); close.type = "button"; close.setAttribute("aria-label", tx("cancel"));
     close.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-    close.addEventListener("click", () => restoreModal.classList.add("hidden"));
+    close.addEventListener("click", () => win.classList.add("hidden"));
     head.append(title, close);
     const body = el("div", "anon-body");
     body.appendChild(el("p", "field-note", tx("restoreIntro")));
@@ -1222,7 +1227,7 @@ const swbAnon = (() => {
     const result = el("div", "anon-restore-result"); result.id = "anonRestoreResult"; result.setAttribute("aria-live", "polite");
     body.append(fField, pField, result);
     const actions = el("div", "modal-actions anon-actions");
-    const cancel = el("button", "btn ghost", tx("cancel")); cancel.type = "button"; cancel.addEventListener("click", () => restoreModal.classList.add("hidden"));
+    const cancel = el("button", "btn ghost", tx("cancel")); cancel.type = "button"; cancel.addEventListener("click", () => win.classList.add("hidden"));
     const go = el("button", "btn", tx("restoreRun")); go.type = "button"; go.id = "anonRestoreRun";
     go.addEventListener("click", async () => {
       result.replaceChildren();
@@ -1241,8 +1246,8 @@ const swbAnon = (() => {
     pInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go.click(); } });
     actions.append(cancel, go);
     content.append(head, body, actions);
-    restoreModal.replaceChildren(content);
-    restoreModal.classList.remove("hidden");
+    win.replaceChildren(content);
+    win.classList.remove("hidden");
   }
   // Zwraca elementy raportu. Przywraca tylko komórki, które wciąż mają wartość z anonimizacji.
   function restoreFromKey(data) {
@@ -1253,8 +1258,8 @@ const swbAnon = (() => {
       const ref = XLSX.utils.encode_cell({ r: ch.r, c: ch.c });
       // nazwa arkusza z pliku klucza (niezaufana): tylko arkusze tego skoroszytu — „__proto__” czy
       // „constructor” dałyby Object.prototype i zapis do niego (jak znalezisko audytu z 2026-11-06)
-      const own = Object.prototype.hasOwnProperty.call(workbook.Sheets, ch.sheet) && (workbook.SheetNames || []).includes(ch.sheet);
-      const ws = own ? workbook.Sheets[ch.sheet] : null;
+      const own = Object.prototype.hasOwnProperty.call(workbook?.Sheets, ch.sheet) && (workbook?.SheetNames || []).includes(ch.sheet);
+      const ws = own ? workbook?.Sheets[ch.sheet] : null;
       if (!ws || ch.r > 1048575 || ch.c > 16383) { skipped.push(`${ch.sheet}!${ref}`); return; }
       const cell = ws[ref];
       const cur = cell && cell.t !== "z" ? cell.v : null;
@@ -1295,12 +1300,12 @@ const swbAnon = (() => {
     texts.sort((a, b) => score(b) - score(a));
     return { cols, texts: texts.slice(0, 120) };
   }
+  /** @type {AbortController | null} */
   let aiAbort = null;
   async function runAi() {
     if (typeof LocalAI === "undefined") return;
     if (st.aiBusy) { if (aiAbort) aiAbort.abort(); return; }
     const { texts } = freeTexts();
-  /** @type {AbortController | null} */
     if (!texts.length) return;
     if (!(await LocalAI.ensure({ reason: tx("aiReason") }))) return;
     st.aiBusy = true; st.aiMsg = "";
@@ -1607,6 +1612,7 @@ const swbAnon = (() => {
   // Zmiana zaznaczenia wartości: przelicz plan, ale nie przerysowuj listy (fokus, przewinięcie).
   function refreshPlanKeepValues() {
     st.plan = buildPlan();
+    if (!st.scan || !st.plan) return;
     const prev = R.results.querySelector(".anon-preview");
     if (prev) prev.replaceWith(renderPreview(st.plan));
     const risk = R.results.querySelector("#anonRisk");
@@ -1700,12 +1706,12 @@ const swbAnon = (() => {
   function checkLinks(plan) {
     if (typeof dvRulesBySheet === "undefined" || !dvRulesBySheet || !plan) return null;
     const changed = new Map(plan.changes.map((ch) => [`${ch.sheet}!${ch.r},${ch.c}`, ch.after ? ch.after.value : null]));
-    const orig = (sheet, r, c) => { const cell = workbook.Sheets[sheet]?.[XLSX.utils.encode_cell({ r, c })]; return cell ? (cell.w ?? cell.v) : null; };
+    const orig = (sheet, r, c) => { const cell = workbook?.Sheets[sheet]?.[XLSX.utils.encode_cell({ r, c })]; return cell ? (cell.w ?? cell.v) : null; };
     const after = (sheet, r, c) => { const k = `${sheet}!${r},${c}`; return changed.has(k) ? changed.get(k) : orig(sheet, r, c); };
     const norm = (v) => (v == null ? "" : String(v instanceof Date ? toDisplay(v) : v).trim().toLowerCase());
     const rangeOf = (f) => {
       let ref = String(f || "").trim().replace(/^=/, "");
-      if (typeof dvNameRefs !== "undefined" && dvNameRefs && dvNameRefs.has(ref)) ref = dvNameRefs.get(ref);
+      if (typeof dvNameRefs !== "undefined" && dvNameRefs) ref = dvNameRefs.get(ref) ?? ref;
       if (typeof dvResolveStructuredToA1 === "function") ref = dvResolveStructuredToA1(ref) || ref;
       return ref;
     };
@@ -1715,7 +1721,7 @@ const swbAnon = (() => {
       if (bang >= 0) { sn = ref.slice(0, bang).replace(/^'(.*)'$/, "$1").replace(/''/g, "'"); part = ref.slice(bang + 1); }
       let rg;
       try { rg = XLSX.utils.decode_range(part.replace(/\$/g, "")); } catch { return null; }
-      if (!workbook.Sheets[sn]) return null;
+      if (!workbook?.Sheets[sn]) return null;
       const set = new Set();
       for (let r = rg.s.r; r <= rg.e.r && set.size < 5000; r++) for (let c = rg.s.c; c <= rg.e.c; c++) { const v = norm(valueAt(sn, r, c)); if (v) set.add(v); }
       return set;
@@ -1803,9 +1809,10 @@ const swbAnon = (() => {
     if (!st.plan) { toast(tx("needScan"), "warning"); return; }
     if (!st.plan.changes.length) return;
     const kp = keyProblem();
-    if (kp) { toast(tx(kp), "warning"); const f = modal.querySelector("#anonKeyPass"); if (f) f.focus(); return; }
+    if (kp) { toast(tx(kp), "warning"); const f = /** @type {HTMLElement | null | undefined} */ (modal?.querySelector("#anonKeyPass")); if (f) f.focus(); return; }
     // świeży plan tuż przed wykonaniem — ten sam, który widać w podglądzie
     const plan = buildPlan();
+    if (!plan) return;
     st.plan = plan;
     st.lastScope = st.scope;
     R.report = null;
@@ -1829,7 +1836,7 @@ const swbAnon = (() => {
       if (typeof ensureXlsxLibs === "function") await ensureXlsxLibs(false);
       const { bytes, report, leakTerms } = await buildCopyBytes(plan, st.traces, false, target);
       target.check();
-      report.partsChecked = report.partsChecked || 0;
+      if (report) report.partsChecked = report.partsChecked || 0;
       const savedName = await saveCopy(bytes, target);
       swbAnon.lastBytes = bytes;
       swbAnon.lastReport = report;
@@ -1848,18 +1855,21 @@ const swbAnon = (() => {
 
   function open(opts = {}) {
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
-    if (!modal) buildModal();
+    const win = modal || buildModal();
     isSecret();
     if (opts.scope) st.scope = opts.scope;
-    else if (typeof getSelectionRectangle === "function" && getSelectionRectangle() && getSelectionRectangle().colCount * getSelectionRectangle().rowCount > 1) st.scope = "selection";
+    else {
+      const rect = typeof getSelectionRectangle === "function" ? getSelectionRectangle() : null;
+      if (rect && rect.colCount * rect.rowCount > 1) st.scope = "selection";
+    }
     st.scan = null; st.plan = null; st.seed = null; R.report = null;
     if (st.aiWorkbook !== workbook) { st.aiTerms = new Map(); st.aiMsg = ""; st.aiWorkbook = workbook; }
     render();
-    modal.classList.remove("hidden");
+    win.classList.remove("hidden");
     // fokus tylko przy klawiaturze — na dotyku zakres wyglądał na „wciśnięty” (obwódka fokusu)
-    if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) {
+    if (!(matchMedia("(pointer: coarse)").matches)) {
       // nie zabieraj fokusu polu, w które ktoś zdążył kliknąć (Enter w poleceniu trafiał w przycisk zakresu)
-      requestAnimationFrame(() => { if (modal.contains(document.activeElement)) return; const b = modal.querySelector(".anon-seg-btn[aria-checked='true']") || modal.querySelector("button"); if (b) b.focus({ focusVisible: false }); });
+      requestAnimationFrame(() => { if (win.contains(document.activeElement)) return; const b = /** @type {HTMLElement | null} */ (win.querySelector(".anon-seg-btn[aria-checked='true']")) || win.querySelector("button"); if (b) b.focus({ focusVisible: false }); });
     }
   }
   function closeModal() {

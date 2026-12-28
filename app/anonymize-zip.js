@@ -940,7 +940,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     push({ kind: "part", label: p, items: [] }, swbAnonLeaksIn(`${swbAnonNameWords(p)}\u0001${file.comment || ""}`, res));
     if (file.dir || covered.has(p)) continue;
     if (numbers.size && /^xl\/(?:pivotCache|charts)\/[^/]+\.xml$/i.test(p)) {
-      const values = [...(await swbAnonScanText(zip, p)).matchAll(/<n\b[^>]*?\sv="([^"]*)"|\s(?:min|max)Value="([^"]*)"|<(?:[\w.-]+:)?v>([^<]*)</g)].map((m) => Number(m[1] ?? m[2] ?? m[3]));
+      const values = [...(await swbAnonScanText(zip, p) || "").matchAll(/<n\b[^>]*?\sv="([^"]*)"|\s(?:min|max)Value="([^"]*)"|<(?:[\w.-]+:)?v>([^<]*)</g)].map((m) => Number(m[1] ?? m[2] ?? m[3]));
       push({ kind: "part", label: p, items: [] }, [...numbers].filter((n) => values.includes(n)).map(String));
     }
     if (p === "xl/workbook.xml") {
@@ -963,7 +963,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     }
     if (/^xl\/tables\/[^/]+\.xml$/i.test(p)) {
       unread.parts++;
-      const raw = await swbAnonScanText(zip, p, unread);
+      const raw = await swbAnonScanText(zip, p, unread) || "";
       const tname = swbAnonDecode((raw.match(/<table\b[^>]*\bdisplayName="([^"]*)"/) || [])[1] || p);
       push({ kind: "tableName", label: tname, structural: true, items: [] }, swbAnonTagNames(raw, "table").flatMap((n) => swbAnonLeaksIn(swbAnonNameWords(n), res)));
       push({ kind: "tableColumn", label: tname, structural: true, items: [] }, [...raw.matchAll(/<tableColumn\b[^>]*\bname="([^"]*)"/g)].flatMap((m) => swbAnonLeaksIn(swbAnonNameWords(swbAnonDecode(m[1])), res)));
@@ -975,7 +975,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
       // lista nazw arkuszy i zakresów to nazwy; firma, menedżer i reszta to dane
       let titles = "";
       unread.parts++;
-      const rest = (await swbAnonScanText(zip, p, unread)).replace(/<((?:[\w.-]+:)?TitlesOfParts)\b[^>]*>[\s\S]*?<\/\1>/g, (m) => { titles += m; return ""; });
+      const rest = (await swbAnonScanText(zip, p, unread) || "").replace(/<((?:[\w.-]+:)?TitlesOfParts)\b[^>]*>[\s\S]*?<\/\1>/g, (m) => { titles += m; return ""; });
       push({ kind: "appTitles", label: p, structural: true, items: [] }, swbAnonLeaksIn(swbAnonDecode(titles), res));
       push({ kind: "part", label: p, items: [] }, swbAnonLeaksIn(swbAnonDecode(rest), res));
       continue;

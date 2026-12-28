@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.11", pl: [
+    "Zanonimizowana kopia zapisuje się także wtedy, gdy w trakcie jej tworzenia zamkniesz i ponownie otworzysz okno anonimizacji.",
+    "„Wyjaśnij formułę” działa też dla warunków z tekstem w dwóch liniach.",
+  ], en: [
+    "The anonymized copy is now saved even if you close and reopen the anonymization window while it is being created.",
+    "“Explain formula” now also works for conditions with text on two lines.",
+  ] },
   { v: "v1.17.10", pl: [
     "Test szczelności po anonimizacji sprawdza teraz cały plik: także formuły w komórkach, właściwości, ustawienia skoroszytu, osadzone pliki oraz nazwiska rozbite na kawałki w notatkach, rysunkach i wykresach. Rozpoznaje też ten sam numer zapisany inaczej, np. 600-123-456 i +48600123456.",
     "Zielone „nie ma już oryginalnych danych” pojawia się tylko wtedy, gdy naprawdę nic nie zostało. Gdy nazwisko jest w nazwie arkusza lub nagłówku albo plik ma obrazy, których apka nie czyta, raport mówi o tym wprost.",

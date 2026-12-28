@@ -770,7 +770,11 @@ const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicat
 // przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
 function cfSheetColors(sheetName) {
   let stamp = -1;
-  let sheet = null, used = null, ordered = [], stats = new Map(), matrixCache = null;
+  /** @type {Record<string, any> | null} */
+  let sheet = null;
+  /** @type {{ s: { r: number, c: number }, e: { r: number, c: number } } | null} */
+  let used = null;
+  let ordered = [], stats = new Map(), matrixCache = null;
   let rowOf = -1, rowRules = [];
   let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
 
@@ -780,7 +784,7 @@ function cfSheetColors(sheetName) {
     stats = new Map();
     rowOf = -1;
     matrixCache = null;
-    sheet = workbook.Sheets[sheetName];
+    sheet = workbook?.Sheets[sheetName];
     used = sheet ? cfDecodeRange(sheet["!ref"]) : null;
     // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14), więc układamy reguły, nie bloki;
     // komórka bierze kolor z PIERWSZEJ pasującej. Przy równym priorytecie zostaje kolejność z pliku.
@@ -818,7 +822,7 @@ function cfSheetColors(sheetName) {
     if (fcReady) {
       fcContext(sheetName, 0, 0); // odświeża fcBaseCtx po zmianie skoroszytu albo tabel
       if (!matrixCache) matrixCache = FormulaEngine.makeMatrixCache();
-      fcBaseCtx.matrixCache = matrixCache;
+      if (fcBaseCtx) fcBaseCtx.matrixCache = matrixCache;
     }
     try { return compute(r, c); } catch { return null; } finally { if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null; }
   }
@@ -948,11 +952,11 @@ function resolveStructuredRefs(formula, thisRow) {
       if (!t) return whole;
       const innerS = inner.trim();
       if (!/#This Row/i.test(innerS) && innerS.indexOf("@") < 0) return whole; // tylko bieżący wiersz
+      /** @type {string | null} */
       let col = null;
       const lastBracket = innerS.match(/\[([^\[\]]+)\]\s*$/);
       if (lastBracket && lastBracket[1].trim()[0] !== "#") col = lastBracket[1].trim();
       if (!col) { const at = innerS.match(/@\s*\[?\s*([^\[\]@]+?)\s*\]?$/); if (at) col = at[1].trim(); }
-      /** @type {string | null} */
       if (!col) return whole;
       const colIdx = t.columns[col.toLowerCase()];
       if (colIdx == null) return whole;

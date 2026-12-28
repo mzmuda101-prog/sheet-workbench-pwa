@@ -58,7 +58,7 @@ function swbQueryValueParts({ typed = false } = {}) {
     const key = terms[0] ? normalizeHeaderKey(terms[0][1]) : "";
     const name = currentHeaders.find((h) => normalizeHeaderKey(h) === key);
     if (!name || !terms.every((m) => m && normalizeHeaderKey(m[1]) === key && (terms.length === 1 || !m[2]))) return { text };
-    return { text, name, cond: { neg: !!terms[0][2], vals: new Map(terms.map((m) => [swbValueKey(m[3]), swbValueLabel(m[3])])) } };
+    return { text, name, cond: { neg: !!terms[0]?.[2], vals: new Map(terms.map((m) => [swbValueKey(m?.[3]), swbValueLabel(m?.[3])])) } };
   });
 }
 
@@ -106,7 +106,7 @@ function swbValuesFollowFormat() {
         return { neg: cond.neg, vals };
       };
       const own = columnValueFilters.get(name);
-      const gone = mine.filter((p) => [...p.cond.vals.keys()].some((k) => to.has(k)));
+      const gone = mine.filter((p) => [...(p.cond?.vals.keys() || [])].some((k) => to.has(k)));
       // warunek z pola szukania przechodzi do filtra kolumny, tak jak po otwarciu listy
       if (gone.length) {
         const query = swbQueryWithout(parts, gone);
@@ -179,11 +179,11 @@ function swbColumnValues(/** @type {string} */ name) {
   const data = baseRows.filter(isData);
   data.forEach(entryOf);
   // warunek ręcznie wpisany (np. inny zapis daty) może nie trafiać w żadną wartość z listy — zostaje w polu szukania
-  const mine = parts.filter((p) => p.name === name && [...p.cond.vals.keys()].every((k) => byKey.has(k)));
+  const mine = parts.filter((p) => p.name === name && p.cond && [...p.cond.vals.keys()].every((k) => byKey.has(k)));
   const query = swbQueryWithout(parts, mine);
   /** @type {SwbValueCond} */
   let cond = columnValueFilters.get(name) || { neg: true, vals: new Map() };
-  mine.forEach((p) => { cond = swbValueAnd(cond, p.cond); });
+  mine.forEach((p) => { if (p.cond) cond = swbValueAnd(cond, p.cond); });
 
   // „Zaznacz” i „Podświetl” nie chowają wierszy, więc nie zawężają listy. Filtry panelu liczą się też przed
   // „Filtruj”, bo „Filtruj” na liście włącza je razem z nią.

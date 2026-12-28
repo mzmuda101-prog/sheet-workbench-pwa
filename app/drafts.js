@@ -224,7 +224,7 @@ const swbDrafts = (() => {
   // Zmienione komórki z powrotem do skoroszytu — tak samo jak updateSheetCell (styl i format zostają).
   function applyEdits(edits) {
     Object.entries(edits || {}).forEach(([sheetName, cells]) => {
-      const sheet = workbook.Sheets[sheetName];
+      const sheet = workbook?.Sheets[sheetName];
       if (!sheet) return;
       const applyValue = (ref, p) => {
         if (p === null || (p && p.clear)) {
@@ -235,8 +235,9 @@ const swbDrafts = (() => {
         }
         // nowa komórka (nowy wiersz pod danymi, row-grow.js): wygląd wiersza nad nią wraca z indeksem stylu
         if (p && Number.isInteger(p.xf) && typeof currentStyleIndexMap !== "undefined" && currentStyleIndexMap) {
-          if (!currentStyleIndexMap.get(sheetName)) currentStyleIndexMap.set(sheetName, new Map());
-          if (!currentStyleIndexMap.get(sheetName).has(ref)) currentStyleIndexMap.get(sheetName).set(ref, p.xf);
+          const styles = currentStyleIndexMap.get(sheetName) || new Map();
+          currentStyleIndexMap.set(sheetName, styles);
+          if (!styles.has(ref)) styles.set(ref, p.xf);
         }
         if (p && !("t" in p)) { // sam format — wartość z pliku zostaje (nakłada go cfmtOverlayRows)
           if (sheet[ref] && p.fmt && "numFmt" in p.fmt) sheet[ref].z = p.fmt.numFmt;
@@ -308,7 +309,7 @@ const swbDrafts = (() => {
     setDirtyState(true);
     // otwarty wtedy arkusz — od razu z powrotem w tabeli
     const sheetName = rec.data?.sheet;
-    if (sheetName && workbook.Sheets[sheetName] && sheetSelect) {
+    if (sheetName && workbook?.Sheets[sheetName] && sheetSelect) {
       sheetSelect.value = sheetName;
       if (autoHeaderRowEl && typeof rec.data.autoHeader === "boolean") autoHeaderRowEl.checked = rec.data.autoHeader;
       if (headerRowEl && rec.data.headerRow) headerRowEl.value = rec.data.headerRow;

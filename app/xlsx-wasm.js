@@ -1062,7 +1062,7 @@
 
     const w = getReadWorker();
     /** @type {number} */ let sid = 0;
-    /** @type {string[]} */ let names;
+    /** @type {string[]} */ let names = [];
     let useWorker = false;
 
     if (w) {
