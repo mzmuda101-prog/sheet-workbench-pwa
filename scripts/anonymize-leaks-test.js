@@ -222,6 +222,7 @@ async function opaque() {
   check("część nie do odczytania daje uwagę", bin.warnings.includes("embedded"), bin.warnings);
   const printer = await report({ "xl/printerSettings/printerSettings1.bin": new Uint8Array([1, 0, 2, 0, 3]) });
   check("zwykłe ustawienia drukarki uwagi nie dają", !printer.warnings.length && !printer.leaks.length, printer);
+  await place("część z błędnym kodem znaku", (n) => ({ "customXml/item2.xml": `<a>&#99999999; ${n}</a>` }));
   const lost = await report({ "xl/_rels/workbook.xml.rels": rels() });
   check("arkusz, którego nie da się znaleźć, daje uwagę", lost.warnings.includes("unresolvedSheets"), lost.warnings);
 }

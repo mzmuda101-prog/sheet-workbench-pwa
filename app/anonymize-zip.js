@@ -28,7 +28,8 @@ const SWB_ANON_ZIP_DEFAULTS = {
 };
 
 function swbAnonDecode(s) {
-  return decodeXmlEntitiesSimple(String(s).replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)));
+  const char = (all, code) => (code <= 0x10ffff ? String.fromCodePoint(code) : all); // błędny kod w jednej części nie może przerwać czyszczenia
+  return decodeXmlEntitiesSimple(String(s).replace(/&#x([0-9a-f]+);/gi, (m, h) => char(m, parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => char(m, +d)));
 }
 function swbAnonEncodeText(s) {
   return escapeXmlText(sanitizeXmlText(s));
