@@ -97,34 +97,34 @@ const IS_IPAD = (() => {
 document.documentElement.classList.toggle("device-ipad", IS_IPAD);
 
 const rootEl = document.documentElement;
-const appShellEl = document.querySelector(".app");
-const logEl = document.getElementById("log");
-const statusEl = document.getElementById("status");
+const appShellEl = /** @type {HTMLElement} */ (document.querySelector(".app"));
+const logEl = /** @type {HTMLElement} */ (document.getElementById("log"));
+const statusEl = /** @type {HTMLElement} */ (document.getElementById("status"));
 const tableEl = /** @type {HTMLTableElement} */ (document.getElementById("dataTable"));
-const theadEl = tableEl.querySelector("thead");
-const tbodyEl = tableEl.querySelector("tbody");
-const tableWrapEl = document.getElementById("tableWrap");
-const tableScrollbarEl = document.getElementById("tableScrollbar");
-const tableScrollbarInnerEl = document.getElementById("tableScrollbarInner");
-const cellStatsBarEl = document.getElementById("cellStatsBar");
+const theadEl = /** @type {HTMLTableSectionElement} */ (tableEl.querySelector("thead"));
+const tbodyEl = /** @type {HTMLTableSectionElement} */ (tableEl.querySelector("tbody"));
+const tableWrapEl = /** @type {HTMLElement} */ (document.getElementById("tableWrap"));
+const tableScrollbarEl = /** @type {HTMLElement} */ (document.getElementById("tableScrollbar"));
+const tableScrollbarInnerEl = /** @type {HTMLElement} */ (document.getElementById("tableScrollbarInner"));
+const cellStatsBarEl = /** @type {HTMLElement} */ (document.getElementById("cellStatsBar"));
 const scrollTopFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("scrollTopFab"));
 const clearSelectionFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("clearSelectionFab"));
-const emptyStateEl = document.getElementById("emptyState");
-const emptyTitleEl = document.getElementById("emptyTitle");
-const emptySubEl = document.getElementById("emptySub");
+const emptyStateEl = /** @type {HTMLElement} */ (document.getElementById("emptyState"));
+const emptyTitleEl = /** @type {HTMLElement} */ (document.getElementById("emptyTitle"));
+const emptySubEl = /** @type {HTMLElement} */ (document.getElementById("emptySub"));
 const DEFAULT_EMPTY_TITLE = emptyTitleEl.textContent;
 const tablePanelEl = /** @type {HTMLElement} */ (document.querySelector(".table-panel"));
 
 const fileInput = /** @type {HTMLInputElement} */ (document.getElementById("fileInput"));
-const dropZone = document.getElementById("dropZone");
-const fileNameEl = document.getElementById("fileName");
-const fileNameTextEl = document.getElementById("fileNameText");
+const dropZone = /** @type {HTMLElement} */ (document.getElementById("dropZone"));
+const fileNameEl = /** @type {HTMLElement} */ (document.getElementById("fileName"));
+const fileNameTextEl = /** @type {HTMLElement} */ (document.getElementById("fileNameText"));
 const sheetSelect = /** @type {HTMLSelectElement} */ (document.getElementById("sheetSelect"));
-const sheetTabsEl = document.getElementById("sheetTabs");
+const sheetTabsEl = /** @type {HTMLElement} */ (document.getElementById("sheetTabs"));
 const sheetPickerFabEl = /** @type {HTMLButtonElement} */ (document.getElementById("sheetPickerFab"));
-const sheetPickerFabNameEl = document.getElementById("sheetPickerFabName");
-const sheetPickerOverlayEl = document.getElementById("sheetPickerOverlay");
-const sheetPickerListEl = document.getElementById("sheetPickerList");
+const sheetPickerFabNameEl = /** @type {HTMLElement} */ (document.getElementById("sheetPickerFabName"));
+const sheetPickerOverlayEl = /** @type {HTMLElement} */ (document.getElementById("sheetPickerOverlay"));
+const sheetPickerListEl = /** @type {HTMLElement} */ (document.getElementById("sheetPickerList"));
 const headerRowEl = /** @type {HTMLInputElement} */ (document.getElementById("headerRow"));
 const autoHeaderRowEl = /** @type {HTMLInputElement} */ (document.getElementById("autoHeaderRow"));
 const displayModeEl = /** @type {HTMLSelectElement} */ (document.getElementById("displayMode"));
@@ -168,11 +168,11 @@ const onlyNonEmptyEl = /** @type {HTMLInputElement} */ (document.getElementById(
 const highlightMatchCellsEl = /** @type {HTMLInputElement} */ (document.getElementById("highlightMatchCells"));
 const highlightMatchCellsDateEl = /** @type {HTMLInputElement} */ (document.getElementById("highlightMatchCellsDate"));
 const applyFilterBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applyFilterBtn"));
-const filterBadgeEl = document.getElementById("filterBadge");
+const filterBadgeEl = /** @type {HTMLElement} */ (document.getElementById("filterBadge"));
 const sortColumnSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortColumnSelect"));
 const sortDirectionSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortDirectionSelect"));
 const addSortRuleBtn = /** @type {HTMLButtonElement} */ (document.getElementById("addSortRuleBtn"));
-const sortRulesListEl = document.getElementById("sortRulesList");
+const sortRulesListEl = /** @type {HTMLElement} */ (document.getElementById("sortRulesList"));
 const sortPresetSelectEl = /** @type {HTMLSelectElement} */ (document.getElementById("sortPresetSelect"));
 const saveSortPresetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("saveSortPresetBtn"));
 const applySortPresetBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applySortPresetBtn"));
@@ -194,68 +194,68 @@ const saveAsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("sav
 const resetWidthsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("resetWidthsBtn"));
 const resetSortBtn = /** @type {HTMLButtonElement} */ (document.getElementById("resetSortBtn"));
 const readingToggle = document.getElementById("readingToggle");
-const quickSearchWrap = document.getElementById("quickSearchWrap");
+const quickSearchWrap = /** @type {HTMLElement} */ (document.getElementById("quickSearchWrap"));
 const quickSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearch"));
 const quickSearchColumnsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchColumnsBtn"));
 const quickSearchBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchBtn"));
 const quickSearchActionEl = /** @type {HTMLSelectElement} */ (document.getElementById("quickSearchAction"));
 const wideLongToggleEl = /** @type {HTMLButtonElement} */ (document.getElementById("wideLongToggle"));
 
-const columnPickerEl = document.getElementById("columnPicker");
-const columnPickerTitleEl = document.getElementById("columnPickerTitle");
-const columnListEl = document.getElementById("columnList");
+const columnPickerEl = /** @type {HTMLElement} */ (document.getElementById("columnPicker"));
+const columnPickerTitleEl = /** @type {HTMLElement} */ (document.getElementById("columnPickerTitle"));
+const columnListEl = /** @type {HTMLElement} */ (document.getElementById("columnList"));
 const columnSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("columnSearch"));
 const selectAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById("selectAllBtn"));
 const clearAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById("clearAllBtn"));
 const applyPickBtn = /** @type {HTMLButtonElement} */ (document.getElementById("applyPickBtn"));
 const closePickerBtn = /** @type {HTMLButtonElement} */ (document.getElementById("closePicker"));
 
-const themeSegEl = document.getElementById("themeSeg");
-const langSwitchEl = document.getElementById("langSwitch");
+const themeSegEl = /** @type {HTMLElement} */ (document.getElementById("themeSeg"));
+const langSwitchEl = /** @type {HTMLElement} */ (document.getElementById("langSwitch"));
 const langSwitchIndicatorEl = langSwitchEl?.querySelector(".lang-switch-indicator") || null;
 const langButtons = Array.from(document.querySelectorAll(".lang-button"));
 const panelToggle = /** @type {HTMLButtonElement} */ (document.getElementById("panelToggle"));
 const panelHandle = /** @type {HTMLButtonElement} */ (document.getElementById("panelHandle"));
-const sidebarEl = document.querySelector(".sidebar");
+const sidebarEl = /** @type {HTMLElement} */ (document.querySelector(".sidebar"));
 const sidebarScrim = /** @type {HTMLButtonElement} */ (document.getElementById("sidebarScrim"));
 const brandRefreshBtn = /** @type {HTMLButtonElement} */ (document.getElementById("brandRefresh"));
 const appUpdateBtn = /** @type {HTMLButtonElement} */ (document.getElementById("appUpdateBtn"));
-const networkBadgeEl = document.getElementById("networkBadge");
-const heroRightEl = document.getElementById("heroRight");
-const loadingOverlayEl = document.getElementById("loadingOverlay");
-const loadingTextEl = document.getElementById("loadingText");
-const tableSkeletonEl = document.getElementById("tableSkeleton");
+const networkBadgeEl = /** @type {HTMLElement} */ (document.getElementById("networkBadge"));
+const heroRightEl = /** @type {HTMLElement} */ (document.getElementById("heroRight"));
+const loadingOverlayEl = /** @type {HTMLElement} */ (document.getElementById("loadingOverlay"));
+const loadingTextEl = /** @type {HTMLElement} */ (document.getElementById("loadingText"));
+const tableSkeletonEl = /** @type {HTMLElement} */ (document.getElementById("tableSkeleton"));
 let _loadingToken = 0;
 let _loadingShowTimer = 0;
 let _loadingMode = "overlay"; // [EN] overlay | skeleton | file — soft UI per workload
-const toastContainerEl = document.getElementById("toastContainer");
-const cellTooltipEl = document.getElementById("cellTooltip");
-const quickSearchPopupEl = document.getElementById("quickSearchPopup");
+const toastContainerEl = /** @type {HTMLElement} */ (document.getElementById("toastContainer"));
+const cellTooltipEl = /** @type {HTMLElement} */ (document.getElementById("cellTooltip"));
+const quickSearchPopupEl = /** @type {HTMLElement} */ (document.getElementById("quickSearchPopup"));
 const quickSearchPopupInput = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchPopupInput"));
 const quickSearchPopupColumnsBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchPopupColumnsBtn"));
 const quickSearchPopupBtn = /** @type {HTMLButtonElement} */ (document.getElementById("quickSearchPopupBtn"));
 const quickSearchPopupActionEl = /** @type {HTMLSelectElement} */ (document.getElementById("quickSearchPopupAction"));
 const quickSearchOperatorsEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchOperators"));
 const quickSearchPopupOperatorsEl = /** @type {HTMLInputElement} */ (document.getElementById("quickSearchPopupOperators"));
-const workbookInsightsEl = document.getElementById("workbookInsights");
-const sheetInsightsEl = document.getElementById("sheetInsights");
-const insightFlagsEl = document.getElementById("insightFlags");
-const kpiSummaryEl = document.getElementById("kpiSummary");
-const kpiListEl = document.getElementById("kpiList");
-const sheetInspectorSummaryEl = document.getElementById("sheetInspectorSummary");
-const columnProfilerEl = document.getElementById("columnProfiler");
-const sectionNavigatorEl = document.getElementById("sectionNavigator");
-const repeatBlockDetectorEl = document.getElementById("repeatBlockDetector");
-const durationAnalysisSummaryEl = document.getElementById("durationAnalysisSummary");
-const durationAnalysisListEl = document.getElementById("durationAnalysisList");
-const aggregationWorkbenchSummaryEl = document.getElementById("aggregationWorkbenchSummary");
-const monthlySummaryEl = document.getElementById("monthlySummary");
-const aggregationWorkbenchListEl = document.getElementById("aggregationWorkbenchList");
+const workbookInsightsEl = /** @type {HTMLElement} */ (document.getElementById("workbookInsights"));
+const sheetInsightsEl = /** @type {HTMLElement} */ (document.getElementById("sheetInsights"));
+const insightFlagsEl = /** @type {HTMLElement} */ (document.getElementById("insightFlags"));
+const kpiSummaryEl = /** @type {HTMLElement} */ (document.getElementById("kpiSummary"));
+const kpiListEl = /** @type {HTMLElement} */ (document.getElementById("kpiList"));
+const sheetInspectorSummaryEl = /** @type {HTMLElement} */ (document.getElementById("sheetInspectorSummary"));
+const columnProfilerEl = /** @type {HTMLElement} */ (document.getElementById("columnProfiler"));
+const sectionNavigatorEl = /** @type {HTMLElement} */ (document.getElementById("sectionNavigator"));
+const repeatBlockDetectorEl = /** @type {HTMLElement} */ (document.getElementById("repeatBlockDetector"));
+const durationAnalysisSummaryEl = /** @type {HTMLElement} */ (document.getElementById("durationAnalysisSummary"));
+const durationAnalysisListEl = /** @type {HTMLElement} */ (document.getElementById("durationAnalysisList"));
+const aggregationWorkbenchSummaryEl = /** @type {HTMLElement} */ (document.getElementById("aggregationWorkbenchSummary"));
+const monthlySummaryEl = /** @type {HTMLElement} */ (document.getElementById("monthlySummary"));
+const aggregationWorkbenchListEl = /** @type {HTMLElement} */ (document.getElementById("aggregationWorkbenchList"));
 const formulaSearchEl = /** @type {HTMLInputElement} */ (document.getElementById("formulaSearch"));
 const formulaFilterEl = /** @type {HTMLSelectElement} */ (document.getElementById("formulaFilter"));
 const formulaFunctionFilterEl = /** @type {HTMLSelectElement} */ (document.getElementById("formulaFunctionFilter"));
-const formulaWorkbenchSummaryEl = document.getElementById("formulaWorkbenchSummary");
-const formulaWorkbenchListEl = document.getElementById("formulaWorkbenchList");
+const formulaWorkbenchSummaryEl = /** @type {HTMLElement} */ (document.getElementById("formulaWorkbenchSummary"));
+const formulaWorkbenchListEl = /** @type {HTMLElement} */ (document.getElementById("formulaWorkbenchList"));
 
 const quickRangeButtons = Array.from(document.querySelectorAll(".chip[data-range]"));
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -272,6 +272,7 @@ const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)
 
 // Morf całej sceny (wczytanie arkusza, tryb wide↔long): cross-fade root.
 let sceneTransitionInFlight = false;
+/** @type {ViewTransition | null} */
 let activeSceneTransition = null;
 function withSceneTransition(mutate) {
   if (
@@ -333,6 +334,7 @@ let flipNextRender = false;
 // a ten cap jest bezpiecznikiem. Liczony przy każdym FLIP (obrót iPada zmienia ekran).
 // Wiersze, którym FLIP nałożył inline transform/transition — tylko je trzeba
 // wyczyścić przed kolejnym pomiarem (zamiast całej tabeli).
+/** @type {any[]} */
 let _flipDirtyRows = [];
 
 // Wiersze w okolicy widoku, wybrane wyszukiwaniem binarnym po offsetTop.
@@ -384,6 +386,7 @@ function computeFlipRowCap() {
 // Koniec animacji = kopie znikają w tej samej klatce, w której wiersze wracają (piksel
 // w piksel — strażnik scripts/flip-ghost-playwright.js). Każdy klik, klawisz, kółko,
 // dotyk albo przebudowa tabeli kończy animację od razu (nic nie zostaje „w powietrzu”).
+/** @type {{ layer: HTMLElement, rows: HTMLElement[], anims: Animation[], stopEvents: string[], mo: MutationObserver, timer: number } | null} */
 let _flipGhost = null;
 
 function flipGhostFinish() {
@@ -456,6 +459,7 @@ function flipGhostAnimate(movers, entering, delayFor, enterOffset) {
     ghost.style.top = `${e.top + originY}px`;
     ghost.style.width = `${tableRect.width}px`;
     ghost.style.height = `${e.h}px`;
+    /** @type {HTMLElement | null} */
     let shadow = null;
     if (lifted.has(e.tr)) {
       shadow = document.createElement("div");
@@ -658,6 +662,7 @@ function flipRows(mutate) {
   }, maxStagger + 420);
 }
 
+/** @type {SwbWorkbook | null} */
 let workbook = null;
 // Znacznik pokolenia danych arkusza. Rośnie przy wczytaniu pliku i przy każdej
 // edycji komórki — cache'e zbudowane na zawartości arkusza (np. wyniki buildRows
@@ -667,7 +672,9 @@ let sheetDataStamp = 0;
 // (mapa stylów, formatowanie warunkowe, data validation), a każda z nich czytała
 // jeszcze te same wpisy xl/workbook.xml i xl/_rels/workbook.xml.rels.
 // Tu trzymamy jedną instancję na plik + cache rozpakowanych wpisów tekstowych.
+/** @type {Uint8Array | null} */
 let _sharedZipBytes = null;
+/** @type {Promise<any> | null} */
 let _sharedZipPromise = null;
 // Cache odczytów wiązany z KONKRETNĄ instancją zip — ta sama funkcja bywa wołana
 // także z innym obiektem zip (np. przy ponownym otwarciu pliku), więc klucz musi
@@ -756,8 +763,11 @@ function parseRelationshipTargets(relsXml) {
   }
   return map;
 }
+/** @type {any[]} */
 let currentHeaders = [];
+/** @type {any[]} */
 let baseRows = [];
+/** @type {any[]} */
 let viewRows = [];
 let matchedRowIndexes = new Set(); // wiersze pasujące do quick search w trybie "zaznacz"
 let quickSearchHighlightMode = false; // true = zaznacz (pokaż wszystkie, wyróżnij WIERSZE)
@@ -776,6 +786,7 @@ let validationState = { colIdx: -1, allowed: null, ignoreEmpty: true, caseInsens
 // Map<sheetName, Map<cellRef, xfIndex>> odzyskana z surowego .xlsx (JSZip) — bo ten
 // build xlsx-js-style gubi font/border/alignment z cell.s; indeks pozwala je odtworzyć
 // z wb.Styles.CellXf/Fonts/Fills. null = brak (sample, nie-xlsx, błąd) → fallback do cell.s.
+/** @type {Map<string, Map<string, number>> | null} */
 let currentStyleIndexMap = null;
 // Opcjonalne pokazywanie stylów komórek z pliku (panel „Widok"). Domyślnie wszystko
 // włączone — odwzorowanie Excela. Czytane w applyCellStyle przy każdym renderze.
@@ -790,12 +801,15 @@ let cellStyleShowSubheaders = false; // szary pasek wykrytych wierszy sekcji (do
 let recalcDateFormulas = true; // przeliczaj podgląd formuł zależnych od TODAY()/NOW()
 let swbAutoFillOn = true; // formuły/wygląd w nowych wierszach i kolumny obliczeniowe (row-grow.js)
 let cellStyleSmartWidths = true; // true = dopasuj do większości (p90, przycina skrajnie długie); false = zmieść wszystko
+/** @type {any[]} */
 let currentDxfs = [];        // [{fontColor, fillColor}] z xl/styles.xml <dxfs>
+/** @type {Map<string, any[]> | null} */
 let currentCFRules = null;   // Map<sheetName, Array<block>> z <conditionalFormatting>
 let cfEvalCache = new Map(); // Map<sheetName, cfSheetColors(sheetName)> — tylko otwarty arkusz
 // Tabele Excela: nazwa(lower) -> { columns: { nazwaKol(lower): absColIndex } }. Z xl/tables/*.xml.
 // Do rozwijania odwołań strukturalnych w formułach (np. Tabela[[#This Row],[od]]) przy
 // odświeżaniu formuł zależnych od TODAY().
+/** @type {Record<string, any>} */
 let currentTables = {};
 let quickSearchOperatorsEnabled = false; // true = &&/|| traktowane jako operatory
 let currentFileName = "";
@@ -804,11 +818,14 @@ let swbFileId = 0; // rośnie przy każdym otwarciu pliku (nazwa nie wystarcza: 
 // Oryginalne bajty wczytanego pliku (Uint8Array). Służą do zapisu metodą ZIP-patch:
 // podmieniamy tylko wartości edytowanych komórek w sheet.xml, zachowując tabele,
 // wykresy, style i formuły. null = brak (np. nieobsługiwany przypadek) → fallback XLSX.write.
+/** @type {Uint8Array | null} */
 let originalFileBytes = null;
 // Zarejestrowane edycje komórek do naniesienia przy zapisie:
 // { [sheetName]: { [cellRef]: { v, t } | null } }  (null = usunięcie komórki)
+/** @type {Record<string, Record<string, any>>} */
 let pendingEdits = {};
 // szerokości kolumn / wysokości wierszy zmienione w Edycji: { arkusz: { cols: {kolumna0: szer.}, rows: {wiersz0: pkt} } } (layout-edit.js)
+/** @type {Record<string, any>} */
 let pendingLayout = {};
 // Edycje jednego arkusza (tworzy wpis). Nazwa arkusza pochodzi z pliku: „__proto__” jako
 // zwykłe przypisanie podmieniałoby prototyp pendingEdits (fantomowe komórki w innych arkuszach).
@@ -821,6 +838,7 @@ function pendingSheetEdits(sheetName, target = pendingEdits) {
 // Uchwyt pliku z File System Access API (jeśli plik otwarto przez showOpenFilePicker
 // lub zapisano przez showSaveFilePicker). Pozwala nadpisać oryginał w miejscu.
 // null = plik wczytany przez <input>/drag-drop (brak uchwytu) lub przeglądarka bez FSA.
+/** @type {FileSystemFileHandle | null} */
 let currentFileHandle = null;
 // Czy działamy w osadzonym (cross-origin) iframe, np. podgląd webu w VS Code.
 // File System Access API jest tam wystawione w window, ale jego wywołanie rzuca
@@ -840,19 +858,31 @@ const canOpenFSA = typeof window !== "undefined" && "showOpenFilePicker" in wind
 let currentSheetName = "";
 let currentHeaderRow = 1;
 let currentStartCol = 0;
+/** @type {any[]} */
 let currentMerges = [];
+/** @type {any[]} */
 let currentHeaderStyles = [];
+/** @type {any[]} */
 let currentSheetColWidths = [];
+/** @type {Record<string, any>} */
 let currentSheetRowHeights = {};
 let currentSheetHasRowHeights = false; // arkusz wczytany z własnymi wysokościami (przeciągnięcie wiersza tego nie zmienia)
+/** @type {Record<string, any> | null} */
 let currentWorkbookStats = null;
+/** @type {Record<string, any> | null} */
 let currentSheetStats = null;
+/** @type {any[]} */
 let currentKpiEntries = [];
 let currentKpiAnchorRow = 1;
+/** @type {any[]} */
 let currentColumnProfiles = [];
+/** @type {any[]} */
 let currentSections = [];
+/** @type {any[]} */
 let currentRepeatingBlocks = [];
+/** @type {any[]} */
 let currentFormulaEntries = [];
+/** @type {SwbDisplayModel | null} */
 let currentDisplayModel = null;
 let tableViewMode = "wide";
 
@@ -864,27 +894,38 @@ const columnSelections = {
 // Filtr z listy wartości: nazwa kolumny → { neg, vals } (value-filter.js).
 /** @type {Map<string, { neg: boolean, vals: Map<string, string> }>} */
 const columnValueFilters = new Map();
+/** @type {string | null} */
 let activePickerKey = null;
+/** @type {HTMLElement | null} */
 let lastPickerTriggerEl = null;
 let sortState = { col: "", dir: "asc" };
+/** @type {any[]} */
 let multiSortState = [];
+/** @type {Record<string, any>} */
 let manualColumnWidths = {};
+/** @type {Record<string, any>} */
 let manualRowHeights = {};   // rowIndex0 -> px w mierze pliku, czyli bez powiększenia i gęstości (przeciąganie; table.js swbFixedRowHeight)
 let manualRowHeightAll = 0;  // px > 0 = jednolita wysokość wszystkich wierszy (pole w „Widok")
 let manualColWidthAll = 0;   // px > 0 = jednolita szerokość wszystkich kolumn (pole w „Widok")
 let hasUnsavedChanges = false;
+/** @type {SwbCellRef | null} */
 let focusedCellState = null;
 // Wynik ostatniego applyFilters (ile widać / z ilu) — czyta go pasek aktywnych filtrów.
+/** @type {{ filtering: boolean, marking: boolean, matched: number, total: number } | null} */
 let lastAppliedFilters = null;
+/** @type {SwbCellRef | null} */
 let selectedCellState = null;
 let syncingHorizontalScroll = false;
+/** @type {number | null} */
 let tooltipHideTimer = null;
 let durationAnalysisState = {
   statusFilter: "all",
   sortMetric: "avg",
   showCount: 14,
 };
+/** @type {any[]} */
 let currentAggregationMeasureCandidates = [];
+/** @type {any[]} */
 let currentAggregationGroupOptions = [];
 let aggregationWorkbenchState = {
   sourceMode: "auto",
@@ -908,7 +949,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.10";
+const APP_BUILD_VERSION = "v1.17.11";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -941,6 +982,7 @@ function scheduleViewRefresh(opts = {}) {
 }
 
 // Leniwe cursor-hint (~29KB parse) — idle lub pierwsza interakcja z data-hint.
+/** @type {Promise<any> | null} */
 let _cursorHintPromise = null;
 function ensureCursorHint() {
   if (window.MateuszCursorHint) return Promise.resolve(window.MateuszCursorHint);
@@ -1003,6 +1045,7 @@ const INTRO_PLAYED_KEY = "introPlayed";
 // dopisywały węzeł DOM na całą sesję). toLocaleTimeString z locale budował przy każdym
 // wpisie nowy formater Intl — drogi w budowie, tani w użyciu — więc trzymamy jeden.
 const LOG_MAX_LINES = 200;
+/** @type {Intl.DateTimeFormat | null} */
 let _logTimeFmt = null;
 let _logTimeFmtLocale = "";
 function log(msg, type = "info") {
@@ -1015,7 +1058,7 @@ function log(msg, type = "info") {
   line.className = `log-line log-${type}`;
   line.textContent = `${_logTimeFmt.format(new Date())} ${msg}`;
   logEl.prepend(line);
-  while (logEl.childElementCount > LOG_MAX_LINES) logEl.lastElementChild.remove();
+  while (logEl.childElementCount > LOG_MAX_LINES) logEl.lastElementChild?.remove();
 }
 
 // ── WYŁĄCZONE 2026-09-21 (decyzja Mateusza, po testach na iPhonie) ─────────────
@@ -1056,6 +1099,7 @@ const CELL_ACTIONS_ENABLED = (() => {
 // i ✕ są zwykłymi przyciskami, osiągalnymi Tabem.
 // Stos, gest palcem, rozwijanie, ✕ i zegar znikania: app/toast-stack.js (wspólny z Documents Workbench).
 const TOAST_MERGE_TYPES = new Set(["success", "info"]);
+/** @type {{ el: any, type: string, at: number, api: any } | null} */
 let _lastMergeToast = null; // { el, type, at, api }
 const TOAST_MERGE_MS = 2000;
 const TOAST_MS = { info: 2800, success: 2800, warning: 5000, error: 5000 };
@@ -1069,6 +1113,7 @@ function toastDuration(type, msg, opts, hasAction) {
   return Math.min(TOAST_MAX_MS, base + Math.max(0, String(msg ?? "").length - 70) * 35);
 }
 
+/** @param {string} msg @param {string} [type] @param {Record<string, any> | null} [opts] */
 function toast(msg, type = "info", opts = null) {
   if (!TOAST_MS[type]) type = "info";
   const hasAction = !!(opts && opts.action && typeof opts.onAction === "function");
@@ -1100,6 +1145,7 @@ function toast(msg, type = "info", opts = null) {
   body.append(kind, label);
   toastEl.append(icon, body);
 
+  /** @type {(HTMLButtonElement & { _second?: HTMLElement }) | null} */
   let actionBtn = null;
   const close = () => toastClose(toastEl);
 
@@ -1222,6 +1268,7 @@ function setLoading(isLoading, text, options = {}) {
 }
 
 let _statusAnimRaf = 0;
+/** @type {string | null} */
 let _statusPulseKey = null;
 // opts.pulseKey: część komunikatu, której zmiana zasługuje na puls (licznik wierszy) —
 // sam dopisek „wiersz N” przy chodzeniu strzałkami tylko podmienia tekst. Puls animuje
@@ -1396,6 +1443,7 @@ function applyFreezeFirstColumn() {
 const FROZEN_COLS_MAX = 10;
 let frozenColCount = 1;
 let frozenColEffective = 1; // tyle naprawdę przyklejonych (wąski ekran — patrz niżej)
+/** @type {HTMLStyleElement | null} */
 let _fzStyleEl = null;
 let _fzStyleFor = -1;
 let _fzOffsetsRaf = 0;
@@ -1551,6 +1599,7 @@ function ensureKeyboardReachable(root) {
 // KOSZT: świadomie omijamy #dataTable jednym `closest()` na dodany węzeł, więc
 // przebudowa ~1500 komórek nie płaci tu nic poza tym testem. Właściwe skanowanie
 // (querySelectorAll) idzie do bezczynności, nigdy w trakcie renderu.
+/** @type {any[] | null} */
 let pendingKbdRoots = null;
 let kbdScanScheduled = false;
 
@@ -1562,6 +1611,7 @@ function flushKeyboardReachability() {
   roots.forEach((node) => { if (node.isConnected) ensureKeyboardReachable(node); });
 }
 
+/** @type {MutationObserver | null} */
 let kbdReachObserver = null;
 
 function observeKeyboardReachability() {

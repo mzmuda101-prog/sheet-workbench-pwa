@@ -345,6 +345,10 @@ async function run() {
     const hiddenPlain = await page.evaluate(() => !!document.querySelector(".fx-suggest")?.hidden);
     ok("2. zwykły tekst bez = chowa dymek", hiddenPlain, hiddenPlain);
 
+    // „Wyjaśnij formułę”: tekst warunku z nową linią w środku (Alt+Enter) nie wywraca okna
+    const twoLines = await page.evaluate(() => { try { return swbExplainFormula('=COUNTIF(A:A,"<>Jan\nNowak")').sentence; } catch (e) { return `błąd: ${e.message}`; } });
+    ok("2. warunek z nową linią w środku też się wyjaśnia", /„Jan\nNowak”/.test(twoLines), twoLines);
+
     // ── 3. prefers-reduced-motion: reduce ──────────────────────────────────
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(() => {

@@ -44,7 +44,8 @@ najbardziej wartościowych, i oznacz je jako drobne. Nie blokują scalenia.
 
 ## Konwencje, o których warto wiedzieć
 
-- Bez frameworka: czysty JavaScript z `// @ts-check` i typami przez JSDoc, który ma przechodzić `npm run check`.
+- Bez frameworka: czysty JavaScript z typami przez JSDoc, który ma przechodzić `npm run check`.
+- Nowy plik JS przechodzi `scripts/ci/typy-scisle.mjs` bez dopisywania go do list wyjątków.
 - Skróty klawiszowe na Macu i iPadzie używają ⌘, w kodzie przez `swbMod(e)`; nie dodawaj
   `e.ctrlKey || e.metaKey`. Litery nie są skrótami (klawiatury tabletowe).
 - Podpowiedzi przez `data-hint`, nie `title`. Bez emoji w UI i kodzie. Jedna funkcja = jedno miejsce w UI.

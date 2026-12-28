@@ -480,6 +480,7 @@ const SwbAnon = (() => {
         else if (s.length === 9 && /^[4-8]/.test(s)) whole.phone9 = (whole.phone9 || 0) + 1;
       }
     }
+    /** @type {string | null} */
     let type = null;
     let share = 0;
     if (hint && hint !== "person") {
@@ -561,6 +562,7 @@ const SwbAnon = (() => {
     const words = [];
     tokens.forEach((tk, i) => { if (!/^\s+$/.test(tk) && tk) words.push({ w: tk, i }); });
     if (!words.length || words.length > 4) return null;
+    /** @type {{ tokens: string[], first: string | null, firstIdx: number, initialIdx: number, surInitialIdx: number, surnameIdx: number[], gender: string | null }} */
     const res = { tokens, first: null, firstIdx: -1, initialIdx: -1, surInitialIdx: -1, surnameIdx: [], gender: null };
     words.forEach(({ w, i }) => {
       const bare = w.replace(/[.,]$/, "");
@@ -623,7 +625,8 @@ const SwbAnon = (() => {
       // „Faustyna Grabowska”: żadne słowo nie jest w słowniku imion → imię = słowo bez końcówki
       // nazwiska (zwykle pierwsze: kolejność „Imię Nazwisko”)
       if (p.firstIdx < 0 && p.initialIdx < 0 && p.surnameIdx.length === 2) {
-        const [a, b] = p.surnameIdx.map((i) => p.tokens[i].replace(/[.,]$/, ""));
+        const { tokens } = p;
+        const [a, b] = p.surnameIdx.map((i) => tokens[i].replace(/[.,]$/, ""));
         const strongA = SURNAME_SUFFIX_STRONG.test(a) || knownSurname(a);
         const strongB = SURNAME_SUFFIX_STRONG.test(b) || knownSurname(b);
         const first = strongA && !strongB ? b : a;
@@ -738,7 +741,7 @@ const SwbAnon = (() => {
       const fullFirst = key.split("|")[1];
       const gender = p.gender || (fullFirst && firstGender(fullFirst)) || null;
       const tokens = p.tokens.slice();
-      if (p.firstIdx >= 0) tokens[p.firstIdx] = caseLike(p.first, fakeFirst(p.first, gender)) + tokens[p.firstIdx].slice(p.first.length);
+      if (p.firstIdx >= 0 && p.first) tokens[p.firstIdx] = caseLike(p.first, fakeFirst(p.first, gender)) + tokens[p.firstIdx].slice(p.first.length);
       if (p.initialIdx >= 0) {
         const src = tokens[p.initialIdx];
         const base = fullFirst && !fullFirst.endsWith(".") ? fakeFirst(fullFirst, gender) : fakeFirst(`ini:${src}`, gender);
@@ -1107,9 +1110,11 @@ const SwbAnon = (() => {
       for (const x of spans) { out += gap(str.slice(pos, x.start)) + x.out; pos = x.end; }
       return out + gap(str.slice(pos));
     }
+    /** @type {RegExp | null} */
     let surnameRe = null; // poznane nazwiska z pliku — ostatnia linia obrony w śladach poza komórkami
     const exactMap = new Map();
     const knownMap = new Map();
+    /** @type {RegExp | null} */
     let knownRe = null;
     let knownStale = false; // remember() po freezeKnown() (np. autorzy notatek przy czyszczeniu zipa)
     function remember(original, replaced) {

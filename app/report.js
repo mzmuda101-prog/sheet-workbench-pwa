@@ -141,6 +141,7 @@ const rpSectionListEl = document.getElementById("rpSectionList");
 
 let rpIsOpen = false;
 let rpReturnFocusEl = null;
+/** @type {Record<string, any> | null} */
 let rpData = null;
 let rpSecret = false; // podgląd zrobiony z pliku z hasłem; zostaje otwarty także po wczytaniu innego pliku
 let rpTitle = "";

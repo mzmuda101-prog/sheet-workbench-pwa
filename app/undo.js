@@ -15,8 +15,11 @@
 // albo styl z oryginału zostają nietknięte. Ponów działa tak samo w drugą stronę.
 
 const UNDO_LIMIT = 100;
+/** @type {SwbUndoStep[]} */
 let undoStack = [];
+/** @type {SwbUndoStep[]} */
 let redoStack = [];
+/** @type {SwbUndoStep | null} */
 let undoOpenStep = null;
 let undoApplying = false;
 // Część AUTOMATYCZNA zmiany (row-grow.js: formuły i wygląd dopisane do nowego wiersza). Jak w Excelu
@@ -45,7 +48,7 @@ function undoSnapshot(sheetName, cellRef, rowIndex0, col, rowMap) {
   const pend = pendingEdits[sheetName];
   const pendingHas = !!pend && Object.prototype.hasOwnProperty.call(pend, cellRef);
   // autoDate: wynik formuły z tła jeszcze nie przyszedł i ma dostać format daty (formula-calc.js)
-  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: null, autoDate: fcWasmAutoDate.has(`${sheetName}\u0000${cellRef}`) };
+  const snap = { cell, pendingHas, pending: pendingHas ? pend[cellRef] : undefined, rowVals: /** @type {{ v: any, r: any, d: any, s: any } | null} */ (null), autoDate: fcWasmAutoDate.has(`${sheetName}\u0000${cellRef}`) };
   const row = rowMap ? rowMap.get(rowIndex0) : null;
   if (row) {
     snap.rowVals = {
@@ -80,10 +83,11 @@ function undoCaptureCell(rowIndex0, colIndex0) {
     queueMicrotask(undoCloseStep);
   }
   const step = undoOpenStep;
-  if (step.sheet !== currentSheetName || step.seen.has(cellRef)) return; // liczy się PIERWSZY stan „przed"
+  const seen = (step.seen ??= new Set());
+  if (step.sheet !== currentSheetName || seen.has(cellRef)) return; // liczy się PIERWSZY stan „przed"
   // edycja w wierszach danych nie przestawia wierszy (table.js); nagłówek i wiersze nad nim się nie liczą
   if (rowIndex0 >= currentHeaderRow && typeof swbHoldRowOrder === "function") swbHoldRowOrder();
-  step.seen.add(cellRef);
+  seen.add(cellRef);
   if (!step.rowMap) step.rowMap = undoRowMap();
   const ch = { cellRef, rowIndex0, col: colIndex0, snap: undoSnapshot(step.sheet, cellRef, rowIndex0, colIndex0, step.rowMap) };
   if (undoAutoDepth > 0) ch.auto = true;
@@ -170,6 +174,7 @@ function undoApplyStep(step) {
   }
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
+  /** @type {SwbUndoStep} */
   const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
@@ -227,7 +232,7 @@ let undoTrialOn = false; // nowy wiersz nie rozszerza wtedy tabel ani nie pokazu
 function undoTrial(write, read) {
   undoCloseStep(); // wcześniejsze zmiany z tego zadania to osobny krok
   const undo = undoStack, redo = redoStack;
-  const sheet = workbook.Sheets[currentSheetName], ref = sheet["!ref"];
+  const sheet = workbook?.Sheets[currentSheetName], ref = sheet["!ref"];
   undoStack = [];
   undoTrialOn = true;
   try {

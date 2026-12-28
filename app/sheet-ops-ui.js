@@ -166,7 +166,7 @@ const swbSheetOpsUi = (() => {
         [currentStyleIndexMap, currentVolatileDateSheets, currentFrozenRowsBySheet, currentFrozenColsBySheet, currentSheetViewBySheet] = [styles, dates, frozenRows, frozenCols, sheetViews];
         [currentWorkbookStats, currentWorkbookActiveSheet, currentFileName, currentFileHandle, swbNotesOnly] = [stats, active, name, handle, notesOnly];
         bumpSheetDataStamp();
-        sheetSelect.replaceChildren(...wb.SheetNames.map((s) => Object.assign(document.createElement("option"), { value: s, textContent: s })));
+        sheetSelect.replaceChildren(...(wb?.SheetNames || []).map((s) => Object.assign(document.createElement("option"), { value: s, textContent: s })));
         buildSheetTabs();
         swbFormulaPrewarm();
         if (long === "long") tableViewMode = long;
@@ -187,18 +187,19 @@ const swbSheetOpsUi = (() => {
   // układu arkusza (przesuwają numery zmienionych wierszy); renamed: poprzednia nazwa arkusza `sheet`;
   // state: stan z fileState, do którego należą `bytes` (Cofnij i Ponów); stay: układ arkusza się nie zmienił (reguły kolorów),
   // więc zostaje też przewinięcie i zaznaczenie.
+  /** @param {any} bytes @param {string} sheet @param {{ model?: boolean, keep?: { view: any, ops: any, anchor?: any } | null, shift?: any[], renamed?: string, state?: any, stay?: boolean }} [opts] */
   async function reopen(bytes, sheet, { model = false, keep = null, shift = [], renamed = "", state = null, stay = false } = {}) {
     const auto = !autoHeaderRowEl || autoHeaderRowEl.checked;
     swbViews.save();
     const giveBack = holdFile();
     const before = workbook;
     const scroll = (stay || shift.length) && currentSheetName === (renamed || sheet) ? { top: tableWrapEl.scrollTop, left: tableWrapEl.scrollLeft } : null;
-    const picked = stay && scroll ? [focusedCellState, selectedCellState, selectionKind, swbMergeLane] : null;
+    const picked = stay && scroll ? { focus: focusedCellState, end: selectedCellState, kind: selectionKind, lane: swbMergeLane } : null;
     try {
       if (typeof swbChangedCarry === "function") swbChangedCarry();
       if (renamed) {
         swbViews.rename(renamed, sheet);
-        if (sheetOwnRowHeights.has(renamed)) sheetOwnRowHeights.set(sheet, sheetOwnRowHeights.get(renamed));
+        if (sheetOwnRowHeights.has(renamed)) sheetOwnRowHeights.set(sheet, !!sheetOwnRowHeights.get(renamed));
         if (typeof swbChangedRename === "function") swbChangedRename(renamed, sheet);
       }
       if (keep) swbViews.set(sheet, keep.view, keep.ops, keep.anchor);
@@ -214,7 +215,7 @@ const swbSheetOpsUi = (() => {
       // formuły z odwołaniem do usuniętego arkusza mają w pliku „#REF!”, a w komórce starą wartość — przelicz
       if (typeof swbFormulaRecalcCells === "function") {
         const keys = [];
-        workbook.SheetNames.forEach((sn) => { const ws = workbook.Sheets[sn]; Object.keys(ws).forEach((ref) => { if (ref[0] !== "!" && ws[ref] && ws[ref].f && ws[ref].f.includes("#REF!")) keys.push(`${sn}\u0000${ref}`); }); });
+        workbook?.SheetNames.forEach((sn) => { const ws = workbook?.Sheets[sn]; Object.keys(ws).forEach((ref) => { if (ref[0] !== "!" && ws[ref] && ws[ref].f && ws[ref].f.includes("#REF!")) keys.push(`${sn}\u0000${ref}`); }); });
         swbFormulaRecalcCells(keys);
       }
       if (typeof swbChangedShift === "function") swbChangedShift(sheet, shift);
@@ -236,8 +237,8 @@ const swbSheetOpsUi = (() => {
     if (typeof swbEntry !== "undefined" && swbEntry.moved) swbEntry.moved(before, sheet, shift, renamed); // karta i kolejka Wpisywania
     if (keep && autoHeaderRowEl) autoHeaderRowEl.checked = auto;
     if (scroll) { tableWrapEl.scrollTop = scroll.top; tableWrapEl.scrollLeft = scroll.left; }
-    if (picked && picked[0] && getRowByKey(picked[0].rowKey)) {
-      const [focus, end, kind, lane] = picked;
+    if (picked && picked.focus && getRowByKey(picked.focus.rowKey)) {
+      const { focus, end, kind, lane } = picked;
       setSelectionKind(kind, { repaint: false });
       setFocusedCell(focus.rowKey, focus.colIndex0, { scroll: false });
       if (end) setSelectedCell(end.rowKey, end.colIndex0, { scroll: false });
@@ -445,6 +446,7 @@ const swbSheetOpsUi = (() => {
   // kilka) albo wszystkie. Nazwy kolumn jak Excel trafiają do komórek nagłówka, potem tabela w pliku.
   // exact = zakres arkusza { s, e } (przycisk „Tylko zaznaczenie” w komunikacie): tabela dokładnie
   // na nim, pierwszy wiersz to nagłówek — jak Ctrl+T w Excelu na zaznaczeniu.
+  /** @param {{ s: { r: number, c: number }, e: { r: number, c: number } } | null} [exact] */
   async function formatAsTable(exact = null) {
     if (!workbook || !currentSheetName) return false;
     if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;

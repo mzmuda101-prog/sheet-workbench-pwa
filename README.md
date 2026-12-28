@@ -16,7 +16,7 @@ To narzędzie wyrosło z prawdziwej pracy: długich, szerokich arkuszy operacyjn
 - **Silnik formuł** (`app/formula-engine.js`): około 140 funkcji, nazwy polskie i angielskie (`SUMA` i `SUM`, `JEŻELI` i `IF`), separator `;` i przecinek dziesiętny na wejściu; do pliku zapisuje formuły w postaci Excela. Dla formuł z tablicami rozlewanymi (np. `UNIKATOWE`, `FILTRUJ`) działa rozlewanie. Wyniki są porównywane z wartościami zapisanymi przez prawdziwego Excela (testy `scripts/formula-*`).
 - **Wirtualizacja tabeli** (`app/virt-rows.js`): w DOM jest tylko okno widocznych wierszy, więc duże arkusze nie zwalniają sortowania i przewijania.
 - **Bez frameworka**: czysty JavaScript, HTML i CSS. `esbuild` tylko skleja i minifikuje pliki do `dist/` (produkcja na Vercel).
-- **Jakość**: wszystkie moduły w `app/` oprócz jednego współdzielonego (`quick-wheel.js`, ten sam plik trafia do bliźniaczej aplikacji) mają `// @ts-check` i przechodzą `tsc` bez błędów (85 z 86), do tego lint Biome. Jedna bramka `scripts/check.sh` uruchamia testy Playwright (Chromium i WebKit, także widok telefonu 390 px), budowanie produkcji, `tsc`, lint i kontrolę tłumaczeń. Ten sam skrypt odpala CI na każdym PR.
+- **Jakość**: wszystkie moduły w `app/` przechodzą `tsc` bez błędów, a kluczowe (zapis, formuły, anonimizacja, otwieranie, cofanie) także ostrzejsze sprawdzenie `null`; do tego lint Biome. Jedna bramka `scripts/check.sh` uruchamia testy Playwright (Chromium i WebKit, także widok telefonu 390 px), budowanie produkcji, `tsc`, lint i kontrolę tłumaczeń. Ten sam skrypt odpala CI na każdym PR.
 
 ## Zrzuty ekranu
 

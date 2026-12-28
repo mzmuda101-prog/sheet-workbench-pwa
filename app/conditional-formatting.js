@@ -420,7 +420,7 @@ function parseSheetCF(sheetXml, wb) {
         bottom: flag(re, "bottom"),
         aboveAverage: !re.hasAttribute("aboveAverage") || flag(re, "aboveAverage"),
         equalAverage: flag(re, "equalAverage"),
-        colorScale: null,
+        colorScale: /** @type {{ cfvos: any[], colors: any[] } | null} */ (null),
         _ast: {},
       };
       const cs = cfEl(re, "colorScale");
@@ -447,6 +447,7 @@ function cfSheetPathsFromRels(relsXml) {
   });
   return map;
 }
+/** @param {any} bytes @param {any} wb @param {Record<string, any> | null} [wasmMeta] */
 async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
   currentDxfs = [];
   currentCFRules = null;
@@ -769,7 +770,11 @@ const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicat
 // przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
 function cfSheetColors(sheetName) {
   let stamp = -1;
-  let sheet = null, used = null, ordered = [], stats = new Map(), matrixCache = null;
+  /** @type {Record<string, any> | null} */
+  let sheet = null;
+  /** @type {{ s: { r: number, c: number }, e: { r: number, c: number } } | null} */
+  let used = null;
+  let ordered = [], stats = new Map(), matrixCache = null;
   let rowOf = -1, rowRules = [];
   let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
 
@@ -779,12 +784,12 @@ function cfSheetColors(sheetName) {
     stats = new Map();
     rowOf = -1;
     matrixCache = null;
-    sheet = workbook.Sheets[sheetName];
+    sheet = workbook?.Sheets[sheetName];
     used = sheet ? cfDecodeRange(sheet["!ref"]) : null;
     // Priorytet reguł jest wspólny dla całego arkusza (także między blokami i regułami x14), więc układamy reguły, nie bloki;
     // komórka bierze kolor z PIERWSZEJ pasującej. Przy równym priorytecie zostaje kolejność z pliku.
     ordered = (sheet && currentCFRules && currentCFRules.get(sheetName) || [])
-      .flatMap((block) => block.rules.map((rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
+      .flatMap((/** @type {any} */ block) => block.rules.map((/** @type {any} */ rule) => ({ block, rule }))).sort((a, b) => a.rule.priority - b.rule.priority);
   }
   function statsOf(block) {
     let st = stats.get(block);
@@ -817,7 +822,7 @@ function cfSheetColors(sheetName) {
     if (fcReady) {
       fcContext(sheetName, 0, 0); // odświeża fcBaseCtx po zmianie skoroszytu albo tabel
       if (!matrixCache) matrixCache = FormulaEngine.makeMatrixCache();
-      fcBaseCtx.matrixCache = matrixCache;
+      if (fcBaseCtx) fcBaseCtx.matrixCache = matrixCache;
     }
     try { return compute(r, c); } catch { return null; } finally { if (fcReady && fcBaseCtx) fcBaseCtx.matrixCache = null; }
   }
@@ -947,6 +952,7 @@ function resolveStructuredRefs(formula, thisRow) {
       if (!t) return whole;
       const innerS = inner.trim();
       if (!/#This Row/i.test(innerS) && innerS.indexOf("@") < 0) return whole; // tylko bieżący wiersz
+      /** @type {string | null} */
       let col = null;
       const lastBracket = innerS.match(/\[([^\[\]]+)\]\s*$/);
       if (lastBracket && lastBracket[1].trim()[0] !== "#") col = lastBracket[1].trim();

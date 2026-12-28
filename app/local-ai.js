@@ -270,6 +270,7 @@ const LocalAI = (() => {
   // shots: [[pytanie, odpowiedź], …] — przykłady w poleceniu (małe modele uczą się z nich formatu);
   // prefix: wymuszony początek odpowiedzi („=”, „{"szukaj": ["”) — model nie zaczyna od „Oto…”.
   // Pomiar: documents-workbench-pwa/docs/llm-bench/prompts.html.
+  /** @param {{ system?: string, shots?: string[][], user?: string, prefix?: string, maxTokens?: number, onPartial?: ((text: string) => void) | null, signal?: AbortSignal | null }} [opts] */
   async function generate({ system = "", shots = [], user = "", prefix = "", maxTokens = 256, onPartial = null, signal = null } = {}) {
     const messages = [];
     if (system) messages.push({ role: "system", content: system });

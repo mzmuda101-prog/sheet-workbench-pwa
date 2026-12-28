@@ -10,6 +10,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["globals.d.ts", "app/**/*.js", "sw.js"],
+  "include": ["globals.d.ts", "app/**/*.js", "app/**/*.mjs", "sw.js"],
   "exclude": ["node_modules", "dist", "lib", "js/vendor", "output"]
 }

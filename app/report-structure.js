@@ -13,7 +13,7 @@ function rpStructureNames(/** @type {number[]} */ cols, max = 4) {
 /** Pytanie i dwie szybkie odpowiedzi: { text, options: [{ label, groups }] }. */
 function rpStructureQuestion() {
   const s = swbStructure();
-  if (!s.question) return null;
+  if (!s.question || !s.choices) return null;
   const { cols, field, group } = s.question;
   let { kind } = s.question;
   const [yes, no] = s.choices;
@@ -131,7 +131,7 @@ async function rpAskStructure() {
 async function rpEditStructure() {
   const s = swbStructure();
   const id = swbStructureId();
-  const now = s.question ? s.choices[0].filter((g) => g.some((c) => c >= 0)) : s.groups;
+  const now = s.question && s.choices ? s.choices[0].filter((g) => g.some((c) => c >= 0)) : s.groups;
   const most = Math.max(now.length + 1, 4);
   const list = rpEl("div", "rp-struct-list");
   const series = rpSeriesCounted(s, s.alike);
@@ -166,7 +166,7 @@ async function rpEditStructure() {
   if (pick === "reset") { rpStructureSave(null); return; }
   const to = new Map(picks.map((p) => [p.c, Number(p.group.value || -1)]));
   const kept = now.map((g, i) => g.map((c) => (to.get(c) === i ? c : -1)));
-  const adds = picks.filter((p) => to.get(p.c) >= 0 && !kept[to.get(p.c)]?.includes(p.c)).map((p) => ({ c: p.c, to: to.get(p.c) }));
+  const adds = picks.map((p) => ({ c: p.c, to: to.get(p.c) ?? -1 })).filter((p) => p.to >= 0 && !kept[p.to]?.includes(p.c));
   const k = Object.fromEntries(picks.filter((p) => p.kind.value).map((p) => [p.c, p.kind.value]));
   const x = picks.filter((p) => p.series && p.group.value === "-1").map((p) => p.c);
   const groups = SwbTableStructure.arrange(currentHeaders.map(swbOwnHeader), s.kinds.map((v, c) => k[c] || v), kept, adds).filter((g) => g.some((c) => c >= 0));

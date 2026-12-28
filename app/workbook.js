@@ -18,6 +18,7 @@ function isXlsxAvailable(showFeedback = false) {
 // Dogrywamy je dopiero przy pierwszym wczytaniu/zapisie pliku. Po dograniu
 // (i zacache'owaniu przez SW) kolejne wywołania zwracają od razu true.
 // Idempotentne: równoległe wywołania współdzielą jedną obietnicę.
+/** @type {Promise<any> | null} */
 let _xlsxLibsPromise = null;
 function _loadScriptOnce(src) {
   return new Promise((/** @type {(v?: any) => void} */ resolve, reject) => {
@@ -641,6 +642,7 @@ function swbHasMonthDayFmtHint(z) {
 const _SWB_HAS_LETTER_RE = /[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]/;
 const _SWB_ANY_DATE_WORD_RE = /\b(?:mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday|pon|poniedzialek|poniedziałek|wt|wtorek|sr|śr|sroda|środa|czw|czwartek|pt|piatek|piątek|sob|sobota|niedz|niedziela|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|sty|styczen|styczeń|lut|luty|marzec|kwi|kwiecien|kwiecień|maj|cze|czerwiec|lip|lipiec|sie|sierpien|sierpień|wrz|wrzesien|wrzesień|paz|paź|pazdziernik|październik|lis|listopad|gru|grudzien|grudzień)\b/i;
 
+/** @param {any} value @param {any} shown @param {any} [cell] */
 function localizeDisplayedDate(value, shown, cell = null) {
   if (!shown || typeof shown !== "string") return shown;
 
@@ -914,6 +916,7 @@ function parseInputValue(raw, opts = {}) {
   // (100) = −100; 12% = 0,12; 12 zł = 12 w formacie złotowym — także razem: (12 zł), -12%
   const paren = /^\((.+)\)$/.exec(text);
   let body = paren ? paren[1].trim() : text;
+  /** @type {string | null} */
   let kind = null;
   let unit = "";
   let lead = "";
@@ -1288,6 +1291,7 @@ function combinePrimaryAndEmptyMatch(primaryMatched, emptyMatched, negated, hasP
 // za każdym razem byłaby marnotrawstwem. Zawsze case-insensitive ("i"), spójnie
 // z resztą wyszukiwania w apce, które nie rozróżnia wielkości liter.
 let _searchRegexSrc = null;
+/** @type {RegExp | null} */
 let _searchRegexObj = null;
 function compileSearchRegex(pattern) {
   if (_searchRegexSrc === pattern) return _searchRegexObj;
@@ -1444,14 +1448,15 @@ function normalizeHeaderKey(s) {
 }
 function criterionColumnMap(criterion) {
   if (criterion._colMap !== undefined) return criterion._colMap;
+  /** @type {Map<string, number[]> | null} */
   let map = null;
   if (Array.isArray(criterion.headers) && criterion.headers.length) {
-    map = new Map();
+    const byKey = map = new Map();
     criterion.headers.forEach((h, i) => {
       const key = normalizeHeaderKey(h);
       if (!key) return;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(i);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(i);
     });
   }
   criterion._colMap = map;
@@ -1463,7 +1468,7 @@ function unquoteTerm(s) {
 }
 // → { term, indexes, negated, column } — term gotowy do dopasowania komórek.
 function resolveScopedTerm(q, criterion) {
-  const out = { term: q, indexes: criterion.indexes, negated: false, exact: false, column: null };
+  const out = { term: q, indexes: criterion.indexes, negated: false, exact: false, column: /** @type {string | null} */ (null) };
   if (!criterion.operatorsEnabled) return out;
   if (q.length >= 2 && q.startsWith('"') && q.endsWith('"')) {
     out.term = q.slice(1, -1);
@@ -2091,6 +2096,7 @@ function rowIsValidationViolation(row) {
 // query1/operators1 — zapytanie z pola szybkiego szukania zamiast pola filtra 1.
 // exceptValues — kolumna, której filtr wartości pomijamy (jej własna lista, value-filter.js).
 // preview — bez skutków ubocznych (nie startuje przebiegu trybów auto, nie zapamiętuje trafień).
+/** @param {{ query1?: any, operators1?: boolean | null, preview?: boolean, exceptValues?: string }} [opts] */
 function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, exceptValues = "" } = {}) {
   if (validationState.showOnly && !preview) refreshValidationDict(); // panel mógł być schowany, gdy zmienił się słownik
   const criteria = [
@@ -2152,7 +2158,7 @@ function swbBuildRowFilter({ query1 = null, operators1 = null, preview = false, 
   const smartScoped = smartActive && smartNeedsRecordScope(smartState);
   const scopeCache = preview ? new Map() : null; // podgląd: własna pamięć zakresów rekordów
   const hitRecords = preview ? new Map() : null; // podgląd: trafione rekordy (dowód trafienia)
-  const remember = (row, recs) => { if (preview) hitRecords.set(row, recs); else smartRememberMatch(row, recs); };
+  const remember = (row, recs) => { if (hitRecords) hitRecords.set(row, recs); else smartRememberMatch(row, recs); };
 
   const valuesPass = swbValueRowTest(exceptValues);
   const rowPasses = (row) => {

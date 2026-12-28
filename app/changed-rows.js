@@ -29,7 +29,6 @@ function swbRowFromRef(/** @type {string} */ cellRef) {
 /** Wołane z recordPendingEdit (workbook.js) przy każdej zmianie komórki. */
 function swbNoteChangedCell(/** @type {string} */ sheetName, /** @type {string} */ cellRef) {
   const r = swbRowFromRef(cellRef);
-  // @ts-ignore — undo.js: zapis na próbę zaraz się cofnie
   if (!sheetName || r < 0 || undoTrialOn) return;
   let set = swbChangedSinceOpen.get(sheetName);
   if (!set) { set = new Set(); swbChangedSinceOpen.set(sheetName, set); }
@@ -39,7 +38,6 @@ function swbNoteChangedCell(/** @type {string} */ sheetName, /** @type {string} 
 /** Zbiór wierszy do pokazania dla bieżącego arkusza albo null, gdy filtr wyłączony. */
 function swbChangedRowSet() {
   if (!swbChangedOnly) return null;
-  // @ts-ignore — globalne z core.js
   const sheet = typeof currentSheetName === "string" ? currentSheetName : "";
   const out = swbUnsavedRows(sheet);
   if (swbChangedOnly === "all") (swbChangedSinceOpen.get(sheet) || []).forEach((/** @type {number} */ r) => out.add(r));
@@ -52,7 +50,6 @@ const swbEditKey = (/** @type {any} */ p) => JSON.stringify(p && p.f ? { ...p, v
 /** Wiersze arkusza z czymś, czego nie ma w zapisanym pliku. */
 function swbUnsavedRows(/** @type {string} */ sheet) {
   const out = new Set(swbChangedCarried.get(sheet) || []);
-  // @ts-ignore — globalne z core.js
   const pend = (typeof pendingEdits !== "undefined" && pendingEdits && pendingEdits[sheet]) || {};
   const saved = swbChangedSaved.get(sheet) || new Map();
   const add = (/** @type {string} */ ref) => { const r = swbRowFromRef(ref); if (r >= 0) out.add(r); };
@@ -63,19 +60,15 @@ function swbUnsavedRows(/** @type {string} */ sheet) {
 
 /** Poprawki w chwili składania pliku (buildOutputBytes). */
 function swbChangedBuilt() {
-  // @ts-ignore — globalne z core.js
   const all = Object.entries(pendingEdits || {});
-  // @ts-ignore — globalne z core.js
   return { wb: workbook, edits: new Map(all.map(([sheet, cells]) => [sheet, new Map(Object.entries(cells || {}).map(([ref, p]) => [ref, swbEditKey(p)]))])) };
 }
 /** Zapis się udał (markSavedAfterBuild). */
 function swbChangedSavedNow(/** @type {ReturnType<typeof swbChangedBuilt> | undefined} */ b) {
-  // @ts-ignore — globalne z core.js
   if (!b || b.wb !== workbook) return; // w trakcie zapisu plik wczytano od nowa — numery wierszy są już inne
   swbChangedSaved = b.edits;
   swbChangedSaves += 1;
   swbChangedCarried.clear();
-  // @ts-ignore — cell-notes.js
   if (swbChangedOnly === "unsaved" && typeof swbRerunFilters === "function") swbRerunFilters();
 }
 
@@ -92,13 +85,11 @@ function swbChangedSyncUi() {
 function swbSetChangedOnly(/** @type {string} */ mode, { rerun = true } = {}) {
   swbChangedOnly = mode === "unsaved" || mode === "all" ? mode : "";
   swbChangedSyncUi();
-  // @ts-ignore — cell-notes.js
   if (rerun && typeof swbRerunFilters === "function") swbRerunFilters();
 }
 
 /** Zmienione wiersze przed wczytaniem pliku od nowa (pendingEdits zaraz się wyzerują). */
 function swbChangedCarry() {
-  // @ts-ignore — globalne z core.js
   new Set([...Object.keys(pendingEdits || {}), ...swbChangedSaved.keys()]).forEach((sheet) => swbChangedCarried.set(sheet, swbUnsavedRows(sheet)));
   swbChangedSaved = new Map();
 }
@@ -122,7 +113,6 @@ function swbChangedRename(/** @type {string} */ from, /** @type {string} */ to) 
 function swbChangedShift(/** @type {string} */ sheet, /** @type {any[]} */ ops) {
   [swbChangedSinceOpen, swbChangedCarried].forEach((m) => {
     const set = m.get(sheet);
-    // @ts-ignore — filter-bar.js
     if (set) m.set(sheet, new Set([...set].map((r) => swbShiftIndex(r, "row", ops)).filter((r) => r >= 0)));
   });
 }

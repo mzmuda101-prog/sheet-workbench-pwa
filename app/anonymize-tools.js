@@ -64,16 +64,19 @@ const SwbAnonTools = (() => {
   const YEAR_RE = re(`${W}(rok|roku|lat|year\\w*)${E}`);
 
   // Ślady poza komórkami (etap 2) i wynik — rozpoznawane przed rodzajami danych.
+  /** @type {[string, RegExp][]} */
   const TRACE_WORDS = [
     ["notes", re(`${W}(notat\\w*|komentarz\\w*|notes?|comments?)${E}`)],
     ["metadata", re(`${W}(metadan\\w*|wlasciwosc\\w*\\s+pliku|autor\\w*(\\s+pliku)?|metadata|properties|authors?)${E}`)],
     ["headersFooters", re(`${W}(naglowk\\w*\\s+i\\s+stopk\\w*|naglowk\\w*\\s+wydruku|stopk\\w*|headers?\\s+and\\s+footers?|footers?)${E}`)],
   ];
+  /** @type {[string, RegExp][]} */
   const SCOPE_WORDS = [
     ["file", re(`${W}(cal(y|ym)\\s+plik\\w*|wszystki\\w*\\s+arkusz\\w*|whole\\s+file|all\\s+sheets)${E}`)],
     ["selection", re(`${W}(zaznaczeni\\w*|selection)${E}`)],
     ["sheet", re(`${W}(ten\\s+arkusz|tylko\\s+arkusz|biezacy\\s+arkusz|this\\s+sheet|current\\s+sheet)${E}`)],
   ];
+  /** @type {[string, RegExp][]} */
   const OUTPUT_WORDS = [
     ["copy", re(`${W}(kopi\\w*|nowy\\s+plik|osobny\\s+plik|copy|new\\s+file)${E}`)],
     ["inplace", re(`${W}(w\\s+(otwartym\\s+)?pliku|w\\s+miejscu|nadpisz\\w*|in\\s+place|this\\s+file|open\\s+file)${E}`)],
@@ -96,6 +99,7 @@ const SwbAnonTools = (() => {
   //          understood:[{kind, ...}], unknown:[fragment] }.
   function parseCommand(text, opts = {}) {
     const headers = (opts.headers || []).map((h) => ({ ...h, f: fold(h.header) })).filter((h) => h.f.length >= 2);
+    /** @type {{ methods: Record<string, string>, traces: Record<string, any>, output: string | null, scope: string | null, dateGeneralize: string | null, columns: { key: string, header: string, mode: string, method?: string }[], understood: Record<string, any>[], unknown: string[] }} */
     const res = { methods: {}, traces: {}, output: null, scope: null, dateGeneralize: null, columns: [], understood: [], unknown: [] };
     const original = String(text || "");
     const clauses = original.split(/[,;\n]+|\s+(?:oraz|a\s+także|a\s+takze|then|and\s+then)\s+|\.(?=\s|$)/i).map((x) => x.trim()).filter(Boolean);
@@ -125,6 +129,7 @@ const SwbAnonTools = (() => {
           if (quoted) state.s = state.s.replace(fold(quoted), " ");
           take(state, COLUMN_RE);
           const m = METHOD_WORDS.find(([, p]) => { p.lastIndex = 0; return p.test(state.s); });
+          /** @type {string | null} */
           let type = null;
           for (const [t, p] of TYPE_WORDS) { p.lastIndex = 0; if (p.test(state.s)) { type = t; break; } }
           if (m && m[0] === "keep") res.columns.push({ key: hit.key, header: hit.header, mode: "skip" });

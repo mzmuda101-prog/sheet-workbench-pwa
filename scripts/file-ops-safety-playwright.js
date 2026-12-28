@@ -208,6 +208,18 @@ const peopleBook = async () => {
     ok("Cofnij ×2: oryginał wraca", await page.evaluate(() => [workbook.Sheets.Klienci.B2.v, swbAnon.draftState()]), ["Jan Kowalski", null]);
     await redo(); await redo();
     ok("Ponów ×2: znów bez nazwisk", [await page.evaluate(() => /Kowalski/.test(workbook.Sheets.Klienci.B2.v)), await leaks()], [false, []]);
+    // okno anonimizacji zamknięte i otwarte na nowo, zanim kopia się złoży: kopia i tak powstaje
+    await load("osoby.xlsx", people);
+    ok("okno otwarte na nowo w trakcie składania kopii: kopia bez nazwisk", await page.evaluate(async () => {
+      const st = swbAnon.state;
+      swbAnon.open({ scope: "file" });
+      st.scan = await swbAnon.scan();
+      const build = swbAnon.buildCopyBytes(swbAnon.buildPlan()).then((o) => o.report.leaks.length, (e) => e.message);
+      swbAnon.close(); swbAnon.open();
+      const left = await build;
+      swbAnon.close();
+      return left;
+    }), 0);
     // inny plik: czyszczenie poprzedniego go nie dotyczy
     await load("osoby 2.xlsx", people);
     ok("następny plik zapisuje się bez zmian", (await leaks()).length > 0, true);

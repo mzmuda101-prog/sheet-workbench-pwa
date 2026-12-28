@@ -34,7 +34,7 @@ const swbCfRulesUi = (() => {
     byId("cfKind").focus({ preventScroll: true });
   });
   const byId = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
-  const picked = (/** @type {string} */ name) => /** @type {HTMLInputElement | null} */ (body.querySelector(`input[name="${name}"]:checked`))?.value || "";
+  const picked = (/** @type {string} */ name) => /** @type {HTMLInputElement | null} */ (body?.querySelector(`input[name="${name}"]:checked`))?.value || "";
 
   // ── reguły arkusza ───────────────────────────────────────────────────────────
   // Od najważniejszej, jak w Excelu. Dalszy ciąg paska danych z <extLst> to ta sama reguła, więc go nie pokazujemy.
@@ -88,13 +88,14 @@ const swbCfRulesUi = (() => {
     if (!currentDisplayModel || currentDisplayModel.mode !== "wide") return { why: "cfNotWide" };
     const lastCol = currentStartCol + swbRealHeaderCount() - 1;
     const tg = swbRowOpsUi.target({ quiet: true });
-    if (mode === "col" && (editing || tg)) {
+    const from = editing ? editing.ranges : tg ? [{ s: { c: tg.c0 }, e: { c: tg.c1 } }] : null;
+    if (mode === "col" && from) {
       let r1 = Infinity, r2 = -1;
       for (const row of baseRows) if (Number.isFinite(row?.rowIndex0)) { r1 = Math.min(r1, row.rowIndex0); r2 = Math.max(r2, row.rowIndex0); }
       if (r2 < 0) return { why: "cfNoRows" };
-      if (!editing && tg.derived) return { why: "roDerived" };
+      if (!editing && tg?.derived) return { why: "roDerived" };
       const cols = new Set();
-      for (const g of editing ? editing.ranges : [{ s: { c: tg.c0 }, e: { c: tg.c1 } }]) for (let c = g.s.c; c <= Math.min(g.e.c, lastCol); c++) cols.add(c);
+      for (const g of from) for (let c = g.s.c; c <= Math.min(g.e.c, lastCol); c++) cols.add(c);
       const ranges = runs([...cols].sort((a, b) => a - b)).map(([c1, c2]) => ({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } }));
       return ranges.length ? { ranges } : { why: "cfNoRows" };
     }
@@ -225,7 +226,7 @@ const swbCfRulesUi = (() => {
     byId("cfValue2Label").textContent = t("cfTo");
   }
   function syncWhere() {
-    const { ranges, why } = scope(picked("cfScope"));
+    const { ranges = [], why } = scope(picked("cfScope"));
     const box = byId("cfWhere");
     const text = why ? t(why) : t("cfWhere", { ranges: rangesText(ranges), n: cellsIn(ranges).toLocaleString(currentLang === "en" ? "en" : "pl") });
     if (box.textContent !== text) box.textContent = text;
@@ -279,6 +280,7 @@ const swbCfRulesUi = (() => {
 
   // ── całość ───────────────────────────────────────────────────────────────────
   function build() {
+    if (!body) return;
     // .ods, .xlsb i .numbers to też ZIP, ale bez arkuszy w XML-u Excela
     const zip = originalFileBytes && originalFileBytes[0] === 0x50 && originalFileBytes[1] === 0x4b && !/^(?:ods|xlsb|numbers)$/i.test(workbook?.bookType || currentFileName.split(".").pop());
     editing = null;
@@ -297,7 +299,7 @@ const swbCfRulesUi = (() => {
   }
   function syncNow() {
     queued = false;
-    if (!panel.open || !isSidebarOpen()) return;
+    if (!panel?.open || !isSidebarOpen()) return;
     const key = [swbFileId, currentSheetName, currentLang, !!workbook, originalFileBytes?.[0]].join("\u0000");
     if (key !== shownFor) { shownFor = key; build(); }
     if (!byId("cfForm")) return;

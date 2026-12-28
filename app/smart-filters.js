@@ -25,6 +25,8 @@ const SMART_ROW_FLAGS = ["allClosed", "none"];
 
 // Stan trybów auto. `states` łączy się przez OR (na poziomie rekordu),
 // `rowFlags` przez AND (na poziomie wiersza), `only` i `minDays` zawężają rekordy.
+/** @typedef {{ states: string[], rowFlags: string[], only: string, minDays: number | null }} SmartFilterState */
+/** @type {SmartFilterState} */
 let smartFilterState = {
   states: [],
   rowFlags: [],
@@ -38,8 +40,10 @@ let smartMatchedBlocksByRow = new Map();
 
 // Stan efektywny ostatniego przebiegu filtra (chipy + tokeny @ z pól szukania).
 // Widok long i podświetlanie pytają o niego, żeby tokeny działały tak samo jak chipy.
+/** @type {SmartFilterState | null} */
 let smartEffectiveState = null;
 
+/** @type {Record<string, any> | null} */
 let _smartModelCache = null;
 let _smartModelKey = "";
 let _smartManualVersion = 0;
@@ -220,6 +224,7 @@ function smartModelKey() {
 }
 
 // Model albo null, gdy arkusz nie ma powtarzalnych bloków (tryby auto są wtedy wyłączone).
+/** @returns {Record<string, any> | null} */
 function getSmartModel() {
   const key = smartModelKey();
   if (!key) {
@@ -281,6 +286,7 @@ function smartInvalidateModel() {
 
 function smartRecordDays(row, rec, model) {
   if (rec._days !== undefined) return rec._days;
+  /** @type {number | null} */
   let days = null;
   const startCol = model.startIdx >= 0 ? rec.startCol : -1;
   const endCol = model.endIdx >= 0 ? rec.endCol : -1;
@@ -402,9 +408,9 @@ function smartRecordPasses(row, rec, model, state = smartActiveState()) {
   }
   if (state.only === "last" && !rec.isLast) return false;
   if (state.only === "first" && !rec.isFirst) return false;
-  if (Number.isFinite(state.minDays)) {
+  if (state.minDays != null && Number.isFinite(state.minDays)) {
     const days = smartRecordDays(row, rec, model);
-    if (!Number.isFinite(days) || days < state.minDays) return false;
+    if (days == null || !Number.isFinite(days) || days < state.minDays) return false;
   }
   return true;
 }
@@ -442,11 +448,12 @@ function smartScopeIndexes(indexes, rec, model) {
 
 // Wynik zależy od (kryteria, blok) — nie od wiersza — więc w jednym przebiegu
 // filtra liczymy go raz na blok i podajemy dalej te same obiekty.
+/** @type {Map<number, any[]> | null} */
 let _smartScopeCache = null;
 
+/** @param {any[]} criteria @param {any} rec @param {any} model @param {Map<number, any[]> | null} [cache] */
 function smartScopeCriteria(criteria, rec, model, cache = null) {
-  if (!cache && !_smartScopeCache) _smartScopeCache = new Map();
-  const memo = cache || _smartScopeCache; // podgląd szukania ma własną (inne kryteria niż widok)
+  const memo = cache || (_smartScopeCache ??= new Map()); // podgląd szukania ma własną (inne kryteria niż widok)
   const hit = memo.get(rec.blockIndex);
   if (hit) return hit;
   const scoped = criteria.map((criterion) => (
@@ -472,6 +479,7 @@ function smartRecordAccepted(row, blockIndex) {
 
 // Start przebiegu filtrowania: zapamiętujemy stan efektywny (chipy + tokeny)
 // i czyścimy mapę trafionych bloków.
+/** @param {SmartFilterState | null} [state] */
 function smartBeginFilterPass(state = null) {
   smartEffectiveState = state;
   smartMatchedBlocksByRow = new Map();
@@ -565,7 +573,7 @@ function resolveEffectiveSmartState(queries = []) {
   let tokenFound = false;
   const cleanedQueries = queries.map((q) => {
     const parsed = extractSmartTokens(q);
-    if (!parsed.found) return q;
+    if (!parsed.found || !parsed.state) return q;
     tokenFound = true;
     parsed.state.states.forEach((s) => { if (!merged.states.includes(s)) merged.states.push(s); });
     parsed.state.rowFlags.forEach((f) => { if (!merged.rowFlags.includes(f)) merged.rowFlags.push(f); });

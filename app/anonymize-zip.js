@@ -444,6 +444,7 @@ function swbAnonUnprefix(xml, ns) {
 async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
   const o = { ...SWB_ANON_ZIP_DEFAULTS, ...opts };
   const zip = await JSZip.loadAsync(bytes);
+  /** @type {{ cleaned: Record<string, number>, leaks: any[], warnings: string[], [k: string]: any }} */
   const report = { cleaned: {}, leaks: [], warnings: [] };
   const bump = (what, n = 1) => { if (n > 0) report.cleaned[what] = (report.cleaned[what] || 0) + n; };
   const rewrite = (s) => session.rewriteString(s);
@@ -888,6 +889,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     const xml = await swbAnonScanText(zip, path, unread);
     if (!xml) continue;
     unread.parts++;
+    /** @type {{ kind: string, sheet: string, items: any[] }} */
     const cellsEntry = { kind: "cells", sheet: sheetName, items: [] };
     const cells = []; // [adres, widoczny tekst, treść formuły i reszta komórki, czy ma formułę]
     const rest = swbAnonEachCell(xml, (ref, attrs, inner) => {
@@ -913,6 +915,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
       addItems(cellsEntry, inside.filter((t) => !shown.some((x) => x.toLowerCase() === t.toLowerCase())), { ref, header, inFormula: hasFormula });
     });
     // nagłówki osobno (struktura), dane osobno
+    /** @type {{ kind: string, sheet: string, structural: boolean, items: any[] }} */
     const hdr = { kind: "cells", sheet: sheetName, structural: true, items: [] };
     cellsEntry.items = cellsEntry.items.filter((it) => {
       const data = it.refs.filter((r) => !r.header);
@@ -937,7 +940,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     push({ kind: "part", label: p, items: [] }, swbAnonLeaksIn(`${swbAnonNameWords(p)}\u0001${file.comment || ""}`, res));
     if (file.dir || covered.has(p)) continue;
     if (numbers.size && /^xl\/(?:pivotCache|charts)\/[^/]+\.xml$/i.test(p)) {
-      const values = [...(await swbAnonScanText(zip, p)).matchAll(/<n\b[^>]*?\sv="([^"]*)"|\s(?:min|max)Value="([^"]*)"|<(?:[\w.-]+:)?v>([^<]*)</g)].map((m) => Number(m[1] ?? m[2] ?? m[3]));
+      const values = [...(await swbAnonScanText(zip, p) || "").matchAll(/<n\b[^>]*?\sv="([^"]*)"|\s(?:min|max)Value="([^"]*)"|<(?:[\w.-]+:)?v>([^<]*)</g)].map((m) => Number(m[1] ?? m[2] ?? m[3]));
       push({ kind: "part", label: p, items: [] }, [...numbers].filter((n) => values.includes(n)).map(String));
     }
     if (p === "xl/workbook.xml") {
@@ -960,7 +963,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
     }
     if (/^xl\/tables\/[^/]+\.xml$/i.test(p)) {
       unread.parts++;
-      const raw = await swbAnonScanText(zip, p, unread);
+      const raw = await swbAnonScanText(zip, p, unread) || "";
       const tname = swbAnonDecode((raw.match(/<table\b[^>]*\bdisplayName="([^"]*)"/) || [])[1] || p);
       push({ kind: "tableName", label: tname, structural: true, items: [] }, swbAnonTagNames(raw, "table").flatMap((n) => swbAnonLeaksIn(swbAnonNameWords(n), res)));
       push({ kind: "tableColumn", label: tname, structural: true, items: [] }, [...raw.matchAll(/<tableColumn\b[^>]*\bname="([^"]*)"/g)].flatMap((m) => swbAnonLeaksIn(swbAnonNameWords(swbAnonDecode(m[1])), res)));
@@ -972,7 +975,7 @@ async function swbAnonLocateLeaks(zip, terms, sheetPaths, ctx = {}) {
       // lista nazw arkuszy i zakresów to nazwy; firma, menedżer i reszta to dane
       let titles = "";
       unread.parts++;
-      const rest = (await swbAnonScanText(zip, p, unread)).replace(/<((?:[\w.-]+:)?TitlesOfParts)\b[^>]*>[\s\S]*?<\/\1>/g, (m) => { titles += m; return ""; });
+      const rest = (await swbAnonScanText(zip, p, unread) || "").replace(/<((?:[\w.-]+:)?TitlesOfParts)\b[^>]*>[\s\S]*?<\/\1>/g, (m) => { titles += m; return ""; });
       push({ kind: "appTitles", label: p, structural: true, items: [] }, swbAnonLeaksIn(swbAnonDecode(titles), res));
       push({ kind: "part", label: p, items: [] }, swbAnonLeaksIn(swbAnonDecode(rest), res));
       continue;

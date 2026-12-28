@@ -66,6 +66,7 @@ const swbSheetOps = (() => {
         while (j < s.length) { if (s[j] === '"') { if (s[j + 1] === '"') { j += 2; continue; } break; } j++; }
         out += s.slice(i, j + 1); i = j + 1; continue;
       }
+      /** @type {string | null} */
       let sheet = null;
       let len = 0;
       const prev = i ? s[i - 1] : "";
@@ -230,7 +231,8 @@ const swbSheetOps = (() => {
   async function addSheet(zip, { name, afterName = null } = {}) {
     const info = await workbookInfo(zip);
     const names = info.sheets.map((s) => s.name);
-    if (nameProblem(name, names)) throw new Error(nameProblem(name, names));
+    const problem = nameProblem(name, names);
+    if (problem) throw new Error(problem);
     const at = afterName != null && names.includes(afterName) ? names.indexOf(afterName) + 1 : names.length;
     // wysokość wiersza i szerokość jak w pierwszym arkuszu (te same czcionki stylu Normalny)
     const firstXml = info.sheets[0] && info.sheets[0].path ? await read(zip, info.sheets[0].path) : null;
@@ -281,7 +283,8 @@ const swbSheetOps = (() => {
     const names = info.sheets.map((s) => s.name);
     const idx = names.indexOf(from);
     if (idx < 0) throw new Error("brak arkusza");
-    if (nameProblem(to, names, from)) throw new Error(nameProblem(to, names, from));
+    const problem = nameProblem(to, names, from);
+    if (problem) throw new Error(problem);
     if (to === from) return to;
     const map = (sh) => (up(sh) === up(from) ? { name: to } : null);
     await rewriteAllFormulas(zip, map);

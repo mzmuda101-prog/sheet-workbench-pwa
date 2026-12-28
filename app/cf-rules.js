@@ -35,7 +35,7 @@ const swbCfRules = (() => {
       const end = m.index + m[0].length;
       if (m[1]) {
         if (stack.length === 1) break; // zamknięcie elementu, w którego środku zaczęliśmy
-        const node = stack.pop();
+        const node = /** @type {Node} */ (stack.pop()); // stos ma tu co najmniej dwa elementy
         node.closeStart = m.index;
         node.end = end;
         continue;
@@ -126,7 +126,7 @@ const swbCfRules = (() => {
   function anchorOf(/** @type {string} */ sqref) {
     const at = sqref.trim().split(/\s+/).map((ref) => /^\$?([A-Z]*)\$?(\d*)/i.exec(ref));
     const col = (/** @type {string} */ s) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) || 1;
-    return cellName(at.reduce((n, m) => Math.min(n, Number(m[2]) || 1), Infinity) - 1, at.reduce((n, m) => Math.min(n, col(m[1])), Infinity) - 1);
+    return cellName(at.reduce((n, m) => Math.min(n, Number(m?.[2]) || 1), Infinity) - 1, at.reduce((n, m) => Math.min(n, col(m?.[1] || "")), Infinity) - 1);
   }
 
   function ruleXml(/** @type {string} */ p, /** @type {any} */ { kind, values, dxfId, priority, stop, anchor }) {

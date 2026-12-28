@@ -2893,6 +2893,7 @@ function renderInsights() {
 // dateCols: indeksy kolumn dat do grupowania po miesiącu (multi),
 // measureCols: indeksy kolumn miary (multi — parowane pozycyjnie z dateCols per cykl),
 // metric: occurrences|rows|sum|avg|min|max, months: okno, anchor: 'data'|'today', split: rozbicie.
+/** @type {{ dateCols: number[] | null, metric: string, measureCols: number[] | null, months: number, anchor: string, split: boolean, gap: boolean }} */
 let monthlySummaryState = { dateCols: null, metric: "occurrences", measureCols: null, months: 12, anchor: "data", split: true, gap: true };
 
 const MONTH_ABBR = {

@@ -226,6 +226,7 @@ function swbHeaderIsBlankColumn(col) {
 
 // Pusty nagłówek opuszczony bez wpisu (nowy skoroszyt) jest zaznaczony ZAMIAST komórki: „Wklej” na wstążce
 // zamyka jego pole, a ma trafić tutaj. Zawsze jest jedno zaznaczenie: wybór komórki je gasi (setFocusedCell).
+/** @type {{ wb: any, sheet: string, col: number } | null} */
 let swbBlankHeader = null; // { sheet, wb, col }
 function swbBlankHeaderHere() {
   const b = swbBlankHeader;
@@ -239,11 +240,13 @@ function swbSelectBlankHeader(col) {
 }
 
 // Otwarte pole nagłówka: zatwierdź i zamknij od razu (jak flushCellEditor dla komórki), np. przed wklejeniem.
+/** @type {(() => void) | null} */
 let swbHeaderEditorDone = null;
 function swbFlushHeaderEditor() { if (swbHeaderEditorDone) swbHeaderEditorDone(); }
 
 // Przerysowanie tabeli w trakcie pisania nazwy (np. wynik formuły policzony w tle): pole wraca z tym, co wpisano.
 // null = nikt teraz nie pisze w nagłówku.
+/** @type {(() => (() => void) | null) | null} */
 let swbHeaderEditorKeep = null;
 
 // Tab / Shift+Tab w nazwie kolumny: następna (poprzednia) nazwa, którą wolno zmienić. start = kolumna, w której
@@ -258,7 +261,7 @@ function swbHeaderTab(col, step, start) {
 }
 function swbHeaderEnter(start) {
   scheduleViewRefresh({ sync: true });
-  const first = currentDisplayModel.rows[0];
+  const first = currentDisplayModel?.rows[0];
   if (first) setFocusedCell(getRowSelectionKey(first), start, { scroll: true });
   else swbRowGrow.addDraft({ col: start });
 }

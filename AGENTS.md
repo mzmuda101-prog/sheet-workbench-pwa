@@ -87,5 +87,10 @@ test `scripts/toast-gesture-playwright.js`), IDENTYCZNY w obu aplikacjach, na ty
 ## Sprawdzanie kodu
 
 `npm run check` uruchamia TypeScript na całym `app/` i `sw.js` (`checkJs` w `jsconfig.json`, bez wpływu
-na build) i musi dawać 0 błędów. Typy elementów opisuj przez JSDoc zgodnie ze znacznikiem w `index.html`,
-a nowe pliki zaczynaj od `// @ts-check`. `npm run lint` (Biome) łapie tylko reguły na prawdziwe błędy.
+na build) i musi dawać 0 błędów. Typy elementów opisuj przez JSDoc zgodnie ze znacznikiem w `index.html`.
+`npm run lint` (Biome) łapie tylko reguły na prawdziwe błędy.
+
+`node scripts/ci/typy-scisle.mjs` (krok bramki) pilnuje ostrzej, bo zwykły `check` nie widzi możliwego `null`: kluczowe moduły
+(zapis i łatanie `.xlsx`, formuły, anonimizacja, otwieranie, cofanie) muszą przejść sprawdzenie null/undefined, a każdy nowy plik
+`.js` i `.mjs` w `app/` także opis typów parametrów w JSDoc. Listy wyjątków w tym pliku mają tylko maleć. Gdy `tsc` coś zgłasza,
+popraw kod albo opisz typ (`X | null`, nie `any`); `@ts-ignore`, `@ts-expect-error` i `@ts-nocheck` bramka odrzuca.

@@ -178,6 +178,7 @@ const swbRowOps = (() => {
         out += t; i += t.length; continue;
       }
       // prefiks arkusza: 'Moje dane'!  albo  Dane!
+      /** @type {string | null} */
       let sheet = null;
       let plen = 0;
       let threeD = false;
@@ -285,12 +286,14 @@ const swbRowOps = (() => {
   }
   // Formuła po operacji (zasady z wyroczni Excela u góry pliku).
   // cell: { from, to } — reguła: stare i nowe miejsce komórki na osi operacji.
+  /** @param {string} text @param {any} own @param {any} ctx @param {{ from: number, to: number } | null} [cell] */
   function rewrite(text, own, ctx, cell = null) {
     const out = rewriteRefs(text, own, ctx, cell);
     return ctx.deadTables && ctx.deadTables.size ? killTables(out, ctx.deadTables) : out;
   }
   // Odległość odwołania od komórki reguły; ponad pół arkusza = zawinięte (A1 → A1048576 to „wiersz wyżej”).
   const ruleDist = (d, max) => (d > max / 2 ? d - max : d < -max / 2 ? d + max : d);
+  /** @param {string} text @param {any} own @param {any} ctx @param {{ from: number, to: number } | null} [cell] */
   function rewriteRefs(text, own, ctx, cell = null) {
     const op = ctx.op;
     return mapRefs(text, (q) => {
