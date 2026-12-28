@@ -1,5 +1,6 @@
 // Stany „otwarte / zamknięte” przycisków menu, list i paneli: aria-expanded, Escape, drugie kliknięcie, fokus.
 const pw = require("playwright");
+require("./evaluate-reply.cjs");
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const assert = (c, m) => { console.log((c ? "ok " : "✗ ") + m); if (!c) process.exitCode = 1; };
 (async () => {
