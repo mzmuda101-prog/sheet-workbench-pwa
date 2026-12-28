@@ -154,6 +154,7 @@ const swbChartsFile = (() => {
     const off = Number(val(c, "lumOff") || 0) / 100000, mod = Number(val(c, "lumMod") || 100000) / 100000;
     return { scheme: v, tint: off || mod - 1 };
   }
+  /** @type {Record<string, string>} */
   const OTHER = { areaChart: "area", doughnutChart: "doughnut", radarChart: "radar", stockChart: "stock", bubbleChart: "bubble", ofPieChart: "ofPie", surfaceChart: "surface" };
   /** @param {string} xml @returns {{ other: string } | Omit<SwbChart, "path">} */
   function describe(xml) {
@@ -313,7 +314,8 @@ const swbChartsFile = (() => {
   // ── usunięcie ────────────────────────────────────────────────────────────────
   /** @param {any} zip @param {any} at @param {string} path */
   async function removeChart(zip, at, path) {
-    const { list } = at.part ? await relsFor(zip, at.part) : { list: [] };
+    /** @type {Rel[]} */
+    const list = at.part ? (await relsFor(zip, at.part)).list : [];
     const rel = list.find((r) => !r.external && /\/chart$/.test(r.type) && resolveTarget(dirOf(at.part), r.target) === path);
     const anchor = rel && anchorsOf(at.drawing).find((/** @type {Node} */ n) => kid(n, "graphicFrame") && all([n], "chart").some((/** @type {Node} */ c) => relId(c.tag) === rel.id));
     const xml = rel && await readPart(zip, path);
