@@ -2,12 +2,16 @@
 //   node scripts/cf-rules-rows-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (iPad pionowo, 820×1180)
 // TO NIE MOŻE SIĘ STAĆ:
 // 1. „29.12.2026” wpisane po polsku trafia do pliku jako inny dzień albo zamienia dzień z miesiącem,
-// 2. po zmianie, usunięciu, Cofnij albo Ponów ginie inna reguła, wcześniejszy wpis albo część historii.
+// 2. „Cały wiersz” koloruje wiersz, w którym warunek nie jest spełniony, pomija kolumnę albo pusty wiersz dostaje kolor
+//    (filtr, kolumna za Z, kwota z przecinkiem, tekst z cudzysłowem),
+// 3. zapis rusza wykres, obraz, tabelę albo cudzą regułę w tym samym pliku,
+// 4. po zmianie, usunięciu, Cofnij albo Ponów ginie inna reguła, wcześniejszy wpis albo część historii.
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const JSZip = require("../lib/jszip.min.js");
 const O = require("./row-ops-oracle/cf-ranges.js");
+const F = require("./charts-fixtures.js");
 const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
@@ -190,6 +194,120 @@ async function book(sheets, old1904 = false) {
   }
   ok("1904: numer dnia w systemie pliku", (await parts()).tail.includes('operator="lessThan"><formula>44923</formula>'), (await parts()).tail);
 
+
+  // ── 6. cały wiersz: status ──
+  const rowsOf = (cols, test) => ROWS.filter((r) => !empty(r) && test(r)).flatMap((r) => cols.map((c) => `${c}${r}`)); // kolejność jak w painted
+  const ALL = ["A", "B", "C", "D", "E"];
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("wiersze.xlsx", await book([{ name: "Zlecenia", tail: OLD, data }]));
+  await pick(3, 1);
+  await openPanel();
+  ok("bez „całego wiersza” nie ma wyboru kolumny", !(await page.isVisible("#cfCol")), null);
+  await pill("cfPaint", "row");
+  ok("cały wiersz: od razu cała tabela, warunek na zaznaczonej kolumnie", (await where()) === "Obejmie A2:E41 (wierszy: 40)" && (await page.inputValue("#cfCol")) === "1" && (await page.locator("#cfCol option:checked").textContent()) === "Status (B)", [await where(), await page.inputValue("#cfCol")]);
+  await fill("eq", ["pilne"], "red");
+  await send();
+  const byStatus = await parts();
+  ok("plik: wzór z kolumną na sztywno, reguła z Excela zostaje", byStatus.tail === OLD.replace('priority="1"', 'priority="2"') + '<conditionalFormatting sqref="A2:E41"><cfRule type="expression" dxfId="3" priority="1"><formula>$B2="pilne"</formula></cfRule></conditionalFormatting>', byStatus.tail);
+  ok("kolor mają dokładnie wiersze „Pilne”, od A do E", same(await painted(RED), rowsOf(ALL, (r) => status(r) === "Pilne")), await painted(RED));
+  const td = (r, c) => page.evaluate(([r, c]) => { const x = document.querySelector(`#dataTable tr[data-row-key="wide:${r - 1}"] td[data-col-index="${c}"]`); return x && getComputedStyle(x).backgroundColor; }, [r, c]);
+  ok("kolor widać na ekranie w całym wierszu", (await td(4, 0)) === "rgb(255, 199, 206)" && (await td(4, 1)) === "rgb(255, 199, 206)" && (await td(5, 0)) !== "rgb(255, 199, 206)", [await td(4, 0), await td(4, 1), await td(5, 0)]);
+  await openPanel();
+  ok("lista mówi, według której kolumny", (await list())[0] === "Równe „pilne” | Cały wiersz według Status (B) · A2:E41", await list());
+
+  // ── 7. zmiana warunku na inną kolumnę; potem na same komórki i z powrotem ──
+  await edit();
+  ok("zmiana: formularz pokazuje cały wiersz i kolumnę", (await page.isChecked('input[name="cfPaint"][value="row"]')) && (await page.inputValue("#cfCol")) === "1" && (await page.inputValue("#cfValue")) === "pilne", null);
+  await pick(5, 0);
+  await frame();
+  ok("zmiana: zaznaczenie w tabeli nie przestawia kolumny reguły", (await page.inputValue("#cfCol")) === "1", await page.inputValue("#cfCol"));
+  await page.selectOption("#cfCol", "2");
+  await fill("gt", ["1 000,5"], "blue");
+  await send();
+  ok("kwota z przecinkiem: w pliku kropka", (await parts()).tail.includes("<formula>AND(ISNUMBER($C2),$C2&gt;1000.5)</formula>"), (await parts()).tail);
+  ok("kwota > 1000,5: właściwe wiersze", same(await painted(BLUE), rowsOf(ALL, (r) => amount(r) > 1000.5)), await painted(BLUE));
+  await edit();
+  await pill("cfPaint", "cell");
+  ok("tylko komórki: te same wiersze, sama kolumna z warunkiem", (await where()) === "Obejmie C2:C41 (komórek: 40)", await where());
+  await send();
+  ok("tylko komórki: zwykła reguła w kolumnie C", (await parts()).tail.includes('sqref="C2:C41"><cfRule type="cellIs"') && same(await painted(BLUE), inCol("C", (r) => amount(r) > 1000.5)), (await parts()).tail);
+  await edit();
+  await pill("cfPaint", "row");
+  await fill("past", [], "green");
+  await page.selectOption("#cfCol", "3");
+  await send();
+  const late = await parts();
+  ok("po terminie („przed dziś”): całe wiersze", late.tail.includes('sqref="A2:E41"><cfRule type="expression"') && late.tail.includes("<formula>AND(ISNUMBER($D2),$D2&lt;TODAY())</formula>") && same(await painted(GREEN), rowsOf(ALL, (r) => term(r) < TODAY)), late.tail);
+  ok("plik: jedna reguła panelu i jedna z Excela, w swojej kolejności", (late.tail.match(/<cfRule/g) || []).length === 2 && late.tail.includes(OLD.replace('priority="1"', 'priority="2"')), late.tail);
+
+  // ── 8. filtr: tylko widoczne wiersze, tekst z cudzysłowem ──
+  await page.evaluate(() => { quickSearchOperatorsEl.checked = true; quickSearchEl.value = 'Klient:3'; commitQuickSearch(); });
+  await settle();
+  const shownRows = await page.evaluate(() => swbSelView().rows.map((x) => x.rowIndex0 + 1).filter((r) => r > 1));
+  await pick(shownRows[0], 1, shownRows[5], 1);
+  await openPanel();
+  await pill("cfPaint", "row");
+  await pill("cfScope", "sel");
+  ok("filtr: zaznaczone wiersze to tylko widoczne", (await where()).includes("(wierszy: 6)"), await where());
+  await fill("eq", ['pół "etatu"'], "yellow");
+  await send();
+  await page.evaluate(() => resetFiltersBtn.click());
+  await settle();
+  ok("filtr i cudzysłów: kolor tylko w widocznych wierszach z tym tekstem", same(await painted(YELLOW), rowsOf(ALL, (r) => status(r) === STATUS[2] && shownRows.slice(0, 6).includes(r))) && (await painted(YELLOW)).length > 0 && (await parts()).tail.includes('="pół ""etatu"""</formula>'), [shownRows, await painted(YELLOW)]);
+  // zmiana wartości w komórce od razu przestawia kolor całego wiersza
+  await page.evaluate(() => updateSheetCell(39, 3, { value: null, type: "blank" }));
+  await settle();
+
+  // ── 9. usunięcie, Cofnij, Ponów ──
+  const full = await parts();
+  await openPanel();
+  await tap("#cfList .cf-trash");
+  await page.waitForTimeout(50);
+  await settle();
+  const noPri = (x) => x.replace(/ priority="\d+"/g, ""); // dodanie przesunęło numery o 1, usunięcie ich nie cofa; kolejność ta sama
+  ok("usunięta reguła całego wiersza: reszta zostaje", noPri((await parts()).tail) === noPri(late.tail), (await parts()).tail);
+  await undo();
+  ok("Cofnij usunięcie całego wiersza", (await parts()).tail === full.tail, (await parts()).tail);
+  for (let i = 0; i < 5; i++) await undo(); // wpis, żółta, na wiersz, na komórki, kwota
+  ok("Cofnij zmiany: pierwsza reguła wraca", (await parts()).tail === byStatus.tail && same(await painted(RED), rowsOf(ALL, (r) => status(r) === "Pilne")), (await parts()).tail);
+  await undo();
+  ok("Cofnij dodanie: sama reguła z Excela", (await parts()).tail === OLD, (await parts()).tail);
+  for (let i = 0; i < 6; i++) await redo();
+  ok("Ponów wszystko", (await parts()).tail === full.tail, (await parts()).tail);
+
+  // ── 10. szeroki arkusz: warunek w kolumnie AB, tabela od kolumny A do AD ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  const wide = `<sheetData><row r="1">${Array.from({ length: 30 }, (_, c) => txt(`${O.colName(c + 1)}1`, `K${c + 1}`)).join("")}</row>${[2, 3, 4, 5, 6].map((r) => `<row r="${r}">${r === 5 ? "" : txt(`A${r}`, `w${r}`)}${r === 5 ? "" : txt(`AB${r}`, r % 2 ? "tak" : "nie")}</row>`).join("")}</sheetData>`;
+  await load("szeroki.xlsx", await book([{ name: "Szeroki", tail: "", data: wide }]));
+  await pick(2, 0);
+  await openPanel();
+  await pill("cfPaint", "row");
+  await page.selectOption("#cfCol", { label: "K28 (AB)" });
+  await fill("eq", ["tak"], "red");
+  await send();
+  ok("kolumna AB: cały wiersz 3 od A do AD", (await parts()).tail.includes('sqref="A2:AD6"><cfRule type="expression" dxfId="3" priority="1"><formula>$AB2="tak"</formula>') && same(await painted(RED), Array.from({ length: 30 }, (_, c) => `${O.colName(c + 1)}3`)), await painted(RED));
+
+  // ── 11. plik z wykresem, obrazem, tabelą i regułą: pozostałe części co do bajtu ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("obiekty.xlsx", (await F.books())["wykres, obrazek, notatka i tabela"]);
+  await page.evaluate(() => updateSheetCell(1, 0, { value: "Sty", type: "string" }));
+  const obj = await parts();
+  await pick(2, 1);
+  await openPanel();
+  await pill("cfPaint", "row");
+  await fill("gt", ["10"], "red");
+  await send();
+  const objNow = await parts();
+  const moved = Object.keys({ ...obj.all, ...objNow.all }).filter((f) => obj.all[f] !== objNow.all[f]);
+  ok("wykres, obraz, tabela i reszta pliku bez zmian", same(moved.sort(), ["xl/styles.xml", "xl/worksheets/sheet1.xml"]) && Object.keys(obj.all).some((f) => /chart/.test(f)) && Object.keys(obj.all).some((f) => /media/.test(f)) && Object.keys(obj.all).some((f) => /tables/.test(f)), [moved, Object.keys(obj.all)]);
+  ok("arkusz z obiektami: poza regułami bez zmian", objNow.s1.replace(/<conditionalFormatting[\s\S]*<\/conditionalFormatting>/, "") === obj.s1.replace(/<conditionalFormatting[\s\S]*<\/conditionalFormatting>/, ""), objNow.tail);
+
+  // ── 12. dotyk i szerokość panelu ──
+  await openPanel();
+  await pill("cfPaint", "row");
+  const small = await page.$$eval("#cfRulesBody :is(.cf-pill span, .cf-act, .btn, select, input[type=text])", (l) => l.map((e) => { const b = e.getBoundingClientRect(); return [e.className || e.id, Math.round(b.width), Math.round(b.height)]; }).filter((b) => b[2] && b[2] < (matchMedia("(pointer: coarse)").matches ? 44 : 36)));
+  ok("cele dotykowe wystarczająco duże", !small.length, small);
+  ok("nic nie wystaje w bok", await page.evaluate(() => { const b = document.getElementById("cfRulesBody"); return b.scrollWidth <= b.clientWidth; }), null);
 
   ok("bez błędów na stronie", !errors.length, errors);
   await browser.close();

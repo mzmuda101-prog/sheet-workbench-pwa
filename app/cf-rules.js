@@ -91,7 +91,7 @@ const swbCfRules = (() => {
   const sigOf = (/** @type {{ type: string, priority: number, operator: string, formulas: string[] }} */ r) => JSON.stringify([r.type, r.priority, r.operator, r.formulas]);
 
   // ── co mówi reguła ───────────────────────────────────────────────────────────
-  // values: liczby, tekst, PRAWDA/FAŁSZ albo daty „2026-12-29” (rodzaje z DATES). null = reguła, której panel nie umie zmienić („z Excela”).
+  // values: liczby, tekst, PRAWDA/FAŁSZ albo daty „2026-12-29” (rodzaje z DATE_VALUES). null = reguła, której panel nie umie zmienić („z Excela”).
   const NUM = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?$/i;
   function literal(/** @type {string | undefined} */ f) {
     const s = String(f ?? "").trim();
@@ -119,41 +119,61 @@ const swbCfRules = (() => {
   };
   // Data w regule to DATE(r,m,d), a nie numer dnia: znaczy to samo w plikach z datami od 1900 i od 1904 i da się ją przeczytać w Excelu.
   const dateFormula = (/** @type {string} */ iso) => `DATE(${iso.split("-").map(Number).join(",")})`;
-  // Warunki na dacie w komórce c. Puste i teksty odpadają (dla Excela pusta jest „przed” każdą datą, a tekst „po”), godzina nie zmienia dnia.
-  /** @type {Record<string, (c: string, a: string, b: string) => string>} */
-  const DATES = {
-    before: (c, a) => `AND(ISNUMBER(${c}),${c}<${dateFormula(a)})`,
-    after: (c, a) => `AND(ISNUMBER(${c}),${c}>=${dateFormula(a)}+1)`,
-    dbetween: (c, a, b) => `AND(ISNUMBER(${c}),${c}>=${dateFormula(a)},${c}<${dateFormula(b)}+1)`,
-    on: (c, a) => `AND(ISNUMBER(${c}),INT(${c})=${dateFormula(a)})`,
-    past: (c) => `AND(ISNUMBER(${c}),${c}<TODAY())`,
-  };
   const DATE_VALUES = { before: 1, after: 1, dbetween: 2, on: 1 };
   /** Ile wartości ma rodzaj reguły i czy to daty („2026-12-29”). */
   const needs = (/** @type {string} */ kind) => ({ dates: !!DATE_VALUES[kind], count: DATE_VALUES[kind] ?? (kind === "between" ? 2 : /^(?:gt|lt|eq|contains)$/.test(kind) ? 1 : 0) });
-  /** Warunek jako formuła. @param {string} kind @param {any[]} v @param {string} c komórka, np. „D2” */
-  function condition(kind, v, c) {
-    if (DATES[kind]) return DATES[kind](c, v[0], v[1]);
-    return PERIODS[kind](c);
+  const toLiteral = (/** @type {any} */ v, /** @type {string} */ kind) => (v == null ? "" : DATE_VALUES[kind] ? dateFormula(v) : toFormula(v));
+  function fromLiteral(/** @type {string} */ f, /** @type {string} */ kind) {
+    if (!DATE_VALUES[kind]) return literal(f);
+    const d = /^DATE\((\d+),(\d+),(\d+)\)$/.exec(f);
+    return d ? `${d[1].padStart(4, "0")}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
   }
-  // Wartości wyczytane z formuły po kolei; czy to naprawdę ta reguła, rozstrzyga złożenie jej z powrotem.
-  function valuesIn(/** @type {string} */ f) {
-    return [...f.matchAll(/"(?:[^"]|"")*"|DATE\((\d+),(\d+),(\d+)\)/g)]
-      .map((m) => (m[1] ? `${m[1].padStart(4, "0")}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : literal(m[0])));
-  }
+  // Warunki jako wzór: c to komórka („D2”, a przy całym wierszu „$D2”), a i b to gotowe zapisy wartości.
+  // Puste i teksty odpadają (dla Excela pusta jest „przed” każdą datą i „mniejsza” od każdej liczby, a tekst „większy”); godzina nie zmienia dnia.
+  /** @typedef {Record<string, (c: string, a: string, b: string) => string>} Forms */
+  /** @type {Forms} */
+  const DATES = {
+    before: (c, a) => `AND(ISNUMBER(${c}),${c}<${a})`,
+    after: (c, a) => `AND(ISNUMBER(${c}),${c}>=${a}+1)`,
+    dbetween: (c, a, b) => `AND(ISNUMBER(${c}),${c}>=${a},${c}<${b}+1)`,
+    on: (c, a) => `AND(ISNUMBER(${c}),INT(${c})=${a})`,
+    past: (c) => `AND(ISNUMBER(${c}),${c}<TODAY())`,
+  };
+  // Cały wiersz: każdy rodzaj reguły jest wzorem. „Powtórzone” liczy całą kolumnę, żeby dopisane wiersze też wchodziły.
+  /** @type {Forms} */
+  const ROW_FORMS = {
+    ...DATES,
+    ...PERIODS,
+    gt: (c, a) => `AND(ISNUMBER(${c}),${c}>${a})`,
+    lt: (c, a) => `AND(ISNUMBER(${c}),${c}<${a})`,
+    between: (c, a, b) => `AND(ISNUMBER(${c}),${c}>=${a},${c}<=${b})`,
+    eq_number: (c, a) => `AND(ISNUMBER(${c}),${c}=${a})`,
+    eq_boolean: (c, a) => `AND(ISLOGICAL(${c}),${c}=${a})`,
+    eq_string: (c, a) => `${c}=${a}`,
+    contains: (c, a) => `NOT(ISERROR(SEARCH(${a},${c})))`,
+    dup: (c) => { const col = c.replace(/\d+/, ""); return `AND(${c}<>"",COUNTIF(${col}:${col},${c})>1)`; },
+  };
+  const condition = (/** @type {string} */ kind, /** @type {any[]} */ v, /** @type {string} */ c) => ROW_FORMS[kind === "eq" ? `eq_${typeof v[0]}` : kind](c, toLiteral(v[0], kind), toLiteral(v[1], kind));
+  // Czyta wzór szablonami; czy to naprawdę ta reguła, rozstrzyga złożenie jej z powrotem.
   function describeFormula(/** @type {any} */ r) {
-    const f = String(r.formulas[0] ?? "");
     if (!r.ranges?.length) return null;
-    const cell = anchorOf(sqrefOf(r.ranges));
-    /** @type {any[]} */
-    const found = valuesIn(f);
-    for (const kind of Object.keys(DATES)) {
-      const values = found.slice(0, needs(kind).count);
-      if (values.length === needs(kind).count && values.every((v) => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v)) && condition(kind, values, cell) === f) return { kind, values };
+    const f = String(r.formulas[0] ?? "");
+    const cell = anchorOf(sqrefOf(r.ranges)), line = cell.replace(/[A-Z]+/, "");
+    const cols = [...f.matchAll(/\$([A-Z]{1,3})(\d+)/g)].filter((m) => m[2] === line).map((m) => `$${m[1]}${line}`);
+    for (const ref of [cell, ...new Set(cols)]) {
+      for (const [form, make] of Object.entries(ref === cell ? DATES : ROW_FORMS)) {
+        const kind = form.replace(/_.*/, "");
+        const re = make(ref, "\u0001", "\u0002").replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/[\u0001\u0002]/g, "([^]+)");
+        const m = new RegExp(`^${re}$`).exec(f);
+        if (!m) continue;
+        /** @type {any[]} */
+        const values = m.slice(1).map((x) => fromLiteral(x, kind));
+        if (!values.includes(null) && condition(kind, values, ref) === f) return ref === cell ? { kind, values } : { kind, values, col: colIndex(ref) };
+      }
     }
     return null;
   }
-  /** @param {any} r reguła z parseSheetCF albo o tych samych polach @returns {{ kind: string, values: (number | string | boolean)[] } | null} */
+  /** @param {any} r reguła z parseSheetCF albo o tych samych polach @returns {{ kind: string, values: (number | string | boolean)[], col?: number } | null} col: kolumna z warunkiem, gdy reguła koloruje cały wiersz */
   function describe(r) {
     if (r.x14 || r.pivot || r.link) return null;
     if (r.type === "duplicateValues") return { kind: "dup", values: [] };
@@ -171,19 +191,20 @@ const swbCfRules = (() => {
 
   // ── zakresy { s: { r, c }, e: { r, c } } liczone od zera, jak w SheetJS ─────────
   const colName = (/** @type {number} */ c) => { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  const colIndex = (/** @type {string} */ ref) => [...ref.replace(/[^A-Z]/gi, "").toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
   const cellName = (/** @type {number} */ r, /** @type {number} */ c) => `${colName(c)}${r + 1}`;
   const rangeName = (/** @type {any} */ g) => (g.s.r === g.e.r && g.s.c === g.e.c ? cellName(g.s.r, g.s.c) : `${cellName(g.s.r, g.s.c)}:${cellName(g.e.r, g.e.c)}`);
   const sqrefOf = (/** @type {any[]} */ ranges) => ranges.map(rangeName).join(" ");
   // Formuła reguły liczy się od lewego górnego rogu całego obszaru (parseSheetCF). Bez liczby albo litery (A:A, 1:1) = od pierwszej.
   function anchorOf(/** @type {string} */ sqref) {
     const at = sqref.trim().split(/\s+/).map((ref) => /^\$?([A-Z]*)\$?(\d*)/i.exec(ref));
-    const col = (/** @type {string} */ s) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) || 1;
-    return cellName(at.reduce((n, m) => Math.min(n, Number(m?.[2]) || 1), Infinity) - 1, at.reduce((n, m) => Math.min(n, col(m?.[1] || "")), Infinity) - 1);
+    return cellName(at.reduce((n, m) => Math.min(n, Number(m?.[2]) || 1), Infinity) - 1, at.reduce((n, m) => Math.min(n, Math.max(0, colIndex(m?.[1] || ""))), Infinity));
   }
 
-  function ruleXml(/** @type {string} */ p, /** @type {any} */ { kind, values, dxfId, priority, stop, anchor }) {
+  function ruleXml(/** @type {string} */ p, /** @type {any} */ { kind, values, col, dxfId, priority, stop, anchor }) {
     const head = (/** @type {string} */ type) => `<${p}cfRule type="${type}"${dxfId == null ? "" : ` dxfId="${dxfId}"`} priority="${priority}"${stop ? ' stopIfTrue="1"' : ""}`;
     const f = (/** @type {string} */ text) => `<${p}formula>${escText(text)}</${p}formula>`;
+    if (col != null) return `${head("expression")}>${f(condition(kind, values, `$${colName(col)}${anchor.replace(/[A-Z]+/, "")}`))}</${p}cfRule>`;
     if (kind === "dup") return `${head("duplicateValues")}/>`;
     if (PERIODS[kind]) return `${head("timePeriod")} timePeriod="${kind}">${f(condition(kind, values, anchor))}</${p}cfRule>`;
     if (DATES[kind]) return `${head("expression")}>${f(condition(kind, values, anchor))}</${p}cfRule>`;
@@ -262,7 +283,8 @@ const swbCfRules = (() => {
 
   /**
    * Jedna zmiana reguł arkusza w paczce ZIP. Zwraca nazwę arkusza.
-   * add: { ranges, kind, values, style }; edit: { pos, sig, ranges?, kind, values, style? } (bez ranges / style zostają obecne); remove: { pos, sig }
+   * add: { ranges, kind, values, style, col? }; edit: { pos, sig, ranges?, kind, values, style?, col? } (bez ranges / style zostają obecne); remove: { pos, sig }
+   * col: kolumna z warunkiem (od zera), gdy reguła ma kolorować cały wiersz zakresu, a nie samą komórkę.
    * @param {any} zip @param {{ sheet: string, add?: any, edit?: any, remove?: any }} change
    */
   async function apply(zip, { sheet, add, edit, remove }) {

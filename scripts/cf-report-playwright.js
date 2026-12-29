@@ -12,6 +12,7 @@ require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
 const O = require("./row-ops-oracle/cf-ranges.js");
 const JSZip = require("../lib/jszip.min.js");
+const C = require("../app/cf-rules.js");
 const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
@@ -43,8 +44,13 @@ const LOOP_TAIL = `<mergeCells count="3"><mergeCell ref="B1:D1"/><mergeCell ref=
 const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf><dxf><font><color rgb="FF006100"/></font></dxf><dxf><fill><patternFill><bgColor rgb="FF1F4E79"/></patternFill></fill></dxf></dxfs>`;
 
 (async () => {
-  const zip = await JSZip.loadAsync(await O.book([{ name: "Zlecenia", tail: ORDER_RULES, data: orders }, { name: "Obieg", tail: LOOP_TAIL, data: loop }, { name: "Zwykły", tail: "", data: orders }]));
+  const zip = await JSZip.loadAsync(await O.book([{ name: "Zlecenia", tail: ORDER_RULES, data: orders }, { name: "Obieg", tail: LOOP_TAIL, data: loop }, { name: "Zwykły", tail: "", data: orders }, { name: "Panel", tail: "", data: orders }]));
   zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<dxfs[\s\S]*<\/dxfs>/, DXFS).replace(/<cellXfs[\s\S]*<\/cellXfs>/, '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'));
+  // reguły zapisane tak, jak robi to panel: data w kolumnie, cały wiersz według statusu i według terminu
+  const area = (c1, c2) => [{ s: { r: 1, c: c1 }, e: { r: N, c: c2 } }];
+  await C.apply(zip, { sheet: "Panel", add: { ranges: area(0, 4), kind: "past", values: [], col: 3, style: C.STYLES.yellow } });
+  await C.apply(zip, { sheet: "Panel", add: { ranges: area(0, 4), kind: "eq", values: ["Pilne"], col: 1, style: C.STYLES.red } });
+  await C.apply(zip, { sheet: "Panel", add: { ranges: area(3, 3), kind: "before", values: ["2027-01-05"], style: C.STYLES.blue } });
   const buffer = await zip.generateAsync({ type: "nodebuffer" });
   const browser = await pw[ENGINE].launch();
   const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 860 }, ...(MOBILE ? { hasTouch: true, isMobile: true } : {}) });
@@ -94,6 +100,8 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
     });
     return out;
   }, LOOK);
+  // odstępy i wysokość wiersza kolorowych komórek takie same jak zwykłych
+  const boxes = () => page.evaluate(() => [...new Set([...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden]) td")].map((td) => { const s = getComputedStyle(td); return `${s.padding} ${s.fontSize} ${s.lineHeight}`; }))]);
   const fit = () => page.evaluate(() => ({ pages: __report.pageCount(), out: __report.marginViolations(), cut: [...document.querySelectorAll("#rpPage .rp-data td")].filter((td) => !td.closest("[aria-hidden]") && (!td.offsetWidth || td.scrollWidth > td.clientWidth + 1)).map((td) => td.textContent).slice(0, 5) }));
   const openTable = async () => { await page.evaluate(() => __report.openTable()); await page.waitForFunction(() => __report.isOpen() && !!document.querySelector("#rpPage .rp-data table")); };
   const close = () => page.evaluate(() => __report.close());
@@ -113,6 +121,7 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
     await openTable();
     const got = await paper();
     ok(`kartka jak tabela (${theme}): ${Object.keys(wantPaper).length} kolorowych komórek`, !differ(wantPaper, got).length, differ(wantPaper, got));
+    ok(`kolorowe komórki mają te same odstępy co zwykłe (${theme})`, (await boxes()).length === 1, await boxes());
     const f = await fit();
     pages = f.pages;
     ok(`nic nie ucięte i w marginesach (${theme})`, !f.out.length && !f.cut.length, f);
@@ -189,7 +198,21 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
   ok(`„cykl jako wiersz”: ${colored} kolorowych komórek przy swoim cyklu`, long.length === 24 && colored > 8 && !bad.length, [long.length, colored, bad.slice(0, 5)]);
   await close();
 
-  // ── 6. arkusz bez reguł ──
+  // ── 6. reguły z panelu: cały wiersz i data ──
+  await sheet("Panel");
+  const panelWant = await tableLook();
+  const bg = (ref) => panelWant[ref]?.split("|")[0];
+  // wiersz r: status Pilne co trzeci (r % 3 = 0), termin = dziś - 20 + r
+  const due = Array.from({ length: N }, (_, i) => i + 2).filter((r) => r !== 7);
+  ok("tabela: „Pilne” czerwone od A do E, po terminie żółte, termin przed 5.01.2027 niebieski", due.every((r) => ["A", "B", "C", "E"].every((c) => bg(`${c}${r}`) === (r % 3 === 0 ? "rgb(255, 199, 206)" : r < 20 ? "rgb(255, 235, 156)" : undefined)) && bg(`D${r}`) === (r < 27 ? "rgb(189, 215, 238)" : bg(`A${r}`))) && !panelWant.A7, Object.entries(panelWant).slice(0, 8));
+  await openTable();
+  const panelPaper = await paper();
+  ok("kartka: te same wiersze i daty", !differ(byPaper(panelWant), panelPaper).length, differ(byPaper(panelWant), panelPaper));
+  const panelFit = await fit();
+  ok("reguły z panelu: nic nie ucięte i w marginesach", !panelFit.out.length && !panelFit.cut.length, panelFit);
+  await close();
+
+  // ── 7. arkusz bez reguł ──
   await sheet("Zwykły");
   await openTable();
   ok("arkusz bez reguł: kartka bez kolorów", Object.values(await paper()).every((v) => !v), null);

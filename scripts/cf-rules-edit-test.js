@@ -132,9 +132,24 @@ function randomRule() {
   }
   if (kind === "dup") return { kind, values: [], expect: (p) => ["duplicateValues", []] };
   if (kind === "contains") return { kind, values: [text], text, expect: (p, at) => ["containsText", [`NOT(ISERROR(SEARCH("${text.replace(/"/g, '""')}",${at})))`]] };
+  if (kind === "eq" && some(0.3)) { const v = some(0.5); return { kind, values: [v], expect: () => ["cellIs", [v ? "TRUE" : "FALSE"]] }; }
   if (kind === "eqText") return { kind: "eq", values: [text], expect: () => ["cellIs", [`"${text.replace(/"/g, '""')}"`]] };
   const values = kind === "between" ? [num(), num()] : [num()];
   return { kind, values, expect: () => ["cellIs", values.map(String)] };
+}
+// Ta sama reguła dla całego wiersza: wzór z kolumną na sztywno ($AB5), także za Z i spoza kolorowanego zakresu.
+function wholeRow(rule) {
+  const col = pick([0, 2, 25, 26, 27, 702]);
+  const name = `$${O.colName(col + 1)}`;
+  const lit = (v) => (typeof v === "string" ? `"${v.replace(/"/g, '""')}"` : typeof v === "boolean" ? String(v).toUpperCase() : String(v));
+  const [a, b] = rule.values;
+  const own = {
+    gt: (c) => `AND(ISNUMBER(${c}),${c}>${lit(a)})`, lt: (c) => `AND(ISNUMBER(${c}),${c}<${lit(a)})`, between: (c) => `AND(ISNUMBER(${c}),${c}>=${lit(a)},${c}<=${lit(b)})`,
+    eq: (c) => (typeof a === "string" ? `${c}=${lit(a)}` : typeof a === "number" ? `AND(ISNUMBER(${c}),${c}=${lit(a)})` : `AND(ISLOGICAL(${c}),${c}=${lit(a)})`),
+    dup: (c) => `AND(${c}<>"",COUNTIF(${name}:${name},${c})>1)`,
+  }[rule.kind];
+  const formula = (at) => { const c = `${name}${at.replace(/\D+/, "")}`; return own ? own(c) : rule.expect(null, c)[1][0]; };
+  return { kind: rule.kind, values: rule.values, col, expect: (p, at) => ["expression", [formula(at)]] };
 }
 const randomRanges = () => Array.from({ length: some(0.3) ? 2 + int(3) : 1 }, () => range(ref()));
 const toRef = (g) => { const a = O.colName(g.s.c + 1) + (g.s.r + 1), b = O.colName(g.e.c + 1) + (g.e.r + 1); return a === b ? a : `${a}:${b}`; };
@@ -155,15 +170,16 @@ async function randomChange(n, keep) {
   const own = listed.filter((r) => C.describe(r));
   const removable = listed.filter((r) => !(r.x14 && listed.some((q) => !q.x14 && q.link === r.link)));
   const op = pick(["add", "add", removable.length ? "remove" : "add", own.length ? "edit" : "add"]);
-  const rule = randomRule();
+  const plain = randomRule();
+  const rule = some(0.45) ? wholeRow(plain) : plain;
   const style = pick(Object.values(C.STYLES));
   const ranges = randomRanges();
   const target = op === "remove" ? pick(removable) : op === "edit" ? pick(own) : null;
   const change = { sheet };
-  if (op === "add") change.add = { ranges, kind: rule.kind, values: rule.values, style };
+  if (op === "add") change.add = { ranges, kind: rule.kind, values: rule.values, style, ...(rule.col != null && { col: rule.col }) };
   if (op === "remove") change.remove = { pos: target.pos, sig: C.sigOf(target) };
   const newRange = op === "edit" && some(0.5), newStyle = op === "edit" && some(0.5);
-  if (op === "edit") change.edit = { pos: target.pos, sig: C.sigOf(target), kind: rule.kind, values: rule.values, ...(newRange && { ranges }), ...(newStyle && { style }) };
+  if (op === "edit") change.edit = { pos: target.pos, sig: C.sigOf(target), kind: rule.kind, values: rule.values, ...(rule.col != null && { col: rule.col }), ...(newRange && { ranges }), ...(newStyle && { style }) };
   await C.apply(zip, change);
   const saved = await JSZip.loadAsync(await zip.generateAsync({ type: "nodebuffer" }));
   after = Object.fromEntries(await Promise.all(Object.keys(saved.files).filter((f) => !saved.files[f].dir).map(async (f) => [f, await saved.file(f).async("string")])));
@@ -203,7 +219,7 @@ async function randomChange(n, keep) {
   if (back.type !== type || back.formulas.join("|") !== formulas.join("|") || (rule.text && back.text !== rule.text) || back.timePeriod !== (rule.period || "")) return bad(`treść ${mine.xml}`);
   if (formulas.some((f) => !mine.xml.includes(`formula>${esc(f)}<`))) return bad("zły zapis formuły");
   const said = C.describe(back);
-  if (!said || said.kind !== rule.kind || JSON.stringify(said.values) !== JSON.stringify(rule.values)) return bad(`panel czyta ${JSON.stringify(said)}`);
+  if (!said || said.kind !== rule.kind || said.col !== rule.col || JSON.stringify(said.values) !== JSON.stringify(rule.values)) return bad(`panel czyta ${JSON.stringify(said)}`);
   const dxf = s1.list[back.dxfId];
   if (op === "add" || newStyle ? !(dxf.includes(style.font) && dxf.includes(style.fill)) : back.dxfId !== target.dxfId) return bad("zły kolor");
   if (op === "edit" && back.stopIfTrue !== target.stopIfTrue) return bad("zgubione „zatrzymaj”");
@@ -301,7 +317,9 @@ const thrown = async (fn) => { try { await fn(); return ""; } catch (e) { return
   const read = [[is("equal", "&quot;a&quot;&quot;b&quot;"), 'eq|["a\\"b"]'], [is("equal", "TRUE"), "eq|[true]"], [is("greaterThan", "-1.5E3"), "gt|[-1500]"], [is("greaterThan", "$B$1"), "null"], [is("greaterThan", "&quot;a&quot;"), "null"],
     [is("notEqual", "5"), "null"], [is("between", "1"), "null"], [is("lessThan", "TODAY()"), "null"], ['<cfRule type="containsText" operator="containsText" text="ala" priority="1"><formula>NOT(ISERROR(SEARCH($C$1,A1)))</formula></cfRule>', "null"],
     ['<cfRule type="uniqueValues" priority="1"/>', "null"], ['<cfRule type="timePeriod" timePeriod="thisMonth" priority="1"><formula>1</formula></cfRule>', "thisMonth|[]"], ['<cfRule type="timePeriod" timePeriod="inny" priority="1"/>', "null"],
-    [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29))"), 'before|["2026-12-29"]'], [wz("AND(ISNUMBER(A1),A1&lt;TODAY())"), "past|[]"], [wz("AND(ISNUMBER(B1),B1&lt;TODAY())"), "null"], [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29),B1=1)"), "null"], [wz("A1&lt;TODAY()"), "null"]].filter(([x, want]) => { const d = say(x); return (d ? `${d.kind}|${JSON.stringify(d.values)}` : "null") !== want; });
+    [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29))"), 'before|["2026-12-29"]'], [wz("AND(ISNUMBER(A1),A1&lt;TODAY())"), "past|[]"], [wz("AND(ISNUMBER(B1),B1&lt;TODAY())"), "null"], [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29),B1=1)"), "null"], [wz("A1&lt;TODAY()"), "null"],
+    [wz("$D1=&quot;Pilne&quot;"), 'eq|["Pilne"]'], [wz("$D2=&quot;Pilne&quot;"), "null"], [wz("$D$1=&quot;Pilne&quot;"), "null"], [wz("$D1&gt;1000"), "null"], [wz("AND(ISNUMBER($AB1),$AB1&gt;1000)"), "gt|[1000]"], [wz("OR($D1=&quot;a&quot;,$D1=&quot;b&quot;)"), "null"],
+    [wz("$D1=&quot;a&quot;&amp;&quot;b&quot;"), "null"], [wz("$D1=&quot;$D1&quot;"), 'eq|["$D1"]']].filter(([x, want]) => { const d = say(x); return (d ? `${d.kind}|${JSON.stringify(d.values)}` : "null") !== want; });
   check("reguły ze wzorem albo innego typu zostają „z Excela”", !read.length, read);
 
   const V = require("./ooxml-validate.js");

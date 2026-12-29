@@ -1,22 +1,25 @@
-// cf-dates-playwright.js — daty w regułach kolorów kolorują te same komórki co Excel, w plikach z datami od 1900 i od 1904.
+// cf-dates-playwright.js — daty w regułach kolorów i „cały wiersz” kolorują to samo co Excel, w plikach z datami od 1900 i od 1904.
 //   node scripts/cf-dates-playwright.js     ENGINE=webkit …
 // TO NIE MOŻE SIĘ STAĆ:
 // 1. reguła z Excela („dziś”, „w tym miesiącu”, data, numer dnia, wzór z DATE albo TODAY) koloruje inną komórkę niż Excel,
 // 2. to samo z regułą, którą zapisał panel (app/cf-rules.js): „przed datą” nie może objąć pustych, a „po dacie” tekstów,
 // 3. godzina zmienia dzień (29.12.2026 23:59 to dalej 29.12), a plik od 1904 przesuwa wszystko o 4 lata,
 // 4. aplikacja zostawiona otwarta przez noc pokazuje wczorajsze „dziś”.
-// Wyniki Excela: scripts/cf-dates-excel.json.
+// 5. „cały wiersz” (każdy rodzaj warunku, kolumna A i AB, teksty z cudzysłowem, puste, błędy, dwa kawałki zakresu) trafia w inne wiersze niż w Excelu.
+// Wyniki Excela: scripts/cf-dates-excel.json i cf-rows-excel.json (plik z cf-rows-fixture.js).
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
 const JSZip = require("../lib/jszip.min.js");
 const O = require("./row-ops-oracle/cf-ranges.js");
 const C = require("../app/cf-rules.js");
 const X = require("./cf-dates-excel.json");
+const ROWS = require("./cf-rows-fixture.js");
+const ROW_HITS = require("./cf-rows-excel.json").hits;
 const settled = require("./table-settled.js");
 
 const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
 const ENGINE = process.env.ENGINE || "chromium";
-const LABEL = `daty w regułach kolorów (${ENGINE})`;
+const LABEL = `daty i cały wiersz w regułach kolorów (${ENGINE})`;
 const fails = [];
 const ok = (name, good, got) => { console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${JSON.stringify(got)}`}`); if (!good) fails.push(name); };
 setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 120000).unref();
@@ -58,17 +61,20 @@ async function book(old) {
   await page.addInitScript(() => localStorage.setItem("introPlayed", "true"));
   await page.goto(APP_URL);
   await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); });
-  const colors = () => page.evaluate(([cols, first, last]) => {
-    const map = getSheetCFMap("Daty");
-    return Array.from({ length: cols }, (_, c) => { let s = ""; for (let r = first - 1; r < last; r++) s += map.at(r, c)?.fillColor ? "1" : "0"; return s; });
-  }, [COLS.length, FIRST, LAST]);
+  const load = async (name, buffer) => {
+    await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer });
+    await page.waitForFunction((n) => currentFileName === n && !!document.querySelector('#dataTable tbody tr[data-row-key^="wide:"]'), name);
+    await settled(page);
+  };
+  const colors = (sheet = "Daty", from = 0, cols = COLS.length, first = FIRST, last = LAST) => page.evaluate(([sheet, from, cols, first, last]) => {
+    const map = getSheetCFMap(sheet);
+    return Array.from({ length: cols }, (_, c) => { let s = ""; for (let r = first - 1; r < last; r++) s += map.at(r, from + c)?.fillColor ? "1" : "0"; return s; });
+  }, [sheet, from, cols, first, last]);
   // „29.12.2026” jako tekst: aplikacja czyta go jako datę (polski zapis), a Excel z angielskimi ustawieniami nie. To różnica ustawień, nie reguły.
   const text = X.values.findIndex((v) => v?.s === "29.12.2026"), minus = X.values.findIndex((v) => v?.n === -5);
   for (const old of [false, true]) {
     const name = `daty-${old ? 1904 : 1900}.xlsx`;
-    await page.setInputFiles("#fileInput", { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await book(old) });
-    await page.waitForFunction((n) => currentFileName === n && !!document.querySelector('#dataTable tbody tr[data-row-key^="wide:"]'), name);
-    await settled(page);
+    await load(name, await book(old));
     ok(`${name}: system dat wczytany`, (await page.evaluate(() => fcIs1904())) === old, null);
     const got = await colors();
     // MIESIĄC(-5) w pliku od 1904 to w Excelu błąd, a u nas grudzień 1903: data sprzed początku kalendarza.
@@ -83,6 +89,14 @@ async function book(old) {
   const today = COLS.findIndex((c) => c.name === "z panelu: today"), yesterday = COLS.findIndex((c) => c.name === "z panelu: yesterday");
   const next = await colors();
   ok("po północy „dziś” to nowy dzień", [...COLS[today].hits].every((h, k) => k === text || next[yesterday][k] === h) && next[today] !== next[yesterday], [next[yesterday], COLS[today].hits]);
+
+  // ── cały wiersz ──
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 12, 0, 0));
+  await load("wiersze.xlsx", await ROWS.book());
+  await page.evaluate(() => { currentLang = "en"; }); // Excel wyroczni jest angielski: „12.5”, TRUE
+  const lines = await colors("Wiersze", ROWS.FIRST_COL, ROWS.RULES.length, ROWS.FIRST, ROWS.LAST);
+  const wrong = ROWS.RULES.flatMap((q, k) => [...ROW_HITS[k]].map((h, i) => (h !== lines[k][i] ? [q.kind, q.values, q.col ? ROWS.DATES[i] : ROWS.VALUES[i], `Excel ${h}`] : null)).filter(Boolean));
+  ok(`cały wiersz: ${ROWS.RULES.length} reguł × ${ROWS.VALUES.length} wierszy jak w Excelu`, !wrong.length, [wrong.length, wrong.slice(0, 12)]);
   ok("bez błędów na stronie", !errors.length, errors);
   await browser.close();
   if (fails.length) { console.error(`✗ ${LABEL}: ${fails.length} nie przeszło`); process.exit(1); }
