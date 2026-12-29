@@ -2522,14 +2522,14 @@ function isDefaultLikeFill(fill, fillColor) {
   if (!patternType || patternType === "none") return true;
   if (!fillColor) return true;
   const fg = fill.fgColor || fill.FgColor || null;
+  const fgIdx = fg && typeof fg === "object" ? (fg.indexed ?? fg.Indexed) : null;
   const hasExplicitFgColor = !!(
     fg
     && typeof fg === "object"
     && (
       fg.rgb != null
       || fg.RGB != null
-      || fg.indexed != null
-      || fg.Indexed != null
+      || (Number.isInteger(fgIdx) && fgIdx < 64)
       || fg.theme != null
       || fg.Theme != null
       || fg.tint != null
@@ -2537,19 +2537,28 @@ function isDefaultLikeFill(fill, fillColor) {
     )
   );
   const normalized = String(fillColor).toUpperCase();
-  // White-ish fill can be intentionally chosen by the user (especially solid fill),
+  // White-ish or pure black fill can be intentionally chosen by the user (solid fill),
   // so treat it as custom when the fg color is explicitly present in style.
-  if (normalized === "#FFFFFF" || normalized === "#FFFFFE") {
+  if (normalized === "#FFFFFF" || normalized === "#FFFFFE" || normalized === "#000000") {
     return !(patternType === "solid" && hasExplicitFgColor);
   }
-  if (normalized === "#000000") return true;
   return false;
 }
 
-function isDefaultLikeFontColor(fontColor) {
+/** @param {string | null} fontColor @param {Record<string, any> | null} [colorNode] */
+function isDefaultLikeFontColor(fontColor, colorNode = null) {
   if (!fontColor) return true;
   const normalized = String(fontColor).toUpperCase();
-  return normalized === "#000000" || normalized === "#FFFFFF";
+  if (normalized !== "#000000" && normalized !== "#FFFFFF") return false;
+  // Jawny rgb="FF000000" / rgb="FFFFFFFF" (bez theme/auto) pochodzi z ręcznego wyboru koloru
+  // (w tym po zapisie .xlsx) — nie traktujemy go jak domyślny kolor z importu.
+  if (colorNode && typeof colorNode === "object") {
+    const hasExplicitRgb = !!(colorNode.rgb || colorNode.RGB)
+      && colorNode.theme == null && colorNode.Theme == null
+      && !colorNode.auto;
+    if (hasExplicitRgb) return false;
+  }
+  return true;
 }
 
 function isCustomAlignment(alignment) {
@@ -2756,12 +2765,12 @@ function extractCellStyle(cell, wb, xfStyle = null) {
 
   const fillGradient = fill && fill.gradient ? excelGradientCss(fill.gradient) : null;
   const fillColor = fillGradient ? fillGradient.first : colorFromStyleNode(fill?.fgColor || fill?.FgColor || fill?.bgColor || fill?.BgColor, true);
-  const fontColor = colorFromStyleNode(font?.color || font?.Color, true);
+  const fontColorNode = font?.color || font?.Color || null;
+  const fontColor = colorFromStyleNode(fontColorNode, true);
   const hasCustomFill = fillGradient ? true : !isDefaultLikeFill(fill, fillColor);
-  // Czerń/biel zwykle pomijamy (żeby dark mode mógł sterować kolorem), ALE gdy komórka
-  // ma własne wypełnienie, jawny kolor tekstu (np. biały na ciemnym tle) jest istotny
-  // dla kontrastu — wtedy go honorujemy (jak w Excelu).
-  const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor);
+  // Domyślny kolor z motywu/auto pomijamy (żeby nie psuć domyślnego stylu arkusza),
+  // ale jawny rgb="FF000000"/"FFFFFFFF" (lub kolor na własnym wypełnieniu) honorujemy.
+  const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor, fontColorNode);
   const hasCustomFontColor = !!fontColor && (!fontColorIsDefaultLike || hasCustomFill);
   const hasCustomAlign = isCustomAlignment(alignment);
   const hasBorder = hasCustomBorder(border);
@@ -2878,23 +2887,37 @@ function applyCellStyle(td, style) {
 
 // Ramki scalenia jak w Excelu: dolną krawędź rysuje ostatni wiersz scalenia, prawą — ostatnia
 // kolumna (np. notatki C56:M59 — górna linia gruba z C56, dolna z C59). Sama kotwica ich nie ma.
+// Czyta najpierw bieżące edycje (pendingEdits), a potem styl z pliku (currentStyleIndexMap).
 function applyMergeEdgeBorders(td, s, e) {
   if (!cellStyleShowBorders || !workbook || !s || !e) return;
   const idx = currentStyleIndexMap ? currentStyleIndexMap.get(currentSheetName) : null;
-  if (!idx) return;
-  const borderAt = (r, c) => {
-    const xf = resolveXfStyleFromIndex(idx.get(XLSX.utils.encode_cell({ r, c })), workbook);
-    return xf && xf.border;
+  const pend = typeof pendingEdits === "object" && pendingEdits ? pendingEdits[currentSheetName] : null;
+  const normalizePendingEdge = (edge) => {
+    if (!edge || !edge.style || edge.style === "none") return null;
+    const color = typeof edge.color === "string" ? { rgb: `FF${edge.color.replace(/^#/, "").toUpperCase()}` } : edge.color;
+    return { style: edge.style, color: color || null };
+  };
+  const edgeAt = (r, c, side) => {
+    const ref = XLSX.utils.encode_cell({ r, c });
+    const pf = pend && pend[ref] && pend[ref].fmt ? pend[ref].fmt : null;
+    if (pf && pf.border && side in pf.border) return { fromPending: true, edge: normalizePendingEdge(pf.border[side]) };
+    if (pf && pf.reset) return { fromPending: true, edge: null };
+    if (!idx) return { fromPending: false, edge: null };
+    const xf = resolveXfStyleFromIndex(idx.get(ref), workbook);
+    const b = xf && xf.border;
+    return { fromPending: false, edge: b ? (b[side] || b[side[0].toUpperCase() + side.slice(1)]) : null };
   };
   if (e.r > s.r) {
-    const b = borderAt(e.r, s.c);
-    const line = b && applyEdgeBorder(td, b.bottom || b.Bottom);
+    const res = edgeAt(e.r, s.c, "bottom");
+    const line = res.edge && applyEdgeBorder(td, res.edge);
     if (line) td.style.borderBottom = line;
+    else if (res.fromPending) td.style.borderBottom = "";
   }
   if (e.c > s.c) {
-    const b = borderAt(s.r, e.c);
-    const line = b && applyEdgeBorder(td, b.right || b.Right);
+    const res = edgeAt(s.r, e.c, "right");
+    const line = res.edge && applyEdgeBorder(td, res.edge);
     if (line) td.style.borderRight = line;
+    else if (res.fromPending) td.style.borderRight = "";
   }
 }
 
@@ -3399,7 +3422,7 @@ function buildTableRow(ctx, row, rowPos) {
     if ((useExcelLayout && row.cellStyles && row.cellStyles[i] && row.cellStyles[i].wrapText)
       || td.classList.contains("cell-wrap")) applyExcelWrap(td, v, true);
     // scalenie: ramki z krawędzi scalenia (dół z ostatniego wiersza, prawa z ostatniej kolumny)
-    if (useExcelLayout && td.classList.contains("cell-merged")) {
+    if (td.classList.contains("cell-merged")) {
       const anchor = mergeLayout && mergeLayout.anchors.get(mergeKey);
       if (anchor) applyMergeEdgeBorders(td, anchor.s, anchor.e);
     }

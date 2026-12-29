@@ -367,8 +367,12 @@ var sheetEditUi = (() => {
     b.type = "button";
     b.className = "fmt-pop-swatch";
     b.style.background = `#${hex}`;
+    b.dataset.color = hex;
     b.setAttribute("aria-label", `#${hex}`);
-    b.title = `#${hex}`;
+    const names = typeof CFMT_PALETTE_NAMES !== "undefined" ? CFMT_PALETTE_NAMES[hex] : null;
+    b.setAttribute("data-hint", "");
+    b.dataset.hintPl = names ? `${names[0]} (#${hex})` : `#${hex}`;
+    b.dataset.hintEn = names ? `${names[1]} (#${hex})` : `#${hex}`;
     b.addEventListener("click", () => onPick(hex));
     return b;
   }
@@ -430,7 +434,7 @@ var sheetEditUi = (() => {
       b.appendChild(label);
       b.addEventListener("click", () => {
         closePop(false);
-        cfmtApply((ctx) => cfmtBorderDelta(id, ctx, null));
+        cfmtApply((ctx) => cfmtBorderDelta(id, ctx, null), { expandMerges: true });
         returnFocusToGrid();
       });
       return b;

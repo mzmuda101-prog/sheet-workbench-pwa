@@ -19,12 +19,46 @@
 
 const CFMT_FONT_KEYS = ["b", "i", "u", "strike", "sz", "color"];
 
-// Paleta jak w Excelu: kolory motywu (rząd 1) + kolory standardowe (rząd 2).
+// Paleta jak w Excelu: 30 unikalnych kolorów — motywu (rząd 1), standardowe (rząd 2) i jasne tła (rząd 3).
 const CFMT_PALETTE = [
   "000000", "FFFFFF", "44546A", "E7E6E6", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47",
-  "C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0",
-  "F2F2F2", "D9D9D9", "DDEBF7", "FCE4D6", "EDEDED", "FFF2CC", "DDEBF7", "E2EFDA", "FFE699", "C6E0B4",
+  "C00000", "FF0000", "FF8000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0",
+  "F2F2F2", "D9D9D9", "D9E1F2", "FCE4D6", "EDEDED", "FFF2CC", "DDEBF7", "E2EFDA", "FFE699", "C6E0B4",
 ];
+
+// Nazwy kolorów do podpowiedzi cursor-hint (PL / EN).
+const CFMT_PALETTE_NAMES = {
+  "000000": ["Czarny", "Black"],
+  "FFFFFF": ["Biały", "White"],
+  "44546A": ["Grafitowy niebieski", "Blue-gray"],
+  "E7E6E6": ["Jasnoszary", "Light gray"],
+  "4472C4": ["Niebieski", "Blue"],
+  "ED7D31": ["Pomarańczowy", "Orange"],
+  "A5A5A5": ["Szary", "Gray"],
+  "FFC000": ["Złoty", "Gold"],
+  "5B9BD5": ["Błękitny", "Sky blue"],
+  "70AD47": ["Zielony", "Green"],
+  "C00000": ["Ciemnoczerwony", "Dark red"],
+  "FF0000": ["Czerwony", "Red"],
+  "FF8000": ["Jasnopomarańczowy", "Bright orange"],
+  "FFFF00": ["Żółty", "Yellow"],
+  "92D050": ["Limonkowy", "Lime green"],
+  "00B050": ["Szmaragdowy", "Emerald green"],
+  "00B0F0": ["Turkusowy", "Light blue"],
+  "0070C0": ["Chabrowy", "Medium blue"],
+  "002060": ["Granatowy", "Dark blue"],
+  "7030A0": ["Fioletowy", "Purple"],
+  "F2F2F2": ["Bardzo jasnoszary", "Very light gray"],
+  "D9D9D9": ["Srebrny", "Silver gray"],
+  "D9E1F2": ["Pastelowy niebieski", "Pale blue"],
+  "FCE4D6": ["Brzoskwiniowy", "Peach"],
+  "EDEDED": ["Popielaty", "Soft gray"],
+  "FFF2CC": ["Kremowy", "Cream"],
+  "DDEBF7": ["Jasnobłękitny", "Ice blue"],
+  "E2EFDA": ["Jasnozielony", "Mint green"],
+  "FFE699": ["Jasnożółty", "Light yellow"],
+  "C6E0B4": ["Szałwiowy", "Sage green"],
+};
 
 // Formaty liczb z listy (kod = to, co trafia do pliku).
 const CFMT_NUMBER_FORMATS = [
@@ -95,7 +129,7 @@ function cfmtHex(c) {
 function cfmtStyleWithFmt(base, fmt) {
   if (!fmt) return base;
   const s = fmt.reset
-    ? { fillColor: null, hasCustomFill: false, fontColor: null, hasCustomFontColor: false, fontColorIsDefaultLike: true,
+    ? { fillColor: null, hasCustomFill: false, userFill: false, fontColor: null, hasCustomFontColor: false, fontColorIsDefaultLike: true, userFontColor: false,
       fontFamily: "", fontScale: 0, bold: false, italic: false, underline: false, horizontal: "", vertical: "", wrapText: false,
       hasBorder: false, border: null }
     : { ...(base || {}) };
@@ -112,9 +146,16 @@ function cfmtStyleWithFmt(base, fmt) {
     s.hasCustomFill = !!s.fillColor;
     s.fillGradient = ""; // własny kolor zastępuje gradient z pliku
   }
-  if ("color" in fmt) s.fontColor = cfmtHex(fmt.color);
+  if ("color" in fmt) {
+    s.fontColor = cfmtHex(fmt.color);
+    // Jawny kolor wybrany przez użytkownika (także #000000 i #FFFFFF) — widoczny na ekranie i zachowany w Malarzu.
+    // null („Automatyczny”) zdejmuje wymuszenie.
+    s.userFontColor = !!s.fontColor;
+  }
   if ("color" in fmt || "fill" in fmt) {
-    s.fontColorIsDefaultLike = typeof isDefaultLikeFontColor === "function" ? isDefaultLikeFontColor(s.fontColor) : !s.fontColor;
+    s.fontColorIsDefaultLike = s.userFontColor
+      ? false
+      : (typeof isDefaultLikeFontColor === "function" ? isDefaultLikeFontColor(s.fontColor) : !s.fontColor);
     s.hasCustomFontColor = !!s.fontColor && (!s.fontColorIsDefaultLike || !!s.hasCustomFill);
     // Kolor wybrany ręcznie pokazujemy pełnym tłem (jak w Excelu), nie przygaszonym.
     if ("fill" in fmt) s.userFill = !!s.fillColor;
@@ -347,9 +388,32 @@ function cfmtOverlayRows(rows) {
 }
 
 // Komórki zaznaczenia (albo sama aktywna komórka) jako lista { row, col, rPos, cPos, rect }.
-function cfmtSelectionCells() {
-  const rect = typeof rangeCellsToCopy === "function" ? rangeCellsToCopy() : null;
-  if (!rect || !rect.model || rect.model.mode !== "wide") return { rect: null, cells: [] };
+// Przy expandMerges: true (obramowania) pojedyncza zaznaczona scalona komórka (np. A6:B7) rozwija
+// się na cały swój obszar, żeby krawędzie zewnętrzne zapisały się również na podkomórkach (B6, A7, B7).
+function cfmtSelectionCells({ expandMerges = false } = {}) {
+  const baseRect = typeof rangeCellsToCopy === "function" ? rangeCellsToCopy() : null;
+  if (!baseRect || !baseRect.model || baseRect.model.mode !== "wide") return { rect: null, cells: [] };
+  let rect = baseRect;
+  if (expandMerges && typeof swbMergeAt === "function") {
+    let rowStart = rect.rowStart, rowEnd = rect.rowEnd, colMin = rect.colMin, colMax = rect.colMax;
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (let r = rowStart; r <= rowEnd; r++) {
+        for (let c = colMin; c <= colMax; c++) {
+          const m = swbMergeAt(rect.model, r, c);
+          if (!m) continue;
+          if (m.top < rowStart) { rowStart = m.top; grew = true; }
+          if (m.bottom > rowEnd) { rowEnd = m.bottom; grew = true; }
+          if (m.left < colMin) { colMin = m.left; grew = true; }
+          if (m.right > colMax) { colMax = m.right; grew = true; }
+        }
+      }
+    }
+    if (rowStart !== rect.rowStart || rowEnd !== rect.rowEnd || colMin !== rect.colMin || colMax !== rect.colMax) {
+      rect = { ...rect, rowStart, rowEnd, colMin, colMax };
+    }
+  }
   const out = [];
   for (let r = rect.rowStart; r <= rect.rowEnd; r++) {
     const row = rect.model.rows[r];
@@ -457,15 +521,15 @@ function cfmtApplyAt(row, col, delta) {
 
 // Główna akcja: delta (obiekt) albo funkcja (komórka → delta | null) na zaznaczeniu.
 // Zwraca liczbę zmienionych komórek.
-/** @param {any} deltaOrFn @param {{label?: string}} [opts] */
-function cfmtApply(deltaOrFn, { label } = {}) {
+/** @param {any} deltaOrFn @param {{label?: string, expandMerges?: boolean}} [opts] */
+function cfmtApply(deltaOrFn, { label, expandMerges = false } = {}) {
   if (typeof swbEditGuard === "function" && !swbEditGuard()) return 0;
   if (!workbook || !currentSheetName) return 0;
   if (!currentDisplayModel || currentDisplayModel.mode !== "wide") {
     toast(t("editWideOnly"), "info");
     return 0;
   }
-  const { cells } = cfmtSelectionCells();
+  const { cells } = cfmtSelectionCells({ expandMerges });
   if (!cells.length) {
     toast(t(focusedCellState ? "fmtDerivedCol" : "fmtPickCell"), "info");
     return 0;
@@ -510,7 +574,7 @@ function cfmtChangeDecimals(code, delta) {
   }).join(";");
 }
 
-// Krawędzie dla presetów obramowania (zależne od położenia komórki w zakresie).
+// Krawędzie dla presetów obramowania (zależne od położenia komórki w zakresie i w scaleniu).
 function cfmtBorderDelta(preset, ctx, color) {
   const { rect, rPos, cPos } = ctx;
   const top = rPos === rect.rowStart, bottom = rPos === rect.rowEnd;
@@ -518,7 +582,19 @@ function cfmtBorderDelta(preset, ctx, color) {
   const thin = { style: "thin", color };
   const thick = { style: "medium", color };
   switch (preset) {
-    case "all": return { border: { top: thin, bottom: thin, left: thin, right: thin } };
+    case "all": {
+      // Wewnątrz scalenia (np. A6:B7) nie rysujemy linii dzielących podkomórki — tylko zewnętrzne krawędzie scalenia.
+      const m = typeof swbMergeAt === "function" ? swbMergeAt(rect.model, rPos, cPos) : null;
+      if (m) {
+        const b = {};
+        if (rPos === m.top) b.top = thin;
+        if (rPos === m.bottom) b.bottom = thin;
+        if (cPos === m.left) b.left = thin;
+        if (cPos === m.right) b.right = thin;
+        return Object.keys(b).length ? { border: b } : null;
+      }
+      return { border: { top: thin, bottom: thin, left: thin, right: thin } };
+    }
     case "none": return { border: { top: null, bottom: null, left: null, right: null } };
     case "outer": {
       const b = {};
