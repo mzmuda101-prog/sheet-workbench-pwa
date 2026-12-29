@@ -1375,6 +1375,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     if (typeof swbAnon !== "undefined") swbAnon.fileChanged(!!opts.reopen);
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
+    swbPendingFileHandle = !fileHandle && opts && opts.keepHandle ? opts.keepHandle : null;
+    swbPendingFileStamp = !fileHandle && opts && opts.keepStamp ? opts.keepStamp : null;
     currentStartCol = 0;
     currentMerges = [];
     currentHeaderStyles = [];
@@ -2959,12 +2961,47 @@ async function tryDownloadFallback(name, ext, data, target) {
 // (nie przy każdym Ctrl/⌘+S) — śledzimy to przez saveInPlaceConfirmedHandle.
 /** @type {FileSystemFileHandle | null} */
 let saveInPlaceConfirmedHandle = null;
+/** Zachowany uchwyt z cichego wznowienia (gdy zgoda po restarcie Chrome była „prompt”): przy pierwszym
+ * kliknięciu „Zapisz” prosimy o zgodę i sprawdzamy odcisk oryginału przed nadpisaniem.
+ * @type {FileSystemFileHandle | null} */
+let swbPendingFileHandle = null;
+/** @type {{ size: number, lastModified: number } | null} */
+let swbPendingFileStamp = null;
 function saveWorkbook() { return queueSave("save", saveWorkbookNow); }
 async function saveWorkbookNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
     return;
+  }
+  // Ciche wznowienie zachowało uchwyt bez aktywnej zgody — teraz mamy gest użytkownika („Zapisz”).
+  if (!currentFileHandle && swbPendingFileHandle) {
+    const pendingHandle = /** @type {any} */ (swbPendingFileHandle);
+    const pendingStamp = swbPendingFileStamp;
+    const target = saveTarget();
+    try {
+      if (typeof pendingHandle.requestPermission === "function" && (await pendingHandle.requestPermission({ mode: "readwrite" })) === "granted") {
+        target.check();
+        const f = await pendingHandle.getFile();
+        target.check();
+        if (pendingStamp && (f.size !== pendingStamp.size || f.lastModified !== pendingStamp.lastModified)) {
+          toast(t("draftOriginalChanged", { name: target.name }), "warning");
+          swbPendingFileHandle = null;
+          swbPendingFileStamp = null;
+        } else {
+          currentFileHandle = pendingHandle;
+          swbPendingFileHandle = null;
+          swbPendingFileStamp = null;
+        }
+      } else {
+        swbPendingFileHandle = null;
+        swbPendingFileStamp = null;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      swbPendingFileHandle = null;
+      swbPendingFileStamp = null;
+    }
   }
   // Nadpisanie istniejącego uchwytu (oryginalny plik otwarty przez FSA lub wybrany wcześniej).
   if (currentFileHandle) {

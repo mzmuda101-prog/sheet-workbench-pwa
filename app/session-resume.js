@@ -113,12 +113,44 @@ const swbSessionResume = (() => {
     if (token ? g.token === token : g.winId === WINDOW_ID) removeLS(SWB_RESUME_GUARD_KEY);
   }
 
+  function clearSharedIfDeadOwner(shared) {
+    if (!shared || !shared.winId || shared.winId === WINDOW_ID) return;
+    if (typeof swbDrafts === "undefined" || typeof swbDrafts._aliveIds !== "function") return;
+    const ownerWin = shared.winId;
+    const ownerAt = shared.at;
+    swbDrafts._aliveIds(150).then((alive) => {
+      if (alive && alive.size > 0) return;
+      const cur = parseJson(readLS(SWB_ACTIVE_SESSION_KEY));
+      if (cur && cur.winId === ownerWin && cur.at === ownerAt) removeLS(SWB_ACTIVE_SESSION_KEY);
+    }).catch(() => {});
+  }
+
+  function pruneStaleWindowSessions() {
+    try {
+      const now = Date.now();
+      /** @type {string[]} */
+      const stale = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === OWN_SESSION_KEY || !k.startsWith(SWB_WINDOW_SESSION_PREFIX)) continue;
+        const rec = parseJson(readLS(k));
+        if (!rec || typeof rec.at !== "number" || now - rec.at >= SWB_RESUME_TTL_MS || rec.at > now + 60000) {
+          stale.push(k);
+        }
+      }
+      stale.forEach((k) => removeLS(k));
+    } catch { /* brak pamięci */ }
+  }
+
   function clearActiveSession(preventResave = true, forceShared = false) {
     if (preventResave) suppressSave = true;
     removeLS(OWN_SESSION_KEY);
     const shared = parseJson(readLS(SWB_ACTIVE_SESSION_KEY));
     if (forceShared || !shared || shared.winId === WINDOW_ID || !shared.winId) {
       removeLS(SWB_ACTIVE_SESSION_KEY);
+    } else {
+      // Jeśli poprzednie okno-właściciel już nie żyje (np. ubite przed ?open=shared z hasłem), wyczyść też jego stary znacznik.
+      clearSharedIfDeadOwner(shared);
     }
     clearOwnGuard();
     acquireDraftLock("");
@@ -308,6 +340,7 @@ const swbSessionResume = (() => {
             return false;
           }
           resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled });
+          if (resumed && !currentFileHandle && !currentFileIsNew) resumedFromCopy = true;
         }
       } else if (snap.source === "recent") {
         if (matchingDraft && !matchingDraft.locked) {
@@ -317,6 +350,7 @@ const swbSessionResume = (() => {
             return false;
           }
           resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled });
+          if (resumed && !currentFileHandle && !currentFileIsNew) resumedFromCopy = true;
         } else if (typeof swbRecent !== "undefined" && typeof swbRecent.openForResume === "function") {
           const res = await swbRecent.openForResume(snap.recentId, snap.fileKey || "", { isCancelled });
           if (res?.reason === "cancelled") {
@@ -473,6 +507,7 @@ const swbSessionResume = (() => {
     }
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveNow(true); });
     window.addEventListener("pagehide", () => saveNow(true));
+    pruneStaleWindowSessions();
 
     // Po zarejestrowaniu wszystkich owijek handleFile (drafts, session-resume, recent) spróbuj cicho wznowić sesję.
     setTimeout(() => { tryAutoResume(); }, 0);

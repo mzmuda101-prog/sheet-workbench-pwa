@@ -445,6 +445,167 @@ async function run() {
       passState.active === null && !passState.allLS.includes("tajne-haslo-test"),
       JSON.stringify({ active: passState.active })
     );
+
+    // 8b. Sprzątanie przeterminowanych kluczy swb-active-session-w-* oraz martwego znacznika po pliku z hasłem
+    await page.evaluate(() => {
+      localStorage.setItem("swb-active-session-w-stare", JSON.stringify({ v: 1, at: Date.now() - 13 * 3600 * 1000 }));
+      localStorage.setItem("swb-active-session-v1", JSON.stringify({ v: 1, winId: "w-martwe", at: Date.now(), source: "recent", recentId: "r-old", fileName: "ZWYKLY.xlsx", fileSize: 1000 }));
+    });
+    const page8b = await ctx.newPage();
+    page8b.on("pageerror", (e) => errors.push(`pass8b: ${e.message}`));
+    await page8b.goto(APP_URL + "?open=file", { waitUntil: "load" });
+    await page8b.waitForFunction(() => typeof swbSessionResume !== "undefined");
+    const pruned = await page8b.evaluate(() => localStorage.getItem("swb-active-session-w-stare") === null);
+    await page.close();
+    // Teraz w page8b otwieramy plik i oznaczamy go jako plik z hasłem -> martwy wspólny znacznik musi zniknąć
+    await page8b.setInputFiles("#fileInput", FILE);
+    await page8b.waitForFunction(() => !!workbook, null, { timeout: 20000 });
+    await page8b.evaluate(() => {
+      swbFilePassword = "haslo-test";
+      swbSessionResume.saveNow(true);
+    });
+    await sleep(300);
+    const deadCleared = await page8b.evaluate(() => localStorage.getItem("swb-active-session-v1") === null);
+    check(
+      "8b. sprzątanie przeterminowanych kluczy okna i martwego znacznika po pliku z hasłem",
+      pruned && deadCleared,
+      JSON.stringify({ pruned, deadCleared })
+    );
+    await ctx.close();
+  }
+
+  // ── 8c. Chrome/OPFS: ciche wznowienie (czysty plik + szkic) NIE kasuje uchwytu pliku ─
+  if (ENGINE_NAME === "chromium") {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+    await ctx.addInitScript(() => { localStorage.setItem("swb-intro-at-v1", String(Date.now())); });
+    let page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`opfs: ${e.message}`));
+    await autoAnswerAppDialogs(page);
+    await page.goto(APP_URL, { waitUntil: "load" });
+    await page.waitForFunction(() => typeof swbRecent !== "undefined" && typeof swbDrafts !== "undefined");
+
+    // 1) Utwórz plik w OPFS, otwórz z prawdziwym uchwytem OPFS
+    await page.evaluate(async () => {
+      await ensureXlsxLibs(true);
+      const makeXlsx = (val) => {
+        const ws = XLSX.utils.aoa_to_sheet([["Klucz", "Wartosc"], ["A", val]]);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Dane");
+        return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+      };
+      const root = await navigator.storage.getDirectory();
+      const fh = await root.getFileHandle("opfs-raport.xlsx", { create: true });
+      const wr = await fh.createWritable();
+      await wr.write(makeXlsx("STARSZE-NA-DYSKU"));
+      await wr.close();
+      const file = await fh.getFile();
+      await handleFile(file, fh);
+      openDefaultSheet();
+      await swbRecent._ready();
+      swbSessionResume.saveNow(true);
+    });
+    await settled(page);
+    await page.close({ runBeforeUnload: false });
+
+    // 2) Restart z queryPermission() === "prompt": ciche wznowienie czystego pliku -> uchwyt zostaje w swb-recent!
+    const ctx2Page = await ctx.newPage();
+    ctx2Page.on("pageerror", (e) => errors.push(`opfs2: ${e.message}`));
+    await autoAnswerAppDialogs(ctx2Page);
+    await ctx2Page.addInitScript(() => {
+      if (window.FileSystemHandle) {
+        FileSystemHandle.prototype.queryPermission = async () => "prompt";
+        FileSystemHandle.prototype.requestPermission = async () => "granted";
+      }
+    });
+    await ctx2Page.goto(APP_URL, { waitUntil: "load" });
+    await ctx2Page.waitForFunction(() => !!workbook && currentFileName === "opfs-raport.xlsx" && !!currentDisplayModel, null, { timeout: 20000 });
+    await settled(ctx2Page);
+    await sleep(300);
+    const afterCleanOpfs = await ctx2Page.evaluate(async () => {
+      const recs = await swbRecent._list();
+      return { count: recs.length, hasHandle: !!recs[0]?.handle };
+    });
+
+    // 3) Zmień plik w szkic (edycja) -> hidden -> restart -> ciche wznowienie szkicu (queryPermission === "prompt")
+    await ctx2Page.evaluate(async () => {
+      const row0 = currentDisplayModel.rows[0].rowIndex0;
+      updateSheetCell(row0, 1, parseCellInput("ZMIANA-W-SZKICU", row0, 1));
+      setDirtyState(true);
+      swbDrafts.saveImmediately();
+      await swbDrafts._flush();
+      swbSessionResume.saveNow(true);
+    });
+    await ctx2Page.close({ runBeforeUnload: false });
+
+    const ctx3Page = await ctx.newPage();
+    ctx3Page.on("pageerror", (e) => errors.push(`opfs3: ${e.message}`));
+    await autoAnswerAppDialogs(ctx3Page);
+    await ctx3Page.addInitScript(() => {
+      if (window.FileSystemHandle) {
+        FileSystemHandle.prototype.queryPermission = async () => "prompt";
+        FileSystemHandle.prototype.requestPermission = async () => "granted";
+      }
+    });
+    await ctx3Page.goto(APP_URL, { waitUntil: "load" });
+    await ctx3Page.waitForFunction(() => !!workbook && currentFileName === "opfs-raport.xlsx" && hasUnsavedChanges && !!currentDisplayModel, null, { timeout: 20000 });
+    await settled(ctx3Page);
+    await sleep(350);
+    const afterDraftOpfs = await ctx3Page.evaluate(async () => {
+      await swbDrafts._flush();
+      const recs = await swbRecent._list();
+      const draftHandles = await new Promise((resolve) => {
+        const q = indexedDB.open("swb-drafts", 1);
+        q.onsuccess = () => {
+          const d = q.result;
+          const req = d.transaction("drafts", "readonly").objectStore("drafts").getAll();
+          req.onsuccess = () => { d.close(); resolve(req.result.map((r) => !!r.handle)); };
+        };
+      });
+      const toasts = [...document.querySelectorAll(".toast")].map((el) => el.textContent || "");
+      return {
+        recentCount: recs.length,
+        recentHasHandle: !!recs[0]?.handle,
+        draftHasHandle: draftHandles.some(Boolean),
+        hasCopyToast: toasts.some((s) => /Wznowiono kopię/i.test(s)),
+      };
+    });
+
+    // 4) Zaktualizuj plik w OPFS na „NOWSZE-NA-DYSKU” -> ręczne kliknięcie na liście „Ostatnio otwieranych” otwiera nową treść!
+    await ctx3Page.evaluate(async () => {
+      const ws = XLSX.utils.aoa_to_sheet([["Klucz", "Wartosc"], ["A", "NOWSZE-NA-DYSKU"]]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Dane");
+      const bytes = new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+      const root = await navigator.storage.getDirectory();
+      const fh = await root.getFileHandle("opfs-raport.xlsx", { create: true });
+      const wr = await fh.createWritable();
+      await wr.write(bytes);
+      await wr.close();
+      pendingEdits = {};
+      setDirtyState(false);
+      swbSessionResume.clearActiveSession(true, true);
+    });
+    await ctx3Page.reload({ waitUntil: "load" });
+    await ctx3Page.waitForSelector("#recentFiles .recent-open", { timeout: 10000 });
+    await ctx3Page.click("#recentFiles .recent-open");
+    await ctx3Page.waitForFunction(() => !!workbook && currentFileName === "opfs-raport.xlsx" && !!currentDisplayModel, null, { timeout: 20000 });
+    const reopenedDisk = await ctx3Page.evaluate(() => ({
+      val: workbook.Sheets.Dane?.B2?.v || "",
+      hasHandle: !!currentFileHandle,
+    }));
+
+    check(
+      "8c. OPFS (queryPermission=prompt): wznowienie czystego pliku i szkicu zachowuje uchwyt bez duplikatu i otwiera nowszą wersję z dysku",
+      afterCleanOpfs.count === 1
+        && afterCleanOpfs.hasHandle
+        && afterDraftOpfs.recentCount === 1
+        && afterDraftOpfs.recentHasHandle
+        && afterDraftOpfs.draftHasHandle
+        && afterDraftOpfs.hasCopyToast
+        && reopenedDisk.val === "NOWSZE-NA-DYSKU"
+        && reopenedDisk.hasHandle,
+      JSON.stringify({ afterCleanOpfs, afterDraftOpfs, reopenedDisk })
+    );
     await ctx.close();
   }
 

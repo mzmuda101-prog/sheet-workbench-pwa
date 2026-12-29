@@ -118,9 +118,11 @@ const swbDrafts = (() => {
     // „Przywróć” dopiero wczytuje arkusz: jego nazwa i widok są na razie tylko w poprzednim szkicu
     const wait = restoring && restoring.wb === workbook && sheetViewSeq < restoring.seq ? restoring.data : null;
     if (!wait) restoring = null;
+    const savedHandle = currentFileHandle || (typeof swbPendingFileHandle !== "undefined" ? swbPendingFileHandle : null);
+    const savedStamp = stamp || (typeof swbPendingFileStamp !== "undefined" ? swbPendingFileStamp : null);
     /** @type {any} */
     const rec = {
-      id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
+      id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp: savedStamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
         view, edits: withEntry || pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
@@ -129,7 +131,7 @@ const swbDrafts = (() => {
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
         anon: typeof swbAnon !== "undefined" ? swbAnon.draftState() : null,
       },
-      handle: currentFileHandle || null,
+      handle: savedHandle,
     };
     const writeBytes = storedBytes !== bytes;
     let fileBytes = bytes;
@@ -319,16 +321,19 @@ const swbDrafts = (() => {
     // W czasie pytania o hasło albo o zgodę na plik mógł się otworzyć inny plik, a niżej pytanie o jego zmiany jest wyłączone.
     if (id !== sessionId && !(await confirmDiscardChanges())) { renderRecovery(); return false; }
     if (cancelled()) return false;
+    const keepHandle = autoResume && !handle && rec.handle ? rec.handle : null;
+    const keepStamp = keepHandle && rec.stamp ? rec.stamp : null;
+    const fileOpts = rec.stamp?.lastModified ? { type: XLSX_MIME, lastModified: rec.stamp.lastModified } : { type: XLSX_MIME };
     suspended++;
     try {
-      if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew, password, fromAutoResume: autoResume }))) return false;
+      if (!(await handleFile(new File([bytes], rec.fileName, fileOpts), handle, { isNew: !!rec.data?.isNew, password, fromAutoResume: autoResume, keepHandle, keepStamp }))) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);
       if (rec.data?.anon && typeof swbAnon !== "undefined") swbAnon.restoreDraftState(rec.data.anon);
     } finally { suspended--; }
     sessionId = rec.id;
     storedBytes = null;
-    stamp = handle ? rec.stamp : null;
+    stamp = handle ? rec.stamp : keepStamp;
     swbStructureDirty = true; // szkic mógł zawierać zmiany arkuszy (sheet-ops-ui.js) — są w bajtach, nie w edycjach
     setDirtyState(true);
     // otwarty wtedy arkusz — od razu z powrotem w tabeli

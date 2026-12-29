@@ -74,10 +74,13 @@ const swbRecent = (() => {
   const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
   // Wpis na górę listy; ten sam plik (nazwa + rozmiar + data) nie dubluje się. Nadmiar precz.
-  async function put(entry, bytes) {
+  async function put(entry, bytes, allowClearHandle = false) {
     const recs = await list();
     const same = recs.find((r) => r.id === entry.id || r.key === entry.key);
-    if (same) entry.id = same.id;
+    if (same) {
+      entry.id = same.id;
+      if (!allowClearHandle && !entry.handle && same.handle) entry.handle = same.handle;
+    }
     const drop = recs.filter((r) => r.id !== entry.id).slice(RECENT_MAX - 1).map((r) => r.id);
     await tx("readwrite", (s, b) => {
       s.put(entry);
@@ -88,23 +91,24 @@ const swbRecent = (() => {
     return entry.id;
   }
 
-  async function record(file, handle, fileId) {
+  async function record(file, handle, fileId, opts = {}) {
+    const keepHandle = handle || (opts && opts.keepHandle) || null;
     const size = file.size || 0;
     const copy = size <= RECENT_MAX_BYTES;
-    if (!copy && !handle) return ""; // nie będzie czym otworzyć
+    if (!copy && !keepHandle) return ""; // nie będzie czym otworzyć
     const openedAt = Date.now(); // przed odczytem: duży plik czyta się dłużej niż mały otwarty zaraz po nim
     const bytes = copy ? new Uint8Array(await file.arrayBuffer()) : null;
     const entry = {
-      id: newId(),
+      id: (opts && opts.keepRecentId) || newId(),
       key: keyOf(file.name, size, file.lastModified),
       name: file.name,
       size,
       lastModified: file.lastModified || Date.now(),
       openedAt,
-      handle: handle || null,
+      handle: keepHandle,
       hasCopy: copy,
     };
-    const id = await put(entry, bytes);
+    const id = await put(entry, bytes, false);
     if (fileId === swbFileId) {
       currentId = id; // w tym czasie mógł się otworzyć inny plik
       currentFileId = fileId;
@@ -137,7 +141,7 @@ const swbRecent = (() => {
         openedAt: fileId === swbFileId ? now : prev.openedAt, // otwarty jest już inny plik: to on zostaje u góry
         handle: handle || null,
         hasCopy: copy,
-      }, copy ? bytes : null);
+      }, copy ? bytes : null, true);
     } catch (_) { /* lista to wygoda, nie warunek zapisu */ }
   }
 
@@ -218,7 +222,9 @@ const swbRecent = (() => {
       file = new File([bytes], rec.name, { type: typeof XLSX_MIME !== "undefined" ? XLSX_MIME : "", lastModified: rec.lastModified });
     }
     if (cancelled()) return { ok: false, reason: "cancelled" };
-    const ok = await handleFile(file, handle, { fromAutoResume: true });
+    const keepHandle = !handle && rec.handle ? rec.handle : null;
+    const keepStamp = keepHandle ? { size: rec.size, lastModified: rec.lastModified } : null;
+    const ok = await handleFile(file, handle, { fromAutoResume: true, keepHandle, keepStamp, keepRecentId: rec.id });
     if (!ok) return { ok: false, reason: "open-failed" };
     return { ok: true, fromCopy: !handle, name: rec.name };
   }
@@ -298,16 +304,16 @@ const swbRecent = (() => {
   function init() {
     if (typeof window.handleFile !== "function") return;
     const orig = window.handleFile;
-    window.handleFile = async function handleFileRecent(file, handle, ...rest) {
+    window.handleFile = async function handleFileRecent(file, handle, opts, ...rest) {
       const skip = skipNext;
       skipNext = false;
-      const r = await orig.call(this, file, handle, ...rest);
+      const r = await orig.call(this, file, handle, opts, ...rest);
       if (r && workbook && file && currentFileName === file.name) {
         currentId = "";
         currentFileId = 0;
         const openedFileId = swbFileId;
         if (!skip) {
-          const entry = record(file, handle, openedFileId);
+          const entry = record(file, handle, openedFileId, opts && typeof opts === "object" ? opts : {});
           entries.set(openedFileId, entry);
           entry.then((id) => {
             if (!id && openedFileId === swbFileId && typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
