@@ -2798,8 +2798,8 @@ async function saveLossyCopy(data, ext, name, target) {
     return true;
   }
   toast(t("lossySaveCopied", { name: handle.name || name }), "success");
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle, target.id);
   if (!target.same()) return true;
-  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle);
   if (currentFileHandle && lossyOriginal?.file !== target.id) lossyOriginal = { file: target.id, handle: currentFileHandle };
   currentFileHandle = handle;
   saveInPlaceConfirmedHandle = handle;
@@ -2832,11 +2832,12 @@ async function writeBytesToHandle(handle, data) {
   }
   await writable.close();
 }
-// Zapisany plik `target` leży na dysku pod `handle`. Gdy otwarty jest już inny, jego stanu, uchwytu ani wpisu na liście nie ruszamy.
+// Zapisany plik `target` leży na dysku pod `handle`. Gdy otwarty jest już inny, jego stanu, uchwytu ani wpisu na liście nie ruszamy;
+// zapisaną wersję dostaje wpis tego pliku, który się zapisał (target.id).
 function noteSavedToHandle(target, handle, data) {
   const name = handle.name || target.name;
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle, target.id); // „Ostatnio otwierane” = zapisana wersja
   if (target.same()) {
-    if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle); // „Ostatnio otwierane” = zapisana wersja
     markSavedAfterBuild(data);
     toast(t("fileSaved"), "success");
   } else toast(t("savedOtherFile", { name }), "success");
@@ -2855,10 +2856,8 @@ async function downloadWorkbook(name, ext, opts = {}) {
     if (ext !== "xlsx") data = await buildForSave("xlsx", target);
   }
   triggerDownload(name, data);
-  if (target.same()) { // ratunkowa kopia mogła powstać już po otwarciu innego pliku
-    if (typeof swbRecent !== "undefined") swbRecent.noteSaved(name, data, null);
-    markSavedAfterBuild(data);
-  }
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(name, data, null, target.id);
+  if (target.same()) markSavedAfterBuild(data); // ratunkowa kopia mogła powstać już po otwarciu innego pliku
   toast(t(opts.toastKey || "fileSaved"), opts.toastType || "success");
   log(`Zapisano plik: ${name}`, "success");
 }

@@ -78,6 +78,43 @@ const B = book([["Towar", "Kwota"], ["Krzesło", 2], ["Stół", 2]]);
     return [...out, overlay.classList.contains("hidden")];
   }), [true, "Zapisywanie pliku...", true]);
 
+  // ── „Ostatnio otwierane”: zapisany plik ma na liście zapisaną treść, także gdy otwarty jest już następny ──
+  const recent = () => page.evaluate(async () => {
+    const recs = await swbRecent._list();
+    return Promise.all(recs.map(async (r) => {
+      const bytes = await new Promise((res) => { const q = indexedDB.open("swb-recent"); q.onsuccess = () => { const g = q.result.transaction("bytes").objectStore("bytes").get(r.id); g.onsuccess = () => { q.result.close(); res(g.result); }; }; });
+      return [r.name, XLSX.read(bytes, { type: "array" }).Sheets.Dane.B2.v];
+    }));
+  });
+  const listed = async (want) => { await page.waitForFunction(async (n) => (await swbRecent._list()).some((r) => r.name === n), want).catch(() => {}); };
+  await page.evaluate(async () => { // koniec zapisu czeka, aż test go puści
+    window.__write = writeBytesToHandle;
+    window.writeBytesToHandle = () => new Promise((r) => { T.finish = r; });
+    T.handle = (/** @type {string} */ name) => ({ name, queryPermission: async () => "granted" });
+    const put = IDBObjectStore.prototype.put; // udawanego uchwytu nie da się zapisać w bazie; prawdziwy się da
+    IDBObjectStore.prototype.put = function (/** @type {any} */ v, ...k) { return put.call(this, v?.handle ? { ...v, handle: null } : v, ...k); };
+  });
+  await open("A lista.xlsx"); await listed("A lista.xlsx");
+  await page.evaluate(async () => { T.edit(777); currentFileHandle = saveInPlaceConfirmedHandle = T.handle("A lista.xlsx"); window.__saving = saveWorkbook(); await T.until(() => T.finish); });
+  await open("B lista.xlsx"); await listed("B lista.xlsx");
+  await page.evaluate(async () => { T.finish(); await window.__saving; await T.until(async () => (await swbRecent._list()).find((r) => r.name === "A lista.xlsx").key.split("|")[1] !== String(0)); await new Promise((r) => setTimeout(r, 300)); });
+  ok("zapis A skończony po otwarciu B: A ma zapisaną treść, B swoją i jest u góry", (await recent()).filter(([n]) => /lista/.test(n)), [["B lista.xlsx", 2], ["A lista.xlsx", 777]]);
+  // zapis tuż po otwarciu, zanim plik w ogóle trafi na listę
+  await page.evaluate(async () => {
+    const bytes = File.prototype.arrayBuffer; let reads = 0;
+    File.prototype.arrayBuffer = async function () { const b = await bytes.call(this); if (++reads === 2) await new Promise((r) => { T.record = r; }); return b; };
+    await T.open("A szybki.xlsx"); openDefaultSheet(); await T.until(() => T.record);
+    File.prototype.arrayBuffer = bytes;
+    T.edit(888); currentFileHandle = saveInPlaceConfirmedHandle = T.handle("A szybki.xlsx");
+    window.writeBytesToHandle = async () => {};
+    await saveWorkbook(); await T.open("B szybki.xlsx");
+    T.record();
+  });
+  await listed("A szybki.xlsx"); await listed("B szybki.xlsx");
+  await page.waitForTimeout(400); // dopisanie zapisanej wersji do gotowego już wpisu
+  ok("zapis A przed wpisaniem go na listę, potem szybko B: A ma zapisaną treść", (await recent()).filter(([n]) => /szybki/.test(n)).sort(), [["A szybki.xlsx", 888], ["B szybki.xlsx", 2]]);
+  await page.evaluate(() => { window.writeBytesToHandle = window.__write; });
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);

@@ -18,7 +18,11 @@ const RECENT_MAX = 5;
 const RECENT_MAX_BYTES = 30 * 1024 * 1024; // większy plik: bez kopii (w Chrome zostaje sam uchwyt)
 
 const swbRecent = (() => {
-  let currentId = "";
+  /** Otwarty plik (swbFileId) → numer jego wpisu, gdy wpis już jest zapisany. Zapis pliku A może skończyć się po otwarciu B albo zacząć
+   * się, zanim wpis A powstanie, więc zapis czeka na wpis SWOJEGO pliku. Pliku pominiętego (przykład, nowy zeszyt) tu nie ma.
+   * @type {Map<number, Promise<string>>} */
+  const entries = new Map();
+  let currentId = ""; // gotowy wpis otwartego pliku
   let skipNext = false;
 
   // ── IndexedDB ──────────────────────────────────────────────────────────────
@@ -75,11 +79,10 @@ const swbRecent = (() => {
     return entry.id;
   }
 
-  async function record(file, handle) {
+  async function record(file, handle, fileId) {
     const size = file.size || 0;
     const copy = size <= RECENT_MAX_BYTES;
-    if (!copy && !handle) return; // nie będzie czym otworzyć
-    const fileId = swbFileId;
+    if (!copy && !handle) return ""; // nie będzie czym otworzyć
     const bytes = copy ? new Uint8Array(await file.arrayBuffer()) : null;
     const entry = {
       id: newId(),
@@ -93,14 +96,16 @@ const swbRecent = (() => {
     };
     const id = await put(entry, bytes);
     if (fileId === swbFileId) currentId = id; // w tym czasie mógł się otworzyć inny plik
+    return id;
   }
 
   // Zapis (saveWorkbook / „Zapisz jako…”): kopia na liście = zapisana wersja. Pobranie w
   // Safari to inny plik niż oryginał, więc stary uchwyt (Chrome) wtedy przestaje pasować.
-  async function noteSaved(name, data, handle) {
-    const id = currentId; // po czekaniu może tu być już inny plik
-    if (!id || !data) return;
+  /** @param {string} name @param {Uint8Array | ArrayBuffer} data @param {FileSystemFileHandle | null} handle @param {number} fileId którego pliku to zapis (swbFileId z chwili „Zapisz”) */
+  async function noteSaved(name, data, handle, fileId) {
     try {
+      const id = await entries.get(fileId);
+      if (!id || !data) return;
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
       const recs = await list();
       const prev = recs.find((r) => r.id === id);
@@ -113,7 +118,7 @@ const swbRecent = (() => {
         name: name || prev.name,
         size: bytes.length,
         lastModified: now,
-        openedAt: now,
+        openedAt: fileId === swbFileId ? now : prev.openedAt, // otwarty jest już inny plik: to on zostaje u góry
         handle: handle || null,
         hasCopy: copy,
       }, copy ? bytes : null);
@@ -230,8 +235,12 @@ const swbRecent = (() => {
       skipNext = false;
       const r = await orig.call(this, file, handle, ...rest);
       if (r && workbook && file && currentFileName === file.name) {
-        currentId = ""; // zapis poprzedniego pliku nie może trafić we wpis nowego
-        if (!skip) record(file, handle).catch(() => {}).then(render);
+        currentId = "";
+        if (!skip) {
+          const entry = record(file, handle, swbFileId);
+          entries.set(swbFileId, entry);
+          entry.catch(() => {}).then(() => render());
+        }
       }
       render();
       return r;
