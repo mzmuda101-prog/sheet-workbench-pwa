@@ -1324,7 +1324,10 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     multiSortState = [];
     sortState = { col: "", dir: "asc" };
     currentFileName = file.name;
-    if (!opts.reopen) { swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew; }
+    if (!opts.reopen) {
+      swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew;
+      if (typeof swbAnon !== "undefined") swbAnon.fileChanged();
+    }
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;

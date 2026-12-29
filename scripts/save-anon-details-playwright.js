@@ -115,6 +115,34 @@ const B = book([["Towar", "Kwota"], ["Krzesło", 2], ["Stół", 2]]);
   ok("zapis A przed wpisaniem go na listę, potem szybko B: A ma zapisaną treść", (await recent()).filter(([n]) => /szybki/.test(n)).sort(), [["A szybki.xlsx", 888], ["B szybki.xlsx", 2]]);
   await page.evaluate(() => { window.writeBytesToHandle = window.__write; });
 
+  // ── inny plik przy otwartym oknie anonimizacji: plan poprzedniego nie może trafić do nowego ──
+  const scanned = () => page.evaluate(async () => { swbAnon.open({ scope: "file" }); document.getElementById("anonScanBtn")?.click(); await T.until(() => swbAnon.state.plan?.changes.length); swbAnon.state.output = "inplace"; });
+  const inB = () => page.evaluate(async () => { document.getElementById("anonRunBtn")?.click(); await new Promise((r) => setTimeout(r, 100)); return [!!document.getElementById("anonRunBtn")?.offsetParent, swbAnon.state.plan, workbook.Sheets.Dane.A2.v, Object.values(pendingEdits).flatMap((x) => Object.keys(x)), hasUnsavedChanges]; });
+  const clean = [false, null, "Krzesło", [], false];
+  await open("A.xlsx"); await scanned(); await open("B.xlsx");
+  ok("inny plik przy gotowym planie: nie ma czego uruchomić, plik bez zmian", await inB(), clean);
+  await open("A.xlsx");
+  await page.evaluate(async () => { // skan jeszcze trwa
+    swbAnon.open({ scope: "file" });
+    const real = performance.now, timeout = window.setTimeout; let far = 0;
+    /** @type {(() => void) | null} */
+    let goOn = null;
+    performance.now = () => (far += 100); // skan oddaje sterowanie po pierwszej komórce i czeka, aż go puścimy
+    window.setTimeout = /** @type {any} */ ((/** @type {any} */ f, /** @type {number} */ ms) => { if (ms === 0 && !goOn) { goOn = f; return 0; } return timeout(f, ms); });
+    document.getElementById("anonScanBtn")?.click();
+    performance.now = real; window.setTimeout = timeout;
+    if (!goOn) throw new Error("skan się nie zatrzymał");
+    await T.open("B.xlsx"); openDefaultSheet(); /** @type {any} */ (goOn)(); await new Promise((r) => setTimeout(r, 300));
+  });
+  await settled(page);
+  ok("inny plik w trakcie skanowania: spóźniony skan nie tworzy planu", await inB(), clean);
+  await open("A.xlsx");
+  ok("okno przywracania z klucza też się zamyka", await page.evaluate(async () => { swbAnon.openRestore(); await T.open("B.xlsx"); return document.getElementById("anonRestoreModal")?.classList.contains("hidden"); }), true);
+  // ten sam plik wczytany od nowa po operacji na wierszach to nie jest inny plik
+  await open("A.xlsx"); await scanned();
+  ok("ten sam plik po wstawieniu wiersza: okno i plan zostają", await page.evaluate(async () => { await swbRowOpsUi.run("ins", "row", "before"); await T.until(() => !swbSheetOpsUi.isBusy()); return document.getElementById("anonModal")?.classList.contains("hidden") || !swbAnon.state.plan; }), false);
+  await page.evaluate(() => swbAnon.close());
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);

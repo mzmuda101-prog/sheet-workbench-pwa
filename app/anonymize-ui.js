@@ -1234,9 +1234,11 @@ const swbAnon = (() => {
       const f = fInp.files && fInp.files[0];
       if (!f) { result.appendChild(el("p", "anon-warn", tx("restoreNoFile"))); return; }
       go.disabled = true;
+      const file = swbFileId;
       try {
         const data = await T().decryptReverseKey(await f.text(), pInp.value);
         pInp.value = "";
+        if (file !== swbFileId) return; // klucz był do poprzedniego pliku
         result.append(...restoreFromKey(data));
       } catch (err) {
         const code = err && err.message;
@@ -1420,8 +1422,10 @@ const swbAnon = (() => {
     isSecret(); // skan bierze z pliku nagłówki, a te trafiają do profilu
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     R.status.textContent = tx("scanning", { done: 0, total: "…" });
+    const file = swbFileId;
     const res = await scan((done, total) => { R.status.textContent = tx("scanning", { done: fmtN(done), total: fmtN(total) }); });
     R.status.textContent = "";
+    if (file !== swbFileId) return; // skan dotyczył poprzedniego pliku
     if (res.err) { toast(tx(res.err), "warning"); return; }
     st.scan = res;
     st.colModes = {};
@@ -1875,6 +1879,15 @@ const swbAnon = (() => {
   function closeModal() {
     if (modal) modal.classList.add("hidden");
   }
+  // Otwarto inny plik: skan, plan i raport dotyczą poprzedniego, a „Anonimizuj” wpisałoby jego zmiany w komórki nowego.
+  // Okno zostaje otwarte (reguły też), ale zaczyna od „Skanuj”. Kolumny wybrano w tamtym pliku, więc zakres wraca na cały arkusz.
+  function fileChanged() {
+    if (restoreModal) restoreModal.classList.add("hidden");
+    Object.assign(st, { scan: null, plan: null, columns: new Set(), colModes: {}, excluded: new Set(), included: new Set() });
+    if (st.scope === "columns") st.scope = "sheet";
+    R.report = null;
+    render();
+  }
 
   function syncPanel() {
     const t = document.querySelector("#panel-anonymize .panel-title");
@@ -1909,7 +1922,7 @@ const swbAnon = (() => {
     setTimeout(() => toast(tx("toastDraftAnon"), "warning"), 600);
   }
 
-  return { open, close: closeModal, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: /** @type {Record<string, any> | null} */ (null), lastBytes: null };
+  return { open, close: closeModal, fileChanged, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: /** @type {Record<string, any> | null} */ (null), lastBytes: null };
 })();
 
 function swbAnonSyncLanguage() { swbAnon.syncPanel(); }
