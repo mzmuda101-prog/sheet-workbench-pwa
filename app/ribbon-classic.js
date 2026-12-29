@@ -33,7 +33,7 @@ const swbRibbonClassic = (() => {
     home: [
       G("rbG_clip", B(act("paste")), ST(S(act("cut")), S(act("copy")))),
       { slot: "#formatRibbon" }, // Czcionka · Wyrównanie · Liczba · Edycja — grupy z CSS
-      G("rbG_cells", B(act("rowOpsIns")), B(act("rowOpsDel"))),
+      G("rbG_cells", B(act("rowOpsIns")), B(act("rowOpsDel")), ST(S(act("fillDown")), S(act("fillRight")))),
       G("rbG_tools", B(pan("panel-edit-tools")), B(pan("panel-color-rules"))),
     ],
     ins: [

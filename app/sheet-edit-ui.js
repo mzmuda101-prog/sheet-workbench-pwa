@@ -145,9 +145,10 @@ var sheetEditUi = (() => {
       "#fmtClearBtn": "fmtClear", "#fmtTableBtn": "tableBtn", "#fmtDecLess": "fmtDecLess", "#fmtDecMore": "fmtDecMore",
       "#fmtSize": "fmtSize", "#fmtNumFormat": "fmtNumFormat", "#nameBox": "fmtNameBox",
       "#formulaInput": "fmtFormulaInput", "#formulaOk": "fmtFormulaOk", "#formulaCancel": "fmtFormulaCancel",
+      "#fmtSumBtn": "autoSum", "#fmtSumMore": "autoSumPick", "#fxInsertBtn": "insertFunction",
     };
     Object.entries(aria).forEach(([sel, key]) => {
-      const el = barsEl.querySelector(sel);
+      const el = ribbonEl.querySelector(sel) || barsEl.querySelector(sel); // blok formatu stoi we wstążce, poza #editBars
       if (el) el.setAttribute("aria-label", t(key));
     });
     if (nameBox) nameBox.placeholder = t("fmtNameBoxPh");
@@ -450,6 +451,7 @@ var sheetEditUi = (() => {
   function togglePop(anchor, kind, fromKeyboard = false) {
     if (!pop.hidden && popAnchor === anchor) { closePop(true); return; }
     closePop(false);
+    if (!cfmtSelectionCells().cells.length) { cfmtApply({}); return; } // nie ma czego malować: sam komunikat, bez palety
     if (kind === "border") buildBorderPop(); else buildColorPop(kind);
     pop.dataset.kind = kind;
     pop.hidden = false;

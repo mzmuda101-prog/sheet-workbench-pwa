@@ -564,7 +564,8 @@ const swbRibbon = (() => {
   // ── teksty (PL/EN) ────────────────────────────────────────────────────────
   function labels() {
     syncStats();
-    root.querySelectorAll("[data-rb-label]").forEach((el) => {
+    // cały dokument: na telefonie polecenia i menu Trybu stoją poza #ribbon
+    document.querySelectorAll("[data-rb-label]").forEach((el) => {
       const txt = tr(/** @type {HTMLElement} */ (el).dataset.rbLabel);
       if (el.matches("button")) {
         el.setAttribute("aria-label", txt);
@@ -582,9 +583,11 @@ const swbRibbon = (() => {
     const file = document.getElementById("rbFileBtn");
     if (file) file.textContent = tr("rbFile");
     tabs.forEach((x) => { x.textContent = tr(`rbTab_${/** @type {HTMLElement} */ (x).dataset.rtab}`); });
-    root.querySelector('[role="tablist"]')?.setAttribute("aria-label", tr("rbTabsAria"));
-    root.querySelectorAll(".rb-nudge-l").forEach((b) => b.setAttribute("aria-label", tr("rbScrollLeft")));
-    root.querySelectorAll(".rb-nudge-r").forEach((b) => b.setAttribute("aria-label", tr("rbScrollRight")));
+    syncPhTab();
+    tabsList?.setAttribute("aria-label", tr("rbTabsAria"));
+    for (const [id, key] of [["undoBtn", "undoAction"], ["redoBtn", "redoAction"], ["zoomGroup", "zoomMenuZoom"]]) document.getElementById(id)?.setAttribute("aria-label", tr(key));
+    document.querySelectorAll(".rb-nudge-l").forEach((b) => b.setAttribute("aria-label", tr("rbScrollLeft")));
+    document.querySelectorAll(".rb-nudge-r").forEach((b) => b.setAttribute("aria-label", tr("rbScrollRight")));
     if (typeof swbRibbonClassic !== "undefined") swbRibbonClassic?.labels();
     strips.forEach((s) => s.sync());
   }
