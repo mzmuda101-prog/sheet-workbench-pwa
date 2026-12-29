@@ -200,7 +200,8 @@
   const RE_CELL = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![A-Za-z0-9_(.])/;
   const RE_CELL_RANGE = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}):(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![A-Za-z0-9_(.])/;
   const RE_COL_RANGE = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.])/;
-  const RE_ROW_RANGE = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})(?![0-9.,])/;
+  const RE_ROW_RANGE = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})(?![0-9.])/;
+  const RE_ROW_RANGE_PL = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})(?![0-9.,])/; // po polsku przecinek to część liczby; w pliku i po angielsku oddziela argumenty: SUM(1:1,B2)
   const RE_IDENT = new RegExp(`^[${LETTER}\\\\][${LETTER}0-9.\\\\]*`);
   const RE_ERROR = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|CIRC!|N\/IMPL|ZERO!|DZIEL\/0!|ARG!|ADR!|NAZWA\?|LICZBA!|N\/D|ROZLANIE!|OBL!|CYKL!)/i;
 
@@ -238,6 +239,7 @@
 
   function tokenize(src, opts = {}) {
     const pl = opts.lang === "pl";
+    const rowRange = pl ? RE_ROW_RANGE_PL : RE_ROW_RANGE;
     const toks = [];
     let i = 0;
     let braces = 0; // wewnątrz stałej tablicowej „\” oddziela wiersze (PL), nie zaczyna nazwy
@@ -296,7 +298,7 @@
         i += sheetLen + m[0].length;
         continue;
       }
-      if (sheetLen && (m = body.match(RE_ROW_RANGE))) {
+      if (sheetLen && (m = body.match(rowRange))) {
         toks.push({ t: "range", pos: i, v: { sheet, r1: +m[2] - 1, c1: 0, r2: +m[4] - 1, c2: Infinity, ar1: !!m[1], ar2: !!m[3], rows: true } });
         i += sheetLen + m[0].length;
         continue;
@@ -309,12 +311,12 @@
       }
       // liczby (PL: przecinek dziesiętny, gdy po nim cyfry)
       const numRe = pl ? /^(\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+-]?\d+)?/ : /^(\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/;
-      if ((m = rest.match(numRe)) && !(/^\d+:/.test(rest) && rest.match(RE_ROW_RANGE))) {
+      if ((m = rest.match(numRe)) && !(/^\d+:/.test(rest) && rest.match(rowRange))) {
         toks.push({ t: "num", v: Number(m[0].replace(",", ".")), raw: m[0], pos: i });
         i += m[0].length;
         continue;
       }
-      if ((m = rest.match(RE_ROW_RANGE))) {
+      if ((m = rest.match(rowRange))) {
         toks.push({ t: "range", pos: i, v: { sheet: null, r1: +m[2] - 1, c1: 0, r2: +m[4] - 1, c2: Infinity, ar1: !!m[1], ar2: !!m[3], rows: true } });
         i += m[0].length;
         continue;
