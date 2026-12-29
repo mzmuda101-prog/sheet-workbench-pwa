@@ -233,6 +233,7 @@ function lowRowsFile(body = NAMES.map((n, i) => [n, `t${i}`, (i + 1) * 100]), sh
       setDirtyState(true);
       await swbDrafts.saveImmediately();
       await swbDrafts._flush();
+      swbSessionResume.clearActiveSession(true, true); // ten test sprawdza ręczną kartę „Przywróć”
     }, [r, c]);
     await page.reload();
     await page.locator("#draftRecovery .draft-card .btn.primary").first().tap();

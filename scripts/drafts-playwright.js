@@ -67,6 +67,7 @@ async function backgroundAndKill(page) {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
     await swbDrafts._flush();
+    swbSessionResume.clearActiveSession(true, true); // ten test sprawdza ręczną kartę „Przywróć”
   });
   await page.close({ runBeforeUnload: false });
 }
@@ -238,6 +239,7 @@ async function run() {
   check("filtr bez nowych wpisów: szkic zapisuje się ponownie", await draftAfter(filtered.at));
   await settled(page);
   const viewBefore = await viewNow();
+  await page.evaluate(() => swbSessionResume.clearActiveSession(true, true)); // krok 7b sprawdza ręczną kartę „Przywróć”
   await page.close({ runBeforeUnload: false });
   page = await openPage(context);
   await cards(page);
@@ -246,6 +248,7 @@ async function run() {
   await settled(page);
   const viewAfter = await viewNow();
   check("„Przywróć”: filtr wartości, sortowanie i te same wiersze", viewBefore.values.length === 1 && viewBefore.rows.length > 0 && viewBefore.rows.length < filtered.all && JSON.stringify(viewAfter) === JSON.stringify(viewBefore), JSON.stringify([viewBefore, viewAfter].map((v) => ({ ...v, n: v.rows.length, rows: v.rows.slice(0, 8) }))));
+  await page.evaluate(() => swbSessionResume.clearActiveSession(true, true)); // krok 7c testuje ekran startowy z 5 szkicami
   await page.close({ runBeforeUnload: false });
 
   // ── 7c. pięć szkiców nie mieści się w oknie: każdy przycisk da się kliknąć ──

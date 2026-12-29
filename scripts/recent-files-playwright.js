@@ -40,6 +40,7 @@ async function run() {
   page.on("dialog", (d) => { errors.push(`natywne okno: ${d.message()}`); d.dismiss(); });
 
   const fresh = async () => {
+    await page.evaluate(() => { if (typeof swbSessionResume !== "undefined") swbSessionResume.clearActiveSession(true, true); }).catch(() => {});
     await page.goto(APP_URL, { waitUntil: "load" });
     await page.evaluate(() => document.getElementById("heroSplash")?.remove());
     await page.waitForFunction(() => typeof swbRecent !== "undefined");

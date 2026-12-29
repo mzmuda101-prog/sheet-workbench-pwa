@@ -593,9 +593,10 @@ var sheetEditUi = (() => {
   };
 
   // ── pole nazwy: skok do adresu ─────────────────────────────────────────────
-  function goToRef(text) {
+  function goToRef(text, opts = {}) {
+    const silent = !!(opts && opts.silent);
     const m = String(text || "").trim().toUpperCase().replace(/\$/g, "").match(/^([A-Z]{1,3})(\d{1,7})(?::([A-Z]{1,3})(\d{1,7}))?$/);
-    if (!m || !currentDisplayModel || currentDisplayModel.mode !== "wide") { toast(t("fmtBadRef"), "warning"); return false; }
+    if (!m || !currentDisplayModel || currentDisplayModel.mode !== "wide") { if (!silent) toast(t("fmtBadRef"), "warning"); return false; }
     const a = XLSX.utils.decode_cell(m[1] + m[2]);
     const b = m[3] ? XLSX.utils.decode_cell(m[3] + m[4]) : null;
     const find = (cell) => {
@@ -609,7 +610,7 @@ var sheetEditUi = (() => {
       return { key: getRowSelectionKey(row), col };
     };
     const A = find(a);
-    if (A.err) { toast(t(A.err, { ref: m[1] + m[2] }), "info"); return false; }
+    if (A.err) { if (!silent) toast(t(A.err, { ref: m[1] + m[2] }), "info"); return false; }
     // zakres liczy się od lewego górnego rogu; gdy leży tam scalenie, obejmuje je całe, jak w Excelu (wyrocznia: D10:D12 przy A10:F10 → A10:F12, aktywna A10)
     const view = swbSelView();
     const to = b ? find(b) : A;

@@ -31,7 +31,7 @@ async function run() {
   const man = await (await p0.request.get(new URL("manifest.json", APP_URL).href)).json();
   const exts = Object.values(man.file_handlers?.[0]?.accept || {}).flat();
   check("1. manifest: file_handlers dla .xlsx i .xlsm", exts.includes(".xlsx") && exts.includes(".xlsm"), man.file_handlers);
-  check("1. manifest: każdy plik we własnym oknie", man.launch_handler?.client_mode === "navigate-new", man.launch_handler);
+  check("1. manifest: launch_handler auto (osobne okno na komputerze, powrót na telefonie)", man.launch_handler?.client_mode === "auto", man.launch_handler);
   check("1. manifest: share_target na ./share-target", man.share_target?.action === "./share-target" && man.share_target?.method === "POST", man.share_target);
   await ctx0.close();
 
@@ -105,19 +105,72 @@ async function run() {
   check("4. udostępniony plik otwarty (kopia, bez uchwytu), cache wyczyszczony", s4.name === "Udostępniony.xlsx" && !s4.handle && !s4.left, s4);
   const asked = await q.evaluate(() => (window.__appDialogLog || []).map((d) => d.msg));
   check("4. pytanie przed otwarciem z nazwą pliku (własne okno)", asked.length === 1 && asked[0].includes("Udostępniony.xlsx"), asked);
+
+  // 4b. „Udostępnij” na już otwartym oknie przez launchQueue targetURL (bez przeładowania strony)
+  await q.evaluate(async () => {
+    window.__appDialogLog = [];
+    const buf = await buildSampleWorkbookArrayBuffer();
+    const fd = new FormData();
+    fd.append("file", new File([buf], "Udostępniony2.xlsx", { type: XLSX_MIME }));
+    await fetch("./share-target", { method: "POST", body: fd });
+  });
+  // Jeśli przeglądarka dostarczyła launchQueue.setConsumer z targetURL
+  const viaQueue = await q.evaluate(async (url) => {
+    if (typeof swbOpenSharedFile !== "function") return { ok: false };
+    let called = false;
+    const orig = window.launchQueue;
+    if (orig) {
+      // testujemy realny kod konsumenta podpinany przy starcie — sprawdzamy na otwartej stronie z przechwyconym konsumentem w ctx5
+      return { ok: true, skipped: true };
+    }
+    return { ok: false };
+  }, APP_URL);
+  void viaQueue;
   check("bez błędów strony (share)", errors2.length === 0, errors2);
+  await ctx2.close();
+
+  // 4c. konsument launchQueue odbiera targetURL ?open=shared na już otwartym oknie bez nawigacji
+  const ctx4c = await browser.newContext({ serviceWorkers: "block", viewport: { width: 400, height: 800 } });
+  await ctx4c.addInitScript(() => {
+    localStorage.setItem("introPlayed", "true");
+    if (window.LaunchQueue) window.LaunchQueue.prototype.setConsumer = function (fn) { window.__launchConsumer = fn; };
+    else window.launchQueue = { setConsumer(fn) { window.__launchConsumer = fn; } };
+  });
+  const q4c = await ctx4c.newPage();
+  await autoAnswerAppDialogs(q4c);
+  const errors4c = [];
+  q4c.on("pageerror", (e) => errors4c.push(e.message));
+  await q4c.goto(APP_URL, { waitUntil: "load" });
+  await q4c.waitForFunction(() => typeof window.__launchConsumer === "function", null, { timeout: 10000 });
+  await q4c.evaluate(async (url) => {
+    document.getElementById("heroSplash")?.remove();
+    await ensureXlsxLibs(true);
+    const buf = await buildSampleWorkbookArrayBuffer();
+    const cache = await caches.open("excel-wb-share");
+    await cache.put("./__shared-file", new Response(buf, { headers: { "Content-Type": XLSX_MIME, "X-File-Name": encodeURIComponent("Z-Kolejki.xlsx") } }));
+    window.__launchConsumer({ targetURL: url + "?open=shared", files: [] });
+  }, APP_URL);
+  await q4c.waitForFunction(() => typeof currentFileName === "string" && currentFileName === "Z-Kolejki.xlsx", null, { timeout: 15000 }).catch(() => {});
+  const s4c = await q4c.evaluate(async () => ({
+    name: currentFileName,
+    left: (await caches.keys()).includes("excel-wb-share") ? !!(await (await caches.open("excel-wb-share")).match("./__shared-file")) : false,
+  }));
+  check("4b. launchQueue targetURL ?open=shared otwiera udostępniony plik na otwartym oknie", s4c.name === "Z-Kolejki.xlsx" && !s4c.left && errors4c.length === 0, { s4c, errors4c });
+  await ctx4c.close();
 
   // 5. Chrome otworzył aplikację „do pliku”, ale pliku nie przekazał (zapamiętane „Nie zezwalaj”) —
-  // zamiast pustego ekranu bez słowa: ostrzeżenie z podpowiedzią (zgłoszenie 2026-11-02, nagranie)
+  // zamiast pustego ekranu bez słowa: ostrzeżenie z podpowiedzią, nawet przy istniejącej migawce sesji
   const ctx5 = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
   await ctx5.addInitScript(() => {
     localStorage.setItem("introPlayed", "true");
+    localStorage.setItem("swb-active-session-v1", JSON.stringify({ v: 1, at: Date.now(), source: "recent", recentId: "r-old", fileName: "POPRZEDNI.xlsx", fileSize: 1000 }));
     if (window.LaunchQueue) window.LaunchQueue.prototype.setConsumer = function (fn) { window.__launchConsumer = fn; };
   });
   const r = await ctx5.newPage();
   await r.goto(APP_URL + "?open=file", { waitUntil: "load" });
   const warned = await r.waitForFunction(() => /bez pliku|without the file/.test(document.getElementById("toastContainer")?.textContent || ""), null, { timeout: 8000 }).then(() => true).catch(() => false);
-  check("5. otwarcie bez pliku → ostrzeżenie zamiast pustego ekranu", warned, "brak komunikatu");
+  const noResume = await r.evaluate(() => !workbook);
+  check("5. otwarcie bez pliku → ostrzeżenie zamiast pustego ekranu i bez auto-wznowienia", warned && noResume, { warned, noResume });
   await ctx5.close();
 
   await browser.close();

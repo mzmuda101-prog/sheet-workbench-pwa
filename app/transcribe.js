@@ -2459,6 +2459,7 @@ function openTranscribe() {
   if (trChangeInfo?.level !== "hard" && trDoneInView()) {
     toast(t("trResumed", { done: trDoneInView() }), "info");
   }
+  if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") swbSessionResume.saveActiveSession();
 }
 
 function closeTranscribe() {
@@ -2474,6 +2475,7 @@ function closeTranscribe() {
   trSetLocked(false);
   trOverlayEl.classList.add("hidden");
   document.body.classList.remove("tr-active");
+  if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") swbSessionResume.saveActiveSession();
   trBackgroundInert(false);
   trReleaseWakeLock();
   const back = trReturnFocusEl;

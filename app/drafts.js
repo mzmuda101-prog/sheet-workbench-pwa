@@ -118,9 +118,11 @@ const swbDrafts = (() => {
     // „Przywróć” dopiero wczytuje arkusz: jego nazwa i widok są na razie tylko w poprzednim szkicu
     const wait = restoring && restoring.wb === workbook && sheetViewSeq < restoring.seq ? restoring.data : null;
     if (!wait) restoring = null;
+    const savedHandle = currentFileHandle || (typeof swbPendingFileHandle !== "undefined" ? swbPendingFileHandle : null);
+    const savedStamp = stamp || (typeof swbPendingFileStamp !== "undefined" ? swbPendingFileStamp : null);
     /** @type {any} */
     const rec = {
-      id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp,
+      id, fileName: currentFileName || "arkusz.xlsx", savedAt: Date.now(), stamp: savedStamp,
       // + wiersz nagłówka: bez tego arkusz po odzyskaniu wczytałby się z nagłówkiem w 1. wierszu
       data: {
         view, edits: withEntry || pendingEdits, layout: pendingLayout, sheet: currentSheetName || "", changes: count,
@@ -129,7 +131,7 @@ const swbDrafts = (() => {
         // anonimizacja „w miejscu” bez zapisu: po odzyskaniu zapis dalej czyści ślady
         anon: typeof swbAnon !== "undefined" ? swbAnon.draftState() : null,
       },
-      handle: currentFileHandle || null,
+      handle: savedHandle,
     };
     const writeBytes = storedBytes !== bytes;
     let fileBytes = bytes;
@@ -206,16 +208,18 @@ const swbDrafts = (() => {
     return new Promise((r) => setTimeout(() => { channel.removeEventListener("message", onMsg); r(ids); }, timeoutMs));
   }
   channel?.addEventListener("message", (e) => {
-    if (e.data?.type === "who" && workbook) channel.postMessage({ type: "alive", id: sessionId });
+    const resuming = typeof swbSessionResume !== "undefined" && typeof swbSessionResume._isAutoResuming === "function" && swbSessionResume._isAutoResuming();
+    if (e.data?.type === "who" && (workbook || resuming)) channel.postMessage({ type: "alive", id: sessionId });
   });
 
-  async function recoverable() {
+  /** @param {Set<string> | null} [precomputedAlive] */
+  async function recoverable(precomputedAlive = null) {
     let recs;
     try { recs = await allRecs(); } catch (_) { return []; }
     const now = Date.now();
     const expired = recs.filter((r) => !r.savedAt || now - r.savedAt > DRAFT_MAX_AGE_MS);
     expired.forEach((r) => delRec(r.id));
-    const alive = await aliveIds();
+    const alive = precomputedAlive instanceof Set ? precomputedAlive : await aliveIds();
     return recs
       .filter((r) => !expired.includes(r) && r.id !== sessionId && !alive.has(r.id))
       .sort((a, b) => b.savedAt - a.savedAt);
@@ -270,10 +274,26 @@ const swbDrafts = (() => {
     if (typeof swbFormulaReindex === "function") swbFormulaReindex();
   }
 
-  async function restore(id) {
+  const withTimeout = (p, ms) => new Promise((resolve, reject) => {
+    const tId = setTimeout(() => reject(new Error("timeout")), ms);
+    Promise.resolve(p).then(
+      (v) => { clearTimeout(tId); resolve(v); },
+      (e) => { clearTimeout(tId); reject(e); }
+    );
+  });
+
+  async function restore(id, opts = {}) {
+    const autoResume = !!opts.autoResume;
+    const silent = !!opts.silent;
+    const cancelled = () => !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
     const rec = await getRec(id);
-    if (!rec?.bytes) { toast(t("draftGone"), "info"); renderRecovery(); return false; }
+    if (cancelled()) return false;
+    if (!rec?.bytes) { if (!silent) toast(t("draftGone"), "info"); renderRecovery(); return false; }
+    if (rec.locked && autoResume) return false; // plik z hasłem nigdy nie wznawia się bez podania hasła
+    const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+    if (autoResume && bytes.byteLength > 30 * 1024 * 1024) return false; // duży szkic zostaje na karcie „Przywróć”
     if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
+    if (cancelled()) return false;
     let password;
     if (rec.locked) {
       const opened = await swbAskPassword(t("draftPasswordAsk", { name: rec.fileName }), (pw) => swbOfficeCrypt.run("decrypt", rec.locked, pw));
@@ -282,29 +302,38 @@ const swbDrafts = (() => {
       rec.data = swbUnpackData(opened.value);
     }
     let handle = null;
-    if (rec.handle && typeof rec.handle.requestPermission === "function") {
+    if (rec.handle) {
       try {
-        const perm = await rec.handle.requestPermission({ mode: "readwrite" });
+        const permPromise = autoResume
+          ? (typeof rec.handle.queryPermission === "function" ? rec.handle.queryPermission({ mode: "readwrite" }) : Promise.resolve("prompt"))
+          : (typeof rec.handle.requestPermission === "function" ? rec.handle.requestPermission({ mode: "readwrite" }) : Promise.resolve("prompt"));
+        const perm = autoResume ? await withTimeout(permPromise, 3000) : await permPromise;
+        if (cancelled()) return false;
         if (perm === "granted") {
-          const f = await rec.handle.getFile();
+          const f = autoResume ? await withTimeout(rec.handle.getFile(), 3000) : await rec.handle.getFile();
+          if (cancelled()) return false;
           if (rec.stamp && (f.size !== rec.stamp.size || f.lastModified !== rec.stamp.lastModified)) toast(t("draftOriginalChanged", { name: rec.fileName }), "warning");
           else handle = rec.handle;
         }
       } catch (_) { handle = null; }
     }
-    const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+    if (cancelled()) return false;
     // W czasie pytania o hasło albo o zgodę na plik mógł się otworzyć inny plik, a niżej pytanie o jego zmiany jest wyłączone.
     if (id !== sessionId && !(await confirmDiscardChanges())) { renderRecovery(); return false; }
+    if (cancelled()) return false;
+    const keepHandle = autoResume && !handle && rec.handle ? rec.handle : null;
+    const keepStamp = keepHandle && rec.stamp ? rec.stamp : null;
+    const fileOpts = rec.stamp?.lastModified ? { type: XLSX_MIME, lastModified: rec.stamp.lastModified } : { type: XLSX_MIME };
     suspended++;
     try {
-      if (!(await handleFile(new File([bytes], rec.fileName, { type: XLSX_MIME }), handle, { isNew: !!rec.data?.isNew, password }))) return false;
+      if (!(await handleFile(new File([bytes], rec.fileName, fileOpts), handle, { isNew: !!rec.data?.isNew, password, fromAutoResume: autoResume, keepHandle, keepStamp }))) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);
       if (rec.data?.anon && typeof swbAnon !== "undefined") swbAnon.restoreDraftState(rec.data.anon);
     } finally { suspended--; }
     sessionId = rec.id;
     storedBytes = null;
-    stamp = handle ? rec.stamp : null;
+    stamp = handle ? rec.stamp : keepStamp;
     swbStructureDirty = true; // szkic mógł zawierać zmiany arkuszy (sheet-ops-ui.js) — są w bajtach, nie w edycjach
     setDirtyState(true);
     // otwarty wtedy arkusz — od razu z powrotem w tabeli
@@ -317,7 +346,7 @@ const swbDrafts = (() => {
       loadBtn?.click();
       restoring = { wb: workbook, seq: sheetLoadSeq, data: rec.data };
     }
-    toast(t("draftRestored", { name: rec.fileName }), "success");
+    if (!silent) toast(t("draftRestored", { name: rec.fileName }), "success");
     saveImmediately();
     renderRecovery();
     return true;
@@ -398,6 +427,9 @@ const swbDrafts = (() => {
       const r = origSetDirty.call(this, isDirty, ...rest);
       if (isDirty) save();
       else if (!suspended) dropOwn(); // zapisane / nowy plik
+      if (!suspended && typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
+        swbSessionResume.saveActiveSession();
+      }
       return r;
     };
     const origHandleFile = window.handleFile;
@@ -414,7 +446,7 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, 
+  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _aliveIds: aliveIds,
     /** Czeka na trwające zapisy szkicu. false = ostatni się nie udał, więc zmian w szkicu nie ma. */
     _flush: () => Promise.resolve(saving).then(() => !failed) };
 })();

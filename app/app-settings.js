@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.15", pl: [
+    "Powrót z tła na iPhonie i Androidzie: gdy system zamknie aplikację w tle, po powrocie w ciągu 12 godzin sama wraca do otwartego pliku, arkusza, miejsca przewinięcia i trybu (np. Wpisywania) — bez klikania „Przywróć”.",
+    "Film powitalny gra najwyżej raz na 12 godzin, więc szybki powrót do arkusza jest natychmiastowy, bez czarnego ekranu.",
+    "W tle aplikacja zwalnia bezczynne ciężkie moduły, co zmniejsza zużycie pamięci i ryzyko zamknięcia przez telefon.",
+  ], en: [
+    "Returning from background on iPhone and Android: if the system closes the app in the background, reopening within 12 hours automatically restores your file, sheet, scroll position and mode (such as Entry) without tapping “Restore”.",
+    "The intro video plays at most once every 12 hours, so quick returns open straight to your sheet without a black screen.",
+    "In the background the app releases idle heavy workers, reducing memory usage and the chance of being closed by the phone.",
+  ] },
   { v: "v1.17.14", pl: [
     "Reguły kolorów: „Cały wiersz”. Wybierz kolumnę i warunek, np. status „Pilne”, kwota powyżej 1000 albo termin przed dziś, a pokoloruje się cały wiersz.",
     "Reguły kolorów z datami: przed datą, po dacie, między datami, dziś, wczoraj, w tym tygodniu, w zeszłym miesiącu i inne. W Excelu działają tak samo.",

@@ -300,6 +300,10 @@ function scrollToExcelTopLeft(cell, settle = false) {
 // inaczej spóźnione przewinięcie zamykałoby właśnie otwarte menu albo przesuwało edycję.
 let excelStartViewUserEpoch = 0;
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach((ev) => document.addEventListener(ev, () => { excelStartViewUserEpoch++; }, { capture: true, passive: true }));
+function swbMarkExcelStartViewDone(sheetName) {
+  if (sheetName) excelStartViewDone.add(sheetName);
+  excelStartViewUserEpoch++;
+}
 function excelCellVisibleNow(cell) {
   const wrap = tableWrapEl.getBoundingClientRect();
   const col = Math.max(0, cell.c - currentStartCol);
@@ -980,16 +984,48 @@ function toggleThemeQuick() {
   applyThemePref(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
 }
 
+function releaseIntroVideo(/** @type {HTMLVideoElement | null} */ vid) {
+  if (!vid) return;
+  try {
+    vid.pause();
+    vid.removeAttribute("src");
+    vid.load();
+  } catch { /* ignoruj błąd zwalniania */ }
+  vid.remove();
+}
+
+function recordIntroTimestamp() {
+  try { localStorage.setItem(INTRO_LAST_AT_KEY, String(Date.now())); } catch { /* brak miejsca / tryb prywatny */ }
+}
+
+function shouldSkipIntro() {
+  if (document.documentElement.getAttribute("data-skip-intro") === "1") return true;
+  try { if (sessionStorage.getItem(INTRO_PLAYED_KEY)) return true; } catch { /* pamięć zablokowana */ }
+  try {
+    if (localStorage.getItem(INTRO_PLAYED_KEY) === "true") return true;
+    const raw = localStorage.getItem(INTRO_LAST_AT_KEY);
+    const at = raw ? Number(raw) : 0;
+    const now = Date.now();
+    if (at > 0 && Number.isFinite(at) && now - at < INTRO_COOLDOWN_MS && at <= now + 60000) return true;
+  } catch { /* pamięć zablokowana */ }
+  return false;
+}
+
 function initIntroSplash() {
   const splash = document.getElementById("heroSplash");
   const vid = /** @type {HTMLVideoElement | null} */ (document.getElementById("introVideo"));
   if (!splash) return;
 
-  let played = "";
-  try { played = sessionStorage.getItem(INTRO_PLAYED_KEY) || ""; } catch { /* pamięć zablokowana: intro zagra */ }
-  if (played) {
+  // Przy zejściu w tło odśwież czas ostatniej aktywności, żeby powrót < 12 h pominął intro.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") recordIntroTimestamp();
+  });
+  window.addEventListener("pagehide", recordIntroTimestamp);
+
+  if (shouldSkipIntro()) {
     splash.style.display = "none";
     document.body.classList.remove("splashing");
+    releaseIntroVideo(vid);
     return;
   }
 
@@ -1015,9 +1051,11 @@ function initIntroSplash() {
     clearTimeout(maxTimer);
     splash.classList.add("hide");
     try { sessionStorage.setItem(INTRO_PLAYED_KEY, "true"); } catch { /* brak miejsca: intro najwyżej zagra jeszcze raz */ }
+    recordIntroTimestamp();
     setTimeout(() => {
       splash.style.display = "none";
       document.body.classList.remove("splashing");
+      releaseIntroVideo(vid);
     }, 700);
   };
   const maybeHide = () => { if (videoDone && appReady) hideSplash(); };
@@ -1036,6 +1074,11 @@ function initIntroSplash() {
   if (vid) {
     vid.addEventListener("ended", finishVideo, { once: true });
     try {
+      const src = vid.dataset.src || vid.getAttribute("src") || "";
+      if (src && !vid.getAttribute("src")) {
+        vid.preload = "auto";
+        vid.src = src;
+      }
       vid.currentTime = 0;
       vid.muted = true;
       vid.defaultPlaybackRate = introRate();
@@ -1332,6 +1375,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     if (typeof swbAnon !== "undefined") swbAnon.fileChanged(!!opts.reopen);
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
+    swbPendingFileHandle = !fileHandle && opts && opts.keepHandle ? opts.keepHandle : null;
+    swbPendingFileStamp = !fileHandle && opts && opts.keepStamp ? opts.keepStamp : null;
     currentStartCol = 0;
     currentMerges = [];
     currentHeaderStyles = [];
@@ -2916,12 +2961,47 @@ async function tryDownloadFallback(name, ext, data, target) {
 // (nie przy każdym Ctrl/⌘+S) — śledzimy to przez saveInPlaceConfirmedHandle.
 /** @type {FileSystemFileHandle | null} */
 let saveInPlaceConfirmedHandle = null;
+/** Zachowany uchwyt z cichego wznowienia (gdy zgoda po restarcie Chrome była „prompt”): przy pierwszym
+ * kliknięciu „Zapisz” prosimy o zgodę i sprawdzamy odcisk oryginału przed nadpisaniem.
+ * @type {FileSystemFileHandle | null} */
+let swbPendingFileHandle = null;
+/** @type {{ size: number, lastModified: number } | null} */
+let swbPendingFileStamp = null;
 function saveWorkbook() { return queueSave("save", saveWorkbookNow); }
 async function saveWorkbookNow() {
   if (!isXlsxAvailable(true)) return;
   if (!workbook) {
     toast(t("noFileToSave"), "warning");
     return;
+  }
+  // Ciche wznowienie zachowało uchwyt bez aktywnej zgody — teraz mamy gest użytkownika („Zapisz”).
+  if (!currentFileHandle && swbPendingFileHandle) {
+    const pendingHandle = /** @type {any} */ (swbPendingFileHandle);
+    const pendingStamp = swbPendingFileStamp;
+    const target = saveTarget();
+    try {
+      if (typeof pendingHandle.requestPermission === "function" && (await pendingHandle.requestPermission({ mode: "readwrite" })) === "granted") {
+        target.check();
+        const f = await pendingHandle.getFile();
+        target.check();
+        if (pendingStamp && (f.size !== pendingStamp.size || f.lastModified !== pendingStamp.lastModified)) {
+          toast(t("draftOriginalChanged", { name: target.name }), "warning");
+          swbPendingFileHandle = null;
+          swbPendingFileStamp = null;
+        } else {
+          currentFileHandle = pendingHandle;
+          swbPendingFileHandle = null;
+          swbPendingFileStamp = null;
+        }
+      } else {
+        swbPendingFileHandle = null;
+        swbPendingFileStamp = null;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      swbPendingFileHandle = null;
+      swbPendingFileStamp = null;
+    }
   }
   // Nadpisanie istniejącego uchwytu (oryginalny plik otwarty przez FSA lub wybrany wcześniej).
   if (currentFileHandle) {

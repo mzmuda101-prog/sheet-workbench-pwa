@@ -247,6 +247,10 @@ body.splashing {
 }
 
 /* Intro splash */
+html[data-skip-intro="1"] .hero-overlay {
+  display: none !important;
+}
+
 .hero-overlay {
   position: fixed;
   z-index: 20000;

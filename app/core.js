@@ -952,7 +952,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.14";
+const APP_BUILD_VERSION = "v1.17.15";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1043,6 +1043,8 @@ const TOOLBAR_COLLAPSED_KEY = "excel-workbench-toolbar-collapsed-v2";
 // przesuwaja wiersz, a lewo/prawo przewijaja tabele w bok (wiersz nie ma "boku").
 let selectionKind = "row";
 const INTRO_PLAYED_KEY = "introPlayed";
+const INTRO_LAST_AT_KEY = "swb-intro-at-v1";
+const INTRO_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 
 // Dziennik ma limit linii: wcześniej rósł bez końca (każde wczytanie, zapis, edycja
 // dopisywały węzeł DOM na całą sesję). toLocaleTimeString z locale budował przy każdym

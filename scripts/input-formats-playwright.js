@@ -106,6 +106,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
       await swbDrafts._flush();
+      swbSessionResume.clearActiveSession(true, true); // ten test sprawdza ręczną kartę „Przywróć”
     });
     await page.close({ runBeforeUnload: false });
     page = await blank();
