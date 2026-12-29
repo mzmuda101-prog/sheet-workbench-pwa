@@ -8993,11 +8993,12 @@ p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
 .fmt-pop-swatch {
   width: 100%;
   aspect-ratio: 1;
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--border);
   border-radius: 5px;
   cursor: pointer;
   padding: 0;
 }
+[data-theme="dark"] .fmt-pop-swatch { border-color: color-mix(in srgb, var(--ink) 28%, var(--border)); }
 .fmt-pop-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (hover: hover) {
   .fmt-pop-swatch:hover { outline: 2px solid var(--accent); outline-offset: 1px; }

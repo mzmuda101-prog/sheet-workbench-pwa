@@ -117,7 +117,7 @@ async function run() {
   await select(4, 1);
   await page.click("#fmtFillMore");
   await page.waitForSelector("#fmtPop:not([hidden]) .fmt-pop-swatch");
-  await page.click('#fmtPop .fmt-pop-swatch[aria-label="#FFFF00"]');
+  await page.click('#fmtPop .fmt-pop-swatch[data-color="FFFF00"]');
   await sleep(200);
   const filled = await cellView(4, 1);
   ok("3. żółte wypełnienie pełnym kolorem", /rgb\(255, 255, 0\)|rgba\(255, 255, 0, 1\)/.test(filled.bg), filled.bg);
@@ -256,7 +256,7 @@ async function run() {
   await select(2, 1);
   await page.click('#formatRibbon [data-fmt="b"]');
   await page.click("#fmtFillMore");
-  await page.click('#fmtPop .fmt-pop-swatch[aria-label="#FFFF00"]');
+  await page.click('#fmtPop .fmt-pop-swatch[data-color="FFFF00"]');
   await select(numRow, numCol);
   await page.selectOption("#fmtNumFormat", "pln");
   await select(4, 1, 5, 2);

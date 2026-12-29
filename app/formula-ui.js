@@ -511,8 +511,22 @@ let swbFormulaKeepsArrow = () => false;
   menu.hidden = true;
   menu.setAttribute("role", "menu");
   document.body.appendChild(menu);
-  function closeSumMenu() { menu.hidden = true; if (sumMore) sumMore.setAttribute("aria-expanded", "false"); }
-  if (sumMore) sumMore.addEventListener("click", () => {
+  function closeSumMenu() {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    if (sumMore) sumMore.setAttribute("aria-expanded", "false");
+  }
+  function placeSumMenu() {
+    if (!sumMore) return false;
+    if (typeof swbPlacePopover === "function") {
+      return swbPlacePopover(menu, sumMore, { align: "left", onClose: closeSumMenu });
+    }
+    const r = sumMore.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left - 40, window.innerWidth - 200))}px`;
+    menu.style.top = `${r.bottom + 6}px`;
+    return true;
+  }
+  if (sumMore) sumMore.addEventListener("click", (e) => {
     if (!menu.hidden) { closeSumMenu(); return; }
     menu.setAttribute("aria-label", t("autoSumPick"));
     menu.replaceChildren(...SUM_FNS.map((fn) => {
@@ -526,20 +540,45 @@ let swbFormulaKeepsArrow = () => false;
     }));
     menu.hidden = false;
     sumMore.setAttribute("aria-expanded", "true");
-    const r = sumMore.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(r.left - 40, window.innerWidth - 200))}px`;
-    menu.style.top = `${r.bottom + 6}px`;
+    if (!placeSumMenu()) return;
+    const fromKbd = e.detail === 0 || document.documentElement.classList.contains("kbd-focus") || sumMore.matches(":focus-visible");
+    if (fromKbd) /** @type {HTMLElement | null} */ (menu.querySelector("button"))?.focus();
+  });
+  menu.addEventListener("keydown", (e) => {
+    if (menu.hidden) return;
+    const items = /** @type {HTMLElement[]} */ (Array.from(menu.querySelectorAll('[role="menuitem"]')));
+    if (!items.length) return;
+    const i = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); items[i < 0 ? 0 : (i + 1) % items.length]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); items[i <= 0 ? items.length - 1 : i - 1]?.focus(); }
+    else if (e.key === "Home") { e.preventDefault(); e.stopPropagation(); items[0]?.focus(); }
+    else if (e.key === "End") { e.preventDefault(); e.stopPropagation(); items[items.length - 1]?.focus(); }
+    else if (e.key === "Tab") { closeSumMenu(); }
   });
   document.addEventListener("pointerdown", (e) => {
-    if (!menu.hidden && !menu.contains(/** @type {Node} */ (e.target)) && e.target !== sumMore) closeSumMenu();
+    if (!menu.hidden && !menu.contains(/** @type {Node} */ (e.target)) && e.target !== sumMore && !sumMore?.contains(/** @type {Node} */ (e.target))) closeSumMenu();
   }, true);
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || menu.hidden) return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeSumMenu();
-    sumMore?.focus();
+    if (menu.hidden) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSumMenu();
+      sumMore?.focus();
+      return;
+    }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sumMore && (document.activeElement === sumMore || sumMore.contains(/** @type {Node} */ (document.activeElement)))) {
+      const items = /** @type {HTMLElement[]} */ (Array.from(menu.querySelectorAll('[role="menuitem"]')));
+      if (!items.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      (e.key === "ArrowDown" ? items[0] : items[items.length - 1]).focus();
+    }
   }, true);
+  const repositionSum = () => { if (!menu.hidden) placeSumMenu(); };
+  window.addEventListener("resize", repositionSum, { passive: true });
+  window.visualViewport?.addEventListener("resize", repositionSum, { passive: true });
+  document.addEventListener("swb:close-popovers", closeSumMenu);
   // Alt+= jak w Excelu (e.code — na polskiej klawiaturze Alt bywa AltGr przy literach, „=” jest bezpieczne)
   document.addEventListener("keydown", (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== "Equal") return;
@@ -559,7 +598,22 @@ let swbFormulaKeepsArrow = () => false;
   function closeDlg(focusBack) {
     if (dlg.hidden) return;
     dlg.hidden = true;
-    if (focusBack && fxBtn) fxBtn.focus();
+    if (fxBtn) fxBtn.setAttribute("aria-expanded", "false");
+    if (focusBack && fxBtn && fxBtn.offsetParent !== null) fxBtn.focus();
+    document.dispatchEvent(new CustomEvent("swb:fx-dialog-closed"));
+  }
+  function placeDlg() {
+    if (typeof swbPlacePopover === "function") {
+      return swbPlacePopover(dlg, fxBtn, { align: "left", maxWidth: 420, minHeight: 180, fallbackCenter: true, onClose: () => closeDlg(false) });
+    }
+    if (!fxBtn) return false;
+    const r = fxBtn.getBoundingClientRect();
+    const w = Math.min(420, window.innerWidth - 16);
+    dlg.style.width = `${w}px`;
+    dlg.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    dlg.style.top = `${r.bottom + 6}px`;
+    dlg.style.maxHeight = `${Math.max(240, window.innerHeight - r.bottom - 20)}px`;
+    return true;
   }
   function insertFn(en) {
     closeDlg(false);
@@ -664,16 +718,26 @@ let swbFormulaKeepsArrow = () => false;
     if (!dlg.hidden) { closeDlg(true); return; }
     const search = buildDlg();
     dlg.hidden = false;
-    const r = fxBtn.getBoundingClientRect();
-    const w = Math.min(420, window.innerWidth - 16);
-    dlg.style.width = `${w}px`;
-    dlg.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
-    dlg.style.top = `${r.bottom + 6}px`;
-    dlg.style.maxHeight = `${Math.max(240, window.innerHeight - r.bottom - 20)}px`;
+    fxBtn.setAttribute("aria-expanded", "true");
+    if (!placeDlg()) return;
     if (!matchMedia("(pointer: coarse)").matches) search.focus();
   });
-  dlg.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDlg(true); } });
-  document.addEventListener("pointerdown", (e) => {
-    if (!dlg.hidden && !dlg.contains(/** @type {Node} */ (e.target)) && e.target !== fxBtn) closeDlg(false);
+  // Esc na document w fazie capture — zamyka okno także na dotyku (bez fokusu w polu szukania) i po kliku w nagłówek,
+  // ale ustępuje pierwszeństwa Palecie poleceń i oknom modalnym otwartym wyżej.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || dlg.hidden) return;
+    const cp = document.getElementById("cmdPaletteBackdrop");
+    if (cp && !cp.hidden) return;
+    if (document.querySelector(".modal:not(.hidden)")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeDlg(true);
   }, true);
+  document.addEventListener("pointerdown", (e) => {
+    if (!dlg.hidden && !dlg.contains(/** @type {Node} */ (e.target)) && e.target !== fxBtn && !fxBtn?.contains(/** @type {Node} */ (e.target))) closeDlg(false);
+  }, true);
+  const repositionDlg = () => { if (!dlg.hidden) placeDlg(); };
+  window.addEventListener("resize", repositionDlg, { passive: true });
+  window.visualViewport?.addEventListener("resize", repositionDlg, { passive: true });
+  document.addEventListener("swb:close-popovers", () => closeDlg(false));
 })();

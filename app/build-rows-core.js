@@ -81,13 +81,14 @@
 
   function colorFromStyleNode(node, resolveTheme = false) {
     if (!node || typeof node !== "object") return null;
+    const idx = node.indexed ?? node.Indexed ?? node.index;
+    if (Number.isInteger(idx) && idx >= 64) return null;
     const direct = normalizeHexColor(node.rgb ?? node.RGB);
     if (direct) return direct;
     if (resolveTheme) {
       const tint = Number(node.tint ?? node.Tint) || 0;
       // SheetJS zapisuje kolor czcionki z palety jako {index, rgb} i psuje rgb (indexed 2 → "ff00"
       // bez zer, normalizeHexColor go odrzuca), więc wtedy bierzemy numer z palety.
-      const idx = node.indexed ?? node.Indexed ?? node.index;
       if (Number.isInteger(idx) && INDEXED_COLORS[idx]) {
         return tint ? applyColorTint(INDEXED_COLORS[idx], tint) : INDEXED_COLORS[idx];
       }
@@ -104,20 +105,42 @@
     const patternType = String(fill.patternType || fill.PatternType || "none").toLowerCase();
     if (!patternType || patternType === "none") return true;
     if (!fillColor) return true;
+    const fg = fill.fgColor || fill.FgColor || null;
+    const fgIdx = fg && typeof fg === "object" ? (fg.indexed ?? fg.Indexed ?? fg.index) : null;
+    const hasExplicitFgColor = !!(
+      fg
+      && typeof fg === "object"
+      && (
+        fg.rgb != null
+        || fg.RGB != null
+        || (Number.isInteger(fgIdx) && fgIdx < 64)
+        || fg.theme != null
+        || fg.Theme != null
+        || fg.tint != null
+        || fg.Tint != null
+      )
+    );
     const normalized = String(fillColor).toUpperCase();
-    if (normalized === "#FFFFFF" || normalized === "#FFFFFE") {
-      const fg = fill.fgColor || fill.FgColor || null;
-      const hasExplicitFgColor = !!(fg && typeof fg === "object" && (fg.rgb != null || fg.RGB != null || fg.theme != null || fg.Theme != null));
+    if (normalized === "#FFFFFF" || normalized === "#FFFFFE" || normalized === "#000000") {
       return !(patternType === "solid" && hasExplicitFgColor);
     }
-    if (normalized === "#000000") return true;
     return false;
   }
 
-  function isDefaultLikeFontColor(fontColor) {
+  /** @param {string | null} fontColor @param {Record<string, any> | null} [colorNode] */
+  function isDefaultLikeFontColor(fontColor, colorNode = null) {
     if (!fontColor) return true;
     const normalized = String(fontColor).toUpperCase();
-    return normalized === "#000000" || normalized === "#FFFFFF";
+    if (normalized !== "#000000" && normalized !== "#FFFFFF") return false;
+    if (colorNode && typeof colorNode === "object") {
+      const idx = colorNode.indexed ?? colorNode.Indexed ?? colorNode.index;
+      const hasExplicitRgb = !!(colorNode.rgb || colorNode.RGB)
+        && idx == null
+        && colorNode.theme == null && colorNode.Theme == null
+        && !colorNode.auto;
+      if (hasExplicitRgb) return false;
+    }
+    return true;
   }
 
   function isCustomAlignment(alignment) {
@@ -254,9 +277,10 @@
     const defaultUnknown = !!defaultFontName && typeof global.swbIsKnownExcelFont === "function" && !global.swbIsKnownExcelFont(defaultFontName);
     const fillGradient = fill && fill.gradient ? excelGradientCss(fill.gradient) : null;
     const fillColor = fillGradient ? fillGradient.first : colorFromStyleNode(fill?.fgColor || fill?.FgColor || fill?.bgColor || fill?.BgColor, true);
-    const fontColor = colorFromStyleNode(font?.color || font?.Color, true);
+    const fontColorNode = font?.color || font?.Color || null;
+    const fontColor = colorFromStyleNode(fontColorNode, true);
     const hasCustomFill = fillGradient ? true : !isDefaultLikeFill(fill, fillColor);
-    const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor);
+    const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor, fontColorNode);
     const hasCustomFontColor = !!fontColor && (!fontColorIsDefaultLike || hasCustomFill);
     const hasCustomAlign = isCustomAlignment(alignment);
     const hasBorder = hasCustomBorder(border);

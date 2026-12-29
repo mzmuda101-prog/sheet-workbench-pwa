@@ -952,7 +952,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.15";
+const APP_BUILD_VERSION = "v1.17.16";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1636,4 +1636,104 @@ function observeKeyboardReachability() {
     }
   });
   kbdReachObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+// Wspólne pozycjonowanie wyskakujących okienek (position: fixed) względem visualViewport / window.
+// Pilnuje wszystkich 4 krawędzi, obraca nakładkę w górę przy dole ekranu (np. dolny pasek telefonu 390×844)
+// i zamyka nakładkę natychmiast, gdy kotwica zniknie lub ma zerowy rozmiar (nigdy nie skacze do (8, 6)).
+/**
+ * @param {HTMLElement | null} popEl
+ * @param {HTMLElement | null} anchorEl
+ * @param {{ align?: "left" | "right" | "center", gap?: number, margin?: number, minHeight?: number, maxWidth?: number, fallbackCenter?: boolean, onClose?: () => void }} [opts]
+ * @returns {boolean}
+ */
+function swbPlacePopover(popEl, anchorEl, opts = {}) {
+  const closeNow = () => {
+    if (typeof opts.onClose === "function") opts.onClose();
+    else if (popEl) popEl.hidden = true;
+    return false;
+  };
+  if (!popEl) return closeNow();
+
+  const gap = opts.gap ?? 6;
+  const margin = opts.margin ?? 8;
+  const vv = window.visualViewport;
+  const vx = vv ? vv.offsetLeft : 0;
+  const vy = vv ? vv.offsetTop : 0;
+  const vw = vv ? vv.width : (document.documentElement.clientWidth || window.innerWidth);
+  const vh = vv ? vv.height : window.innerHeight;
+  const maxViewportH = Math.max(80, Math.floor(vh - 2 * margin));
+
+  /** @type {DOMRect | null} */
+  let anchorRect = null;
+  if (anchorEl && anchorEl.isConnected && !anchorEl.hidden) {
+    const r = anchorEl.getBoundingClientRect();
+    const visibleBox = !((r.width === 0 && r.height === 0) || r.width < 1 || r.height < 1);
+    const hasLayout = anchorEl.offsetParent !== null || getComputedStyle(anchorEl).position === "fixed";
+    // zwinięty rząd poleceń wstążki (.rb-r2 o block-size: 0 i overflow: hidden) chowa kotwicę,
+    // choć sama kotwica może mieć jeszcze niezerowe r.width/r.height
+    const r2 = anchorEl.closest(".rb-r2");
+    const r2Collapsed = !!(r2 && r2.getBoundingClientRect().height < 4);
+    if (visibleBox && hasLayout && !r2Collapsed) anchorRect = r;
+  }
+
+  if (!anchorRect) {
+    if (!opts.fallbackCenter) return closeNow();
+    popEl.style.right = "";
+    popEl.style.bottom = "";
+    popEl.style.maxHeight = `${maxViewportH}px`;
+    if (opts.maxWidth) {
+      popEl.style.width = `${Math.min(opts.maxWidth, Math.max(160, Math.floor(vw - 2 * margin)))}px`;
+    }
+    const maxW = Math.max(120, vw - 2 * margin);
+    const w = Math.min(popEl.offsetWidth || opts.maxWidth || 320, maxW);
+    const naturalH = Math.max(popEl.scrollHeight, popEl.offsetHeight) || 260;
+    const usedH = Math.min(naturalH, maxViewportH);
+    const left = vx + Math.max(margin, (vw - w) / 2);
+    let top = vy + Math.max(margin, Math.min(56, (vh - usedH) / 2));
+    top = Math.max(vy + margin, Math.min(top, vy + vh - usedH - margin));
+    const finalMaxH = Math.max(80, Math.floor((vy + vh - margin) - top));
+    popEl.style.left = `${Math.round(left)}px`;
+    popEl.style.top = `${Math.round(top)}px`;
+    popEl.style.maxHeight = `${Math.min(maxViewportH, finalMaxH)}px`;
+    popEl.style.transformOrigin = "top center";
+    return true;
+  }
+
+  const r = anchorRect;
+  popEl.style.right = "";
+  popEl.style.bottom = "";
+  popEl.style.maxHeight = "";
+  if (opts.maxWidth) {
+    popEl.style.width = `${Math.min(opts.maxWidth, Math.max(160, Math.floor(vw - 2 * margin)))}px`;
+  }
+  const maxW = Math.max(120, vw - 2 * margin);
+  const w = Math.min(popEl.offsetWidth || 240, maxW);
+  const naturalH = Math.max(popEl.scrollHeight, popEl.offsetHeight) || 200;
+
+  const align = opts.align || "left";
+  let left = align === "right" ? r.right - w : (align === "center" ? r.left + r.width / 2 - w / 2 : r.left);
+  left = Math.max(vx + margin, Math.min(left, vx + vw - w - margin));
+
+  const below = (vy + vh) - r.bottom - gap - margin;
+  const above = r.top - (vy + margin) - gap;
+  const openUp = below < naturalH && above > below;
+  const availH = Math.min(maxViewportH, Math.max(opts.minHeight || 120, Math.floor(openUp ? above : below)));
+  const usedH = Math.min(naturalH, availH);
+
+  let top = openUp ? r.top - gap - usedH : r.bottom + gap;
+  top = Math.max(vy + margin, Math.min(top, vy + vh - usedH - margin));
+  const finalMaxH = Math.max(80, Math.floor((vy + vh - margin) - top));
+
+  popEl.style.left = `${Math.round(left)}px`;
+  popEl.style.top = `${Math.round(top)}px`;
+  popEl.style.maxHeight = `${Math.min(availH, finalMaxH)}px`;
+  const originX = align === "right" ? "right" : (align === "center" ? "center" : "left");
+  popEl.style.transformOrigin = `${openUp ? "bottom" : "top"} ${originX}`;
+  return true;
+}
+
+// Sygnał dla otwartych palet i menu powiązanych ze wstążką (zwinięcie rzędu, zmiana karty/układu).
+function swbClosePopovers() {
+  document.dispatchEvent(new CustomEvent("swb:close-popovers"));
 }

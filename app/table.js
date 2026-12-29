@@ -930,7 +930,8 @@ function writeCellFromInput(model, row, col, raw) {
 // Komórka do własnego schowka: PRAWDZIWA wartość (nie tekst z ekranu — „2,35” z 2,345 albo
 // „15 paź 26” wracały przez parser jako coś innego) + komplet formatu (cfmtCaptureFormatAt).
 // null = komórka spoza pliku (wiersz widoku „long”, kolumna wyliczana) → wklejamy tekst.
-function clipCellOf(row, col) {
+/** @param {any} row @param {number} col @param {{ mergeEdges?: boolean }} [opts] */
+function clipCellOf(row, col, { mergeEdges = false } = {}) {
   if (!row || row.isLongViewRow || !Number.isFinite(row.rowIndex0)) return null;
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(col)) return null;
   const cell = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col })];
@@ -944,7 +945,7 @@ function clipCellOf(row, col) {
     else if (cell.t === "b") val = { type: "boolean", value: !!cell.v };
     else val = { type: "string", value: String(cell.v) };
   }
-  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col) : null,
+  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col, { mergeEdges }) : null,
     f: (cell && cell.f) || null, F: (cell && cell.F) || null, r: row.rowIndex0, c: currentStartCol + col };
 }
 
@@ -965,10 +966,11 @@ async function copySelectionToClipboard({ quiet = false } = {}) {
   swbCancelCut(); // nowa kopia kończy poprzednie wycinanie (jak w Excelu)
   const tsv = serializeRangeToTsv(rect);
   const count = rect.rowCount * rect.colCount;
+  const isSingleCell = rect.rowCount === 1 && rect.colCount === 1;
   const cells = [];
   for (let r = rect.rowStart; r <= rect.rowEnd; r++) {
     const line = [];
-    for (let c = rect.colMin; c <= rect.colMax; c++) line.push(clipCellOf(rect.model.rows[r], c));
+    for (let c = rect.colMin; c <= rect.colMax; c++) line.push(clipCellOf(rect.model.rows[r], c, { mergeEdges: isSingleCell }));
     cells.push(line);
   }
   clipMarkSpill(cells);
@@ -1206,12 +1208,13 @@ function swbMoveBlock(s, dr, dc) {
     try { return "=" + FE.serialize(FE.moveRefs(FE.parse(f, { lang: "en" }), box, dr, dc, sameSheet).ast, { lang }); } catch { return null; }
   };
   // 1. migawka źródła (bieżący stan, nie z chwili wycięcia)
+  const isSingleCell = s.r1 === s.r2 && s.c1 === s.c2;
   const snaps = [];
   for (let r = s.r1; r <= s.r2; r++) {
     const row = swbRowForIndex0(r);
     for (let c = s.c1; c <= s.c2; c++) {
       const cell = sheet[XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
-      snaps.push({ r, c, clip: row.isStub ? { val: null, fmt: null } : clipCellOf(row, c), f: cell && cell.f ? cell.f : null });
+      snaps.push({ r, c, clip: row.isStub ? { val: null, fmt: null } : clipCellOf(row, c, { mergeEdges: isSingleCell }), f: cell && cell.f ? cell.f : null });
     }
   }
   clipMarkSpill([snaps.map((sn) => sn.clip)]);
@@ -2495,13 +2498,16 @@ function reuseNumberFormat(cachedW, num) {
 // `wb` = skoroszyt, z którego motywu jest kolor; w trakcie wczytywania podaje się nowy, bo `workbook` to jeszcze poprzedni plik.
 function colorFromStyleNode(node, resolveTheme = false, wb = workbook) {
   if (!node || typeof node !== "object") return null;
+  // Systemowe kolory Excela (64 = System Foreground / auto, 65 = System Background):
+  // SheetJS dopisuje im syntetyczne rgb ("000"/"ffffff"), ale to kolor domyślny, nie jawny.
+  const idx = node.indexed ?? node.Indexed ?? node.index;
+  if (Number.isInteger(idx) && idx >= 64) return null;
   const direct = normalizeHexColor(node.rgb ?? node.RGB);
   if (direct) return direct;
   if (resolveTheme) {
     const tint = Number(node.tint ?? node.Tint) || 0;
     // SheetJS zapisuje kolor czcionki z palety jako {index, rgb} i psuje rgb (indexed 2 → "ff00"
     // bez zer, normalizeHexColor go odrzuca), więc wtedy bierzemy numer z palety.
-    const idx = node.indexed ?? node.Indexed ?? node.index;
     if (Number.isInteger(idx) && INDEXED_COLORS[idx]) {
       return tint ? applyColorTint(INDEXED_COLORS[idx], tint) : INDEXED_COLORS[idx];
     }
@@ -2522,14 +2528,14 @@ function isDefaultLikeFill(fill, fillColor) {
   if (!patternType || patternType === "none") return true;
   if (!fillColor) return true;
   const fg = fill.fgColor || fill.FgColor || null;
+  const fgIdx = fg && typeof fg === "object" ? (fg.indexed ?? fg.Indexed ?? fg.index) : null;
   const hasExplicitFgColor = !!(
     fg
     && typeof fg === "object"
     && (
       fg.rgb != null
       || fg.RGB != null
-      || fg.indexed != null
-      || fg.Indexed != null
+      || (Number.isInteger(fgIdx) && fgIdx < 64)
       || fg.theme != null
       || fg.Theme != null
       || fg.tint != null
@@ -2537,19 +2543,30 @@ function isDefaultLikeFill(fill, fillColor) {
     )
   );
   const normalized = String(fillColor).toUpperCase();
-  // White-ish fill can be intentionally chosen by the user (especially solid fill),
+  // White-ish or pure black fill can be intentionally chosen by the user (solid fill),
   // so treat it as custom when the fg color is explicitly present in style.
-  if (normalized === "#FFFFFF" || normalized === "#FFFFFE") {
+  if (normalized === "#FFFFFF" || normalized === "#FFFFFE" || normalized === "#000000") {
     return !(patternType === "solid" && hasExplicitFgColor);
   }
-  if (normalized === "#000000") return true;
   return false;
 }
 
-function isDefaultLikeFontColor(fontColor) {
+/** @param {string | null} fontColor @param {Record<string, any> | null} [colorNode] */
+function isDefaultLikeFontColor(fontColor, colorNode = null) {
   if (!fontColor) return true;
   const normalized = String(fontColor).toUpperCase();
-  return normalized === "#000000" || normalized === "#FFFFFF";
+  if (normalized !== "#000000" && normalized !== "#FFFFFF") return false;
+  // Jawny rgb="FF000000" / rgb="FFFFFFFF" (bez theme/auto/indexed) pochodzi z ręcznego wyboru koloru
+  // (w tym po zapisie .xlsx) — nie traktujemy go jak domyślny kolor z importu.
+  if (colorNode && typeof colorNode === "object") {
+    const idx = colorNode.indexed ?? colorNode.Indexed ?? colorNode.index;
+    const hasExplicitRgb = !!(colorNode.rgb || colorNode.RGB)
+      && idx == null
+      && colorNode.theme == null && colorNode.Theme == null
+      && !colorNode.auto;
+    if (hasExplicitRgb) return false;
+  }
+  return true;
 }
 
 function isCustomAlignment(alignment) {
@@ -2756,12 +2773,12 @@ function extractCellStyle(cell, wb, xfStyle = null) {
 
   const fillGradient = fill && fill.gradient ? excelGradientCss(fill.gradient) : null;
   const fillColor = fillGradient ? fillGradient.first : colorFromStyleNode(fill?.fgColor || fill?.FgColor || fill?.bgColor || fill?.BgColor, true);
-  const fontColor = colorFromStyleNode(font?.color || font?.Color, true);
+  const fontColorNode = font?.color || font?.Color || null;
+  const fontColor = colorFromStyleNode(fontColorNode, true);
   const hasCustomFill = fillGradient ? true : !isDefaultLikeFill(fill, fillColor);
-  // Czerń/biel zwykle pomijamy (żeby dark mode mógł sterować kolorem), ALE gdy komórka
-  // ma własne wypełnienie, jawny kolor tekstu (np. biały na ciemnym tle) jest istotny
-  // dla kontrastu — wtedy go honorujemy (jak w Excelu).
-  const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor);
+  // Domyślny kolor z motywu/auto pomijamy (żeby nie psuć domyślnego stylu arkusza),
+  // ale jawny rgb="FF000000"/"FFFFFFFF" (lub kolor na własnym wypełnieniu) honorujemy.
+  const fontColorIsDefaultLike = isDefaultLikeFontColor(fontColor, fontColorNode);
   const hasCustomFontColor = !!fontColor && (!fontColorIsDefaultLike || hasCustomFill);
   const hasCustomAlign = isCustomAlignment(alignment);
   const hasBorder = hasCustomBorder(border);
@@ -2833,11 +2850,15 @@ function applyCellStyle(td, style) {
     }
   }
   if (cellStyleShowFontColors && style.hasCustomFontColor && style.fontColor) {
-    // Czerń/biel trzymamy tylko PO TO, by pasowały do własnego tła komórki. Jeśli tło
-    // nie jest renderowane (wyłączone „Pokaż wypełnienia" albo brak fill), nie nakładamy
-    // takiego koloru — inaczej np. biały tekst zniknąłby na jasnym tle (regresja).
+    // Czerń/biel i jasny tekst na komórce z wypełnieniem z pliku trzymamy tylko PO TO,
+    // by pasowały do własnego tła komórki. Jeśli „Pokaż wypełnienia” jest wyłączone,
+    // nie nakładamy ich na biały arkusz (inaczej np. biały nagłówek na ciemnym tle zniknie).
+    // Ręczny wybór #FFFFFF/#000000 na komórce BEZ wypełnienia nadal działa 1:1.
     const fillShown = cellStyleShowFills && style.hasCustomFill;
-    if (!style.fontColorIsDefaultLike || fillShown) {
+    const normFont = String(style.fontColor).toUpperCase();
+    const hideOnDisabledFill = style.hasCustomFill && !cellStyleShowFills
+      && (normFont === "#FFFFFF" || normFont === "#000000" || isLightColor(style.fontColor));
+    if (!hideOnDisabledFill && (!style.fontColorIsDefaultLike || fillShown)) {
       td.style.color = style.fontColor;
       // Jasny tekst: pod zaznaczeniem wiersza (które zakrywa tło) CSS zamieni go na czytelny var(--ink).
       if (isLightColor(style.fontColor)) td.classList.add("cell-light-text");
@@ -2878,23 +2899,37 @@ function applyCellStyle(td, style) {
 
 // Ramki scalenia jak w Excelu: dolną krawędź rysuje ostatni wiersz scalenia, prawą — ostatnia
 // kolumna (np. notatki C56:M59 — górna linia gruba z C56, dolna z C59). Sama kotwica ich nie ma.
+// Czyta najpierw bieżące edycje (pendingEdits), a potem styl z pliku (currentStyleIndexMap).
 function applyMergeEdgeBorders(td, s, e) {
   if (!cellStyleShowBorders || !workbook || !s || !e) return;
   const idx = currentStyleIndexMap ? currentStyleIndexMap.get(currentSheetName) : null;
-  if (!idx) return;
-  const borderAt = (r, c) => {
-    const xf = resolveXfStyleFromIndex(idx.get(XLSX.utils.encode_cell({ r, c })), workbook);
-    return xf && xf.border;
+  const pend = typeof pendingEdits === "object" && pendingEdits ? pendingEdits[currentSheetName] : null;
+  const normalizePendingEdge = (edge) => {
+    if (!edge || !edge.style || edge.style === "none") return null;
+    const color = typeof edge.color === "string" ? { rgb: `FF${edge.color.replace(/^#/, "").toUpperCase()}` } : edge.color;
+    return { style: edge.style, color: color || null };
+  };
+  const edgeAt = (r, c, side) => {
+    const ref = XLSX.utils.encode_cell({ r, c });
+    const pf = pend && pend[ref] && pend[ref].fmt ? pend[ref].fmt : null;
+    if (pf && pf.border && side in pf.border) return { fromPending: true, edge: normalizePendingEdge(pf.border[side]) };
+    if (pf && pf.reset) return { fromPending: true, edge: null };
+    if (!idx) return { fromPending: false, edge: null };
+    const xf = resolveXfStyleFromIndex(idx.get(ref), workbook);
+    const b = xf && xf.border;
+    return { fromPending: false, edge: b ? (b[side] || b[side[0].toUpperCase() + side.slice(1)]) : null };
   };
   if (e.r > s.r) {
-    const b = borderAt(e.r, s.c);
-    const line = b && applyEdgeBorder(td, b.bottom || b.Bottom);
+    const res = edgeAt(e.r, s.c, "bottom");
+    const line = res.edge && applyEdgeBorder(td, res.edge);
     if (line) td.style.borderBottom = line;
+    else if (res.fromPending) td.style.borderBottom = "";
   }
   if (e.c > s.c) {
-    const b = borderAt(s.r, e.c);
-    const line = b && applyEdgeBorder(td, b.right || b.Right);
+    const res = edgeAt(s.r, e.c, "right");
+    const line = res.edge && applyEdgeBorder(td, res.edge);
     if (line) td.style.borderRight = line;
+    else if (res.fromPending) td.style.borderRight = "";
   }
 }
 
@@ -3399,7 +3434,7 @@ function buildTableRow(ctx, row, rowPos) {
     if ((useExcelLayout && row.cellStyles && row.cellStyles[i] && row.cellStyles[i].wrapText)
       || td.classList.contains("cell-wrap")) applyExcelWrap(td, v, true);
     // scalenie: ramki z krawędzi scalenia (dół z ostatniego wiersza, prawa z ostatniej kolumny)
-    if (useExcelLayout && td.classList.contains("cell-merged")) {
+    if (td.classList.contains("cell-merged")) {
       const anchor = mergeLayout && mergeLayout.anchors.get(mergeKey);
       if (anchor) applyMergeEdgeBorders(td, anchor.s, anchor.e);
     }
@@ -3540,7 +3575,12 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
     if (c0 < 0 || c0 >= headers.length || c1 < c0) return;
     let rowspan = 0;
     for (let r = m.s.r; r <= m.e.r; r++) if (shownRows.has(r)) rowspan += 1;
-    anchors.set(`${m.s.r}:${c0}`, { colspan: c1 - c0 + 1, rowspan: Math.max(1, rowspan) });
+    anchors.set(`${m.s.r}:${c0}`, {
+      colspan: c1 - c0 + 1,
+      rowspan: Math.max(1, rowspan),
+      s: { r: m.s.r, c: m.s.c },
+      e: { r: m.e.r, c: currentStartCol + c1 },
+    });
     for (let r = m.s.r; r <= m.e.r; r++) {
       for (let c = c0; c <= c1; c++) if (r !== m.s.r || c !== c0) covered.add(`${r}:${c}`);
     }
@@ -3580,6 +3620,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
         if (merge.colspan > 1) td.colSpan = merge.colspan;
         if (merge.rowspan > 1) td.rowSpan = merge.rowspan;
         td.classList.add("cell-merged");
+        applyMergeEdgeBorders(td, merge.s, merge.e);
       }
       tr.appendChild(td);
     }

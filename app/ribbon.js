@@ -77,6 +77,7 @@ const swbRibbon = (() => {
     if (!want) { closePhSheet(); rideKeyBar(false); }
     phOn = want;
     closeMenus();
+    if (typeof swbClosePopovers === "function") swbClosePopovers();
     for (const m of phMoves) {
       if (want) { m.el.before(m.mark); if (m.at === "start") m.slot.prepend(m.el); else m.slot.append(m.el); }
       else if (m.mark.parentNode) m.mark.replaceWith(m.el);
@@ -110,16 +111,19 @@ const swbRibbon = (() => {
     }
     window.location.reload();
   });
-  // edycja komórki (pole w komórce albo pasek formuły) → pasek formuły w miejscu Szukaj
+  // edycja komórki (pole w komórce albo pasek formuły) → pasek formuły w miejscu Szukaj;
+  // utrzymuj pasek formuły także gdy otwarte jest okno „Wstaw funkcję” (.fx-dialog).
   const EDIT_SEL = "input.cell-editor, #formulaInput, #nameBox";
   const syncEditing = () => {
     const a = document.activeElement;
     const was = document.body.classList.contains("ph-editing");
-    const now = phOn && !!a?.matches?.(EDIT_SEL);
+    const fxDlgOpen = !!document.querySelector(".fx-dialog:not([hidden])");
+    const now = phOn && (!!a?.matches?.(EDIT_SEL) || fxDlgOpen);
     syncKeyRide();
     if (now === was) return;
     document.body.classList.toggle("ph-editing", now);
   };
+  document.addEventListener("swb:fx-dialog-closed", syncEditing);
   document.addEventListener("focusin", syncEditing);
   // pasek cyfr (key-bar.js) powstaje i pokazuje się chwilę po fokusie — sprawdź jeszcze raz; dalej pilnuje obserwator
   document.addEventListener("focusin", () => setTimeout(syncKeyRide, 50));
@@ -149,6 +153,7 @@ const swbRibbon = (() => {
   // arkusz kart „w miejscu klawiatury”: klawiatura się chowa, karty jako pigułki, polecenia z podpisami
   function openPhSheet() {
     if (!phOn || !phSheet || !phSheet.hidden) return;
+    if (typeof swbClosePopovers === "function") swbClosePopovers();
     if (document.activeElement && document.activeElement !== document.body) /** @type {HTMLElement} */ (document.activeElement).blur();
     rideKeyBar(false);
     if (tabsList) { tabsList.before(tabsMark); phSheetTabs.append(tabsList); }
@@ -161,6 +166,7 @@ const swbRibbon = (() => {
   }
   function closePhSheet() {
     if (!phSheet || phSheet.hidden) return;
+    if (typeof swbClosePopovers === "function") swbClosePopovers();
     if (tabsMark.parentNode) tabsMark.replaceWith(tabsList);
     if (rbCmds && phCmdsSlot) phCmdsSlot.append(rbCmds);
     phSheet.hidden = true;
@@ -259,6 +265,7 @@ const swbRibbon = (() => {
   function place(desk) {
     if (desk === on) return;
     on = desk;
+    if (typeof swbClosePopovers === "function") swbClosePopovers();
     // przeniesienie elementu z fokusem go rozmywa (obrót iPada w trakcie pisania) — oddajemy fokus
     const had = document.activeElement;
     if (desk && editBars) editBars.before(fbarRow);
@@ -310,6 +317,7 @@ const swbRibbon = (() => {
   function select(id, { focus = false } = {}) {
     const tab = tabs.find((x) => /** @type {HTMLElement} */ (x).dataset.rtab === id && !/** @type {HTMLElement} */ (x).hidden);
     if (!tab) return;
+    if (typeof swbClosePopovers === "function") swbClosePopovers();
     current = id;
     tabs.forEach((x) => {
       const sel = x === tab;
@@ -458,17 +466,31 @@ const swbRibbon = (() => {
       if (refocus) btn.focus();
     }
   }
-  function openMenu(btn, menu, side) {
-    closeMenus();
-    menu.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
+  function placeMenu(btn, menu, side) {
+    if (typeof swbPlacePopover === "function") {
+      return swbPlacePopover(menu, btn, { align: side === "right" ? "right" : "left", onClose: () => closeMenus(false) });
+    }
     const r = btn.getBoundingClientRect(), R = root.getBoundingClientRect();
     menu.style.top = `${Math.round(r.bottom - R.top + 6)}px`;
     if (side === "right") { menu.style.right = `${Math.max(8, Math.round(R.right - r.right))}px`; menu.style.left = ""; menu.style.transformOrigin = "top right"; }
     else { menu.style.left = `${Math.max(8, Math.round(r.left - R.left))}px`; menu.style.right = ""; menu.style.transformOrigin = "top left"; }
+    return true;
+  }
+  function openMenu(btn, menu, side) {
+    closeMenus();
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    if (!placeMenu(btn, menu, side)) return;
     // menu opcji: fokus na bieżącym sposobie pokazywania (najczęstszy wybór), nie na układzie
     (menu.querySelector('[data-rb-show][aria-checked="true"]') || menu.querySelector('[aria-checked="true"]') || menuItems(menu)[0])?.focus();
   }
+  const repositionMenus = () => {
+    for (const [btn, menu, side] of MENUS) {
+      if (!menu.hidden) placeMenu(btn, menu, side);
+    }
+  };
+  window.addEventListener("resize", repositionMenus, { passive: true });
+  window.visualViewport?.addEventListener("resize", repositionMenus, { passive: true });
   for (const [btn, menu, side] of MENUS) {
     btn.addEventListener("click", () => (menu.hidden ? openMenu(btn, menu, side) : closeMenus()));
     // po wyborze fokus wraca na przycisk menu — chyba że akcja sama go gdzieś postawiła (Spisywanie, okno)
@@ -655,6 +677,7 @@ const swbRibbon = (() => {
   function tuck(v) {
     const b = document.body;
     if (b.classList.contains("rb-tucked") === v) return;
+    if (v && typeof swbClosePopovers === "function") swbClosePopovers();
     b.classList.toggle("rb-tucked", v);
     if (reduceMq.matches) relayout();
   }
@@ -688,11 +711,12 @@ const swbRibbon = (() => {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(saved)); } catch (_) {}
     syncPrefs();
   }
-  const setShow = (v) => { peek = false; save("show", v); };
+  const setShow = (v) => { peek = false; if (typeof swbClosePopovers === "function") swbClosePopovers(); save("show", v); };
   const setDens = (v) => save("dens", v);
-  const setLayout = (v) => { saved.layout = v === "classic" ? "classic" : null; save("layout", saved.layout); applyLayout(); };
+  const setLayout = (v) => { if (typeof swbClosePopovers === "function") swbClosePopovers(); saved.layout = v === "classic" ? "classic" : null; save("layout", saved.layout); applyLayout(); };
   function setPeek(v) {
     if (peek === v) return;
+    if (!v && typeof swbClosePopovers === "function") swbClosePopovers();
     peek = v;
     syncPrefs();
     if (v) requestAnimationFrame(() => strips.find((x) => x.key === "cmds")?.sync());
