@@ -83,6 +83,7 @@ const swbRecent = (() => {
     const size = file.size || 0;
     const copy = size <= RECENT_MAX_BYTES;
     if (!copy && !handle) return ""; // nie będzie czym otworzyć
+    const openedAt = Date.now(); // przed odczytem: duży plik czyta się dłużej niż mały otwarty zaraz po nim
     const bytes = copy ? new Uint8Array(await file.arrayBuffer()) : null;
     const entry = {
       id: newId(),
@@ -90,7 +91,7 @@ const swbRecent = (() => {
       name: file.name,
       size,
       lastModified: file.lastModified || Date.now(),
-      openedAt: Date.now(),
+      openedAt,
       handle: handle || null,
       hasCopy: copy,
     };

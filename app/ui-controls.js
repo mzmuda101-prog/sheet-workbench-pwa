@@ -985,7 +985,9 @@ function initIntroSplash() {
   const vid = /** @type {HTMLVideoElement | null} */ (document.getElementById("introVideo"));
   if (!splash) return;
 
-  if (sessionStorage.getItem(INTRO_PLAYED_KEY)) {
+  let played = "";
+  try { played = sessionStorage.getItem(INTRO_PLAYED_KEY) || ""; } catch { /* pamięć zablokowana: intro zagra */ }
+  if (played) {
     splash.style.display = "none";
     document.body.classList.remove("splashing");
     return;
@@ -1326,8 +1328,8 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     currentFileName = file.name;
     if (!opts.reopen) {
       swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew;
-      if (typeof swbAnon !== "undefined") swbAnon.fileChanged();
     }
+    if (typeof swbAnon !== "undefined") swbAnon.fileChanged(!!opts.reopen);
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;

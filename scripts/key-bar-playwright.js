@@ -22,7 +22,7 @@ async function openApp(browser, { force = true, ...opts }) {
   const ctx = await browser.newContext({ serviceWorkers: "block", ...opts });
   await ctx.addInitScript((on) => {
     window.__swbKeyBarForce = on;
-    localStorage.setItem("introPlayed", "true");
+    sessionStorage.setItem("introPlayed", "true");
     localStorage.setItem("excel-workbench-toolbar-collapsed-v2", "0");
   }, force);
   const page = await ctx.newPage();
