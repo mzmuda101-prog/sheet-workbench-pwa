@@ -33,13 +33,14 @@ async function run() {
 
   const browser = await ENGINE.launch({ headless: true });
   const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 }, acceptDownloads: true });
-  await ctx.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.setItem("swb-lang", localStorage.getItem("swb-lang") || "pl"); localStorage.removeItem("swb-active-session-v1"); });
+  await ctx.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.setItem("swb-lang", localStorage.getItem("swb-lang") || "pl"); });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => { errors.push(`natywne okno: ${d.message()}`); d.dismiss(); });
 
   const fresh = async () => {
+    await page.evaluate(() => { if (typeof swbSessionResume !== "undefined") swbSessionResume.clearActiveSession(true, true); }).catch(() => {});
     await page.goto(APP_URL, { waitUntil: "load" });
     await page.evaluate(() => document.getElementById("heroSplash")?.remove());
     await page.waitForFunction(() => typeof swbRecent !== "undefined");

@@ -1114,10 +1114,13 @@ if ("serviceWorker" in navigator) {
 // Zwalnianie bezczynnych ciężkich workerów po zejściu w tło (iOS / Android — mniej RAM = mniejsze
 // ryzyko ubicia procesu). Rejestrowane w bootstrap.js (na końcu), więc drafts.js i session-resume.js
 // zdążyły już zapisać szkic i migawkę; każdy worker wstaje leniwie przy kolejnej akcji.
-function swbReleaseIdleWorkersForBackground() {
+// Na komputerze model AI zwalniamy dopiero po 5 min w tle (żeby zwykłe przełączenie karty nie
+// przeładowywało modelu); na telefonie/tablecie (pointer: coarse) od razu.
+let swbAiIdleTimer = 0;
+function swbReleaseIdleWorkersForBackground(includeAiNow = true) {
   /** @type {string[]} */
   const released = [];
-  if (typeof LocalAI !== "undefined" && typeof LocalAI.releaseIdle === "function" && LocalAI.releaseIdle()) released.push("local-ai");
+  if (includeAiNow && typeof LocalAI !== "undefined" && typeof LocalAI.releaseIdle === "function" && LocalAI.releaseIdle()) released.push("local-ai");
   const xlsxWasm = /** @type {any} */ (window).SWB_XLSX_WASM;
   if (xlsxWasm && typeof xlsxWasm.releaseIdleWorker === "function" && xlsxWasm.releaseIdleWorker()) released.push("xlsx-wasm");
   if (typeof swbOfficeCrypt !== "undefined" && typeof swbOfficeCrypt.releaseIdle === "function" && swbOfficeCrypt.releaseIdle()) released.push("office-crypt");
@@ -1126,5 +1129,19 @@ function swbReleaseIdleWorkersForBackground() {
   return released;
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") swbReleaseIdleWorkersForBackground();
+  if (document.visibilityState === "hidden") {
+    const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    swbReleaseIdleWorkersForBackground(coarse);
+    if (!coarse) {
+      clearTimeout(swbAiIdleTimer);
+      swbAiIdleTimer = window.setTimeout(() => {
+        if (document.visibilityState === "hidden" && typeof LocalAI !== "undefined" && typeof LocalAI.releaseIdle === "function") {
+          LocalAI.releaseIdle();
+        }
+      }, 5 * 60 * 1000);
+    }
+  } else {
+    clearTimeout(swbAiIdleTimer);
+    swbAiIdleTimer = 0;
+  }
 });

@@ -23,7 +23,16 @@ const swbRecent = (() => {
    * @type {Map<number, Promise<string>>} */
   const entries = new Map();
   let currentId = ""; // gotowy wpis otwartego pliku
+  let currentFileId = 0; // swbFileId, do którego należy currentId
   let skipNext = false;
+
+  const withTimeout = (p, ms) => new Promise((resolve, reject) => {
+    const tId = setTimeout(() => reject(new Error("timeout")), ms);
+    Promise.resolve(p).then(
+      (v) => { clearTimeout(tId); resolve(v); },
+      (e) => { clearTimeout(tId); reject(e); }
+    );
+  });
 
   // ── IndexedDB ──────────────────────────────────────────────────────────────
   /** @type {Promise<any> | null} */
@@ -98,6 +107,7 @@ const swbRecent = (() => {
     const id = await put(entry, bytes);
     if (fileId === swbFileId) {
       currentId = id; // w tym czasie mógł się otworzyć inny plik
+      currentFileId = fileId;
       if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.onRecentReady === "function") {
         swbSessionResume.onRecentReady(id, fileId);
       }
@@ -163,35 +173,52 @@ const swbRecent = (() => {
 
   // Ciche wznowienie ostatniego pliku (bez gestu użytkownika — nie wywołuje requestPermission).
   // Nie otwiera plików zaszyfrowanych hasłem i nie przekracza limitu kopii.
-  async function openForResume(id, fallbackKey = "") {
+  async function openForResume(id, fallbackKey = "", opts = {}) {
+    const cancelled = () => !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
     const recs = await list();
+    if (cancelled()) return { ok: false, reason: "cancelled" };
     const rec = (id ? recs.find((r) => r.id === id) : null) || (fallbackKey ? recs.find((r) => r.key === fallbackKey) : null);
     if (!rec) return { ok: false, reason: "missing" };
     if (rec.size > RECENT_MAX_BYTES && !rec.handle) return { ok: false, reason: "too-large" };
     if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return { ok: false, reason: "libs" };
+    if (cancelled()) return { ok: false, reason: "cancelled" };
     /** @type {File | null} */
     let file = null;
     let handle = null;
     if (rec.handle && typeof rec.handle.queryPermission === "function") {
       try {
-        if ((await rec.handle.queryPermission({ mode: "readwrite" })) === "granted") {
-          file = await rec.handle.getFile();
+        const perm = await withTimeout(rec.handle.queryPermission({ mode: "readwrite" }), 3000);
+        if (cancelled()) return { ok: false, reason: "cancelled" };
+        if (perm === "granted") {
+          file = await withTimeout(rec.handle.getFile(), 3000);
           handle = rec.handle;
         }
       } catch (_) { file = null; handle = null; }
+      if (cancelled()) return { ok: false, reason: "cancelled" };
     }
-    if (!file) {
+    if (file) {
+      if (file.size > RECENT_MAX_BYTES) return { ok: false, reason: "too-large" };
+      if (typeof swbIsEncryptedOffice === "function") {
+        const sig = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+        if (cancelled()) return { ok: false, reason: "cancelled" };
+        if (sig[0] === 0xd0 && sig[1] === 0xcf) {
+          const allBytes = new Uint8Array(await file.arrayBuffer());
+          if (cancelled()) return { ok: false, reason: "cancelled" };
+          if (swbIsEncryptedOffice(allBytes)) return { ok: false, reason: "encrypted" };
+          file = new File([allBytes], file.name, { type: file.type || (typeof XLSX_MIME !== "undefined" ? XLSX_MIME : ""), lastModified: file.lastModified });
+        }
+      }
+    } else {
       const rawBytes = rec.hasCopy ? await getBytes(rec.id) : null;
+      if (cancelled()) return { ok: false, reason: "cancelled" };
       if (!rawBytes) return { ok: false, reason: "no-bytes" };
       const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
       if (bytes.byteLength > RECENT_MAX_BYTES) return { ok: false, reason: "too-large" };
       if (typeof swbIsEncryptedOffice === "function" && swbIsEncryptedOffice(bytes)) return { ok: false, reason: "encrypted" };
       file = new File([bytes], rec.name, { type: typeof XLSX_MIME !== "undefined" ? XLSX_MIME : "", lastModified: rec.lastModified });
-    } else if (typeof swbIsEncryptedOffice === "function") {
-      const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
-      if (swbIsEncryptedOffice(head)) return { ok: false, reason: "encrypted" };
     }
-    const ok = await handleFile(file, handle);
+    if (cancelled()) return { ok: false, reason: "cancelled" };
+    const ok = await handleFile(file, handle, { fromAutoResume: true });
     if (!ok) return { ok: false, reason: "open-failed" };
     return { ok: true, fromCopy: !handle, name: rec.name };
   }
@@ -277,10 +304,23 @@ const swbRecent = (() => {
       const r = await orig.call(this, file, handle, ...rest);
       if (r && workbook && file && currentFileName === file.name) {
         currentId = "";
+        currentFileId = 0;
+        const openedFileId = swbFileId;
         if (!skip) {
-          const entry = record(file, handle, swbFileId);
-          entries.set(swbFileId, entry);
-          entry.catch(() => {}).then(() => render());
+          const entry = record(file, handle, openedFileId);
+          entries.set(openedFileId, entry);
+          entry.then((id) => {
+            if (!id && openedFileId === swbFileId && typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
+              swbSessionResume.saveActiveSession();
+            }
+          }).catch(() => {
+            if (openedFileId === swbFileId && typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
+              swbSessionResume.saveActiveSession();
+            }
+          }).then(() => render());
+        } else if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
+          // Plik pominięty (przykład / Nowy zeszyt): wyczyść migawkę poprzedniego pliku.
+          swbSessionResume.saveActiveSession();
         }
       }
       render();
@@ -289,7 +329,7 @@ const swbRecent = (() => {
     render();
   }
 
-  return { init, render, noteSaved, openForResume, skipNextOpen: () => { skipNext = true; }, _list: list, _current: () => currentId, _ready: () => Promise.resolve(entries.get(swbFileId)).catch(() => "") };
+  return { init, render, noteSaved, openForResume, skipNextOpen: () => { skipNext = true; }, _list: list, _current: () => (currentFileId === swbFileId ? currentId : ""), _ready: () => Promise.resolve(entries.get(swbFileId)).catch(() => "") };
 })();
 
 // po drafts.js i session-resume.js (te też owijają handleFile przy DOMContentLoaded)

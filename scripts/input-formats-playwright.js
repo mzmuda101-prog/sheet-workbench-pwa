@@ -66,7 +66,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
   const profile = async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw" });
     ctx.setDefaultTimeout(20000);
-    await ctx.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.removeItem("swb-active-session-v1"); });
+    await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
     return ctx;
   };
   let ctx = await profile();
@@ -106,7 +106,7 @@ print(json.dumps([[str(ws[r].value), ws[r].number_format] for r in sys.argv[2].s
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
       await swbDrafts._flush();
-      localStorage.removeItem("swb-active-session-v1"); // ten test sprawdza ręczną kartę „Przywróć”
+      swbSessionResume.clearActiveSession(true, true); // ten test sprawdza ręczną kartę „Przywróć”
     });
     await page.close({ runBeforeUnload: false });
     page = await blank();

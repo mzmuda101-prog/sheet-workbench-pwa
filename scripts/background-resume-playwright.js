@@ -36,12 +36,12 @@ const check = (name, ok, detail = "") => {
 async function run() {
   const errors = [];
 
-  // ── 1. manifest.json: launch_handler focus-existing ────────────────────────
+  // ── 1. manifest.json: launch_handler auto ──────────────────────────────────
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "manifest.json"), "utf8"));
   const cm = manifest.launch_handler?.client_mode;
   check(
-    "1. manifest.json ma launch_handler focus-existing",
-    Array.isArray(cm) && cm[0] === "focus-existing" && cm.includes("auto"),
+    "1. manifest.json ma launch_handler auto",
+    cm === "auto",
     JSON.stringify(manifest.launch_handler)
   );
 
@@ -242,26 +242,59 @@ async function run() {
       JSON.stringify(afterDraft)
     );
 
-    // 5. Starsza kopia z „ostatnich” NIGDY nie nadpisuje nowszego szkicu
+    // 5. Stary porzucony szkic o tej samej nazwie pliku NIE wypiera nowszej zapisanej wersji
     await page.evaluate(async () => {
       swbEntry.close();
-      const row0 = currentDisplayModel.rows[2].rowIndex0;
-      updateSheetCell(row0, 1, parseCellInput("NOWSZY-SZKIC", row0, 1));
-      setDirtyState(true);
-      swbDrafts.saveImmediately();
+      // Zostaw w IndexedDB stary porzucony szkic o tej samej nazwie co otwarty plik
+      await new Promise((resolve, reject) => {
+        const req = indexedDB.open("swb-drafts", 1);
+        req.onsuccess = () => {
+          const d = req.result;
+          const tr = d.transaction(["drafts", "bytes"], "readwrite");
+          tr.objectStore("drafts").put({
+            id: "s-stary-porzucony",
+            fileName: "stress-test-workbench.xlsx",
+            savedAt: Date.now() - 3600 * 1000,
+            data: { edits: { [currentSheetName]: { B3: { t: "s", v: "STARY-PORZUCONY-SZKIC" } } }, sheet: currentSheetName, changes: 1 },
+          });
+          tr.objectStore("bytes").put(originalFileBytes, "s-stary-porzucony");
+          tr.oncomplete = () => { d.close(); resolve(); };
+          tr.onerror = () => reject(tr.error);
+        };
+        req.onerror = () => reject(req.error);
+      });
+      // Bieżący plik jest czysty (zapisany) -> migawka ma source: "recent" i pusty draftId
+      pendingEdits = {};
+      setDirtyState(false);
       await swbDrafts._flush();
-      // Wymuś przestarzałą migawkę wskazującą na „recent” mimo istnienia nowszego szkicu w swb-drafts
-      const cur = JSON.parse(localStorage.getItem("swb-active-session-v1") || "{}");
-      cur.source = "recent";
-      cur.draftId = "";
-      localStorage.setItem("swb-active-session-v1", JSON.stringify(cur));
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
     });
     await page.close({ runBeforeUnload: false });
 
     page = await openCleanPage();
-    await page.waitForFunction((s) => !!workbook && hasUnsavedChanges && currentSheetName === s && !!currentDisplayModel && document.body.getAttribute("aria-busy") !== "true", beforeClean.targetSheet, { timeout: 20000 });
-    const priorityOk = await page.evaluate(() => Object.values(workbook.Sheets[currentSheetName] || {}).some((c) => c && c.v === "NOWSZY-SZKIC"));
-    check("5. starsza kopia z „ostatnich” nigdy nie nadpisuje nowszego szkicu", priorityOk);
+    await page.waitForFunction((s) => !!workbook && currentSheetName === s && !!currentDisplayModel && document.body.getAttribute("aria-busy") !== "true", beforeClean.targetSheet, { timeout: 20000 });
+    const noStaleOverride = await page.evaluate(() => ({
+      dirty: hasUnsavedChanges,
+      hasOld: Object.values(workbook.Sheets[currentSheetName] || {}).some((c) => c && c.v === "STARY-PORZUCONY-SZKIC"),
+    }));
+    check(
+      "5. stary porzucony szkic o tej samej nazwie NIE wypiera nowszej czystej wersji",
+      !noStaleOverride.dirty && !noStaleOverride.hasOld,
+      JSON.stringify(noStaleOverride)
+    );
+    // Posprzątaj ręcznie wstawiony porzucony szkic przed dalszymi krokami
+    await page.evaluate(() => new Promise((resolve) => {
+      const req = indexedDB.open("swb-drafts", 1);
+      req.onsuccess = () => {
+        const d = req.result;
+        const tr = d.transaction(["drafts", "bytes"], "readwrite");
+        tr.objectStore("drafts").delete("s-stary-porzucony");
+        tr.objectStore("bytes").delete("s-stary-porzucony");
+        tr.oncomplete = () => { d.close(); resolve(); };
+      };
+      req.onerror = () => resolve();
+    }));
 
     // 6. Świadome „Wróć do plików” (#phBackBtn) czyści znacznik sesji i NIE wznawia po restarcie
     await page.evaluate(() => { pendingEdits = {}; setDirtyState(false); });
@@ -330,6 +363,57 @@ async function run() {
       "7c. brakująca kopia w IndexedDB: czysty fallback na ekran startowy",
       !afterMissing.hasWorkbook && afterMissing.guard === null && afterMissing.active === null,
       JSON.stringify(afterMissing)
+    );
+
+    // 7d. Limit 30 MB także dla szkicu (source: "draft")
+    await page.evaluate(() => {
+      localStorage.setItem("swb-active-session-v1", JSON.stringify({ v: 1, at: Date.now(), source: "draft", draftId: "s-big", fileName: "duzy-szkic.xlsx", fileSize: 35 * 1024 * 1024 }));
+    });
+    await page.reload({ waitUntil: "load" });
+    await sleep(600);
+    const afterBigDraft = await page.evaluate(() => ({
+      hasWorkbook: !!workbook,
+      active: localStorage.getItem("swb-active-session-v1"),
+    }));
+    check(
+      "7d. szkic ponad 30 MB: pomija ciche wznowienie, czysty fallback na ekran startowy",
+      !afterBigDraft.hasWorkbook && afterBigDraft.active === null,
+      JSON.stringify(afterBigDraft)
+    );
+
+    // 7e. Otwarcie przykładu po zwykłym pliku czyści migawkę (brak nieaktualnego recentId)
+    await page.setInputFiles("#fileInput", FILE);
+    await page.waitForFunction(() => !!workbook && currentFileName === "stress-test-workbench.xlsx", null, { timeout: 20000 });
+    await page.evaluate(async () => { await swbRecent._ready(); });
+    await page.evaluate(() => loadSampleFile());
+    await page.waitForFunction(() => !!workbook && currentFileName !== "stress-test-workbench.xlsx", null, { timeout: 20000 });
+    await sleep(250);
+    const afterSample = await page.evaluate(() => localStorage.getItem("swb-active-session-v1"));
+    check(
+      "7e. otwarcie przykładu po zwykłym pliku czyści migawkę aktywnej sesji",
+      afterSample === null,
+      String(afterSample)
+    );
+
+    // 7f. Ręczne otwarcie Nowego zeszytu w trakcie auto-wznowienia ZAWSZE wygrywa (generacja userOpenGen)
+    await page.evaluate(() => { fileInput.value = ""; });
+    await page.setInputFiles("#fileInput", FILE);
+    await page.waitForFunction(() => !!workbook && currentFileName === "stress-test-workbench.xlsx", null, { timeout: 20000 });
+    await page.evaluate(async () => { await swbRecent._ready(); swbSessionResume.saveNow(true); });
+    await page.close({ runBeforeUnload: false });
+    page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`race: ${e.message}`));
+    await autoAnswerAppDialogs(page);
+    await page.goto(APP_URL, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("#emptyNewBtn", { timeout: 10000 });
+    await page.click("#emptyNewBtn");
+    await page.waitForFunction(() => !!workbook && /^Zeszyt/.test(currentFileName), null, { timeout: 15000 });
+    await sleep(1200);
+    const winner = await page.evaluate(() => currentFileName);
+    check(
+      "7f. ręczne otwarcie Nowego zeszytu podczas auto-wznowienia zawsze wygrywa",
+      /^Zeszyt/.test(winner),
+      winner
     );
 
     await ctx.close();
@@ -425,6 +509,57 @@ async function run() {
         && workerFlow.valAfter === 25
         && workerFlow.savedSize > 0,
       JSON.stringify(workerFlow)
+    );
+
+    // 9b. LocalAI.releaseIdle() nie przerywa aktywnego generowania Chrome i cicho budzi się po uśpieniu
+    const aiFlow = await page.evaluate(async () => {
+      if (typeof LocalAI === "undefined") return { skip: true };
+      let created = 0;
+      let finishChunk;
+      window.LanguageModel = {
+        availability: async () => "available",
+        create: async () => {
+          created++;
+          return {
+            promptStreaming: async function* () {
+              yield '{"ok":';
+              await new Promise((r) => { finishChunk = r; });
+              yield 'true}';
+            },
+            destroy: () => {},
+          };
+        },
+      };
+      await LocalAI.probe();
+      // Uruchom ścieżkę Chrome przez okno lub bezpośrednio: wywołaj generate po otwarciu sesji
+      localStorage.setItem("localAi.prefs.v1", JSON.stringify({ choice: "chrome" }));
+      // Symulujemy gotowy stan przez start: użyjemy przycisku lub bezpośredniego wywołania przez mock
+      // Najprościej otworzyć ustawienia i kliknąć Start (bez pobierania — Chrome mock)
+      const pOpen = LocalAI.openSettings();
+      await pOpen;
+      const startBtn = document.querySelector(".lai-dialog .lai-btn.is-primary");
+      if (startBtn) startBtn.click();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector(".lai-dialog")?.close?.();
+      const readyBefore = LocalAI.isReady();
+      // Start generowania + releaseIdle w trakcie -> musi zwrócić false!
+      const genP = LocalAI.json({ user: "test" });
+      await new Promise((r) => setTimeout(r, 50));
+      const releasedDuring = LocalAI.releaseIdle();
+      finishChunk();
+      const genRes = await genP;
+      // Teraz bezczynny -> releaseIdle usypia, ale isReady() i ensure() nadal zwracają true (bez okna zgody!)
+      const releasedIdle = LocalAI.releaseIdle();
+      const readyAfterSleep = LocalAI.isReady();
+      const ensuredWithoutDialog = await LocalAI.ensure();
+      const dialogOpen = !!document.querySelector(".lai-dialog[open]");
+      delete window.LanguageModel;
+      return { readyBefore, releasedDuring, okVal: genRes?.value?.ok === true, releasedIdle, readyAfterSleep, ensuredWithoutDialog, dialogOpen, created };
+    });
+    check(
+      "9b. LocalAI.releaseIdle: nie przerywa aktywnego Chrome generate/json, a po uśpieniu ensure() działa bez okna zgody",
+      aiFlow.readyBefore && !aiFlow.releasedDuring && aiFlow.okVal && aiFlow.releasedIdle && aiFlow.readyAfterSleep && aiFlow.ensuredWithoutDialog && !aiFlow.dialogOpen,
+      JSON.stringify(aiFlow)
     );
     await ctx.close();
   }

@@ -4144,14 +4144,21 @@ function buildRowsViaWorker(sheet, headerRow, wb) {
     };
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
-    worker.postMessage({
-      type: "buildRows",
-      id,
-      sheet,
-      headerRow,
-      workbook: wb,
-      options: collectBuildRowsWorkerOptions(),
-    });
+    try {
+      worker.postMessage({
+        type: "buildRows",
+        id,
+        sheet,
+        headerRow,
+        workbook: wb,
+        options: collectBuildRowsWorkerOptions(),
+      });
+    } catch (e) {
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
+      done();
+      reject(e);
+    }
   });
 }
 

@@ -106,7 +106,7 @@ const swbRibbon = (() => {
   document.getElementById("phBackBtn")?.addEventListener("click", async () => {
     if (typeof confirmReloadWithUnsaved === "function" && !(await confirmReloadWithUnsaved())) return;
     if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.clearActiveSession === "function") {
-      swbSessionResume.clearActiveSession();
+      swbSessionResume.clearActiveSession(true, true);
     }
     window.location.reload();
   });

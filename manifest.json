@@ -53,10 +53,7 @@
     }
   ],
   "launch_handler": {
-    "client_mode": [
-      "focus-existing",
-      "auto"
-    ]
+    "client_mode": "auto"
   },
   "share_target": {
     "action": "./share-target",

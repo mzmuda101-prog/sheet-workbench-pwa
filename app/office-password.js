@@ -56,14 +56,16 @@ const swbOfficeCrypt = (() => {
   }
   /** @param {"decrypt" | "encrypt"} op @param {Uint8Array} bytes @param {string} password @returns {Promise<Uint8Array>} */
   const run = (op, bytes, password) => new Promise((resolve, reject) => {
+    let id = 0;
     try {
       worker ||= start();
-      const id = ++lastId;
+      id = ++lastId;
       if (!waiting.size) silent = 0;
       watch ||= window.setInterval(tick, 1000);
       waiting.set(id, { resolve, reject, limit: limitSeconds(bytes) });
       worker.postMessage({ id, op, bytes, password });
     } catch (e) {
+      if (id) waiting.delete(id);
       reject(failure("load", e?.message));
     }
   });

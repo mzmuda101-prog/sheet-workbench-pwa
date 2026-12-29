@@ -300,6 +300,10 @@ function scrollToExcelTopLeft(cell, settle = false) {
 // inaczej spóźnione przewinięcie zamykałoby właśnie otwarte menu albo przesuwało edycję.
 let excelStartViewUserEpoch = 0;
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach((ev) => document.addEventListener(ev, () => { excelStartViewUserEpoch++; }, { capture: true, passive: true }));
+function swbMarkExcelStartViewDone(sheetName) {
+  if (sheetName) excelStartViewDone.add(sheetName);
+  excelStartViewUserEpoch++;
+}
 function excelCellVisibleNow(cell) {
   const wrap = tableWrapEl.getBoundingClientRect();
   const col = Math.max(0, cell.c - currentStartCol);

@@ -5,12 +5,14 @@
 // Windows / macOS / ChromeOS (zainstalowana aplikacja w Chrome / Edge): manifest.json
 // `file_handlers` wpisuje aplikację do „Otwórz za pomocą” dla .xlsx/.xlsm. Plik przychodzi
 // przez launchQueue jako UCHWYT — więc „Zapisz” zapisuje prosto do oryginału (po zgodzie
-// przeglądarki), tak jak po „Otwórz”. `launch_handler: navigate-new` = każdy plik we własnym
-// oknie, więc niezapisane zmiany w innym oknie nie przepadają.
+// przeglądarki), tak jak po „Otwórz”. `launch_handler: auto` = na komputerze przeglądarka
+// otwiera osobne okno dla każdego pliku, a na telefonie wraca do już otwartego okna; wywołania
+// konsumenta launchQueue są dodatkowo szeregowane na wypadek trafienia w istniejące okno.
 //
 // Android (zainstalowana aplikacja w Chrome): manifest `share_target` = pozycja w menu
 // „Udostępnij”. System wysyła plik POST-em na ./share-target; sw.js odkłada go do cache
-// i przekierowuje na ./?open=shared — tu go odbieramy. To KOPIA (bez zapisu do oryginału).
+// i przekierowuje na ./?open=shared — tu go odbieramy (także przez launchQueue targetURL).
+// To KOPIA (bez zapisu do oryginału).
 //
 // iPhone / iPad i Safari: nie obsługują żadnego z tych mechanizmów — kod nic tam nie robi.
 
@@ -25,18 +27,39 @@ async function swbOpenExternal(file, handle = null) {
 function swbInitFileLaunch() {
   const open = new URLSearchParams(location.search).get("open");
   let gotFile = false;
-  if ("launchQueue" in window && window.LaunchParams && "files" in window.LaunchParams.prototype) {
-    window.launchQueue.setConsumer(async (params) => {
-      // jedno okno = jeden skoroszyt; przy kilku plikach Chrome i tak otwiera okno na każdy
-      const handle = (params?.files || []).find((h) => h.kind === "file");
-      if (!handle) return;
-      gotFile = true;
-      try {
-        await swbOpenExternal(await handle.getFile(), handle);
-      } catch (e) {
-        log(String(e?.message || e), "error");
-        toast(t("openExternalFailed"), "error", { details: e?.message });
-      }
+  let launchChain = Promise.resolve();
+  const enqueue = (fn) => {
+    launchChain = launchChain.then(fn, fn);
+    return launchChain;
+  };
+  if ("launchQueue" in window && window.launchQueue && typeof window.launchQueue.setConsumer === "function") {
+    window.launchQueue.setConsumer((params) => {
+      enqueue(async () => {
+        const targetUrl = params && typeof params.targetURL === "string" ? params.targetURL : "";
+        let targetOpen = "";
+        if (targetUrl) {
+          try { targetOpen = new URL(targetUrl, location.href).searchParams.get("open") || ""; } catch { /* ignore */ }
+        }
+        if (targetOpen === "shared") {
+          await swbOpenSharedFile();
+          return;
+        }
+        const handle = (params?.files || []).find((h) => h && h.kind === "file");
+        if (!handle) {
+          if (targetOpen === "file" && !workbook) toast(t("openExternalNoFile"), "warning");
+          return;
+        }
+        gotFile = true;
+        /** @type {any} */ (window).__swbExternalLaunchPending = true;
+        try {
+          await swbOpenExternal(await handle.getFile(), handle);
+        } catch (e) {
+          log(String(e?.message || e), "error");
+          toast(t("openExternalFailed"), "error", { details: e?.message });
+        } finally {
+          /** @type {any} */ (window).__swbExternalLaunchPending = false;
+        }
+      });
     });
   }
   if (open) history.replaceState(null, "", location.pathname); // odświeżenie strony nie otwiera pliku drugi raz
@@ -46,11 +69,12 @@ function swbInitFileLaunch() {
   if (open === "file") {
     setTimeout(() => { if (!gotFile && !workbook) toast(t("openExternalNoFile"), "warning"); }, 4000);
   }
-  if (open === "shared") swbOpenSharedFile();
+  if (open === "shared") enqueue(() => swbOpenSharedFile());
 }
 
 async function swbOpenSharedFile() {
   if (!("caches" in window)) return;
+  /** @type {any} */ (window).__swbExternalLaunchPending = true;
   try {
     const cache = await caches.open(SWB_SHARE_CACHE);
     const res = await cache.match(SWB_SHARE_KEY);
@@ -66,6 +90,8 @@ async function swbOpenSharedFile() {
   } catch (e) {
     log(String(e?.message || e), "error");
     toast(t("openExternalFailed"), "error", { details: e?.message });
+  } finally {
+    /** @type {any} */ (window).__swbExternalLaunchPending = false;
   }
 }
 

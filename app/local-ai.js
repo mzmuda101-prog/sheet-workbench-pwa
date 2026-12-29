@@ -108,6 +108,11 @@ const LocalAI = (() => {
   let reqSeq = 0;
   const pending = new Map();
   let loadWaiters = [];
+  let asleep = false; // model zwolniony w tle: dla reszty aplikacji dalej „gotowy”, wczyta się przy pytaniu
+  let asleepChoice = "";
+  let waking = null;
+  let activeOps = 0; // aktywne generate() / json() (obejmuje także Chrome Prompt API i retry w json)
+  let deletingCache = false; // aktywne delete-cache w workerze
   const listeners = new Set();
   const emit = () => listeners.forEach((fn) => { try { fn(snapshot()); } catch {} });
   const snapshot = () => ({ ...state, choice: currentChoice() });
@@ -186,9 +191,12 @@ const LocalAI = (() => {
       state.backend = null;
       emit();
     } else if (data.type === "deleted") {
+      deletingCache = false;
       state.status = "off";
       state.backend = null;
       state.cached = {};
+      asleep = false;
+      asleepChoice = "";
       worker?.terminate();
       worker = null;
       emit();
@@ -201,6 +209,7 @@ const LocalAI = (() => {
   }
 
   function fail(message) {
+    deletingCache = false;
     state.status = "error";
     state.error = String(message || "");
     state.phase = "";
@@ -218,9 +227,15 @@ const LocalAI = (() => {
     }
   }
 
+  const wake = () => (waking ||= start(asleepChoice || state.loadedChoice || currentChoice()).finally(() => { waking = null; }));
+
+  document.addEventListener("dwb:release-idle", () => { releaseIdle(); });
+
   async function start(choice = currentChoice()) {
     await probe();
-    if (state.status === "ready" && state.backend && (state.backend !== "webgpu" || state.loadedChoice === choice)) return true;
+    if (!asleep && state.status === "ready" && state.backend && (state.backend !== "webgpu" || state.loadedChoice === choice)) return true;
+    asleep = false;
+    asleepChoice = "";
     state.error = "";
     if (choice === "chrome") {
       state.status = "loading";
@@ -264,7 +279,7 @@ const LocalAI = (() => {
 
   // ── generowanie ──────────────────────────────────────────────────────────
   function isReady() {
-    return !!mock() || state.status === "ready";
+    return !!mock() || state.status === "ready" || asleep || !!waking;
   }
 
   // shots: [[pytanie, odpowiedź], …] — przykłady w poleceniu (małe modele uczą się z nich formatu);
@@ -282,33 +297,42 @@ const LocalAI = (() => {
       onPartial?.(text);
       return text;
     }
-    if (state.status !== "ready") throw new Error("not-ready");
-    if (state.backend === "chrome") {
-      // Każde pytanie w świeżej sesji — bez pamięci poprzednich rozmów; rola „system” wolno
-      // podać tylko przy tworzeniu sesji (initialPrompts).
-      const s = await LanguageModel.create({
-        initialPrompts: messages.slice(0, -1),
-        expectedInputs: [{ type: "text", languages: ["pl", "en"] }],
-        expectedOutputs: [{ type: "text", languages: ["pl"] }],
-      });
-      try {
-        let out = "";
-        const stream = s.promptStreaming(user, { signal });
-        for await (const chunk of stream) {
-          out += chunk;
-          onPartial?.(out);
-        }
-        return out.trim();
-      } finally {
-        s.destroy();
+    activeOps++;
+    try {
+      if (asleep || waking) {
+        await wake();
+        if (signal?.aborted) throw new DOMException("aborted", "AbortError");
       }
+      if (state.status !== "ready") throw new Error("not-ready");
+      if (state.backend === "chrome") {
+        // Każde pytanie w świeżej sesji — bez pamięci poprzednich rozmów; rola „system” wolno
+        // podać tylko przy tworzeniu sesji (initialPrompts).
+        const s = await LanguageModel.create({
+          initialPrompts: messages.slice(0, -1),
+          expectedInputs: [{ type: "text", languages: ["pl", "en"] }],
+          expectedOutputs: [{ type: "text", languages: ["pl"] }],
+        });
+        try {
+          let out = "";
+          const stream = s.promptStreaming(user, { signal });
+          for await (const chunk of stream) {
+            out += chunk;
+            onPartial?.(out);
+          }
+          return out.trim();
+        } finally {
+          s.destroy();
+        }
+      }
+      const id = ++reqSeq;
+      return await new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, onPartial });
+        signal?.addEventListener("abort", () => worker?.postMessage({ type: "abort", id }), { once: true });
+        worker.postMessage({ type: "generate", id, messages, maxTokens, prefix });
+      });
+    } finally {
+      activeOps = Math.max(0, activeOps - 1);
     }
-    const id = ++reqSeq;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject, onPartial });
-      signal?.addEventListener("abort", () => worker?.postMessage({ type: "abort", id }), { once: true });
-      worker.postMessage({ type: "generate", id, messages, maxTokens, prefix });
-    });
   }
 
   // Pierwszy obiekt JSON z odpowiedzi (model lubi dodać ```json … ```).
@@ -337,42 +361,53 @@ const LocalAI = (() => {
   // JSON z walidacją; przy złej odpowiedzi jedna poprawka z informacją, co było źle.
   /** @param {{system?: string, shots?: any[], prefix?: string, user?: string, maxTokens?: number, validate?: any, signal?: any}} [opts] */
   async function json({ system, shots = [], prefix = "", user, maxTokens = 200, validate = null, signal = null } = {}) {
-    let answer = await generate({ system, shots, prefix, user, maxTokens, signal });
-    let parsed = firstJson(answer);
-    let problem = !parsed ? "invalid-json" : validate ? validate(parsed) : "";
-    if (!problem) return { value: parsed, raw: answer };
-    const retryUser = `${user}\n\nPoprzednia odpowiedź była niepoprawna (${problem}). Odpowiedz ponownie WYŁĄCZNIE poprawnym obiektem JSON.`;
-    answer = await generate({ system, shots, prefix, user: retryUser, maxTokens, signal });
-    parsed = firstJson(answer);
-    problem = !parsed ? "invalid-json" : validate ? validate(parsed) : "";
-    return problem ? { value: null, raw: answer, problem } : { value: parsed, raw: answer };
+    activeOps++;
+    try {
+      let answer = await generate({ system, shots, prefix, user, maxTokens, signal });
+      let parsed = firstJson(answer);
+      let problem = !parsed ? "invalid-json" : validate ? validate(parsed) : "";
+      if (!problem) return { value: parsed, raw: answer };
+      const retryUser = `${user}\n\nPoprzednia odpowiedź była niepoprawna (${problem}). Odpowiedz ponownie WYŁĄCZNIE poprawnym obiektem JSON.`;
+      answer = await generate({ system, shots, prefix, user: retryUser, maxTokens, signal });
+      parsed = firstJson(answer);
+      problem = !parsed ? "invalid-json" : validate ? validate(parsed) : "";
+      return problem ? { value: null, raw: answer, problem } : { value: parsed, raw: answer };
+    } finally {
+      activeOps = Math.max(0, activeOps - 1);
+    }
   }
 
   function release() {
     if (chromeSession) { try { chromeSession.destroy(); } catch {} chromeSession = null; }
     if (state.backend === "webgpu") worker?.postMessage({ type: "release" });
+    asleep = false;
+    asleepChoice = "";
     state.status = "off";
     state.backend = null;
     emit();
   }
 
   // Zwalnianie w tle (visibilitychange === "hidden"): zabija bezczynny worker WebGPU i sesję Chrome,
-  // żeby odzyskać pamięć zanim iOS/Android ubije proces. Aktywne generowanie lub ładowanie zostawia w spokoju.
+  // żeby odzyskać pamięć zanim iOS/Android ubije proces. Aktywne generowanie, retry w json(), ładowanie
+  // albo usuwanie cache zostawia w spokoju. Jeśli model był gotowy, usypia go (asleep = true), żeby
+  // przy kolejnym pytaniu wstał automatycznie bez ponownego okna zgody.
   function releaseIdle() {
-    if (pending.size > 0 || loadWaiters.length > 0 || state.status === "loading") return false;
+    if (pending.size > 0 || loadWaiters.length > 0 || state.status === "loading" || activeOps > 0 || deletingCache || waking) return false;
     const had = !!(worker || chromeSession || state.status === "ready");
     if (!had) return false;
+    const wasReady = state.status === "ready";
+    const prevChoice = state.backend === "chrome" ? "chrome" : (state.loadedChoice || currentChoice());
     if (chromeSession) { try { chromeSession.destroy(); } catch {} chromeSession = null; }
     if (worker) { try { worker.terminate(); } catch {} worker = null; }
-    if (state.status === "ready") {
-      state.status = "off";
-      state.backend = null;
-      emit();
+    if (wasReady) {
+      asleep = true;
+      asleepChoice = prevChoice;
     }
     return true;
   }
 
   function removeModel() {
+    deletingCache = true;
     ensureWorker().postMessage({ type: "delete-cache", cacheKey: CACHE_KEY });
   }
 
@@ -500,7 +535,7 @@ const LocalAI = (() => {
     if (!dialog.open) dialog.showModal();
   }
 
-  // Funkcja potrzebuje modelu: gotowy → od razu; inaczej okno ze zgodą (nic nie pobiera się samo).
+  // Funkcja potrzebuje modelu: gotowy (lub uśpiony w tle) → od razu (wybudzi się przy pytaniu); inaczej okno ze zgodą.
   async function ensure({ reason = "" } = {}) {
     if (isReady()) return true;
     await openSettings(reason || tx("reasonDefault"));
@@ -510,7 +545,7 @@ const LocalAI = (() => {
   // Nazwa działającego modelu do komunikatów („Odpowiedź pisze Asystent AI (Qwen3.5 0.8B — lekki)”)
   function readyName() {
     if (mock()) return "test";
-    if (state.status !== "ready") return "";
+    if (state.status !== "ready" && !asleep && !waking) return "";
     return state.backend === "chrome" ? tx("chrome") : MODELS[state.loadedChoice]?.label[lang()] || "";
   }
 
