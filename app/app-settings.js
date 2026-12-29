@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.16", pl: [
+    "Na telefonie palety kolorów, obramowania i menu Autosumowania otwierają się teraz nad dolnym paskiem, zawsze w całości na ekranie.",
+    "Czarne wypełnienie oraz czarny i biały kolor tekstu zostają po zapisaniu pliku .xlsx i jego ponownym otwarciu, a także w Malarzu formatów. Paleta kolorów ma 30 różnych barw z czytelnymi nazwami.",
+    "Obramowanie zewnętrzne na scalonej komórce zapisuje w pliku .xlsx wszystkie cztery krawędzie tak jak w Excelu.",
+    "Cofnij i Ponów zachowują zaznaczony zakres komórek i oddają kursor do tabeli, a w trybie Podgląd skrót Cofnij nie zmienia już arkusza.",
+    "Menu i palety zamykają się same przy zwijaniu lub przełączaniu wstążki, okno „Wstaw funkcję” zamyka się klawiszem Escape także na dotyku, a po paletach i Autosumowaniu można chodzić strzałkami.",
+  ], en: [
+    "On phones, color palettes, borders and the AutoSum menu now open above the bottom bar, always fully visible on screen.",
+    "Black fill and black or white font color now survive saving and reopening .xlsx files, and carry over in Format Painter. The color palette now has 30 distinct colors with clear names.",
+    "Outside borders on merged cells now save all four edges to .xlsx just like Excel.",
+    "Undo and Redo keep your selected cell range and return focus to the table, and in View mode the Undo shortcut no longer changes the sheet.",
+    "Popovers close automatically when collapsing or switching the ribbon, “Insert function” closes with Escape on touch devices too, and color palettes and AutoSum support arrow keys.",
+  ] },
   { v: "v1.17.15", pl: [
     "Powrót z tła na iPhonie i Androidzie: gdy system zamknie aplikację w tle, po powrocie w ciągu 12 godzin sama wraca do otwartego pliku, arkusza, miejsca przewinięcia i trybu (np. Wpisywania) — bez klikania „Przywróć”.",
     "Film powitalny gra najwyżej raz na 12 godzin, więc szybki powrót do arkusza jest natychmiastowy, bez czarnego ekranu.",
