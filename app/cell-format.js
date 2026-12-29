@@ -391,30 +391,25 @@ function cfmtOverlayRows(rows) {
 }
 
 // Komórki zaznaczenia (albo sama aktywna komórka) jako lista { row, col, rPos, cPos, rect }.
-// Przy expandMerges: true (obramowania) pojedyncza zaznaczona scalona komórka (np. A6:B7) rozwija
-// się na cały swój obszar, żeby krawędzie zewnętrzne zapisały się również na podkomórkach (B6, A7, B7).
+// getSelectionRectangle() już poszerza wielokomórkowe zakresy przez swbWidenToMerges() (celowo pomijając
+// całe wiersze i kolumny). Przy expandMerges: true (obramowania, Gumka, Malarz) rozwijamy scalenie
+// wyłącznie dla pojedynczej zaznaczonej komórki scalonej (np. A6:B7), żeby nie rozlewać całej kolumny/wiersza.
 function cfmtSelectionCells({ expandMerges = false } = {}) {
   const baseRect = typeof rangeCellsToCopy === "function" ? rangeCellsToCopy() : null;
   if (!baseRect || !baseRect.model || baseRect.model.mode !== "wide") return { rect: null, cells: [] };
   let rect = baseRect;
-  if (expandMerges && typeof swbMergeAt === "function") {
-    let rowStart = rect.rowStart, rowEnd = rect.rowEnd, colMin = rect.colMin, colMax = rect.colMax;
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (let r = rowStart; r <= rowEnd; r++) {
-        for (let c = colMin; c <= colMax; c++) {
-          const m = swbMergeAt(rect.model, r, c);
-          if (!m) continue;
-          if (m.top < rowStart) { rowStart = m.top; grew = true; }
-          if (m.bottom > rowEnd) { rowEnd = m.bottom; grew = true; }
-          if (m.left < colMin) { colMin = m.left; grew = true; }
-          if (m.right > colMax) { colMax = m.right; grew = true; }
-        }
-      }
-    }
-    if (rowStart !== rect.rowStart || rowEnd !== rect.rowEnd || colMin !== rect.colMin || colMax !== rect.colMax) {
-      rect = { ...rect, rowStart, rowEnd, colMin, colMax };
+  if (expandMerges && rect.rowStart === rect.rowEnd && rect.colMin === rect.colMax && typeof swbMergeAt === "function") {
+    const m = swbMergeAt(rect.model, rect.rowStart, rect.colMin);
+    if (m) {
+      rect = {
+        ...rect,
+        rowStart: m.top,
+        rowEnd: m.bottom,
+        colMin: m.left,
+        colMax: m.right,
+        rowCount: m.bottom - m.top + 1,
+        colCount: m.right - m.left + 1,
+      };
     }
   }
   const out = [];
@@ -586,9 +581,9 @@ function cfmtBorderDelta(preset, ctx, color) {
   const thick = { style: "medium", color };
   switch (preset) {
     case "all": {
-      // Wewnątrz scalenia (np. A6:B7) nie rysujemy linii dzielących podkomórki — tylko zewnętrzne krawędzie scalenia.
+      // Wewnątrz scalenia objętego w całości przez zakres (np. A6:B7) nie rysujemy linii dzielących podkomórki.
       const m = typeof swbMergeAt === "function" ? swbMergeAt(rect.model, rPos, cPos) : null;
-      if (m) {
+      if (m && m.top >= rect.rowStart && m.bottom <= rect.rowEnd && m.left >= rect.colMin && m.right <= rect.colMax) {
         const b = {};
         if (rPos === m.top) b.top = thin;
         if (rPos === m.bottom) b.bottom = thin;
@@ -623,6 +618,45 @@ function cfmtBorderDelta(preset, ctx, color) {
   }
 }
 
+// Odczyt krawędzi z podkomórki scalenia (pendingEdits → styl z pliku), analogicznie do applyMergeEdgeBorders.
+function cfmtMergeEdgeAt(r, c, side) {
+  const ref = XLSX.utils.encode_cell({ r, c });
+  const pend = typeof pendingEdits === "object" && pendingEdits ? pendingEdits[currentSheetName] : null;
+  const pf = pend && pend[ref] && pend[ref].fmt ? pend[ref].fmt : null;
+  if (pf && pf.border && side in pf.border) {
+    const e = pf.border[side];
+    if (!e || !e.style || e.style === "none") return { fromPending: true, edge: null };
+    const color = typeof e.color === "string" ? { rgb: `FF${e.color.replace(/^#/, "").toUpperCase()}` } : e.color;
+    return { fromPending: true, edge: { style: e.style, color: color || null } };
+  }
+  if (pf && pf.reset) return { fromPending: true, edge: null };
+  const idx = currentStyleIndexMap ? currentStyleIndexMap.get(currentSheetName) : null;
+  if (!idx || typeof resolveXfStyleFromIndex !== "function") return { fromPending: false, edge: null };
+  const xf = resolveXfStyleFromIndex(idx.get(ref), workbook);
+  const b = xf && xf.border;
+  return { fromPending: false, edge: b ? (b[side] || b[side[0].toUpperCase() + side.slice(1)]) : null };
+}
+
+// Nakładanie formatu z Malarza formatów: na scalonej komórce rozkłada 4 krawędzie na podkomórki
+// krawędziowe (i czyści stare krawędzie podkomórek), a resztę stylu nakłada na kotwicę.
+function cfmtPainterDelta(fmt, ctx) {
+  if (!fmt) return null;
+  const { rect, rPos, cPos } = ctx;
+  const m = typeof swbMergeAt === "function" ? swbMergeAt(rect.model, rPos, cPos) : null;
+  if (!m || m.top < rect.rowStart || m.bottom > rect.rowEnd || m.left < rect.colMin || m.right > rect.colMax) {
+    return fmt;
+  }
+  const fb = fmt.border || {};
+  const border = {
+    top: rPos === m.top ? (fb.top || null) : null,
+    bottom: rPos === m.bottom ? (fb.bottom || null) : null,
+    left: cPos === m.left ? (fb.left || null) : null,
+    right: cPos === m.right ? (fb.right || null) : null,
+  };
+  if (rPos === m.top && cPos === m.left) return { ...fmt, border };
+  return { reset: true, border };
+}
+
 // Malarz formatów: kopiuje KOMPLET formatu aktywnej komórki (jak widać go w tabeli).
 function cfmtCaptureFormat() {
   const a = cfmtActiveCell();
@@ -648,6 +682,20 @@ function cfmtCaptureFormatAt(row, col) {
     return { style, color: hexOf(rgb) };
   };
   const b = s.border || {};
+  const absC = currentStartCol + col;
+  const merge = Array.isArray(currentMerges)
+    ? currentMerges.find((m) => m && m.s && m.e && m.s.r === row.rowIndex0 && m.s.c === absC)
+    : null;
+  let bottomRaw = b.bottom || b.Bottom;
+  let rightRaw = b.right || b.Right;
+  if (merge && merge.e.r > merge.s.r) {
+    const res = cfmtMergeEdgeAt(merge.e.r, merge.s.c, "bottom");
+    if (res.edge || res.fromPending) bottomRaw = res.edge;
+  }
+  if (merge && merge.e.c > merge.s.c) {
+    const res = cfmtMergeEdgeAt(merge.s.r, merge.e.c, "right");
+    if (res.edge || res.fromPending) rightRaw = res.edge;
+  }
   return {
     reset: true,
     b: !!s.bold, i: !!s.italic, u: !!s.underline, strike: !!s.strike,
@@ -655,7 +703,7 @@ function cfmtCaptureFormatAt(row, col) {
     fill: s.hasCustomFill ? hexOf(s.fillColor) : null,
     h: s.horizontal || null, v: s.vertical || null, wrap: !!s.userWrap,
     numFmt: numFmt || "General",
-    border: { top: edge(b.top || b.Top), bottom: edge(b.bottom || b.Bottom), left: edge(b.left || b.Left), right: edge(b.right || b.Right) },
+    border: { top: edge(b.top || b.Top), bottom: edge(bottomRaw), left: edge(b.left || b.Left), right: edge(rightRaw) },
     ...(s.fontSizePt ? { sz: s.fontSizePt } : {}),
   };
 }

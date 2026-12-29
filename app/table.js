@@ -3572,7 +3572,12 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
     if (c0 < 0 || c0 >= headers.length || c1 < c0) return;
     let rowspan = 0;
     for (let r = m.s.r; r <= m.e.r; r++) if (shownRows.has(r)) rowspan += 1;
-    anchors.set(`${m.s.r}:${c0}`, { colspan: c1 - c0 + 1, rowspan: Math.max(1, rowspan) });
+    anchors.set(`${m.s.r}:${c0}`, {
+      colspan: c1 - c0 + 1,
+      rowspan: Math.max(1, rowspan),
+      s: { r: m.s.r, c: m.s.c },
+      e: { r: m.e.r, c: currentStartCol + c1 },
+    });
     for (let r = m.s.r; r <= m.e.r; r++) {
       for (let c = c0; c <= c1; c++) if (r !== m.s.r || c !== c0) covered.add(`${r}:${c}`);
     }
@@ -3612,6 +3617,7 @@ function appendPreHeaderRows(model, headers, narrowCols = null) {
         if (merge.colspan > 1) td.colSpan = merge.colspan;
         if (merge.rowspan > 1) td.rowSpan = merge.rowspan;
         td.classList.add("cell-merged");
+        applyMergeEdgeBorders(td, merge.s, merge.e);
       }
       tr.appendChild(td);
     }

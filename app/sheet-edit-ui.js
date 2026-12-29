@@ -305,7 +305,7 @@ var sheetEditUi = (() => {
   if (colorMore) colorMore.addEventListener("click", (e) => togglePop(colorMore, "color", e.detail === 0));
   if (fillMore) fillMore.addEventListener("click", (e) => togglePop(fillMore, "fill", e.detail === 0));
   if (borderBtn) borderBtn.addEventListener("click", (e) => togglePop(borderBtn, "border", e.detail === 0));
-  if (clearBtn) clearBtn.addEventListener("click", () => cfmtApply({ reset: true }));
+  if (clearBtn) clearBtn.addEventListener("click", () => cfmtApply({ reset: true }, { expandMerges: true }));
   if (decLess) decLess.addEventListener("click", () => changeDecimals(-1));
   if (decMore) decMore.addEventListener("click", () => changeDecimals(1));
   if (sizeSel) sizeSel.addEventListener("change", () => {
@@ -557,7 +557,7 @@ var sheetEditUi = (() => {
       const f = painterFmt;
       setTimeout(() => {
         stopPainter();
-        if (cfmtApply(f)) toast(t("fmtPainterDone"), "success");
+        if (cfmtApply((ctx) => (typeof cfmtPainterDelta === "function" ? cfmtPainterDelta(f, ctx) : f), { expandMerges: true })) toast(t("fmtPainterDone"), "success");
       }, 0);
     });
   }
