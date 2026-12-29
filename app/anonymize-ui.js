@@ -659,7 +659,8 @@ const swbAnon = (() => {
       }
     }
     session.freezeKnown();
-    return { session, changes, values, typeCounts };
+    // nagłówki i komórki chronione ze skanu tego planu: okno otwarte na nowo zeruje st.scan, a kontrola śladów ma je dalej znać
+    return { session, changes, values, typeCounts, headerCells: scanR.headerCells, protectedCells: scanR.protectedCells };
   }
 
   // ── wykonanie ───────────────────────────────────────────────────────
@@ -721,7 +722,7 @@ const swbAnon = (() => {
     // Drugi przebieg „w miejscu” przed zapisem: czyszczenie pierwszego zostaje w łańcuchu (prev) —
     // dawniej nowe nadpisywało stare i ślady 1. przebiegu (notatki, wykresy, pivot) zostawały w pliku.
     const prevCleanup = swbAnonPendingCleanup && swbAnonPendingCleanup.file === swbFileId ? swbAnonPendingCleanup : null;
-    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, file: swbFileId, headerCells: st.scan && st.scan.headerCells, protectedCells: st.scan && st.scan.protectedCells, prev: prevCleanup };
+    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, file: swbFileId, headerCells: plan.headerCells, protectedCells: plan.protectedCells, prev: prevCleanup };
     if (group.length && typeof undoStack !== "undefined") {
       const cur = group.find((s) => s.sheet === currentSheetName) || group[0];
       const all = [cur, ...group.filter((s) => s !== cur)];
@@ -741,7 +742,6 @@ const swbAnon = (() => {
   // traces/noClean — warianty do testów (szukanie, który krok czyszczenia psuje plik)
   /** @returns {Promise<{ bytes: any, report: Record<string, any> | null, leakTerms?: Set<string> }>} */
   async function buildCopyBytes(plan, traces = st.traces, noClean = false, target = saveTarget()) {
-    const scanned = st.scan; // okno otwarte na nowo w trakcie składania kopii zeruje st.scan
     const merged = {};
     Object.entries(pendingEdits || {}).forEach(([sn, cells]) => { Object.assign(pendingSheetEdits(sn, merged), cells); });
     plan.changes.forEach((ch) => {
@@ -761,7 +761,7 @@ const swbAnon = (() => {
     const patched = await buildPatchedXlsx(originalFileBytes, merged, buildSheetFormulaMaps(), { layout: pendingLayout });
     if (noClean) return { bytes: patched, report: null };
     // przebiegi „w otwartym pliku”, których jeszcze nie zapisano, zostawiły ślady także dla tej kopii
-    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: scanned?.headerCells, protectedCells: scanned?.protectedCells }]);
+    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: plan.headerCells, protectedCells: plan.protectedCells }]);
   }
 
   function pendingChain(c = swbAnonPendingCleanup) {
@@ -1253,6 +1253,8 @@ const swbAnon = (() => {
   }
   // Zwraca elementy raportu. Przywraca tylko komórki, które wciąż mają wartość z anonimizacji.
   function restoreFromKey(data) {
+    const wb = workbook;
+    if (!wb) return [el("p", "anon-warn", tx("noFile"))];
     const nodes = [];
     const changes = [];
     const skipped = [];
@@ -1260,8 +1262,8 @@ const swbAnon = (() => {
       const ref = XLSX.utils.encode_cell({ r: ch.r, c: ch.c });
       // nazwa arkusza z pliku klucza (niezaufana): tylko arkusze tego skoroszytu — „__proto__” czy
       // „constructor” dałyby Object.prototype i zapis do niego (jak znalezisko audytu z 2026-11-06)
-      const own = Object.prototype.hasOwnProperty.call(workbook?.Sheets, ch.sheet) && (workbook?.SheetNames || []).includes(ch.sheet);
-      const ws = own ? workbook?.Sheets[ch.sheet] : null;
+      const own = Object.prototype.hasOwnProperty.call(wb.Sheets, ch.sheet) && wb.SheetNames.includes(ch.sheet);
+      const ws = own ? wb.Sheets[ch.sheet] : null;
       if (!ws || ch.r > 1048575 || ch.c > 16383) { skipped.push(`${ch.sheet}!${ref}`); return; }
       const cell = ws[ref];
       const cur = cell && cell.t !== "z" ? cell.v : null;

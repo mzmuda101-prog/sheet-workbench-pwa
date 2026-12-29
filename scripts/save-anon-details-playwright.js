@@ -143,6 +143,26 @@ const B = book([["Towar", "Kwota"], ["Krzesło", 2], ["Stół", 2]]);
   ok("ten sam plik po wstawieniu wiersza: okno i plan zostają", await page.evaluate(async () => { await swbRowOpsUi.run("ins", "row", "before"); await T.until(() => !swbSheetOpsUi.isBusy()); return document.getElementById("anonModal")?.classList.contains("hidden") || !swbAnon.state.plan; }), false);
   await page.evaluate(() => swbAnon.close());
 
+  // ── okno otwarte na nowo przy pytaniu przed kopią: nagłówki dalej są nagłówkami, a nie wyciekiem ──
+  const headed = book([["Kowalski", "Kwota"], ["Jan Kowalski", 1], ["Anna Nowak", 1]]);
+  ok("kopia, okno otwarte na nowo w trakcie pytania: nagłówek „do sprawdzenia”, bez wycieku", await page.evaluate(async (b64) => {
+    setDirtyState(false); await window.handleFile(new File([Uint8Array.from(atob(b64), (x) => x.charCodeAt(0))], "A.xlsx")); openDefaultSheet(); await T.until(() => currentDisplayModel);
+    window.saveFile = null;
+    if (canFSA) window.showSaveFilePicker = async () => ({ name: "kopia.xlsx", createWritable: async () => ({ write: async () => {}, close: async () => {} }) });
+    swbAnon.open({ scope: "file" }); document.getElementById("anonScanBtn")?.click(); await T.until(() => swbAnon.state.plan?.changes.length);
+    swbAnon.state.output = "copy"; swbAnon.lastReport = null;
+    const ask = swbConfirmPlainCopy;
+    window.swbConfirmPlainCopy = async () => { swbAnon.close(); swbAnon.open({ scope: "file" }); return true; };
+    document.getElementById("anonRunBtn")?.click();
+    await T.until(() => swbAnon.lastReport);
+    window.swbConfirmPlainCopy = ask; swbAnon.close();
+    return [swbAnon.lastReport?.leaks.flatMap((/** @type {any} */ e) => e.items.map((/** @type {any} */ i) => i.term)), swbAnon.lastReport?.structural.length > 0];
+  }, headed), [[], true]);
+  ok("przywracanie z klucza bez otwartego pliku: komunikat zamiast błędu", await page.evaluate(() => {
+    const wb = workbook; workbook = null;
+    try { return swbAnon.restoreFromKey({ changes: [{ sheet: "Dane", r: 1, c: 0, before: "a", after: "b" }] }).map((/** @type {HTMLElement} */ n) => n.textContent); } catch (e) { return e.name; } finally { workbook = wb; }
+  }), ["Najpierw otwórz plik."]);
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);
