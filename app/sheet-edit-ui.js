@@ -302,9 +302,9 @@ var sheetEditUi = (() => {
   });
   if (colorBtn) colorBtn.addEventListener("click", () => cfmtApply({ color: lastColor }));
   if (fillBtn) fillBtn.addEventListener("click", () => cfmtApply({ fill: lastFill }));
-  if (colorMore) colorMore.addEventListener("click", () => togglePop(colorMore, "color"));
-  if (fillMore) fillMore.addEventListener("click", () => togglePop(fillMore, "fill"));
-  if (borderBtn) borderBtn.addEventListener("click", () => togglePop(borderBtn, "border"));
+  if (colorMore) colorMore.addEventListener("click", (e) => togglePop(colorMore, "color", e.detail === 0));
+  if (fillMore) fillMore.addEventListener("click", (e) => togglePop(fillMore, "fill", e.detail === 0));
+  if (borderBtn) borderBtn.addEventListener("click", (e) => togglePop(borderBtn, "border", e.detail === 0));
   if (clearBtn) clearBtn.addEventListener("click", () => cfmtApply({ reset: true }));
   if (decLess) decLess.addEventListener("click", () => changeDecimals(-1));
   if (decMore) decMore.addEventListener("click", () => changeDecimals(1));
@@ -351,11 +351,15 @@ var sheetEditUi = (() => {
   }
 
   function placePop(anchor) {
+    if (typeof swbPlacePopover === "function") {
+      return swbPlacePopover(pop, anchor, { align: "left", onClose: () => closePop(false) });
+    }
     const r = anchor.getBoundingClientRect();
     const w = pop.offsetWidth || 240;
     const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
     pop.style.left = `${Math.round(left)}px`;
     pop.style.top = `${Math.round(r.bottom + 6)}px`;
+    return true;
   }
 
   function swatchButton(hex, onPick) {
@@ -433,7 +437,7 @@ var sheetEditUi = (() => {
     }));
   }
 
-  function togglePop(anchor, kind) {
+  function togglePop(anchor, kind, fromKeyboard = false) {
     if (!pop.hidden && popAnchor === anchor) { closePop(true); return; }
     closePop(false);
     if (kind === "border") buildBorderPop(); else buildColorPop(kind);
@@ -441,20 +445,89 @@ var sheetEditUi = (() => {
     pop.hidden = false;
     popAnchor = anchor;
     anchor.setAttribute("aria-expanded", "true");
-    placePop(anchor);
+    if (!placePop(anchor)) return;
     const first = /** @type {HTMLElement | null} */ (pop.querySelector("button, input"));
-    if (first && document.documentElement.classList.contains("kbd-focus")) first.focus();
+    if (first && (fromKeyboard || document.documentElement.classList.contains("kbd-focus") || anchor.matches(":focus-visible"))) first.focus();
   }
+  function popGridCols() {
+    const grid = pop.querySelector(".fmt-pop-grid");
+    if (!grid) return 10;
+    const tpl = getComputedStyle(grid).gridTemplateColumns;
+    const count = tpl ? tpl.trim().split(/\s+/).length : 0;
+    return count > 0 ? count : 10;
+  }
+  pop.addEventListener("keydown", (e) => {
+    if (pop.hidden) return;
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const cur = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (pop.dataset.kind === "border") {
+      const items = /** @type {HTMLElement[]} */ (Array.from(pop.querySelectorAll("button")));
+      if (!items.length) return;
+      const i = items.indexOf(cur);
+      let next = 0;
+      if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = items.length - 1;
+      else if (e.key === "ArrowDown") next = i < 0 ? 0 : (i + 1) % items.length;
+      else if (e.key === "ArrowUp") next = i <= 0 ? items.length - 1 : i - 1;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      items[next]?.focus();
+      return;
+    }
+    const head = /** @type {HTMLElement | null} */ (pop.querySelector(".fmt-pop-auto"));
+    const swatches = /** @type {HTMLElement[]} */ (Array.from(pop.querySelectorAll(".fmt-pop-swatch")));
+    const moreInput = /** @type {HTMLElement | null} */ (pop.querySelector('.fmt-pop-more input[type="color"]'));
+    if (!swatches.length) return;
+    const cols = popGridCols();
+    const sIdx = swatches.indexOf(cur);
+    let target = null;
+    if (cur === head) {
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") target = swatches[0];
+      else if (e.key === "ArrowUp" || e.key === "End") target = moreInput || swatches[swatches.length - 1];
+    } else if (cur === moreInput) {
+      if (e.key === "ArrowUp") target = swatches[Math.max(0, swatches.length - cols)];
+      else if (e.key === "ArrowDown" || e.key === "Home") target = head || swatches[0];
+    } else if (sIdx >= 0) {
+      if (e.key === "ArrowRight") target = swatches[(sIdx + 1) % swatches.length];
+      else if (e.key === "ArrowLeft") target = swatches[(sIdx - 1 + swatches.length) % swatches.length];
+      else if (e.key === "ArrowDown") target = sIdx + cols < swatches.length ? swatches[sIdx + cols] : (moreInput || head || swatches[sIdx % cols]);
+      else if (e.key === "ArrowUp") target = sIdx - cols >= 0 ? swatches[sIdx - cols] : (head || moreInput || swatches[sIdx]);
+      else if (e.key === "Home") target = swatches[Math.floor(sIdx / cols) * cols];
+      else if (e.key === "End") target = swatches[Math.min(swatches.length - 1, Math.floor(sIdx / cols) * cols + cols - 1)];
+    } else if (e.key === "ArrowDown") {
+      target = head || swatches[0];
+    } else if (e.key === "ArrowUp") {
+      target = moreInput || swatches[swatches.length - 1];
+    }
+    if (target) {
+      e.preventDefault();
+      e.stopPropagation();
+      target.focus();
+    }
+  });
   document.addEventListener("pointerdown", (e) => {
     if (pop.hidden) return;
     if (pop.contains(/** @type {Node} */ (e.target)) || (popAnchor && popAnchor.contains(e.target))) return;
     closePop(false);
   }, true);
-  // Esc także wtedy, gdy po kliknięciu myszą fokus został na przycisku, a nie w palecie
+  // Esc także wtedy, gdy po kliknięciu myszą fokus został na przycisku, a nie w palecie;
+  // strzałki z przycisku otwierającego wprowadzają fokus do otwartej palety.
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !pop.hidden) { e.preventDefault(); e.stopPropagation(); closePop(true); }
+    if (pop.hidden) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(true); return; }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !pop.contains(/** @type {Node} */ (document.activeElement))) {
+      const items = /** @type {HTMLElement[]} */ (Array.from(pop.querySelectorAll("button, input")));
+      if (!items.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      (e.key === "ArrowDown" ? items[0] : items[items.length - 1]).focus();
+    }
   }, true);
-  window.addEventListener("resize", () => { if (!pop.hidden && popAnchor) placePop(popAnchor); }, { passive: true });
+  const repositionPop = () => { if (!pop.hidden && popAnchor) placePop(popAnchor); };
+  window.addEventListener("resize", repositionPop, { passive: true });
+  window.visualViewport?.addEventListener("resize", repositionPop, { passive: true });
+  document.addEventListener("swb:close-popovers", () => closePop(false));
 
   // ── malarz formatów ────────────────────────────────────────────────────────
   let painterFmt = null;

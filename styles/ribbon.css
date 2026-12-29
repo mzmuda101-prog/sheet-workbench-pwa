@@ -308,10 +308,11 @@ body.rb-reading .rb-r1 > .rb-strip,
 body.rb-reading .rb-r2,
 body.rb-reading .rb-act .hero-save { display: none; }
 
-/* menu (tryb, Plik) — skala od przycisku, nie od środka (Emil) */
+/* menu (tryb, Plik) — skala od przycisku, nie od środka (Emil); fixed względem okna (swbPlacePopover) */
 .rb-menu {
-  position: absolute; z-index: 70; min-inline-size: 280px; padding: 6px;
+  position: fixed; z-index: 70; min-inline-size: 280px; max-inline-size: calc(100vw - 16px); padding: 6px;
   display: grid; gap: 2px;
+  overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
   box-shadow: 0 18px 40px rgba(18, 30, 23, 0.22);
   transition: transform 150ms var(--ease-out), opacity 150ms var(--ease-out);
@@ -723,8 +724,8 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
   .ph-top .hero-save-count { display: none; }
   .ph-top .hero-save { padding: 0 10px; }
 }
-/* menu trybu pod przyciskiem: ribbon.js liczy pozycję od okna (wstążka schowana), więc fixed */
-.ph-top #rbModeMenu { position: fixed; z-index: 60; max-inline-size: calc(100vw - 16px); }
+/* menu trybu pod przyciskiem: pozycjonowane przez swbPlacePopover (fixed względem okna) */
+.ph-top #rbModeMenu { position: fixed; z-index: 70; max-inline-size: calc(100vw - 16px); }
 /* Spisywanie i Wpisywanie: ta sama wielkość liter i ta sama linia co Edycja i Podgląd */
 .ph-top #rbModeMenu .rb-slot > .btn { font-size: 16px; }
 .ph-top #rbModeMenu .rb-slot > .btn::before { margin-inline-end: 2px; }
