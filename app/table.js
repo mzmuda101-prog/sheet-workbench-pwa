@@ -3193,6 +3193,7 @@ function swbHeaderCellEmpty(i) {
 }
 function computeRenderEnvKey(model, headers, useExcelLayout, limit, hasCfMap) {
   return [
+    currentSheetName, // arkusze z tymi samymi nagłówkami („Styczeń”, „Luty”) mają te same klucze wierszy
     model.mode,
     headers.length,
     headers.join("\u0001"),

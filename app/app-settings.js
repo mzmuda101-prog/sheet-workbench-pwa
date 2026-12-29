@@ -13,11 +13,13 @@ const SWB_WHATS_NEW = [
     "Reguły kolorów z datami: przed datą, po dacie, między datami, dziś, wczoraj, w tym tygodniu, w zeszłym miesiącu i inne. W Excelu działają tak samo.",
     "Raport i PDF pokazują kolory z reguł tak jak tabela. W stylu „Oszczędny (cz-b)” zostaje samo pogrubienie i kursywa.",
     "Reguły z Excela „dziś”, „w tym miesiącu” i podobne też kolorują, a tabela pokazuje pogrubienie i kursywę z reguł.",
+    "Przełączanie arkuszy: gdy dwa arkusze mają takie same nagłówki, np. „Styczeń” i „Luty”, tabela pokazuje dane właściwego. Wcześniej mogły zostać dane poprzedniego.",
   ], en: [
     "Color rules: “Whole row”. Pick a column and a condition, such as status “Urgent”, an amount above 1000 or a due date before today, and the whole row gets the color.",
     "Color rules with dates: before a date, after a date, between dates, today, yesterday, this week, last month and more. They work the same way in Excel.",
     "Report and PDF show rule colors just like the table. The “Ink saver (B&W)” style keeps only bold and italic.",
     "Excel rules such as “today” or “this month” now show their colors too, and the table shows bold and italic from rules.",
+    "Switching sheets: when two sheets have the same headers, such as “January” and “February”, the table now shows the right data. Before, the previous sheet’s data could stay on screen.",
   ] },
   { v: "v1.17.13", pl: [
     "Formuły z całym wierszem, np. =SUMA(1:1;B2), wczytane z pliku przeliczają się od razu po zmianie danych.",
