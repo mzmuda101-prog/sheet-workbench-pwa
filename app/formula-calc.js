@@ -172,6 +172,9 @@ function swbFormulaBackendStats() {
   return fcBackend ? fcBackend.stats() : { spawns: 0, terminates: 0, active: false };
 }
 
+/** Przeliczenie jeszcze trwa albo czeka na start. */
+function swbFormulaBusy() { return !!(fcPending || fcForce || fcForceAll || fcWasmInFlight); }
+
 // Czeka, aż wszystkie przeliczenia (także kolejne przebiegi po rozlaniu i Worker) się skończą.
 // false = minął limit czasu, część wyników jest jeszcze stara.
 async function swbFormulaWhenIdle(timeoutMs = 5000) {

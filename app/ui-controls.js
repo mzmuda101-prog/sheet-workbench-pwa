@@ -985,7 +985,9 @@ function initIntroSplash() {
   const vid = /** @type {HTMLVideoElement | null} */ (document.getElementById("introVideo"));
   if (!splash) return;
 
-  if (sessionStorage.getItem(INTRO_PLAYED_KEY)) {
+  let played = "";
+  try { played = sessionStorage.getItem(INTRO_PLAYED_KEY) || ""; } catch { /* pamięć zablokowana: intro zagra */ }
+  if (played) {
     splash.style.display = "none";
     document.body.classList.remove("splashing");
     return;
@@ -1012,7 +1014,7 @@ function initIntroSplash() {
     if (!splash || splash.classList.contains("hide")) return;
     clearTimeout(maxTimer);
     splash.classList.add("hide");
-    sessionStorage.setItem(INTRO_PLAYED_KEY, "true");
+    try { sessionStorage.setItem(INTRO_PLAYED_KEY, "true"); } catch { /* brak miejsca: intro najwyżej zagra jeszcze raz */ }
     setTimeout(() => {
       splash.style.display = "none";
       document.body.classList.remove("splashing");
@@ -1324,7 +1326,10 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     multiSortState = [];
     sortState = { col: "", dir: "asc" };
     currentFileName = file.name;
-    if (!opts.reopen) { swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew; }
+    if (!opts.reopen) {
+      swbFileId += 1; sheetOwnRowHeights.clear(); currentFileIsNew = !!opts.isNew;
+    }
+    if (typeof swbAnon !== "undefined") swbAnon.fileChanged(!!opts.reopen);
     syncDocumentTitle();
     currentFileHandle = fileHandle; // uchwyt FSA (z showOpenFilePicker) lub null dla <input>/drop
     currentStartCol = 0;
@@ -2642,6 +2647,7 @@ let saveActive = null; // ten, który właśnie trwa
 /** @param {"save" | "as"} kind @param {() => Promise<void>} work @returns {Promise<void>} */
 function queueSave(kind, work) {
   const last = saveLast;
+  if (!canFSA && !currentFileHandle) kind = "as"; // Safari: „Zapisz” to też pytanie o nazwę, więc drugie okno byłoby powtórką
   // podwójne ⌘S bez zmiany pomiędzy: poprzedni zapis ma już wszystko (albo dopiero to zbierze), drugi nic by nie dodał
   if (last && last.kind === kind && last.file === swbFileId && (last.epoch === null || last.epoch === dirtyEpoch)) return last.done;
   /** @type {SaveRun} */
@@ -2720,7 +2726,9 @@ const SAVE_SHOW_BYTES = 2e6;
 async function buildForSave(ext, target) {
   if (document.body.getAttribute("aria-busy") === "true") return buildOutputBytes(ext, target); // znak pracy należy do trwającego wczytywania
   const big = (originalFileBytes?.length || 0) > SAVE_SHOW_BYTES;
-  setLoading(true, t("savingFile"), { mode: "file", ...(big ? { delay: 0 } : {}) });
+  // formuły liczą się w tle, więc strona dalej przyjmuje kliknięcia: zasłona od razu, bez zwłoki
+  const calc = typeof swbFormulaBusy === "function" && swbFormulaBusy();
+  setLoading(true, t("savingFile"), { mode: "file", ...(big || calc ? { delay: 0 } : {}) });
   const token = _loadingToken;
   try {
     // zegar obok klatek: karta w tle klatek nie dostaje
@@ -2795,8 +2803,8 @@ async function saveLossyCopy(data, ext, name, target) {
     return true;
   }
   toast(t("lossySaveCopied", { name: handle.name || name }), "success");
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle, target.id);
   if (!target.same()) return true;
-  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle);
   if (currentFileHandle && lossyOriginal?.file !== target.id) lossyOriginal = { file: target.id, handle: currentFileHandle };
   currentFileHandle = handle;
   saveInPlaceConfirmedHandle = handle;
@@ -2829,11 +2837,12 @@ async function writeBytesToHandle(handle, data) {
   }
   await writable.close();
 }
-// Zapisany plik `target` leży na dysku pod `handle`. Gdy otwarty jest już inny, jego stanu, uchwytu ani wpisu na liście nie ruszamy.
+// Zapisany plik `target` leży na dysku pod `handle`. Gdy otwarty jest już inny, jego stanu, uchwytu ani wpisu na liście nie ruszamy;
+// zapisaną wersję dostaje wpis tego pliku, który się zapisał (target.id).
 function noteSavedToHandle(target, handle, data) {
   const name = handle.name || target.name;
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle, target.id); // „Ostatnio otwierane” = zapisana wersja
   if (target.same()) {
-    if (typeof swbRecent !== "undefined") swbRecent.noteSaved(handle.name, data, handle); // „Ostatnio otwierane” = zapisana wersja
     markSavedAfterBuild(data);
     toast(t("fileSaved"), "success");
   } else toast(t("savedOtherFile", { name }), "success");
@@ -2852,10 +2861,8 @@ async function downloadWorkbook(name, ext, opts = {}) {
     if (ext !== "xlsx") data = await buildForSave("xlsx", target);
   }
   triggerDownload(name, data);
-  if (target.same()) { // ratunkowa kopia mogła powstać już po otwarciu innego pliku
-    if (typeof swbRecent !== "undefined") swbRecent.noteSaved(name, data, null);
-    markSavedAfterBuild(data);
-  }
+  if (typeof swbRecent !== "undefined") swbRecent.noteSaved(name, data, null, target.id);
+  if (target.same()) markSavedAfterBuild(data); // ratunkowa kopia mogła powstać już po otwarciu innego pliku
   toast(t(opts.toastKey || "fileSaved"), opts.toastType || "success");
   log(`Zapisano plik: ${name}`, "success");
 }
@@ -4623,7 +4630,7 @@ if (quickSearchColumnsBtn) {
   if (vv) {
     let kbOpen = false;
     vv.addEventListener("resize", () => {
-      const open = window.innerHeight - vv.height > 120;
+      const open = swbKeyboardOpen();
       const closed = kbOpen && !open;
       kbOpen = open;
       if (!closed) return;

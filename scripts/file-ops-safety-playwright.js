@@ -456,8 +456,8 @@ const peopleBook = async () => {
     const [A, B] = [file("A"), file("B")].map((x) => x.toString("base64"));
     await page.evaluate(({ A, B }) => {
       const real = { buildOutputBytes, swbFormulaWhenIdle, buildPatchedXlsx, swbAnonCleanZip, appConfirm, crypt: swbOfficeCrypt.run };
-      // pass: hasła plików A i B (null = plik jawny); noted: co trafia na listę „Ostatnio otwierane”
-      const P = window.P = { at: "", act: null, disk: {}, down: [], pass: { A: null, B: null }, noted: [] };
+      // pass: hasła plików A i B (null = plik jawny); noted: do którego wpisu listy „Ostatnio otwierane” trafia zapis (ids: numer otwarcia pliku → plik)
+      const P = window.P = { at: "", act: null, disk: {}, down: [], pass: { A: null, B: null }, noted: [], ids: {} };
       // `at` = miejsce czekania; tam raz dzieje się `act`
       const wait = async (/** @type {string} */ at) => { if (P.at !== at) return; P.at = ""; P.hit = true; await P.act(); };
       window.buildOutputBytes = async (...a) => { await wait("znak pracy"); return real.buildOutputBytes(...a); };
@@ -466,7 +466,7 @@ const peopleBook = async () => {
       window.swbAnonCleanZip = async (...a) => { const r = await real.swbAnonCleanZip(...a); await wait("czyszczenie"); return r; };
       window.appConfirm = async () => { await wait("pytanie"); return P.answer !== false; };
       swbOfficeCrypt.run = async (op, ...a) => { if (op !== "encrypt" || !P.live) return real.crypt(op, ...a); const r = await real.crypt(op, ...a); await wait("szyfrowanie"); if (P.badSeal) throw new Error("test"); return r; };
-      swbRecent.noteSaved = async (name) => { P.noted.push(`${name} w ${currentFileName}`); };
+      swbRecent.noteSaved = async (name, data, handle, fileId) => { P.noted.push(`${name} w ${P.ids[fileId]}`); };
       const tagOf = async (/** @type {Blob} */ b) => { let u8 = new Uint8Array(await b.arrayBuffer()), lock = "";
         if (swbIsEncryptedOffice(u8)) for (const pw of ["hasło A", "hasło B"]) { const open = await real.crypt("decrypt", u8.slice(), pw).catch(() => null); if (open) { u8 = open; lock = `, ${pw}`; break; } }
         const s = XLSX.read(u8, { type: "array" }).Sheets.Dane; return `${s.G1?.v} C3=${s.C3?.v}${lock}`; };
@@ -480,7 +480,7 @@ const peopleBook = async () => {
       P.put = (/** @type {number} */ v) => { workbook.Sheets.Dane.C3 = { t: "n", v }; recordPendingEdit("Dane", "C3", { t: "n", v }); setDirtyState(true); };
       P.load = async (/** @type {string} */ n) => { setDirtyState(false); const pw = P.pass[n], live = P.live; P.live = false;
         const plain = T.file(n === "A" ? A : B, `${n}.xlsx`), file = pw === null ? plain : new File([await swbSeal(new Uint8Array(await plain.arrayBuffer()), pw)], `${n}.xlsx`);
-        await handleFile(file, P.handle(`${n}.xlsx`), pw === null ? {} : { password: pw }); P.live = live; P.put(n === "A" ? 111 : 222); };
+        await handleFile(file, P.handle(`${n}.xlsx`), pw === null ? {} : { password: pw }); P.ids[swbFileId] = `${n}.xlsx`; P.live = live; P.put(n === "A" ? 111 : 222); };
       // jeden zapis; how: zapisz | jako | pobierz
       P.run = async (/** @type {string} */ how, /** @type {string} */ at, /** @type {string} */ act, /** @type {any} */ o = {}) => {
         await P.load("A");
@@ -539,7 +539,7 @@ const peopleBook = async () => {
       window.showSaveFilePicker = pick;
       return [!!P.twice, P.down.length, hasUnsavedChanges];
     }), [false, 0, false]);
-    ok("lista „Ostatnio otwierane”: plik A zapisany po otwarciu B nie trafia do wpisu B", (await run("zapisz", "zamknięcie", "plik"), await page.evaluate(() => P.noted)), []);
+    ok("lista „Ostatnio otwierane”: plik A zapisany po otwarciu B trafia do wpisu A, nie B", (await run("zapisz", "zamknięcie", "plik"), await page.evaluate(() => P.noted)), ["A.xlsx w A.xlsx"]);
     ok("…a zwykły zapis trafia do swojego wpisu", (await run("zapisz", "", "plik"), await page.evaluate(() => P.noted)), ["A.xlsx w A.xlsx"]);
     // kopia po anonimizacji: nie może powstać z drugiego, nietkniętego pliku
     ok("kopia bez nazwisk, inny plik w trakcie: zatrzymana", await page.evaluate(async () => {

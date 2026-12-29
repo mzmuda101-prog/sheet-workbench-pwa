@@ -6,7 +6,9 @@
 //      fokus zostaje w polu (edytor nie zatwierdza się), Enter zapisuje LICZBĘ 12,5,
 //   2. szybkie szukanie: zestaw operatorów; „>>” włącza „Operatory wyszukiwania”,
 //   3. po wyjściu z pola pasek znika,
-//   4. komputer (mysz): paska nie ma nigdy.
+//   4. komputer (mysz): paska nie ma nigdy,
+//   7. bez wymuszania: wykrycie klawiatury na wymiarach zmierzonych w Safari na iPhonie (tam innerHeight maleje razem
+//      z klawiaturą), a po jej schowaniu pasek znika i Szukaj się zwija.
 
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
@@ -16,13 +18,13 @@ const ENGINE = process.env.ENGINE || "chromium";
 const SLEEP_SCALE = Math.min(1, Math.max(0.1, Number(process.env.SLEEP_SCALE || 1)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * SLEEP_SCALE)));
 
-async function openApp(browser, opts) {
+async function openApp(browser, { force = true, ...opts }) {
   const ctx = await browser.newContext({ serviceWorkers: "block", ...opts });
-  await ctx.addInitScript(() => {
-    window.__swbKeyBarForce = true;
-    localStorage.setItem("introPlayed", "true");
+  await ctx.addInitScript((on) => {
+    window.__swbKeyBarForce = on;
+    sessionStorage.setItem("introPlayed", "true");
     localStorage.setItem("excel-workbench-toolbar-collapsed-v2", "0");
-  });
+  }, force);
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -118,9 +120,34 @@ async function run() {
   ok("brak błędów strony (komputer)", desk.errors.length === 0, desk.errors);
   await desk.ctx.close();
 
+  // ── 7. iPhone (Safari, iOS 18, zmierzone w symulatorze): strona 659 px, po otwarciu klawiatury innerHeight 436, widać 390 ──
+  const ios = await openApp(browser, { force: false, viewport: { width: 390, height: 659 }, hasTouch: true, isMobile: ENGINE === "chromium" });
+  const q = ios.page;
+  const keyboard = (open) => q.evaluate((on) => {
+    const vv = /** @type {any} */ (window.visualViewport);
+    window.__inner ||= Object.getOwnPropertyDescriptor(window, "innerHeight");
+    if (on) { Object.defineProperty(vv, "height", { configurable: true, get: () => 390 }); Object.defineProperty(window, "innerHeight", { configurable: true, get: () => 436 }); }
+    else { delete vv.height; Object.defineProperty(window, "innerHeight", window.__inner); }
+    vv.dispatchEvent(new Event("resize"));
+  }, open);
+  const until = (/** @type {() => boolean} */ f) => q.waitForFunction(f, null, { timeout: 5000 }).then(() => true, () => false);
+  await q.evaluate(() => { document.getElementById("quickSearchWrap")?.classList.remove("hidden"); quickSearchEl.focus(); });
+  await q.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  ok("7. iPhone: bez klawiatury ekranowej paska nie ma", (await q.evaluate(() => swbKeyBar.visible)) === false, null);
+  await keyboard(true);
+  const seen = await until(() => swbKeyBar.visible);
+  ok("7. iPhone: przy otwartej klawiaturze pasek jest widoczny", seen, null);
+  const place = await q.evaluate(() => { const r = document.querySelector(".key-bar")?.getBoundingClientRect(); return r && [Math.round(r.bottom), r.height >= 36]; });
+  ok("7. iPhone: pasek stoi tuż nad klawiaturą", JSON.stringify(place) === "[390,true]", place);
+  await keyboard(false);
+  ok("7. iPhone: po schowaniu klawiatury pasek znika", await until(() => !swbKeyBar.visible), null);
+  ok("7. iPhone: po schowaniu klawiatury Szukaj oddaje fokus i zwija listę", await until(() => document.activeElement !== quickSearchEl && !document.querySelector(".qs-live:not(.hidden)")), null);
+  ok("brak błędów strony (iPhone)", ios.errors.length === 0, ios.errors);
+  await ios.ctx.close();
+
   await browser.close();
   if (failures.length) {
-    console.error(`❌ key-bar (${ENGINE}):\n  - ` + failures.join("\n  - "));
+    console.error(`✗ key-bar (${ENGINE}):\n✗ ` + failures.join("\n✗ "));
     process.exit(1);
   }
   console.log(`✅ key-bar (${ENGINE}): cyfry w komórce, operatory w szukaniu, fokus zostaje, tylko telefon`);

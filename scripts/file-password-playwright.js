@@ -71,7 +71,7 @@ const server = http.createServer((q, r) => {
   const size = { phone: { width: 390, height: 844 }, ipad: { width: 820, height: 1180 }, desktop: { width: 1280, height: 860 } }[VIEW];
   const context = await browser.newContext({ locale: "pl-PL", acceptDownloads: true, viewport: size, ...(VIEW === "desktop" ? {} : { hasTouch: true, ...(VIEW === "phone" && { isMobile: true }) }) });
   await context.addInitScript(() => {
-    localStorage.setItem("introPlayed", "true");
+    sessionStorage.setItem("introPlayed", "true"); // aplikacja czyta stąd; film powitalny zasłaniał przyciski i na zajętym serwerze wstrzymywał „load”
     const interval = window.setInterval; // licznik czasu Workera (co 1 s) test potrafi też popchnąć sam
     window.setInterval = /** @type {any} */ ((f, ms, ...a) => { if (ms === 1000) window.tick = (n) => { while (n--) f(); }; return interval(f, ms, ...a); });
     const D = window.D = { files: {}, shared: [], writes: 0 };
@@ -120,6 +120,8 @@ const server = http.createServer((q, r) => {
     return page;
   };
   const box = (page) => page.locator(".app-dialog").last();
+  // okno wjeżdża ze skalowaniem (do 101,x%), więc rozmiary mierzymy dopiero, gdy stoi
+  const landed = (page) => page.waitForFunction(() => !document.querySelector(".app-dialog").getAnimations({ subtree: true }).length);
   const field = (page) => page.locator(".app-dialog-password input");
   const click = (page, label) => box(page).getByRole("button", { name: label, exact: true }).click();
   const closed = (page) => page.waitForFunction(() => !document.querySelector(".app-dialog"));
@@ -233,7 +235,7 @@ const server = http.createServer((q, r) => {
 
   // ── złe hasło i druga próba w tym samym oknie ──
   await page.evaluate((b) => T.open(b, "tajne.xlsx"), b64(LOCKED));
-  await field(page).waitFor();
+  await field(page).waitFor(); await landed(page);
   ok("pole hasła: ukryte znaki, cele dotykowe, bez powiększania na iOS", await page.evaluate((touch) => {
     const f = /** @type {HTMLInputElement} */ (document.querySelector(".app-dialog-password input"));
     const sizes = [f, ...document.querySelectorAll(".app-dialog-password .app-dialog-actions button")].map((e) => e.getBoundingClientRect());
@@ -258,6 +260,7 @@ const server = http.createServer((q, r) => {
     return { visible: parts.every((x) => x.height > 0 && x.top >= y && x.bottom <= y + (h || innerHeight)), style: box.getAttribute("style") || "", close: box.querySelector(".modal-close").getBoundingClientRect().height };
   }, [height, top]);
   if (VIEW !== "desktop") {
+    await landed(page);
     const flat = await keyboard(0, 0);
     ok("okno hasła nad klawiaturą ekranową: pole, komunikat i oba przyciski", [(await keyboard(size.height - 340, 0)).visible, (await keyboard(size.height - 340, 90)).visible], [true, true]);
     await shot(page, "klawiatura");

@@ -52,8 +52,7 @@
 
   function keyboardOpen() {
     if (window.__swbKeyBarForce) return true; // testy (w przeglądarce bez okna nie ma klawiatury)
-    if (!vv) return false;
-    return window.innerHeight - vv.height > 120;
+    return swbKeyboardOpen();
   }
 
   function build() {

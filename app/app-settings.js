@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.13", pl: [
+    "Formuły z całym wierszem, np. =SUMA(1:1;B2), wczytane z pliku przeliczają się od razu po zmianie danych.",
+    "„Pokaż tylko takie” działa też dla wartości z podwójną spacją, np. „Jan  Kowalski”. Wcześniej znikał nawet kliknięty wiersz.",
+    "iPhone: pasek cyfr pokazuje się nad klawiaturą, a Szukaj zwija się po jej schowaniu.",
+    "Zapis: Safari pyta o nazwę pliku tylko raz, a ekran jest zasłonięty od początku zapisywania. „Ostatnio otwierane” pamięta zapisaną wersję, także gdy zaraz otworzysz następny plik.",
+    "Anonimizacja: gdy otworzysz inny plik, wstawisz wiersz albo cofniesz zmianę, okno prosi o nowy skan. Zamiany nie trafią do złych komórek.",
+  ], en: [
+    "Formulas with a whole row, such as =SUM(1:1,B2), loaded from a file now recalculate as soon as the data changes.",
+    "“Show only these” now also works for values with a double space, such as “John  Smith”. Before, even the row you clicked disappeared.",
+    "iPhone: the number bar shows above the keyboard, and Search closes when you hide the keyboard.",
+    "Saving: Safari asks for the file name only once, and the screen is covered from the start of saving. “Recently opened” keeps the saved version even if you open the next file right away.",
+    "Anonymization: when you open another file, insert a row or undo a change, the window asks for a new scan, so replacements never land in the wrong cells.",
+  ] },
   { v: "v1.17.12", pl: [
     "Nowość na karcie Wstaw: „Wykres”. Zaznacz liczby, wybierz jeden z sześciu rodzajów (kolumnowy, słupkowy, skumulowany, liniowy, kołowy, punktowy) i dodaj. Podgląd widać od razu, a w Excelu to zwykły wykres do dalszej pracy.",
     "Wykresy już zapisane w pliku .xlsx widać teraz w panelu „Wykresy”, na komputerze, iPadzie i telefonie. Zmieniają się same, gdy zmienisz komórkę albo wynik formuły. Dotknij wykresu, żeby odczytać wartość, albo otwórz go na pełnym ekranie.",

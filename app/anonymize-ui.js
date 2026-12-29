@@ -68,6 +68,7 @@ const swbAnon = (() => {
       cancel: "Zamknij", run: "Anonimizuj", runCopy: "Utwórz zanonimizowaną kopię", runInPlace: "Anonimizuj w otwartym pliku",
       working: "Tworzenie pliku…",
       needScan: "Najpierw kliknij „Skanuj”.",
+      staleScan: "Plik zmienił się od skanowania. Kliknij „Skanuj” jeszcze raz.",
       noFile: "Najpierw otwórz plik.",
       noSelection: "Zaznacz komórki w tabeli (klik + Shift albo przeciągnięcie).",
       noColumns: "Wybierz co najmniej jedną kolumnę.",
@@ -180,6 +181,7 @@ const swbAnon = (() => {
       cancel: "Close", run: "Anonymize", runCopy: "Create anonymized copy", runInPlace: "Anonymize the open file",
       working: "Building the file…",
       needScan: "Click “Scan” first.",
+      staleScan: "The file has changed since the scan. Click “Scan” again.",
       noFile: "Open a file first.",
       noSelection: "Select cells in the table (click + Shift or drag).",
       noColumns: "Pick at least one column.",
@@ -452,13 +454,14 @@ const swbAnon = (() => {
 
   const isDate = (v) => v instanceof Date && !Number.isNaN(v.getTime());
   // Skan: dla każdej kolumny w zakresie — nagłówek, profil, komórki (bez formuł).
-  async function scan(onProgress) {
+  // live: czy wynik jest jeszcze potrzebny (nie otwarto innego pliku ani nie zaczęto nowego skanu).
+  async function scan(onProgress, live = () => true) {
     const sc = resolveScope();
     if (!sc.sheets) return { err: sc.err };
     SwbAnon.resetLearned();
     const compiled = SwbAnon.compileRules({ terms: lines(st.rules.terms), patterns: lines(st.rules.patterns), exceptions: lines(st.rules.exceptions) });
     /** @type {Record<string, any>} */
-    const result = { cols: [], cells: 0, formulas: 0, sheets: sc.sheets.length, compiled, protectedCells: new Set(), headerCells: new Set() };
+    const result = { cols: [], cells: 0, formulas: 0, sheets: sc.sheets.length, compiled, protectedCells: new Set(), headerCells: new Set(), epoch: dirtyEpoch };
     let total = 0;
     const plans = sc.sheets.map((s) => {
       const ws = workbook?.Sheets[s.name];
@@ -496,6 +499,7 @@ const swbAnon = (() => {
           if (performance.now() - tick > 40) {
             onProgress && onProgress(done, total);
             await new Promise((res) => setTimeout(res, 0));
+            if (!live()) return { err: "stale" };
             tick = performance.now();
           }
         }
@@ -659,10 +663,31 @@ const swbAnon = (() => {
       }
     }
     session.freezeKnown();
-    return { session, changes, values, typeCounts };
+    // nagłówki i komórki chronione ze skanu tego planu: okno otwarte na nowo zeruje st.scan, a kontrola śladów ma je dalej znać
+    return { session, changes, values, typeCounts, headerCells: scanR.headerCells, protectedCells: scanR.protectedCells };
   }
 
   // ── wykonanie ───────────────────────────────────────────────────────
+  // Czy skan zgadza się jeszcze z plikiem: ⌘Z albo wstawiony wiersz przesuwa komórki, a plan pisze pod adresy ze skanu.
+  // Licznik zmian łapie też komórki, które przy skanie były puste, a po Cofnij mają znowu nazwisko.
+  function scanFits(scanR) {
+    return scanR.epoch === dirtyEpoch && scanR.cols.every((col) => {
+      const ws = workbook?.Sheets[col.sheet];
+      return !!ws && col.cells.every((x) => T().sameValue(ws[XLSX.utils.encode_cell({ r: x.r, c: col.c })]?.v, x.v));
+    });
+  }
+  function askRescan() {
+    dropScan();
+    render();
+    toast(tx("staleScan"), "warning");
+  }
+  function dropScan() {
+    scanSeq++;
+    Object.assign(st, { scan: null, plan: null });
+    R.report = null;
+    if (R.status) R.status.textContent = "";
+  }
+
   function payloadOf(after) {
     if (!after || after.value == null) return null;
     if (after.type === "date") return { v: after.value, t: "d" };
@@ -721,7 +746,7 @@ const swbAnon = (() => {
     // Drugi przebieg „w miejscu” przed zapisem: czyszczenie pierwszego zostaje w łańcuchu (prev) —
     // dawniej nowe nadpisywało stare i ślady 1. przebiegu (notatki, wykresy, pivot) zostawały w pliku.
     const prevCleanup = swbAnonPendingCleanup && swbAnonPendingCleanup.file === swbFileId ? swbAnonPendingCleanup : null;
-    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, file: swbFileId, headerCells: st.scan && st.scan.headerCells, protectedCells: st.scan && st.scan.protectedCells, prev: prevCleanup };
+    const cleanup = opts.restore ? null : { session: plan.session, opts: { ...st.traces }, file: swbFileId, headerCells: plan.headerCells, protectedCells: plan.protectedCells, prev: prevCleanup };
     if (group.length && typeof undoStack !== "undefined") {
       const cur = group.find((s) => s.sheet === currentSheetName) || group[0];
       const all = [cur, ...group.filter((s) => s !== cur)];
@@ -741,7 +766,6 @@ const swbAnon = (() => {
   // traces/noClean — warianty do testów (szukanie, który krok czyszczenia psuje plik)
   /** @returns {Promise<{ bytes: any, report: Record<string, any> | null, leakTerms?: Set<string> }>} */
   async function buildCopyBytes(plan, traces = st.traces, noClean = false, target = saveTarget()) {
-    const scanned = st.scan; // okno otwarte na nowo w trakcie składania kopii zeruje st.scan
     const merged = {};
     Object.entries(pendingEdits || {}).forEach(([sn, cells]) => { Object.assign(pendingSheetEdits(sn, merged), cells); });
     plan.changes.forEach((ch) => {
@@ -759,9 +783,10 @@ const swbAnon = (() => {
     if (typeof swbFormulaWhenIdle === "function") await swbFormulaWhenIdle(5000);
     target.check(); // inaczej kopia „bez nazwisk” powstałaby z innego, nietkniętego pliku
     const patched = await buildPatchedXlsx(originalFileBytes, merged, buildSheetFormulaMaps(), { layout: pendingLayout });
+    target.check(); // przebiegi czekające na zapis (pendingChain) byłyby już z innego pliku
     if (noClean) return { bytes: patched, report: null };
     // przebiegi „w otwartym pliku”, których jeszcze nie zapisano, zostawiły ślady także dla tej kopii
-    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: scanned?.headerCells, protectedCells: scanned?.protectedCells }]);
+    return cleanChain(patched, [...pendingChain(), { session: plan.session, opts: traces, headerCells: plan.headerCells, protectedCells: plan.protectedCells }]);
   }
 
   function pendingChain(c = swbAnonPendingCleanup) {
@@ -1234,9 +1259,11 @@ const swbAnon = (() => {
       const f = fInp.files && fInp.files[0];
       if (!f) { result.appendChild(el("p", "anon-warn", tx("restoreNoFile"))); return; }
       go.disabled = true;
+      const file = swbFileId;
       try {
         const data = await T().decryptReverseKey(await f.text(), pInp.value);
         pInp.value = "";
+        if (file !== swbFileId) return; // klucz był do poprzedniego pliku
         result.append(...restoreFromKey(data));
       } catch (err) {
         const code = err && err.message;
@@ -1251,6 +1278,8 @@ const swbAnon = (() => {
   }
   // Zwraca elementy raportu. Przywraca tylko komórki, które wciąż mają wartość z anonimizacji.
   function restoreFromKey(data) {
+    const wb = workbook;
+    if (!wb) return [el("p", "anon-warn", tx("noFile"))];
     const nodes = [];
     const changes = [];
     const skipped = [];
@@ -1258,8 +1287,8 @@ const swbAnon = (() => {
       const ref = XLSX.utils.encode_cell({ r: ch.r, c: ch.c });
       // nazwa arkusza z pliku klucza (niezaufana): tylko arkusze tego skoroszytu — „__proto__” czy
       // „constructor” dałyby Object.prototype i zapis do niego (jak znalezisko audytu z 2026-11-06)
-      const own = Object.prototype.hasOwnProperty.call(workbook?.Sheets, ch.sheet) && (workbook?.SheetNames || []).includes(ch.sheet);
-      const ws = own ? workbook?.Sheets[ch.sheet] : null;
+      const own = Object.prototype.hasOwnProperty.call(wb.Sheets, ch.sheet) && wb.SheetNames.includes(ch.sheet);
+      const ws = own ? wb.Sheets[ch.sheet] : null;
       if (!ws || ch.r > 1048575 || ch.c > 16383) { skipped.push(`${ch.sheet}!${ref}`); return; }
       const cell = ws[ref];
       const cur = cell && cell.t !== "z" ? cell.v : null;
@@ -1307,19 +1336,22 @@ const swbAnon = (() => {
     if (st.aiBusy) { if (aiAbort) aiAbort.abort(); return; }
     const { texts } = freeTexts();
     if (!texts.length) return;
+    const file = swbFileId; // inny plik: fileChanged() już wyczyściło stan, a to zadanie nie może w nim nic zmienić
     if (!(await LocalAI.ensure({ reason: tx("aiReason") }))) return;
+    if (file !== swbFileId || st.aiBusy) return;
     st.aiBusy = true; st.aiMsg = "";
-    aiAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const abort = aiAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
     renderResults();
     const before = st.aiTerms.size;
     let found = 0;
     const BATCH = 6;
     try {
       for (let i = 0; i < texts.length; i += BATCH) {
-        if (aiAbort && aiAbort.signal.aborted) break;
+        if (abort && abort.signal.aborted) break;
         R.status.textContent = tx("aiProgress", { done: fmtN(i), total: fmtN(texts.length) });
         const chunk = texts.slice(i, i + BATCH);
-        const { value, problem } = await LocalAI.json({ ...SwbAnonTools.aiPrompt(chunk), maxTokens: 300, signal: aiAbort && aiAbort.signal, validate: (j) => (j && (Array.isArray(j.znalezione) || Array.isArray(j.found)) ? "" : "no-list") });
+        const { value, problem } = await LocalAI.json({ ...SwbAnonTools.aiPrompt(chunk), maxTokens: 300, signal: abort && abort.signal, validate: (j) => (j && (Array.isArray(j.znalezione) || Array.isArray(j.found)) ? "" : "no-list") });
+        if (file !== swbFileId) return;
         if (!value) { if (i === 0) throw new Error(problem || "invalid"); continue; }
         const exc = new Set(lines(st.rules.exceptions).map(SwbAnon.norm));
         SwbAnonTools.parseAiAnswer(chunk, value).forEach((h) => {
@@ -1332,13 +1364,15 @@ const swbAnon = (() => {
       const fresh = st.aiTerms.size - before;
       st.aiMsg = found ? tx("aiDone", { n: fmtN(found), m: fmtN(fresh) }) : tx("aiNone");
     } catch (err) {
-      if (!(err && err.name === "AbortError")) st.aiMsg = tx("aiFailed", { msg: (err && err.message) || "?" });
+      if (file === swbFileId && !(err && err.name === "AbortError")) st.aiMsg = tx("aiFailed", { msg: (err && err.message) || "?" });
     } finally {
-      st.aiBusy = false; aiAbort = null;
-      R.status.textContent = "";
-      st.aiStamp++;
-      st.plan = buildPlan();
-      renderResults();
+      if (file === swbFileId) {
+        st.aiBusy = false; aiAbort = null;
+        R.status.textContent = "";
+        st.aiStamp++;
+        st.plan = buildPlan();
+        renderResults();
+      }
     }
   }
   function renderAiSection() {
@@ -1416,11 +1450,15 @@ const swbAnon = (() => {
     renderResults();
   }
 
+  let scanSeq = 0; // numer ostatniego skanu; starszy nie dotyka już okna
   async function doScan() {
     isSecret(); // skan bierze z pliku nagłówki, a te trafiają do profilu
     if (!workbook) { toast(tx("noFile"), "warning"); return; }
     R.status.textContent = tx("scanning", { done: 0, total: "…" });
-    const res = await scan((done, total) => { R.status.textContent = tx("scanning", { done: fmtN(done), total: fmtN(total) }); });
+    const file = swbFileId, seq = ++scanSeq;
+    const live = () => seq === scanSeq && file === swbFileId;
+    const res = await scan((done, total) => { R.status.textContent = tx("scanning", { done: fmtN(done), total: fmtN(total) }); }, live);
+    if (!live()) return;
     R.status.textContent = "";
     if (res.err) { toast(tx(res.err), "warning"); return; }
     st.scan = res;
@@ -1810,6 +1848,8 @@ const swbAnon = (() => {
     if (!st.plan.changes.length) return;
     const kp = keyProblem();
     if (kp) { toast(tx(kp), "warning"); const f = /** @type {HTMLElement | null | undefined} */ (modal?.querySelector("#anonKeyPass")); if (f) f.focus(); return; }
+    const scanned = st.scan;
+    if (!scanned || !scanFits(scanned)) { askRescan(); return; }
     // świeży plan tuż przed wykonaniem — ten sam, który widać w podglądzie
     const plan = buildPlan();
     if (!plan) return;
@@ -1817,39 +1857,45 @@ const swbAnon = (() => {
     st.lastScope = st.scope;
     R.report = null;
     const links = checkLinks(plan);
+    const target = saveTarget();
     if (st.output === "inplace") {
       if (!applyInPlace(plan)) return;
       toast(tx("toastInPlace", { n: fmtN(plan.changes.length) }), "success");
-      if (st.keyOn) await saveReverseKey(plan);
-      st.scan = null; st.plan = null;
+      dropScan(); // przed czekaniem na klucz: potem w oknie może być już skan innego pliku
       render();
-      renderReport({ changed: plan.changes.length, inPlace: true, links, inName: namesInFileName(currentFileName, plan.session.leakTerms) });
+      if (st.keyOn) await saveReverseKey(plan, target);
+      if (!target.same()) return;
+      renderReport({ changed: plan.changes.length, inPlace: true, links, inName: namesInFileName(target.name, plan.session.leakTerms) });
       return;
     }
     if (!originalFileBytes || typeof buildPatchedXlsx !== "function") { toast(tx("noBytes"), "warning"); return; }
-    const target = saveTarget();
     try {
       if (!(await swbConfirmPlainCopy())) return;
       target.check();
       R.run.disabled = true;
       R.status.textContent = tx("working");
       if (typeof ensureXlsxLibs === "function") await ensureXlsxLibs(false);
+      target.check();
+      if (!scanFits(scanned)) { askRescan(); return; }
+      const wb = workbook;
       const { bytes, report, leakTerms } = await buildCopyBytes(plan, st.traces, false, target);
       target.check();
+      if (workbook !== wb) { askRescan(); return; } // Cofnij wstawienia wiersza w trakcie składania: adresy planu są już nieaktualne
       if (report) report.partsChecked = report.partsChecked || 0;
       const savedName = await saveCopy(bytes, target);
       swbAnon.lastBytes = bytes;
       swbAnon.lastReport = report;
-      R.status.textContent = "";
-      if (savedName === null) { R.run.disabled = false; return; }
+      if (target.same()) R.status.textContent = "";
+      if (savedName === null) return;
       log(`Anonimizacja: zapisano kopie ${savedName} (${plan.changes.length} komorek)`, "success");
       if (st.keyOn) await saveReverseKey(plan, target);
+      if (!target.same()) { toast(tx("reportSaved", { name: savedName }), "success"); return; }
       renderReport({ changed: plan.changes.length, savedName, report, links, inName: namesInFileName(savedName, leakTerms) });
     } catch (err) {
-      R.status.textContent = "";
+      if (target.same()) R.status.textContent = "";
       if (!err || err.name !== "AbortError") toast(`${tx("noBytes")} (${err && err.message})`, "error");
     } finally {
-      R.run.disabled = !(st.plan && st.plan.changes.length);
+      if (target.same()) R.run.disabled = !(st.plan && st.plan.changes.length);
     }
   }
 
@@ -1874,6 +1920,21 @@ const swbAnon = (() => {
   }
   function closeModal() {
     if (modal) modal.classList.add("hidden");
+  }
+  // Ten sam plik wczytany od nowa (wiersze, arkusze, Cofnij; reopen): adresy i kolumny ze skanu mogły się przesunąć, reszta zostaje.
+  // Otwarto inny plik: skan, plan i raport dotyczą poprzedniego, a „Anonimizuj” wpisałoby jego zmiany w komórki nowego.
+  // Okno zostaje otwarte (reguły też), ale zaczyna od „Skanuj”. Kolumny wybrano w tamtym pliku, więc zakres wraca na cały arkusz.
+  function fileChanged(reopen = false) {
+    if (!reopen) {
+      if (restoreModal) restoreModal.classList.add("hidden");
+      if (aiAbort) aiAbort.abort();
+      aiAbort = null;
+      Object.assign(st, { seed: null, cmdResult: null, aiTerms: new Map(), aiMsg: "", aiBusy: false, aiWorkbook: workbook, aiStamp: st.aiStamp + 1 });
+    }
+    dropScan();
+    Object.assign(st, { columns: new Set(), colModes: {}, excluded: new Set(), included: new Set() });
+    if (st.scope === "columns") st.scope = "sheet";
+    render();
   }
 
   function syncPanel() {
@@ -1909,7 +1970,7 @@ const swbAnon = (() => {
     setTimeout(() => toast(tx("toastDraftAnon"), "warning"), 600);
   }
 
-  return { open, close: closeModal, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: /** @type {Record<string, any> | null} */ (null), lastBytes: null };
+  return { open, close: closeModal, fileChanged, draftState, restoreDraftState, scan, buildPlan, buildCopyBytes, state: st, cleanOnSave, syncPanel, openRestore, restoreFromKey, computeRisk, applyCommand, lastReport: /** @type {Record<string, any> | null} */ (null), lastBytes: null };
 })();
 
 function swbAnonSyncLanguage() { swbAnon.syncPanel(); }
