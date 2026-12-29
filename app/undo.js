@@ -74,12 +74,20 @@ function undoPendingKey(p) {
   return JSON.stringify(p, (k, v) => (v instanceof Date ? `d${v.getTime()}` : v));
 }
 
+function undoCaptureSelection() {
+  if (!focusedCellState) return null;
+  return {
+    focus: { rowKey: focusedCellState.rowKey, colIndex0: focusedCellState.colIndex0 },
+    end: selectedCellState ? { rowKey: selectedCellState.rowKey, colIndex0: selectedCellState.colIndex0 } : null,
+  };
+}
+
 // Wołane z updateSheetCell() PRZED zmianą.
 function undoCaptureCell(rowIndex0, colIndex0) {
   if (undoApplying || !workbook || !currentSheetName) return;
   const cellRef = XLSX.utils.encode_cell({ r: rowIndex0, c: currentStartCol + colIndex0 });
   if (!undoOpenStep) {
-    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null, lane: swbMergeLane };
+    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null, lane: swbMergeLane, selection: undoCaptureSelection() };
     queueMicrotask(undoCloseStep);
   }
   const step = undoOpenStep;
@@ -175,7 +183,7 @@ function undoApplyStep(step) {
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
   /** @type {SwbUndoStep} */
-  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane };
+  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane, selection: step.selection || undoCaptureSelection() };
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
@@ -258,6 +266,8 @@ function undoDropStale() {
 function undoRedo(direction) {
   // trwa wczytywanie pliku (operacja albo Cofnij kroku „cały plik”) — Cofnij teraz nic by nie trafił
   if (typeof swbSheetOpsUi !== "undefined" && swbSheetOpsUi.isBusy()) { toast(t("undoWaitFile"), "info"); return false; }
+  // tryb Podgląd chroni arkusz także przed skrótami Ctrl/⌘+Z i Ctrl/⌘+Shift+Z
+  if (typeof swbEditGuard === "function" && !swbEditGuard()) return false;
   undoCloseStep(); // domknij krok z bieżącego zadania, jeśli jest
   undoDropStale(); // inny plik → stara historia nie ma sensu
   // krok „cały plik” wczytuje plik od nowa: zaczęty wpis najpierw się zapisuje (i to jego cofnie Cofnij), inaczej by zniknął
@@ -284,12 +294,26 @@ function undoRedo(direction) {
     // filtr „niezapisane”: Cofnij i Ponów zmieniają, co różni się od pliku na dysku, tak samo jak zapis
     if (swbChangedOnly === "unsaved") swbRerunFilters(); else renderActiveTable();
     scheduleViewRefresh({ analyses: true, filterBadge: true });
-    // Pokaż, co się zmieniło: pierwsza komórka kroku (o ile jest w widoku).
+    // Pokaż, co się zmieniło: dla operacji na zakresie odtwórz cały zakres, inaczej pierwszą komórkę kroku.
     const first = step.changes[0];
     const rowKey = first ? `wide:${first.rowIndex0}` : "";
-    if (first && currentDisplayModel?.mode === "wide" && currentDisplayModel.rows.some((r) => getRowSelectionKey(r) === rowKey)) {
-      setFocusedCell(rowKey, first.col, { scroll: true });
-      swbMergeLane = step.lane || null; // wpis w scaleniu: dalej z kolumny, w której ktoś pisał (table.js)
+    const model = currentDisplayModel;
+    if (model && model.mode === "wide") {
+      const hasRow = (k) => model.rows.some((r) => getRowSelectionKey(r) === k);
+      const maxCol = model.headers.length - 1;
+      const selFocus = step.selection?.focus || null;
+      const selEnd = step.selection?.end || null;
+      const isRange = !!(selFocus && selEnd && (selEnd.rowKey !== selFocus.rowKey || selEnd.colIndex0 !== selFocus.colIndex0));
+      if (isRange && selFocus && selEnd && hasRow(selFocus.rowKey) && hasRow(selEnd.rowKey)
+        && selFocus.colIndex0 >= 0 && selFocus.colIndex0 <= maxCol
+        && selEnd.colIndex0 >= 0 && selEnd.colIndex0 <= maxCol) {
+        setFocusedCell(selFocus.rowKey, selFocus.colIndex0, { scroll: true });
+        setSelectedCell(selEnd.rowKey, selEnd.colIndex0, { scroll: false });
+        swbMergeLane = step.lane || null;
+      } else if (first && hasRow(rowKey)) {
+        setFocusedCell(rowKey, first.col, { scroll: true });
+        swbMergeLane = step.lane || null; // wpis w scaleniu: dalej z kolumny, w której ktoś pisał (table.js)
+      }
     }
     // po Cofnij z dymka (albo Ctrl+Z) — w dymku od razu „Ponów”, po Ponów — „Cofnij”
     toast(step.auto ? t(direction === "undo" ? "undoAutoDone" : "redoAutoDone") : t(direction === "undo" ? "undoDone" : "redoDone", { count }), "info", {
@@ -300,6 +324,14 @@ function undoRedo(direction) {
     toast(t(direction === "undo" ? "undoDoneSheet" : "redoDoneSheet", { count, sheet: step.sheet }), "info");
   }
   updateUndoButtons();
+  // Po kliknięciu #undoBtn/#redoBtn (które mogą się ukryć/wyszarzyć i zrzucić fokus na BODY)
+  // oddaj fokus siatce, żeby strzałki, Delete i pisanie działały od razu dalej.
+  if (step.sheet === currentSheetName && typeof giveGridDomFocus === "function") {
+    const a = document.activeElement;
+    if (!a || a === document.body || a === undoBtnEl || a === redoBtnEl || !!a.closest?.("#dataTable")) {
+      giveGridDomFocus();
+    }
+  }
   return true;
 }
 

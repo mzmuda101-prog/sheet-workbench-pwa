@@ -58,6 +58,7 @@ interface SwbUndoChange { cellRef: string; rowIndex0: number; col: number; absCo
 interface SwbUndoStep {
   workbook: SwbWorkbook | null; sheet: string; changes: SwbUndoChange[];
   seen?: Set<string>; rowMap?: Map<number, any> | null; group?: SwbUndoStep[]; pair?: SwbUndoStep;
+  selection?: { focus: SwbCellRef; end: SwbCellRef | null } | null;
   auto?: boolean; viewCols?: number; viewColsBack?: number; [key: string]: any;
 }
 // Czyszczenie śladów, które czeka na zapis po anonimizacji „w otwartym pliku” (anonymize-ui.js); `prev` = wcześniejszy przebieg.
