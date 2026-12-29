@@ -1516,10 +1516,12 @@ function normalizeTermForMode(term, mode) {
 function scopedTermMatcher(term, criterion) {
   const scoped = resolveScopedTerm(normalizeTermForMode(term, criterion.mode), criterion);
   if (scoped.exact) {
-    const want = scoped.term.trim().toLowerCase();
+    // kilka spacji = jedna, tak samo jak w zapytaniu z „Pokaż tylko takie” (buildCellFilterTerm): inaczej „Jan  Kowalski” chował sam siebie
+    const flat = (v) => String(v).replace(/\s+/g, " ").trim().toLowerCase();
+    const want = flat(scoped.term);
     scoped.cellHit = want
       ? (row, i) => i < row.values.length
-        && (String(getDisplayValue(row, i)).trim().toLowerCase() === want || cellMatchesTerm(row, i, want, "exact"))
+        && (flat(getDisplayValue(row, i)) === want || cellMatchesTerm(row, i, want, "exact"))
       : (row, i) => i >= row.values.length || String(getDisplayValue(row, i)).trim() === "";
     return scoped;
   }
