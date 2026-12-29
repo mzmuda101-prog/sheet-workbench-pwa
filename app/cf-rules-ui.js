@@ -221,8 +221,9 @@ const swbCfRulesUi = (() => {
     const { values, why, at } = readValues(kind, where.ranges || []);
     if (why) { complain(why, at); return; }
     if (!where.ranges) { complain(where.why); return; }
-    // zakres do końca danych rośnie po dopisaniu wiersza (row-grow.js), więc liczenie „powtórzonych” też
-    const col = wholeRow() ? { col: Number(byId("cfCol").value), open: Math.max(...where.ranges.map((g) => g.e.r)) >= dataRows().r2 } : {};
+    // zakres do końca danych rośnie po dopisaniu wiersza (row-grow.js), więc liczenie „powtórzonych” też;
+    // jednowierszowy kawałek nie rośnie (xlsx-grow.js)
+    const col = wholeRow() ? { col: Number(byId("cfCol").value), open: where.ranges.some((g) => g.e.r >= dataRows().r2 && (mode === "col" || g.e.r > g.s.r)) } : {};
     complain();
     const rule = editing;
     // nietknięty kolor zostaje ze stylem z pliku: Excel trzyma w nim też pogrubienie, przekreślenie i format liczby

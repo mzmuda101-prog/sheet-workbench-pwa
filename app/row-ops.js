@@ -26,6 +26,9 @@
 //     pusty <x14:conditionalFormattings> = Excel nie otwiera pliku (2026-12-27, row-ops-oracle/cf-ranges.js);
 //   • reguła na całej kolumnie albo całym wierszu zostaje cała, ale jej komórki przesuwają się jak inne
 //     (A:A z =$B1="x", wstaw 5 → dalej A:A z =$B1="x"); 2026-12-28, tamże;
+//   • zakres sięgający ostatniego wiersza/kolumny ($B$2:$B$1048576) w formule, regule i liście wyboru po
+//     usunięciu dalej tam sięga, przesuwa się tylko początek (usuń 3:4: $B$5:$B$1048576 → $B$3:$B$1048576);
+//     pojedyncza komórka B1048576 i scalenia jadą zwyczajnie (2026-12-29);
 //   • scalenia rosną/kurczą się, notatki, hiperłącza, ukryte wiersze i wysokości jadą z komórkami;
 //   • zablokowane okienka: wstawienie WEWNĄTRZ zablokowanego obszaru go powiększa (kolumna A przy
 //     blokadzie B2 → C2), tuż za nim — bez zmian;
@@ -323,8 +326,10 @@ const swbRowOps = (() => {
         if (op.row) n.r1 = n.r2 = v; else n.c1 = n.c2 = v;
       } else {
         const [[a], [b]] = ends;
-        const sp = a > b ? op.span(b, a)?.reverse() : op.span(a, b); // reguła może mieć zakres zapisany od końca (A5:A$2)
+        const hi = Math.max(a, b), sp = op.span(Math.min(a, b), hi);
         if (!sp) return "#REF!";
+        if (hi === op.MAX) sp[1] = hi; // zakres do końca arkusza dalej tam sięga
+        if (a > b) sp.reverse(); // reguła może mieć zakres zapisany od końca (A5:A$2)
         if (op.row) { n.r1 = sp[0]; n.r2 = sp[1]; } else { n.c1 = sp[0]; n.c2 = sp[1]; }
       }
       return (n.r1 === q.r1 && n.r2 === q.r2 && n.c1 === q.c1 && n.c2 === q.c2) ? null : fmtRef(n);
@@ -388,7 +393,8 @@ const swbRowOps = (() => {
         mine.push({ nlo, nhi, sig, at, formulas: fs });
       }
       // cała kolumna (A1:A1048576) zostaje cała: nowe wiersze na początku i na końcu należą do skrajnych kawałków
-      if (moves && lo === 1 && hi === op.MAX && mine.length) { mine[0].nlo = 1; mine[mine.length - 1].nhi = op.MAX; }
+      // zakres tylko do końca arkusza (B2:B1048576) dalej tam sięga, a jego początek jedzie z komórkami
+      if (moves && lo < hi && hi === op.MAX && mine.length) { if (lo === 1) mine[0].nlo = 1; mine[mine.length - 1].nhi = op.MAX; }
       for (const { nlo, nhi, sig, at, formulas: fs } of mine) {
         if (!groups.has(sig)) groups.set(sig, { rects: [], formulas: fs, at });
         groups.get(sig).rects.push(op.row ? { r1: nlo, r2: nhi, c1: q.c1, c2: q.c2, src } : { r1: q.r1, r2: q.r2, c1: nlo, c2: nhi, src });

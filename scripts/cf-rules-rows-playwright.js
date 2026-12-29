@@ -287,6 +287,19 @@ async function book(sheets, old1904 = false) {
   await settle();
   ok("powtórzona: dopisany wiersz 7 też się liczy", same(await painted(RED), both([3, 4, 6, 7])) && (await parts()).tail.includes('sqref="A2:B7"'), [await painted(RED), (await parts()).tail]);
 
+  // ── 5d2. po filtrze: ostatni kawałek z jednego wiersza nie rośnie, więc liczenie też kończy się na nim ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("powtorzone.xlsx", await book([{ name: "Zlecenia", tail: "", data: `<sheetData><row r="1">${txt("A1", "Klient")}${txt("B1", "Status")}</row>${words.map((w, i) => `<row r="${i + 2}">${txt(`A${i + 2}`, `K${i + 2}`)}${txt(`B${i + 2}`, w)}</row>`).join("")}</sheetData>` }]));
+  const dupTail = async (r1, r2) => { await pick(r1, 1, r2, 1); await openPanel(); await pill("cfPaint", "row"); await pill("cfScope", "sel"); await fill("dup", [], "red"); await send(); return (await parts()).tail; };
+  await page.evaluate(() => { quickSearchOperatorsEl.checked = true; quickSearchEl.value = "Status:Pilne"; commitQuickSearch(); });
+  await settle();
+  const single = await dupTail(3, 6);
+  ok("powtórzona po filtrze, kawałki 3 i 6: bez liczenia do końca arkusza", single.includes('sqref="A3:B3 A6:B6"') && single.includes("COUNTIF(") && !single.includes("1048576") && same(await painted(RED), both([3, 6])), [single, await painted(RED)]);
+  await page.evaluate(() => { setSidebarOpen(false); resetFiltersBtn.click(); });
+  await settle();
+  const pair = await dupTail(5, 6);
+  ok("powtórzona, wiersze 5–6 do końca danych: liczenie do końca arkusza", pair.includes('sqref="A5:B6"') && pair.includes("$B$5:$B$1048576"), pair);
+
   // ── 5e. filtr z setką kawałków i bardzo długa nazwa kolumny ──
   await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
   const LONG = "Bardzo długa nazwa kolumny ".repeat(12).trim();

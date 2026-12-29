@@ -244,6 +244,16 @@ async function edges() {
   const f = async (op, data) => (await run(O.SETS.koniec, op, { data })).tail;
   const col = await f(["col", "del", 2], FAR), row = await f(["row", "del", 2], FAR), none = await f(["col", "del", 2]);
   check("odwołanie do prawdziwej komórki na końcu arkusza idzie za nią", col.includes('XFC1="x"') && row.includes('A1048575="x"') && none.includes('XFD1="x"'), [col, row, none]);
+
+  // zakres reguły i listy do ostatniego wiersza/kolumny dalej tam sięga, przesuwa się tylko początek (Excel, 2026-12-29)
+  const toEnd = cf("B2:B1048576", expr("$A2=1", 1)) + cf("C6:C1048576", expr("$A6=2", 2)) + cf("H2:XFD2", expr("H$1=3", 3)) + '<dataValidations count="1"><dataValidation type="custom" sqref="D2:D1048576"><formula1>D2=1</formula1></dataValidation></dataValidations>';
+  const ends = async (op) => { const { tail } = await run(toEnd, op); return rulesOf(tail).map((q) => `${q.rects.map((g) => `${O.colName(g.c1)}${g.r1}:${O.colName(g.c2)}${g.r2}`)} ${q.f}`).join(" | "); };
+  for (const [op, want] of [
+    [["row", "del", 3, 2], "B2:B1048576 $A2=1 | C4:C1048576 $A4=2 | H2:XFD2 H$1=3 | D2:D1048576 D2=1"],
+    [["row", "del", 5], "B2:B1048576 $A2=1 | C5:C1048576 $A5=2 | H2:XFD2 H$1=3 | D2:D1048576 D2=1"],
+    [["row", "del", 1048575, 2], "B2:B1048576 $A2=1 | C6:C1048576 $A6=2 | H2:XFD2 H$1=3 | D2:D1048576 D2=1"],
+    [["col", "del", 3, 2], "B2:B1048576 $A2=1 | F2:XFD2 F$1=3"],
+  ]) { const got = await ends(op); check(`zakres do końca arkusza po ${op.join(" ")} jak w Excelu`, got === want, got); }
 }
 
 // Wzorzec: komórka po operacjach ma kolor jak przed nimi, a warunek z usuniętą komórką przestaje działać.
