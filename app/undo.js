@@ -76,9 +76,12 @@ function undoPendingKey(p) {
 
 function undoCaptureSelection() {
   if (!focusedCellState) return null;
+  const rect = typeof getSelectionRectangle === "function" ? getSelectionRectangle() : null;
+  const rows = rect?.rowKeys ? new Set(rect.rowKeys) : (selectedCellState?.rows ? new Set(selectedCellState.rows) : null);
   return {
     focus: { rowKey: focusedCellState.rowKey, colIndex0: focusedCellState.colIndex0 },
     end: selectedCellState ? { rowKey: selectedCellState.rowKey, colIndex0: selectedCellState.colIndex0 } : null,
+    rowKeys: rows,
   };
 }
 
@@ -116,7 +119,7 @@ function undoCaptureCell(rowIndex0, colIndex0) {
 function undoNoteCols(n) {
   if (undoApplying || !workbook || !currentSheetName) return;
   if (!undoOpenStep) {
-    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null };
+    undoOpenStep = { workbook, sheet: currentSheetName, changes: [], seen: new Set(), rowMap: null, selection: undoCaptureSelection() };
     queueMicrotask(undoCloseStep);
   }
   if (!Number.isInteger(undoOpenStep.viewCols)) undoOpenStep.viewCols = n;
@@ -183,7 +186,13 @@ function undoApplyStep(step) {
   if (back && here) swbMoveColumnRefs(back); // filtry i sortowanie wracają razem z kolumną
   const rowMap = step.sheet === currentSheetName ? undoRowMap() : null;
   /** @type {SwbUndoStep} */
-  const inverse = { workbook: step.workbook, sheet: step.sheet, changes: [], lane: step.lane, selection: step.selection || undoCaptureSelection() };
+  const inverse = {
+    workbook: step.workbook,
+    sheet: step.sheet,
+    changes: [],
+    lane: step.lane,
+    selection: step.selection || (step.sheet === currentSheetName ? undoCaptureSelection() : null),
+  };
   if (step.auto) inverse.auto = true;
   if (back) inverse.colMove = back;
   if (grown) Object.assign(inverse, { viewCols: step.viewColsBack, viewColsBack: step.viewCols });
@@ -294,25 +303,83 @@ function undoRedo(direction) {
     // filtr „niezapisane”: Cofnij i Ponów zmieniają, co różni się od pliku na dysku, tak samo jak zapis
     if (swbChangedOnly === "unsaved") swbRerunFilters(); else renderActiveTable();
     scheduleViewRefresh({ analyses: true, filterBadge: true });
-    // Pokaż, co się zmieniło: dla operacji na zakresie odtwórz cały zakres, inaczej pierwszą komórkę kroku.
+    // Pokaż, co się zmieniło: dla operacji na zakresie odtwórz cały zakres tylko gdy zbiór wierszy
+    // między końcami się nie zmienił (po sortowaniu/filtrze nie wciągamy obcych wierszy) i zmiany
+    // mieszczą się w tym zakresie; przy pojedynczej komórce zawsze sprowadź cel do kotwicy scalenia.
     const first = step.changes[0];
-    const rowKey = first ? `wide:${first.rowIndex0}` : "";
-    const model = currentDisplayModel;
-    if (model && model.mode === "wide") {
-      const hasRow = (k) => model.rows.some((r) => getRowSelectionKey(r) === k);
-      const maxCol = model.headers.length - 1;
+    const view = typeof swbSelView === "function" ? swbSelView() : currentDisplayModel;
+    if (view && view.mode === "wide" && Array.isArray(view.rows) && view.rows.length) {
+      const idxOfKey = (k) => (typeof swbSelIndexOfKey === "function" ? swbSelIndexOfKey(view, k) : view.rows.findIndex((r) => getRowSelectionKey(r) === k));
+      const idxOfRow0 = (r0) => view.rows.findIndex((r) => r && Number.isFinite(r.rowIndex0) && r.rowIndex0 === r0);
+      const maxCol = view.headers.length - 1;
+      const toAnchor = (rowIdx, col) => {
+        const clampedCol = Math.max(0, Math.min(maxCol, col));
+        const m = typeof swbMergeAt === "function" ? swbMergeAt(view, rowIdx, clampedCol) : null;
+        const rIdx = m ? m.top : rowIdx;
+        const cIdx = m ? m.left : clampedCol;
+        return { rowKey: getRowSelectionKey(view.rows[rIdx]), rowIdx: rIdx, col: cIdx };
+      };
       const selFocus = step.selection?.focus || null;
       const selEnd = step.selection?.end || null;
-      const isRange = !!(selFocus && selEnd && (selEnd.rowKey !== selFocus.rowKey || selEnd.colIndex0 !== selFocus.colIndex0));
-      if (isRange && selFocus && selEnd && hasRow(selFocus.rowKey) && hasRow(selEnd.rowKey)
+      const savedRowKeys = step.selection?.rowKeys || null;
+      const isMulti = !!(selFocus && selEnd && (selEnd.rowKey !== selFocus.rowKey || selEnd.colIndex0 !== selFocus.colIndex0));
+      let restoredRange = false;
+      if (isMulti && selFocus && selEnd && savedRowKeys && savedRowKeys.size > 0
         && selFocus.colIndex0 >= 0 && selFocus.colIndex0 <= maxCol
         && selEnd.colIndex0 >= 0 && selEnd.colIndex0 <= maxCol) {
-        setFocusedCell(selFocus.rowKey, selFocus.colIndex0, { scroll: true });
-        setSelectedCell(selEnd.rowKey, selEnd.colIndex0, { scroll: false });
-        swbMergeLane = step.lane || null;
-      } else if (first && hasRow(rowKey)) {
-        setFocusedCell(rowKey, first.col, { scroll: true });
-        swbMergeLane = step.lane || null; // wpis w scaleniu: dalej z kolumny, w której ktoś pisał (table.js)
+        const fIdx = idxOfKey(selFocus.rowKey);
+        const eIdx = idxOfKey(selEnd.rowKey);
+        if (fIdx >= 0 && eIdx >= 0) {
+          const box = typeof swbWidenToMerges === "function"
+            ? swbWidenToMerges(view, {
+              r1: Math.min(fIdx, eIdx), r2: Math.max(fIdx, eIdx),
+              c1: Math.min(selFocus.colIndex0, selEnd.colIndex0), c2: Math.max(selFocus.colIndex0, selEnd.colIndex0),
+            })
+            : { r1: Math.min(fIdx, eIdx), r2: Math.max(fIdx, eIdx), c1: Math.min(selFocus.colIndex0, selEnd.colIndex0), c2: Math.max(selFocus.colIndex0, selEnd.colIndex0) };
+          const nowKeys = [];
+          const nowRow0s = new Set();
+          for (let i = box.r1; i <= box.r2; i++) {
+            const row = view.rows[i];
+            if (!row) continue;
+            nowKeys.push(getRowSelectionKey(row));
+            if (Number.isFinite(row.rowIndex0)) nowRow0s.add(row.rowIndex0);
+          }
+          const sameRows = nowKeys.length === savedRowKeys.size && nowKeys.every((k) => savedRowKeys.has(k));
+          const changesInside = step.changes.length > 0 && step.changes.every((ch) => {
+            const c = typeof ch.absCol === "number" && Number.isInteger(ch.absCol) ? ch.absCol - currentStartCol : ch.col;
+            return nowRow0s.has(ch.rowIndex0) && c >= box.c1 && c <= box.c2;
+          });
+          if (sameRows && changesInside) {
+            const af = toAnchor(fIdx, selFocus.colIndex0);
+            setFocusedCell(af.rowKey, af.col, { scroll: true });
+            setSelectedCell(selEnd.rowKey, selEnd.colIndex0, { scroll: false });
+            swbMergeLane = step.lane || null;
+            restoredRange = true;
+          }
+        }
+      }
+      if (!restoredRange && first) {
+        const firstCol = typeof first.absCol === "number" && Number.isInteger(first.absCol) ? first.absCol - currentStartCol : first.col;
+        const firstIdx = idxOfRow0(first.rowIndex0);
+        /** @type {{ rowKey: string, rowIdx: number, col: number } | null} */
+        let target = null;
+        if (selFocus && selFocus.colIndex0 >= 0 && selFocus.colIndex0 <= maxCol) {
+          const fIdx = idxOfKey(selFocus.rowKey);
+          if (fIdx >= 0) {
+            const m = typeof swbMergeAt === "function" ? swbMergeAt(view, fIdx, selFocus.colIndex0) : null;
+            const firstInFocus = m
+              ? (firstIdx >= m.top && firstIdx <= m.bottom && firstCol >= m.left && firstCol <= m.right)
+              : (firstIdx === fIdx && firstCol === selFocus.colIndex0);
+            if (firstInFocus) target = toAnchor(fIdx, selFocus.colIndex0);
+          }
+        }
+        if (!target && firstIdx >= 0 && firstCol >= 0 && firstCol <= maxCol) {
+          target = toAnchor(firstIdx, firstCol);
+        }
+        if (target) {
+          setFocusedCell(target.rowKey, target.col, { scroll: true });
+          swbMergeLane = step.lane || null; // wpis w scaleniu: dalej z kolumny, w której ktoś pisał (table.js)
+        }
       }
     }
     // po Cofnij z dymka (albo Ctrl+Z) — w dymku od razu „Ponów”, po Ponów — „Cofnij”
@@ -325,8 +392,9 @@ function undoRedo(direction) {
   }
   updateUndoButtons();
   // Po kliknięciu #undoBtn/#redoBtn (które mogą się ukryć/wyszarzyć i zrzucić fokus na BODY)
-  // oddaj fokus siatce, żeby strzałki, Delete i pisanie działały od razu dalej.
-  if (step.sheet === currentSheetName && typeof giveGridDomFocus === "function") {
+  // oddaj fokus siatce, chyba że otwarte jest okno modalne albo tryb Wpisywanie.
+  if (step.sheet === currentSheetName && typeof giveGridDomFocus === "function"
+    && !document.querySelector(".modal:not(.hidden), #entryOverlay:not(.hidden)")) {
     const a = document.activeElement;
     if (!a || a === document.body || a === undoBtnEl || a === redoBtnEl || !!a.closest?.("#dataTable")) {
       giveGridDomFocus();
