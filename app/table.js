@@ -930,7 +930,8 @@ function writeCellFromInput(model, row, col, raw) {
 // Komórka do własnego schowka: PRAWDZIWA wartość (nie tekst z ekranu — „2,35” z 2,345 albo
 // „15 paź 26” wracały przez parser jako coś innego) + komplet formatu (cfmtCaptureFormatAt).
 // null = komórka spoza pliku (wiersz widoku „long”, kolumna wyliczana) → wklejamy tekst.
-function clipCellOf(row, col) {
+/** @param {any} row @param {number} col @param {{ mergeEdges?: boolean }} [opts] */
+function clipCellOf(row, col, { mergeEdges = false } = {}) {
   if (!row || row.isLongViewRow || !Number.isFinite(row.rowIndex0)) return null;
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(col)) return null;
   const cell = workbook?.Sheets?.[currentSheetName]?.[XLSX.utils.encode_cell({ r: row.rowIndex0, c: currentStartCol + col })];
@@ -944,7 +945,7 @@ function clipCellOf(row, col) {
     else if (cell.t === "b") val = { type: "boolean", value: !!cell.v };
     else val = { type: "string", value: String(cell.v) };
   }
-  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col) : null,
+  return { val, fmt: typeof cfmtCaptureFormatAt === "function" ? cfmtCaptureFormatAt(row, col, { mergeEdges }) : null,
     f: (cell && cell.f) || null, F: (cell && cell.F) || null, r: row.rowIndex0, c: currentStartCol + col };
 }
 
@@ -965,10 +966,11 @@ async function copySelectionToClipboard({ quiet = false } = {}) {
   swbCancelCut(); // nowa kopia kończy poprzednie wycinanie (jak w Excelu)
   const tsv = serializeRangeToTsv(rect);
   const count = rect.rowCount * rect.colCount;
+  const isSingleCell = rect.rowCount === 1 && rect.colCount === 1;
   const cells = [];
   for (let r = rect.rowStart; r <= rect.rowEnd; r++) {
     const line = [];
-    for (let c = rect.colMin; c <= rect.colMax; c++) line.push(clipCellOf(rect.model.rows[r], c));
+    for (let c = rect.colMin; c <= rect.colMax; c++) line.push(clipCellOf(rect.model.rows[r], c, { mergeEdges: isSingleCell }));
     cells.push(line);
   }
   clipMarkSpill(cells);
@@ -1206,12 +1208,13 @@ function swbMoveBlock(s, dr, dc) {
     try { return "=" + FE.serialize(FE.moveRefs(FE.parse(f, { lang: "en" }), box, dr, dc, sameSheet).ast, { lang }); } catch { return null; }
   };
   // 1. migawka źródła (bieżący stan, nie z chwili wycięcia)
+  const isSingleCell = s.r1 === s.r2 && s.c1 === s.c2;
   const snaps = [];
   for (let r = s.r1; r <= s.r2; r++) {
     const row = swbRowForIndex0(r);
     for (let c = s.c1; c <= s.c2; c++) {
       const cell = sheet[XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
-      snaps.push({ r, c, clip: row.isStub ? { val: null, fmt: null } : clipCellOf(row, c), f: cell && cell.f ? cell.f : null });
+      snaps.push({ r, c, clip: row.isStub ? { val: null, fmt: null } : clipCellOf(row, c, { mergeEdges: isSingleCell }), f: cell && cell.f ? cell.f : null });
     }
   }
   clipMarkSpill([snaps.map((sn) => sn.clip)]);

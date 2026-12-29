@@ -660,12 +660,15 @@ function cfmtPainterDelta(fmt, ctx) {
 // Malarz formatów: kopiuje KOMPLET formatu aktywnej komórki (jak widać go w tabeli).
 function cfmtCaptureFormat() {
   const a = cfmtActiveCell();
-  return a ? cfmtCaptureFormatAt(a.row, a.col) : null;
+  return a ? cfmtCaptureFormatAt(a.row, a.col, { mergeEdges: true }) : null;
 }
 
 // Komplet formatu komórki (row, col) jako delta z reset — malarz formatów i kopia w aplikacji
 // (table.js: „Wklej” niesie format źródła jak w Excelu).
-function cfmtCaptureFormatAt(row, col) {
+// mergeEdges: true składa pełne 4 krawędzie scalenia (dla Malarza i kopii pojedynczej komórki);
+// domyślnie false, żeby kopiowanie/wycinanie zakresu nie dokładało linii w środku ramki.
+/** @param {any} row @param {number} col @param {{ mergeEdges?: boolean }} [opts] */
+function cfmtCaptureFormatAt(row, col, { mergeEdges = false } = {}) {
   if (!row || !Number.isFinite(row.rowIndex0) || !Number.isInteger(col)) return null;
   const ref = cfmtRef(row.rowIndex0, col);
   const fmt = cfmtPendingFmt(currentSheetName, ref);
@@ -682,19 +685,19 @@ function cfmtCaptureFormatAt(row, col) {
     return { style, color: hexOf(rgb) };
   };
   const b = s.border || {};
-  const absC = currentStartCol + col;
-  const merge = Array.isArray(currentMerges)
-    ? currentMerges.find((m) => m && m.s && m.e && m.s.r === row.rowIndex0 && m.s.c === absC)
-    : null;
   let bottomRaw = b.bottom || b.Bottom;
   let rightRaw = b.right || b.Right;
-  if (merge && merge.e.r > merge.s.r) {
-    const res = cfmtMergeEdgeAt(merge.e.r, merge.s.c, "bottom");
-    if (res.edge || res.fromPending) bottomRaw = res.edge;
-  }
-  if (merge && merge.e.c > merge.s.c) {
-    const res = cfmtMergeEdgeAt(merge.s.r, merge.e.c, "right");
-    if (res.edge || res.fromPending) rightRaw = res.edge;
+  if (mergeEdges && Array.isArray(currentMerges) && currentMerges.length) {
+    const absC = currentStartCol + col;
+    const merge = currentMerges.find((m) => m && m.s && m.e && m.s.r === row.rowIndex0 && m.s.c === absC);
+    if (merge && merge.e.r > merge.s.r) {
+      const res = cfmtMergeEdgeAt(merge.e.r, merge.s.c, "bottom");
+      if (res.edge || res.fromPending) bottomRaw = res.edge;
+    }
+    if (merge && merge.e.c > merge.s.c) {
+      const res = cfmtMergeEdgeAt(merge.s.r, merge.e.c, "right");
+      if (res.edge || res.fromPending) rightRaw = res.edge;
+    }
   }
   return {
     reset: true,

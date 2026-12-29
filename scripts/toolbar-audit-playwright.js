@@ -591,6 +591,88 @@ async function openXlsx(page, filePath) {
       ok("P-5: obramowanie całego wiersza 6 ze scaleniem A6:B7 nie rozlewa się na wiersz 7",
         rowOnlyKeys.length > 0 && rowOnlyKeys.every((ref) => /^[A-E]6$/.test(ref)), rowOnlyKeys);
 
+      // P-5 (kopia/wytnij zakresu ze scaleniem vs kopia pojedynczej scalonej komórki):
+      // wielokomórkowy zakres A6:B7 na zwykłe komórki -> 4 rogi mają po 2 krawędzie (bez linii w środku);
+      // kopia pojedynczej scalonej komórki A6 -> zwykła komórka dostaje wszystkie 4 krawędzie.
+      await openXlsx(page, sampleFile);
+      await page.evaluate(() => {
+        sheetEditUi.setMode("edit");
+        setFocusedCell("wide:5", 0, { scroll: true }); // A6:B7
+      });
+      await page.click("#fmtBorderBtn");
+      await page.click("#fmtPop .fmt-pop-border:nth-child(2)"); // outer
+      await tableSettled(page);
+      const readCellSides = (cells) => page.evaluate((list) => {
+        const domSides = (rKey, col) => {
+          const td = document.querySelector(`tbody tr[data-row-key="${rKey}"] td[data-col-index="${col}"]`);
+          if (!td) return null;
+          return [
+            td.style.borderTop ? "top" : null,
+            td.style.borderBottom ? "bottom" : null,
+            td.style.borderLeft ? "left" : null,
+            td.style.borderRight ? "right" : null,
+          ].filter(Boolean);
+        };
+        const pendSides = (ref) => {
+          const b = pendingEdits[currentSheetName]?.[ref]?.fmt?.border || {};
+          return ["top", "bottom", "left", "right"].filter((s) => b[s] && b[s].style && b[s].style !== "none");
+        };
+        return Object.fromEntries(list.map(([ref, rKey, col]) => [ref, { dom: domSides(rKey, col), pend: pendSides(ref) }]));
+      }, cells);
+
+      // Kopia pojedynczej scalonej komórki A6 -> E5 (wszystkie 4 krawędzie)
+      await page.evaluate(async () => {
+        setFocusedCell("wide:5", 0, { scroll: true });
+        await copySelectionToClipboard({ quiet: true });
+        setFocusedCell("wide:4", 4, { scroll: true }); // E5
+        await pasteClipboardToSelection({ source: "app" });
+      });
+      await tableSettled(page);
+      const singleMergeCopy = await readCellSides([["E5", "wide:4", 4]]);
+      ok("P-5: kopia pojedynczej scalonej komórki A6:B7 na zwykłą E5 daje wszystkie 4 krawędzie",
+        JSON.stringify(singleMergeCopy.E5.dom) === JSON.stringify(["top", "bottom", "left", "right"])
+        && JSON.stringify(singleMergeCopy.E5.pend) === JSON.stringify(["top", "bottom", "left", "right"]),
+        singleMergeCopy);
+
+      // Kopia zakresu A6:B7 (2x2) na zwykłe komórki C2:D3 -> 4 rogi po 2 krawędzie (bez linii w środku)
+      await page.evaluate(async () => {
+        setFocusedCell("wide:5", 0, { scroll: true });
+        setSelectedCell("wide:6", 1, { scroll: false }); // zakres A6:B7
+        await copySelectionToClipboard({ quiet: true });
+        setFocusedCell("wide:1", 2, { scroll: true }); // C2
+        await pasteClipboardToSelection({ source: "app" });
+      });
+      await tableSettled(page);
+      const copyRangeMerge = await readCellSides([
+        ["C2", "wide:1", 2], ["D2", "wide:1", 3], ["C3", "wide:2", 2], ["D3", "wide:2", 3],
+      ]);
+      const cornersMatch = (res, tl, tr, bl, br) =>
+        JSON.stringify(res[tl].dom) === JSON.stringify(["top", "left"])
+        && JSON.stringify(res[tl].pend) === JSON.stringify(["top", "left"])
+        && JSON.stringify(res[tr].dom) === JSON.stringify(["top", "right"])
+        && JSON.stringify(res[tr].pend) === JSON.stringify(["top", "right"])
+        && JSON.stringify(res[bl].dom) === JSON.stringify(["bottom", "left"])
+        && JSON.stringify(res[bl].pend) === JSON.stringify(["bottom", "left"])
+        && JSON.stringify(res[br].dom) === JSON.stringify(["bottom", "right"])
+        && JSON.stringify(res[br].pend) === JSON.stringify(["bottom", "right"]);
+      ok("P-5: kopia zakresu ze scaleniem A6:B7 na zwykłe C2:D3 daje po 2 krawędzie na 4 rogach (bez linii w środku)",
+        cornersMatch(copyRangeMerge, "C2", "D2", "C3", "D3"), copyRangeMerge);
+
+      // Wytnij zakres A6:B7 (2x2) na zwykłe komórki C4:D5 -> 4 rogi po 2 krawędzie (bez linii w środku)
+      await page.evaluate(async () => {
+        setFocusedCell("wide:5", 0, { scroll: true });
+        setSelectedCell("wide:6", 1, { scroll: false }); // zakres A6:B7
+        await cutSelectionToClipboard();
+        setFocusedCell("wide:3", 2, { scroll: true }); // C4
+        await pasteClipboardToSelection({ source: "app" });
+      });
+      await tableSettled(page);
+      const cutRangeMerge = await readCellSides([
+        ["C4", "wide:3", 2], ["D4", "wide:3", 3], ["C5", "wide:4", 2], ["D5", "wide:4", 3],
+      ]);
+      ok("P-5: wycięcie zakresu ze scaleniem A6:B7 na zwykłe C4:D5 daje po 2 krawędzie na 4 rogach (bez linii w środku)",
+        cornersMatch(cutRangeMerge, "C4", "D4", "C5", "D5"), cutRangeMerge);
+
       // K-2, K-3, P-5: Round-trip .xlsx (#000000 fill, #FFFFFF fill, #000000/#FFFFFF text, scalona A6:B7 outer,
       // Malarz z A6:B7 na zwykłą E5 i scaloną C6:D7, Gumka na A6:B7, oraz pre-row A1:C1 na arkuszu Tytul)
       await openXlsx(page, sampleFile);
