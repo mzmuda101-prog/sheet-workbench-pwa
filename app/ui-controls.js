@@ -2642,6 +2642,7 @@ let saveActive = null; // ten, który właśnie trwa
 /** @param {"save" | "as"} kind @param {() => Promise<void>} work @returns {Promise<void>} */
 function queueSave(kind, work) {
   const last = saveLast;
+  if (!canFSA && !currentFileHandle) kind = "as"; // Safari: „Zapisz” to też pytanie o nazwę, więc drugie okno byłoby powtórką
   // podwójne ⌘S bez zmiany pomiędzy: poprzedni zapis ma już wszystko (albo dopiero to zbierze), drugi nic by nie dodał
   if (last && last.kind === kind && last.file === swbFileId && (last.epoch === null || last.epoch === dirtyEpoch)) return last.done;
   /** @type {SaveRun} */
