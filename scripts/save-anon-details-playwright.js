@@ -63,6 +63,21 @@ const B = book([["Towar", "Kwota"], ["Krzesło", 2], ["Stół", 2]]);
     }
   }
 
+  // ── formuły liczą się w tle, a zapis na nie czeka: tabeli nie da się kliknąć od pierwszej chwili ──
+  await open("A.xlsx");
+  ok("zapis czeka na formuły: zasłona z napisem jest od razu, a po zapisie znika", await page.evaluate(async () => {
+    const overlay = /** @type {HTMLElement} */ (document.getElementById("loadingOverlay"));
+    let done = () => {};
+    fcWasmInFlight = new Promise((r) => { done = () => { fcWasmInFlight = null; r(); }; });
+    const saving = downloadWorkbook("a.xlsx", "xlsx");
+    const t0 = performance.now(); // krócej niż zwykła zwłoka zasłony (90 ms), liczone zegarem przeglądarki: zegary o tym samym czasie idą po kolei
+    await new Promise((r) => setTimeout(r, 1));
+    const covered = !!document.elementFromPoint(500, 400)?.closest("#loadingOverlay");
+    const out = [covered || `bez zasłony po ${Math.round(performance.now() - t0)} ms`, document.getElementById("loadingText")?.textContent];
+    done(); await saving;
+    return [...out, overlay.classList.contains("hidden")];
+  }), [true, "Zapisywanie pliku...", true]);
+
   ok("bez błędów strony", errors, []);
   await browser.close();
   console.log(fails.length ? `✗ ${LABEL}: ${fails.length} błędów` : `${LABEL}: wszystko w porządku`);

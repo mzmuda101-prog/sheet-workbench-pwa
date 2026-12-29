@@ -2721,7 +2721,9 @@ const SAVE_SHOW_BYTES = 2e6;
 async function buildForSave(ext, target) {
   if (document.body.getAttribute("aria-busy") === "true") return buildOutputBytes(ext, target); // znak pracy należy do trwającego wczytywania
   const big = (originalFileBytes?.length || 0) > SAVE_SHOW_BYTES;
-  setLoading(true, t("savingFile"), { mode: "file", ...(big ? { delay: 0 } : {}) });
+  // formuły liczą się w tle, więc strona dalej przyjmuje kliknięcia: zasłona od razu, bez zwłoki
+  const calc = typeof swbFormulaBusy === "function" && swbFormulaBusy();
+  setLoading(true, t("savingFile"), { mode: "file", ...(big || calc ? { delay: 0 } : {}) });
   const token = _loadingToken;
   try {
     // zegar obok klatek: karta w tle klatek nie dostaje
