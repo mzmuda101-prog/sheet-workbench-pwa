@@ -2,6 +2,7 @@
 //   node scripts/charts-panel-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (820×1180)     SHOTS=folder (zrzuty)     SAVE=folder (pliki dla Excela)
 // Co nie może się stać: znika albo zmienia się cudzy wykres; arkusz dostaje drugi <drawing>; wykres pokazuje stare liczby po zmianie komórki
 // albo formuły; Cofnij gubi wcześniejszy wpis; dane wykresu idą z innych komórek niż zaznaczone (filtr, sortowanie, scalone, drugi arkusz);
+// po sortowaniu na wykres trafiają wiersze spomiędzy zaznaczonych; ułamek „1,234” czyta się jako „1 234”; daty w pliku 1904 są o 4 lata za wczesne;
 // zapis torem WASM i JSZip daje co innego; etykiety wychodzą poza ekran telefonu; CSV kończy się błędem; plik bez wykresów się zmienia.
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
@@ -20,7 +21,7 @@ const LABEL = `panel wykresów (${ENGINE}${MOBILE ? ", 390 px" : TABLET ? ", 820
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const fails = [];
 const ok = (name, good, got) => { console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${String(JSON.stringify(got)).slice(0, 900)}`}`); if (!good) fails.push(name); };
-setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000).unref();
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 230000).unref();
 
 // Nagłówek w wierszu 3. Kwota: pusta, tekst, ujemna; Netto: formuły, jedna z #DZIEL/0!; A8:A9 scalone.
 const txt = (ref, s) => `<c r="${ref}" t="inlineStr"><is><t>${s}</t></is></c>`;
@@ -162,6 +163,17 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   ok("przerysowane wykresy z tą komórką", (await svg(1)) !== before[0] && (await svg(2)) !== before[1] && (await svg(4)) !== before[2] && (await svg(6)) !== before[4], null);
   ok("wykres bez tej komórki taki sam", (await svg(5)) === before[3], null);
 
+  // ułamek z trzema cyframi po wpisaniu w aplikacji: dalej ułamek, nie tysiące
+  for (const [v, want] of [[1.234, "1,234"], [0.001, "0,001"], [3.14159, "3,14159"]]) {
+    await page.evaluate((x) => updateSheetCell(3, 2, { value: x, type: "number" }), v);
+    await frames();
+    const said = await readAt(1, 0);
+    ok(`wpisane ${want}: tak samo na wykresie`, said.includes(`Koszt: ${want}Podwójny`), said);
+  }
+  await page.evaluate(() => updateSheetCell(3, 2, { value: 500, type: "number" }));
+  await page.waitForFunction(() => workbook.Sheets.Kwoty.D4.v === 1000);
+  await frames();
+
   // ── 5. zapis i ponowne otwarcie obiema ścieżkami ──
   const saved = await save();
   const savedParts = await partsOf(saved);
@@ -201,6 +213,22 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await page.evaluate(() => { setPrimarySort("Koszt", "desc"); applyCurrentSort(); });
   await settle();
   ok("sortowanie: kolejność z pliku i informacja", (await readAt(1, 1)).startsWith("Kraków") && (await page.textContent("#chNote")).includes("Sortowanie"), await page.textContent("#chNote"));
+  // trzy sąsiednie wiersze posortowanego widoku (pod tekstem „brak”) nie stoją w pliku obok siebie
+  await page.evaluate(() => { setPrimarySort("Kwota", "desc"); applyCurrentSort(); });
+  await settle();
+  const topRows = await page.evaluate(() => swbSelView().rows.filter((r) => r.rowIndex0 >= 3).slice(1, 4).map((r) => r.rowIndex0 + 1));
+  await pick(topRows[0], 0, topRows[2], 1);
+  await newForm();
+  await frames();
+  ok("po sortowaniu: w zakresie same zaznaczone wiersze", topRows.join() === "4,8,9" && (await page.inputValue("#chRange")) === "A4:B4,A8:B9", [topRows, await page.inputValue("#chRange")]);
+  await shot("po-sortowaniu");
+  await add();
+  const picked = await page.evaluate(() => { const p = document.querySelector("#chList > li:last-child .ch-plot"); const out = []; for (let i = 0; i < 5; i++) { p.dataset.at = String(i - 1); p.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); out.push(p.nextElementSibling.textContent); } return out; });
+  ok("po sortowaniu: na wykresie dokładnie trzy punkty", picked[0].includes("100,5") && picked[1].includes("80") && picked[2].includes("60") && picked[3] === picked[0], picked);
+  const pieces = await parts();
+  ok("po sortowaniu: w pliku zakres z kawałków", Object.values(pieces).some((x) => x.includes("<c:val><c:numRef><c:f>(Kwoty!$B$4,Kwoty!$B$8:$B$9)</c:f>")), null);
+  keep("wykresy-kawalki", await save());
+  await undo();
   await page.evaluate(() => swbResetSort());
   await settle();
 
@@ -305,6 +333,62 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await load("lista.ods", Buffer.from(ods), "application/octet-stream");
   await openPanel();
   ok(".ods: jasne zdanie zamiast formularza", (await page.$("#chNoFile")) && !(await page.$("#chForm")), null);
+
+  // ── 14. za dużo kawałków dla Excela: jasny komunikat ──
+  const long = `<sheetData><row r="1">${txt("A1", "Kto")}${txt("B1", "Ile")}</row>${Array.from({ length: 2400 }, (_, i) => `<row r="${i + 2}">${txt(`A${i + 2}`, `w${i}`)}<c r="B${i + 2}"><v>${i % 2 ? 1 : 1000 - i / 10}</v></c></row>`).join("")}</sheetData>`;
+  await load("dlugi.xlsx", await O.book([{ name: "Lista", tail: "", data: long }]));
+  await page.evaluate(() => { setPrimarySort("Ile", "desc"); applyCurrentSort(); });
+  await settle();
+  const far = await page.evaluate(() => { const rows = swbSelView().rows.filter((r) => r.rowIndex0 >= 1); setSelectionKind("cell", { repaint: false }); setFocusedCell(getRowSelectionKey(rows[0]), 0, { scroll: false }); setSelectedCell(getRowSelectionKey(rows[1199]), 1, { scroll: false }); return rows.length; });
+  await openPanel();
+  await frames();
+  ok("1200 kawałków: komunikat, które wiersze obejmie wykres", far === 2400 && (await why()).includes("wszystkie wiersze od 2 do 2400"), [far, await why()]);
+
+  // ── 15. pisanie tytułu nie liczy danych od nowa ──
+  const counted = await page.evaluate(async () => {
+    const real = swbChartsDraw.suggest, field = document.getElementById("chTitle");
+    let n = 0;
+    swbChartsDraw.suggest = (...a) => { n++; return real(...a); };
+    for (const text of ["S", "Sp", "Spr"]) { field.value = text; field.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }
+    const typed = n;
+    document.querySelector('#chForm input[name="chType"][value="line"]').click();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    swbChartsDraw.suggest = real;
+    return [typed, n];
+  });
+  ok("pisanie tytułu nie przelicza danych, zmiana rodzaju tak", counted[0] === 0 && counted[1] > 0, counted);
+
+  // ── 16. plik z datami od 1904 i tytuł z komórki ──
+  const linked = F.COLUMN.replace('<c:autoTitleDeleted val="1"/>', '<c:title><c:tx><c:strRef><c:f>Dane!$A$2</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Sty</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title><c:autoTitleDeleted val="0"/>');
+  await load("tytul.xlsx", await F.book({ tail: '<drawing r:id="rId1"/>', charts: [linked], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1)) }));
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card");
+  await frames();
+  const heads = () => page.evaluate(() => { const li = document.querySelector("#chList > li"); return [li.querySelector(".cf-name").textContent, li.querySelector(".ch-plot").getAttribute("aria-label").split(".")[0], ...[...li.querySelectorAll(".cf-act")].map((b) => b.getAttribute("aria-label").split(": ")[1])]; });
+  const was = await heads();
+  await page.evaluate(() => updateSheetCell(1, 0, { value: "Nowy tytuł", type: "string" }));
+  await frames();
+  ok("tytuł z komórki: nagłówek i podpisy zmieniają się razem z nią", was.every((x) => x === "Sty") && (await heads()).length === 4 && (await heads()).every((x) => x === "Nowy tytuł"), [was, await heads()]);
+  const dates = await JSZip.loadAsync(await O.book([{ name: "Daty", tail: "", data: `<sheetData><row r="1">${txt("A1", "Kiedy")}${txt("B1", "Ile")}</row>${[0, 40, 80, 120, 160].map((d, i) => `<row r="${i + 2}"><c r="A${i + 2}" s="1"><v>${46023 - 1462 + d}</v></c><c r="B${i + 2}"><v>${i + 3}</v></c></row>`).join("")}</sheetData>` }]));
+  dates.file("xl/workbook.xml", (await dates.file("xl/workbook.xml").async("string")).replace(/<workbookPr[^>]*\/>/, "").replace("<sheets>", '<workbookPr date1904="1"/><sheets>'));
+  dates.file("xl/styles.xml", `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="170" formatCode="d\\ mmmm\\ yyyy"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="170" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`);
+  await load("daty1904.xlsx", await dates.generateAsync({ type: "nodebuffer" }));
+  await openPanel();
+  await type("scatter");
+  await range("A1:B6");
+  await add();
+  const axis = await page.$$eval("#chList svg text", (l) => l.map((x) => x.textContent));
+  ok("plik 1904: oś ma te same daty co komórki, w krótkim zapisie", axis.filter((x) => /^\d+\.\d\d\.202[56]$/.test(x)).length >= 2 && !axis.some((x) => /tys\.|202[12]/.test(x)), axis);
+  const cell = (await page.textContent('#dataTable tr[data-row-key="wide:1"] td[data-col-index="0"]')).trim();
+  ok("plik 1904: odczyt punktu to data z komórki", /^1 stycz\S+ 2026$/.test(cell) && (await readAt(1, 0)).startsWith(cell), [cell, await readAt(1, 0)]);
+
+  // ── 17. nieczytelne wykresy: bez formularza ──
+  await page.evaluate(() => { swbChartsFile._real = swbChartsFile.read; swbChartsFile.read = async () => { throw new Error("test"); }; });
+  await load("kwoty2.xlsx", buffer);
+  await page.evaluate(() => { setSidebarOpen(true); });
+  await page.waitForSelector("#chReadFail");
+  ok("nie udało się odczytać: samo zdanie, bez „Nowy wykres”", !(await page.$("#chForm")) && !(await page.$("#chNew")), null);
+  await page.evaluate(() => { swbChartsFile.read = swbChartsFile._real; });
 
   ok("bez błędów na stronie", !errors.length, errors);
   await browser.close();

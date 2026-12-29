@@ -5,7 +5,11 @@
 // 2. zmienia się choć bajt w wykresie 3D, kombo, przestawnym albo chartEx, także po dodaniu i usunięciu innego obok,
 // 3. któryś z typów wraca z pliku inny, niż był dodany; paczka JSZip i WasmZipProxy dają różne części,
 // 4. usunięcie zabiera cudzy obiekt albo zostawia sieroty (części, relacje, typy); dodanie i usunięcie nie wraca do punktu wyjścia,
-// 5. tytuł albo nazwa arkusza z &, <, ", ' psuje plik.
+// 5. tytuł albo nazwa arkusza z &, <, ", ' psuje plik,
+// 6. seria z samych #N/D albo pustych daje <c:val> z tekstem (schemat dopuszcza tylko liczby),
+// 7. usunięcie kasuje część, z której korzysta coś innego (tło arkusza), także przy innej wielkości liter w ścieżce,
+// 8. komentarz albo instrukcja XML po </worksheet> psuje arkusz; tytuł zostaje drugi raz poza wykresem (opis w rysunku).
+// Wyrocznia Excela (2026-12-29): <c:scatterStyle> marker, line i lineMarker dają ten sam wykres z liniami i punktami, decyduje wygląd serii.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -140,13 +144,79 @@ const order = (xml) => { const at = ORDER.map((n) => xml.search(new RegExp(`<(?:
   const none = await edit(all, { sheet: "Nie ma", add: F.chart("col") }).then(() => null, (e) => e.message);
   check("nieistniejący arkusz odrzucony", !!none, none);
 
+  // ── 6: serie bez liczb ──
+  for (const pts of [["#N/A", "#N/A"], [null, null], ["#N/A", null], [NaN, Infinity]]) {
+    let zipped = books["czysty"];
+    for (const kind of ["col", "bar", "line", "pie", "scatter"]) {
+      const c = F.chart(kind);
+      const empty = { f: "Dane!$C$2:$C$3", pts };
+      zipped = await edit(zipped, { sheet: "Dane", add: { ...c, series: [c.series[0], { ...c.series[0], name: null, cat: kind === "scatter" ? empty : c.series[0].cat, val: empty }] } });
+    }
+    const p = await partsOf(zipped), xml = Object.keys(p).filter((k) => /charts\/chart/.test(k)).map((k) => p[k]).join("");
+    const label = JSON.stringify(pts.map(String));
+    check(`seria ${label}: wartości zawsze jako liczby`, xml.match(/<c:(?:val|yVal)>/g).length === 10 && xml.match(/<c:(?:val|yVal)><c:numRef>/g).length === 10 && !/NaN|Infinity/.test(xml), xml.match(/<c:(?:val|yVal)>.{0,80}/g));
+    files.push([`seria ${label}`, books["czysty"], zipped]);
+  }
+
+  // ── 7: część używana także gdzie indziej ──
+  const shared = await F.sharedImage();
+  for (const [how, bytes] of Object.entries(shared)) for (const via of ["JSZip", "WASM"]) {
+    let out;
+    const target = (await read(bytes))[0].path;
+    if (via === "JSZip") out = await edit(bytes, { sheet: "Dane", remove: { path: target } });
+    else { const proxy = await wasm.createWasmZipProxy(bytes); await C.apply(proxy, { sheet: "Dane", remove: { path: target } }); out = await proxy.commit(); await proxy.close(); }
+    const left = await partsOf(out);
+    check(`usunięcie, ${how} (${via}): obrazek zostaje, wykres znika`, Object.keys(left).some((p) => /^xl\/media\/image1\.png$/i.test(p)) && !Object.keys(left).some((p) => /xl\/charts\//.test(p)) && !(how.includes("litery") ? [] : broken(left)).length, [Object.keys(left), broken(left)]);
+    if (!how.includes("litery")) files.push([`usunięcie, ${how} (${via})`, bytes, out]);
+  }
+  const lone = await partsOf(await edit(await F.ownImage(), { sheet: "Dane", remove: { path: "xl/charts/chart1.xml" } }));
+  check("obrazek używany tylko przez wykres znika razem z nim", !Object.keys(lone).some((p) => /media|charts/.test(p)) && !broken(lone).length, [Object.keys(lone), broken(lone)]);
+
+  // ── usuwanie przez WasmZipProxy ──
+  for (const name of ["czysty", "wykres, obrazek, notatka i tabela", "złożone wykresy"]) {
+    const with1 = await edit(books[name], { sheet: "Dane", add: F.chart("line") });
+    const target = (await read(with1)).at(-1).path;
+    const viaZip = await partsOf(await edit(with1, { sheet: "Dane", remove: { path: target } }));
+    const proxy = await wasm.createWasmZipProxy(with1);
+    await C.apply(proxy, { sheet: "Dane", remove: { path: target } });
+    const viaWasm = await partsOf(await proxy.commit());
+    await proxy.close();
+    check(`${name}: usunięcie przez WasmZipProxy i JSZip daje te same części`, same(Object.keys(viaWasm).sort(), Object.keys(viaZip).sort()) && Object.keys(viaZip).every((p) => viaZip[p] === viaWasm[p]) && !broken(viaWasm).length, broken(viaWasm));
+  }
+
+  // ── 8: koniec arkusza i opis w rysunku ──
+  for (const tail of ["<!-- exported -->", "\n<?koniec arkusza?>\n<!-- a --><!-- b -->\n"]) {
+    const zip = await JSZip.loadAsync(books["czysty"]);
+    zip.file("xl/worksheets/sheet1.xml", `${await zip.file("xl/worksheets/sheet1.xml").async("string")}${tail}`);
+    const odd = await pack(zip);
+    const out = await edit(odd, { sheet: "Dane", add: F.chart("col") });
+    const p = await partsOf(out), xml = p["xl/worksheets/sheet1.xml"];
+    check(`po </worksheet> stoi „${tail.trim().slice(0, 20)}”: <drawing> w arkuszu`, /<drawing [^>]*\/><\/worksheet>/.test(xml) && xml.endsWith(tail) && !broken(p).length, xml.slice(-200));
+    files.push([`dopisek ${tail.trim().slice(0, 12)}`, odd, out]);
+  }
+  const cutOff = await JSZip.loadAsync(books["czysty"]);
+  cutOff.file("xl/worksheets/sheet1.xml", (await cutOff.file("xl/worksheets/sheet1.xml").async("string")).replace("</worksheet>", ""));
+  check("arkusz bez zakończenia: odmowa zamiast zapisu w złe miejsce", !!(await C.apply(cutOff, { sheet: "Dane", add: F.chart("col") }).then(() => null, (e) => e.message)));
+  const titled = await partsOf(await edit(books["czysty"], { sheet: "Dane", add: { ...F.chart("col"), title: { text: "Wyniki Jan Kowalski" } } }));
+  check("tytuł stoi tylko w części wykresu", same(Object.keys(titled).filter((p) => titled[p].includes("Kowalski")), ["xl/charts/chart1.xml"]), Object.keys(titled).filter((p) => titled[p].includes("Kowalski")));
+
+  // ── odczyt: brak <c:ptCount>, brak części ──
+  const noCount = C._describe(F.space(F.plot(F.bars("col", F.ser(0, "B").replace("$B$5</c:f>", "$B$5</c:f><c:numCache><c:pt idx=\"0\"><c:v>4</c:v></c:pt><c:pt idx=\"2\"><c:v>6</c:v></c:pt></c:numCache>"), 1, 2) + F.axes(1, 2))));
+  check("pamięć wykresu bez ptCount: punkty zostają", same(noCount.series[0].val.pts, [4, null, 6]), noCount.series[0].val);
+  const lost = await JSZip.loadAsync(books["wykres, obrazek, notatka i tabela"]);
+  lost.remove("xl/charts/chart1.xml");
+  check("brak części wykresu: „inny rodzaj”, nie „nowy rodzaj z Excela”", (await C.read(lost, "Dane"))[0].other === "unknown", await C.read(lost, "Dane"));
+
   // ── wstawiony wiersz i kolumna przesuwają dane i miejsce nowego wykresu ──
   const R = require("../app/row-ops.js");
-  const JSZip = require("../lib/jszip.min.js");
   const moved = await JSZip.loadAsync(await edit(books["czysty"], { sheet: "Dane", add: F.chart("line") }));
   for (const axis of ["row", "col"]) check(`wstawienie (${axis}) przyjęte`, (await R.apply(moved, { sheet: "Dane", axis, kind: "ins", at: 1, count: 1 })).ok !== false);
   const m = (await C.read(moved, "Dane"))[0];
   check("po wstawieniu wiersza i kolumny wykres czyta te same dane", m.series[0].val.f === "Dane!$C$3:$C$6" && m.series[0].cat.f === "Dane!$B$3:$B$6" && m.at.r1 === 1 && m.at.c1 === 5, [m.series[0], m.at]);
+
+  const c0 = F.chart("line"), cut = await JSZip.loadAsync(await edit(books["czysty"], { sheet: "Dane", add: { ...c0, series: [{ ...c0.series[0], cat: null, val: { f: "(Dane!$B$2,Dane!$B$4:$B$5)", pts: [10, -8, 12] } }] } }));
+  await R.apply(cut, { sheet: "Dane", axis: "row", kind: "ins", at: 3, count: 1 });
+  check("zakres z kawałków przesuwa się po wstawieniu wiersza", (await C.read(cut, "Dane"))[0].series[0].val.f === "(Dane!$B$2,Dane!$B$5:$B$6)", (await C.read(cut, "Dane"))[0].series[0].val.f);
 
   // ── walidator Office ──
   if (V.available()) {

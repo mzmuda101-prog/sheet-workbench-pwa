@@ -191,6 +191,22 @@ async function split() {
   const para = (n) => `<a:p><a:pPr algn="l"/>${runs(n, "a:")}<a:endParaRPr lang="pl"/></a:p>`;
   await place("rysunek: kształt z tekstem w kawałkach", (n) => ({ "xl/drawings/drawing1.xml": `${HEAD}<xdr:wsDr xmlns:xdr="urn:x" ${A_NS}><xdr:sp><xdr:txBody><a:p><a:r><a:t>Tytuł</a:t></a:r></a:p>${para(n)}<a:p><a:r><a:t>Koniec</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:wsDr>` }));
   await place("rysunek: opis obrazka", (n) => ({ "xl/drawings/drawing1.xml": `${HEAD}<xdr:wsDr xmlns:xdr="urn:x"><xdr:cNvPr id="2" name="Obraz 1" descr="${n}"/></xdr:wsDr>` }));
+  // czyszczenie, nie tylko kontrola: opis i tytuł obiektu (tekst alternatywny) w rysunku, także z innym przedrostkiem i w apostrofach
+  for (const p of ["xdr:", "", "x.1:"]) {
+    const r = await saved(`rysunek „${p}”: opis i tytuł obiektu`, { "xl/drawings/drawing1.xml": `${HEAD}<${p}wsDr xmlns${p ? `:${p.slice(0, -1)}` : ""}="urn:x"><${p}cNvPr id="2" name="Wykres 1" descr="Wyniki Jan Kowalski &amp; reszta" title='Jan Kowalski'/><${p}cNvPr id="3" name="Obraz 2" descr="Zielonka"/></${p}wsDr>` });
+    const xml = r.text["xl/drawings/drawing1.xml"];
+    check(`rysunek „${p}”: nazwisko znika z opisu i tytułu, reszta zostaje`, !Object.values(r.text).some((x) => x.includes("Kowalski")) && !r.leaks.length && /descr="Wyniki [^"]+ &amp; reszta"/.test(xml) && /name="Wykres 1"/.test(xml) && /descr="Zielonka"/.test(xml), [xml, r.leaks]);
+  }
+  {
+    global.FormulaEngine = require("../app/formula-engine.js"); // charts-file.js w Node bierze go z globalnych
+    const F = require("./charts-fixtures.js");
+    const z = await JSZip.loadAsync((await F.books()).czysty);
+    await require("../app/charts-file.js").apply(z, { sheet: "Dane", add: { ...F.chart("col"), title: { text: "Wyniki Jan Kowalski" } } });
+    const out = await app.swbAnonCleanZip(await z.generateAsync({ type: "uint8array" }), session(), {}, { personMethod: "pseudo" });
+    const back = await JSZip.loadAsync(out.bytes), left = [];
+    for (const p of Object.keys(back.files)) if (!back.files[p].dir && (await back.file(p).async("string")).includes("Kowalski")) left.push(p);
+    check("wykres dodany w aplikacji z nazwiskiem w tytule: po czyszczeniu 0 śladów w paczce", !left.length && !out.report.leaks.length && /<a:t>Wyniki /.test(await back.file("xl/charts/chart1.xml").async("string")), [left, out.report.leaks]);
+  }
   await place("wykres: tytuł w kawałkach", (n) => ({ "xl/charts/chart1.xml": `${HEAD}<c:chartSpace xmlns:c="urn:c" ${A_NS}><c:chart><c:title><c:tx><c:rich>${para(n)}</c:rich></c:tx></c:title></c:chart></c:chartSpace>` }));
   await place("wykres: pamięć etykiet", (n) => ({ "xl/charts/chart1.xml": `${HEAD}<c:chartSpace xmlns:c="urn:c"><c:strCache><c:pt idx="0"><c:v>${n}</c:v></c:pt></c:strCache></c:chartSpace>` }));
   await place("pole tekstowe VML w kawałkach", (n) => ({ "xl/drawings/vmlDrawing1.vml": `<xml xmlns:v="urn:v"><v:shape><v:textbox><div style='text-align:left'><font face="Arial">${cut(n).join('</font><font face="Arial" color="red">')}</font></div></v:textbox></v:shape></xml>` }));

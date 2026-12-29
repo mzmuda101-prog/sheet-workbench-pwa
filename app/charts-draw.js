@@ -7,32 +7,45 @@
 
 const swbChartsDraw = (() => {
   /** @typedef {{ kind: string, num: number, text: string, z?: string }} Cell kind: n liczba, d data, s tekst, b PRAWDA/FAŁSZ, e błąd */
-  /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number }} Area */
-  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string) => string | null }} Book */
+  /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number, runs?: [number, number][] }} Area runs: tylko te kawałki wierszy, gdy wybrane nie stoją w pliku obok siebie */
+  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string, sheet: string) => string | null }} Book */
   /** @typedef {{ name: string, vals: (number | string | null)[], texts: (string | null)[], xs: (number | null)[], src: SwbChartSeries }} Line */
   /** @typedef {{ chart: SwbChart, cats: string[], ordinal: boolean, series: Line[], fmt: string, xFmt: string }} Model */
   /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string, units?: string[] }} Opts */
 
   const MAX_R = 1048575, MAX_C = 16383;
+  // Dłuższe odwołanie Excel po cichu zamienia w jeden punkt (7281 znaków czyta, 8321 już nie); zapas na wstawione wiersze i dłuższą nazwę arkusza.
+  const MAX_REF = 6000;
   /** @param {string} s */
   const colOf = (s) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
   /** @param {number} c */
   const colName = (c) => { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
   /** @param {string} name */
   const quote = (name) => (typeof swbSheetOps !== "undefined" ? swbSheetOps.quoteName(name) : /^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
-  /** @param {Area} a */
-  const refOf = (a) => `${quote(a.sheet)}!$${colName(a.c1)}$${a.r1 + 1}${a.r1 === a.r2 && a.c1 === a.c2 ? "" : `:$${colName(a.c2)}$${a.r2 + 1}`}`;
-  /** @param {Area} a */
-  const areaText = (a) => `${colName(a.c1)}${a.r1 + 1}${a.r1 === a.r2 && a.c1 === a.c2 ? "" : `:${colName(a.c2)}${a.r2 + 1}`}`;
+  /** @param {Area} a @returns {Area[]} */
+  const partsOf = ({ runs, ...a }) => (runs ? runs.map(([r1, r2]) => ({ ...a, r1, r2 })) : [a]);
+  /** @param {Area} a @returns {string} */
+  const refOf = (a) => a.runs ? `(${partsOf(a).map(refOf).join(",")})` : `${quote(a.sheet)}!$${colName(a.c1)}$${a.r1 + 1}${a.r1 === a.r2 && a.c1 === a.c2 ? "" : `:$${colName(a.c2)}$${a.r2 + 1}`}`;
+  /** @param {Area} a @returns {string} */
+  const areaText = (a) => a.runs ? partsOf(a).map(areaText).join(",") : `${colName(a.c1)}${a.r1 + 1}${a.r1 === a.r2 && a.c1 === a.c2 ? "" : `:${colName(a.c2)}${a.r2 + 1}`}`;
+
+  /** Zakres z kawałków wierszy; stykające się łączy, a jeden kawałek to zwykły zakres. @param {string} sheet @param {[number, number][]} list @param {number} c1 @param {number} c2 @returns {Area} */
+  function areaOf(sheet, list, c1, c2) {
+    /** @type {[number, number][]} */
+    const runs = [];
+    for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) { const p = runs[runs.length - 1]; if (p && a <= p[1] + 1) p[1] = Math.max(p[1], b); else runs.push([a, b]); }
+    return { sheet, r1: runs[0][0], c1, r2: runs[runs.length - 1][1], c2, ...(runs.length > 1 ? { runs } : {}) };
+  }
 
   // ── odwołania ────────────────────────────────────────────────────────────────
+  const COMMA = /[,;](?=(?:[^']*'[^']*')*[^']*$)/; // poza nazwą arkusza w apostrofach
   const PIECE = /^(?:'((?:[^']|'')+)'|([^'!,()[\]]+))!\$?([A-Z]{1,3})?\$?(\d+)?(?::\$?([A-Z]{1,3})?\$?(\d+)?)?$/i;
   /** Formuła zakresu z wykresu, także w kilku kawałkach; null = nie umiemy (inny plik, nazwa, funkcja). @param {string | null} f @returns {Area[] | null} */
   function parseRef(f) {
     const body = String(f || "").trim().replace(/^=/, "").replace(/^\(([\s\S]*)\)$/, "$1");
     /** @type {Area[]} */
     const out = [];
-    for (const piece of body.split(/,(?=(?:[^']*'[^']*')*[^']*$)/)) {
+    for (const piece of body.split(COMMA)) {
       const m = PIECE.exec(piece.trim());
       if (!m || /\[/.test(m[1] || "") || (!m[3] && !m[4]) || (!m[5] && !m[6] && (!m[3] || !m[4]))) return null;
       const ranged = !!(m[5] || m[6]);
@@ -43,8 +56,14 @@ const swbChartsDraw = (() => {
     }
     return out.length ? out : null;
   }
-  /** Zakres wpisany ręcznie: „b2:c10”, „Arkusz2!A1:B5”. @param {string} text @param {string} sheet @param {string[]} sheets @returns {Area | null} */
+  /** Zakres wpisany ręcznie: „b2:c10”, „Arkusz2!A1:B5”, „A3:B3,A5:B7” (kawałki tych samych kolumn). @param {string} text @param {string} sheet @param {string[]} sheets @returns {Area | null} */
   function parseArea(text, sheet, sheets) {
+    const pieces = text.split(COMMA);
+    if (pieces.length > 1) {
+      const list = pieces.map((p) => parseArea(p, sheet, sheets)), a = list[0];
+      if (!a || list.some((p) => !p || p.sheet !== a.sheet || p.c1 !== a.c1 || p.c2 !== a.c2)) return null;
+      return areaOf(a.sheet, /** @type {Area[]} */ (list).map((p) => [p.r1, p.r2]), a.c1, a.c2);
+    }
     const own = /!/.test(text) ? text.trim() : `'${sheet.replace(/'/g, "''")}'!${text.trim()}`;
     const m = /!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?$/i.test(own) ? parseRef(own) : null;
     const name = m && m.length === 1 ? sheets.find((s) => s.toLowerCase() === m[0].sheet.toLowerCase()) : null;
@@ -57,14 +76,17 @@ const swbChartsDraw = (() => {
   /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @returns {(Cell | null)[] | null} */
   function cellsOf(src, book, visibleOnly) {
     let areas = parseRef(src.f);
-    if (!areas && src.f) areas = parseRef(book.name(src.f.replace(/^.*!/, "")));
+    if (!areas && src.f) { // nazwa: ta sama może w innym arkuszu znaczyć inny zakres
+      const m = /^=?(?:(?:'((?:[^']|'')+)'|([^!]*))!)?(.+)$/.exec(src.f);
+      areas = m && parseRef(book.name(m[3], m[1]?.replace(/''/g, "'") ?? m[2] ?? ""));
+    }
     if (!areas) return null;
     /** @type {(Cell | null)[]} */
     const out = [];
     for (const a of areas) {
       const size = book.size(a.sheet);
       if (!size) return null;
-      const r2 = a.r2 === MAX_R ? size.rows - 1 : a.r2, c2 = a.c2 === MAX_C ? size.cols - 1 : a.c2;
+      const r2 = Math.min(a.r2, size.rows - 1), c2 = Math.min(a.c2, size.cols - 1); // zakres bywa zapisany „z zapasem”, prawie do końca arkusza
       for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) if (!visibleOnly || !book.hidden(a.sheet, r, c)) out.push(book.cell(a.sheet, r, c));
     }
     return out;
@@ -72,9 +94,10 @@ const swbChartsDraw = (() => {
   /** Etykiety kilkupoziomowe (kilka kolumn albo wierszy): „2026 · Sty”. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @param {number} count */
   function labelsOf(src, book, visibleOnly, count) {
     const areas = parseRef(src.f);
-    const a = areas && areas.length === 1 ? areas[0] : null;
-    const wide = a ? a.c2 - a.c1 + 1 : 1, tall = a ? a.r2 - a.r1 + 1 : 1;
-    if (!a || wide < 2 || tall < 2 || tall > MAX_R || wide > MAX_C) return null;
+    const a = areas && areas.length === 1 ? areas[0] : null, size = a && book.size(a.sheet);
+    if (!a || !size) return null;
+    const wide = Math.min(a.c2, size.cols - 1) - a.c1 + 1, tall = Math.min(a.r2, size.rows - 1) - a.r1 + 1;
+    if (wide < 2 || tall < 2) return null;
     const down = Math.abs(tall - count) <= Math.abs(wide - count); // poziomy obok siebie, punkty w dół
     /** @type {Cell[]} */
     const out = [];
@@ -126,47 +149,60 @@ const swbChartsDraw = (() => {
    * Podział zakresu jak w Excelu: pierwszy wiersz z tekstem nad liczbami to nazwy, pierwsza kolumna bez liczb to etykiety,
    * a gdy kolumn jest więcej niż wierszy, serie idą wierszami. Ponad Excela: nazwy z nagłówka tabeli tuż nad zaznaczeniem (`headerRow`)
    * i kolumna kolejnych liczb („Lp.”, lata) jako etykiety zamiast danych.
-   * @param {{ kind: SwbChart["kind"], stack?: string, headerRow?: number }} want @param {Area} area @param {Book} book @returns {{ series: SwbChartSeries[], why?: string }}
+   * spread: kawałków jest za dużo dla Excela, więc serie obejmują wszystkie wiersze od pierwszego do ostatniego.
+   * @param {{ kind: SwbChart["kind"], stack?: string, headerRow?: number }} want @param {Area} area @param {Book} book @returns {{ series: SwbChartSeries[], why?: string, spread?: boolean }}
    */
-  function suggest({ kind, headerRow = -1 }, area, book) {
+  function suggest(want, area, book) {
+    const got = seriesOf(want, area, book);
+    if (!got.series.some((s) => [s.cat, s.val].some((x) => (x?.f?.length || 0) > MAX_REF))) return got;
+    return { ...seriesOf(want, { ...area, runs: undefined }, book), spread: true };
+  }
+  /** @param {{ kind: SwbChart["kind"], headerRow?: number }} want @param {Area} area @param {Book} book @returns {{ series: SwbChartSeries[], why?: string }} */
+  function seriesOf({ kind, headerRow = -1 }, area, book) {
     /** @param {string} why */
     const no = (why) => ({ series: [], why });
     const size = book.size(area.sheet);
     if (!size) return no("chBadRange");
-    let { r1, c1, r2, c2 } = area;
+    const { r1, c1 } = area;
+    let { c2 } = area;
     const at = (/** @type {number} */ r, /** @type {number} */ c) => { const x = book.cell(area.sheet, r, c); return x && (x.kind !== "s" || x.text.trim()) ? x : null; };
-    r2 = Math.min(r2, size.rows - 1);
     c2 = Math.min(c2, size.cols - 1);
     const span = (/** @type {number} */ a, /** @type {number} */ b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
-    while (r2 >= r1 && span(c1, c2).every((c) => !at(r2, c))) r2--;
-    while (c2 >= c1 && span(r1, r2).every((r) => !at(r, c2))) c2--;
+    const rows = partsOf(area).flatMap((a) => span(a.r1, Math.min(a.r2, size.rows - 1)));
+    const bareRow = (/** @type {number} */ r) => { for (let c = c1; c <= c2; c++) if (at(r, c)) return false; return true; };
+    const bareCol = (/** @type {number} */ c) => { for (const r of rows) if (at(r, c)) return false; return true; };
+    while (rows.length && bareRow(rows[rows.length - 1])) rows.pop();
+    while (c2 >= c1 && bareCol(c2)) c2--;
+    const below = rows.slice(1);
     const isNum = (/** @type {Cell | null} */ x) => !!x && x.kind === "n";
-    const rows = (/** @type {number} */ from) => span(from, r2);
     // nagłówek w zakresie: nad liczbami stoi tekst albo nic, i choć jeden tekst; albo pusty róg nad kolumną tekstu
-    const under = (/** @type {number} */ c) => rows(r1 + 1).some((r) => isNum(at(r, c)));
-    const corner = !at(r1, c1) && c2 > c1 && r2 > r1 && !!at(r1, c1 + 1) && !under(c1);
-    const inside = r2 > r1 && (corner || (span(c1, c2).every((c) => !isNum(at(r1, c)) || !under(c)) && span(c1, c2).some((c) => at(r1, c)?.kind === "s") && span(c1, c2).some(under)));
+    const under = (/** @type {number} */ c) => below.some((r) => isNum(at(r, c)));
+    const corner = !at(r1, c1) && c2 > c1 && below.length && !!at(r1, c1 + 1) && !under(c1);
+    const inside = below.length && (corner || (span(c1, c2).every((c) => !isNum(at(r1, c)) || !under(c)) && span(c1, c2).some((c) => at(r1, c)?.kind === "s") && span(c1, c2).some(under)));
     const head = inside ? r1 : headerRow >= 0 && headerRow < r1 && span(c1, c2).some((c) => at(headerRow, c)) ? headerRow : -1;
-    const top = inside ? r1 + 1 : r1;
-    const numeric = span(c1, c2).filter((c) => rows(top).some((r) => isNum(at(r, c))));
+    const body = inside ? below : rows;
+    const numeric = span(c1, c2).filter((c) => body.some((r) => isNum(at(r, c))));
     if (!numeric.length) return no("chNoNumbers");
-    const isLabel = (/** @type {number} */ c) => !numeric.includes(c) && rows(top).some((r) => at(r, c));
+    const isLabel = (/** @type {number} */ c) => !numeric.includes(c) && body.some((r) => at(r, c));
     // „Lp.”, lata: kolejne liczby całkowite w pierwszej kolumnie, a obok są prawdziwe dane
-    const counts = numeric.length > 1 && numeric[0] === c1 && r2 > top && head >= 0 && rows(top).every((r, i) => { const x = at(r, c1), y = at(top, c1); return isNum(x) && Number.isInteger(x?.num) && x?.num === (y ? y.num : 0) + i; });
+    const counts = numeric.length > 1 && numeric[0] === c1 && body.length > 1 && head >= 0 && body.every((r) => { const x = at(r, c1), y = at(body[0], c1); return isNum(x) && Number.isInteger(x?.num) && x?.num === (y ? y.num : 0) + r - body[0]; });
     const xy = kind === "scatter";
     const values = counts && !xy ? numeric.slice(1) : numeric;
     const labels = span(c1, values[0] - 1).filter(isLabel);
     let cat = labels.length ? labels[0] : counts ? c1 : -1;
 
-    /** @param {number} ra @param {number} ca @param {number} rb @param {number} cb @param {"value" | "label"} as @returns {SwbChartSource} */
-    const src = (ra, ca, rb, cb, as) => {
+    const down = areaOf(area.sheet, body.map((r) => [r, r]), 0, 0);
+    /** @param {Area} a @param {"value" | "label"} as @returns {SwbChartSource} */
+    const src = (a, as) => {
       /** @type {(Cell | null)[]} */
       const cells = [];
-      for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) cells.push(book.cell(area.sheet, r, c));
+      for (const p of partsOf(a)) for (let r = p.r1; r <= p.r2; r++) for (let c = p.c1; c <= p.c2; c++) cells.push(book.cell(a.sheet, r, c));
       const plain = as === "value" || (cells.some(Boolean) && cells.every((x) => !x || x.kind === "n" || x.kind === "d"));
       const fmt = plain ? cells.find((x) => x?.z && x.z !== "General")?.z : "";
-      return { f: refOf({ sheet: area.sheet, r1: ra, c1: ca, r2: rb, c2: cb }), pts: cells.map((x) => (as === "value" ? plotted(x) : !x ? null : plain ? x.num : x.text)), ...(fmt ? { fmt } : {}) };
+      return { f: refOf(a), pts: cells.map((x) => (as === "value" ? plotted(x) : !x ? null : plain ? x.num : x.text)), ...(fmt ? { fmt } : {}) };
     };
+    const inCol = (/** @type {number} */ c, /** @type {"value" | "label"} */ as) => src({ ...down, c1: c, c2: c }, as);
+    const inRow = (/** @type {number} */ r, /** @type {number} */ from, /** @type {number} */ to, /** @type {"value" | "label"} */ as) => src({ sheet: area.sheet, r1: r, c1: from, r2: r, c2: to }, as);
     /** @param {number} r @param {number} c */
     const nameAt = (r, c) => { const x = r >= 0 && c >= 0 ? at(r, c) : null; return x ? { f: refOf({ sheet: area.sheet, r1: r, c1: c, r2: r, c2: c }), pts: [x.text] } : null; };
     const look = kind === "line" ? { line: true, marker: true } : { line: false, ...(xy ? { marker: true } : {}) };
@@ -174,16 +210,16 @@ const swbChartsDraw = (() => {
     let series;
     if (xy) {
       // X to pierwsza kolumna liczb albo dat, reszta to Y
-      const dated = span(c1, c2).find((c) => rows(top).some((r) => { const k = at(r, c)?.kind; return k === "n" || k === "d"; })) ?? numeric[0];
+      const dated = span(c1, c2).find((c) => body.some((r) => { const k = at(r, c)?.kind; return k === "n" || k === "d"; })) ?? numeric[0];
       const ys = numeric.filter((c) => c !== dated);
       cat = ys.length ? dated : -1;
-      series = (ys.length ? ys : numeric).map((c) => ({ name: nameAt(head, c), cat: cat < 0 ? null : src(top, cat, r2, cat, "value"), val: src(top, c, r2, c, "value"), ...look }));
+      series = (ys.length ? ys : numeric).map((c) => ({ name: nameAt(head, c), cat: cat < 0 ? null : inCol(cat, "value"), val: inCol(c, "value"), ...look }));
     } else {
       const first = values[0], last = values[values.length - 1];
-      const across = values.length > r2 - top + 1 && last - first + 1 === values.length; // więcej kolumn niż wierszy
+      const across = values.length > body.length && last - first + 1 === values.length; // więcej kolumn niż wierszy
       series = across
-        ? rows(top).filter((r) => values.some((c) => at(r, c))).map((r) => ({ name: nameAt(r, cat), cat: head >= 0 ? src(head, first, head, last, "label") : null, val: src(r, first, r, last, "value"), ...look }))
-        : values.map((c) => ({ name: nameAt(head, c), cat: cat < 0 ? null : src(top, cat, r2, cat, "label"), val: src(top, c, r2, c, "value"), ...look }));
+        ? body.filter((r) => values.some((c) => at(r, c))).map((r) => ({ name: nameAt(r, cat), cat: head >= 0 ? inRow(head, first, last, "label") : null, val: inRow(r, first, last, "value"), ...look }))
+        : values.map((c) => ({ name: nameAt(head, c), cat: cat < 0 ? null : inCol(cat, "label"), val: inCol(c, "value"), ...look }));
     }
     if (series.length > 255) return no("chTooMany"); // tyle serii mieści wykres Excela
     return { series: kind === "pie" ? series.slice(0, 1) : series };
@@ -240,6 +276,18 @@ const swbChartsDraw = (() => {
   /** @param {number} v */
   const px = (v) => String(Math.round(v * 10) / 10);
   const FONT = 12;
+  /** Krótsze formaty na podpisy osi, gdy pełne się nie mieszczą: data zostaje datą, procent procentem. @param {string} f @param {number} step @returns {string[]} */
+  function shorter(f, step) {
+    const bare = f.replace(/"[^"]*"|\\.|[_*]./g, "").replace(/\[(?![hms]+\])[^\]]*\]/gi, "");
+    if (/%/.test(bare)) {
+      let digits = 0;
+      while (digits < 6 && Math.abs(step * 10 ** (digits + 2) - Math.round(step * 10 ** (digits + 2))) > 1e-6) digits++;
+      return [`0${digits ? `.${"0".repeat(digits)}` : ""}%`];
+    }
+    if (/[dy]/i.test(bare)) return step < 1 ? ["d mmm h:mm", "h:mm"] : ["m/d/yy", step < 365 ? "d mmm" : "yyyy"];
+    if (/[hs]/i.test(bare)) return [/\[/.test(bare) ? "[h]:mm" : "h:mm"];
+    return /m/i.test(bare) ? ["mmm"] : [];
+  }
 
   /**
    * @param {Model} model @param {Opts} o
@@ -377,8 +425,9 @@ const swbChartsDraw = (() => {
       /** Podpisy podziałki; za szerokie w skrócie („1,2 mln”). @param {{ lo: number, hi: number, step: number }} s @param {string} f @param {number} room */
       const tickText = (s, f, room) => {
         const list = ticksOf(s);
-        const full = list.map((v) => num(v, f));
-        return Math.max(...full.map(measure)) <= room ? { list, texts: full } : { list, texts: list.map((v) => cut(compact(v), room)) };
+        const all = [f, ...shorter(f, s.step)].map((x) => list.map((v) => num(v, x)));
+        const fits = all.find((texts) => Math.max(...texts.map(measure)) <= room);
+        return { list, texts: fits || (all.length > 1 ? all[all.length - 1] : list.map(compact)).map((x) => cut(x, room)) };
       };
       const labelMax = Math.max(0, ...(n > 400 ? cats.filter((_, i) => i % Math.ceil(n / 400) === 0) : cats).map(measure));
 
@@ -488,13 +537,23 @@ const swbChartsDraw = (() => {
         if (pts.length > 2 * pw) { // z każdego piksela zostają skrajne punkty
           if (xy && !wants) { const seen = new Set(); pts = pts.filter((p) => { const key = `${Math.round(p.x / 4)}|${Math.round(p.y / 4)}`; return !seen.has(key) && !!seen.add(key); }); }
           else {
-            /** @type {Map<number, typeof pts>} */
-            const cols = new Map();
-            for (const p of pts) { const key = Math.round(p.x); const box = cols.get(key); if (box) box.push(p); else cols.set(key, [p]); }
-            pts = [...cols.values()].flatMap((box) => { const lo = box.reduce((a, b) => (b.y < a.y ? b : a)), hi = box.reduce((a, b) => (b.y > a.y ? b : a)); return lo === hi ? [lo] : lo.i < hi.i ? [lo, hi] : [hi, lo]; });
+            // każdy odcinek między przerwami osobno: inaczej ginie jego początek i linia przechodzi nad przerwą
+            const seen = new Set();
+            /** @type {(typeof pts)[]} */
+            const parts = [];
+            for (const p of pts) if (p.cut || !parts.length) parts.push([p]); else parts[parts.length - 1].push(p);
+            pts = parts.flatMap((part) => {
+              /** @type {Map<number, typeof pts>} */
+              const cols = new Map();
+              for (const p of part) { const key = Math.round(p.x); const box = cols.get(key); if (box) box.push(p); else cols.set(key, [p]); }
+              const left = [...cols.values()].flatMap((box) => { const lo = box.reduce((a, b) => (b.y < a.y ? b : a)), hi = box.reduce((a, b) => (b.y > a.y ? b : a)); return lo === hi ? [lo] : lo.i < hi.i ? [lo, hi] : [hi, lo]; });
+              // odcinki węższe niż piksel bywają tysiącami: w jednym miejscu wystarczy jeden
+              if (cols.size === 1 && left.map((p) => `${Math.round(p.x / 4)}|${Math.round(p.y / 4)}`).filter((key) => !seen.has(key) && seen.add(key)).length === 0) return [];
+              return left.map((p, k) => ({ ...p, cut: !k }));
+            });
           }
         }
-        if (wants) out.push(`<path d="${pts.map((p) => `${p.cut ? "M" : "L"}${px(p.x)} ${px(p.y)}`).join("")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+        if (wants) out.push(`<path d="${pts.map((p, k) => `${!k || p.cut ? "M" : "L"}${px(p.x)} ${px(p.y)}`).join("")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
         const roomy = xy || (marks && step >= 10);
         const dots = pts.filter((p, i) => roomy || (p.cut && (i === pts.length - 1 || pts[i + 1].cut))); // samotny punkt między przerwami zawsze widać
         for (const p of marks || !wants ? dots : dots.filter((q) => q.cut)) out.push(`<circle cx="${px(p.x)}" cy="${px(p.y)}" r="${xy ? 4 : 3.5}" fill="${color}" stroke="${o.surface}" stroke-width="1.5"/>`);
@@ -536,7 +595,7 @@ const swbChartsDraw = (() => {
     }
   }
 
-  return { parseRef, parseArea, areaText, suggest, resolve, draw, scale };
+  return { parseRef, parseArea, areaText, areaOf, suggest, resolve, draw, scale };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbChartsDraw;

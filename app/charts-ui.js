@@ -7,8 +7,8 @@
 const swbChartsUi = (() => {
   const body = document.getElementById("chartsBody");
   const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-charts"));
-  /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number }} Area */
-  /** @typedef {{ chart: SwbChart, plot: HTMLElement, read: HTMLElement, height?: number, out?: any }} View */
+  /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number, runs?: [number, number][] }} Area */
+  /** @typedef {{ chart: SwbChart, plot: HTMLElement, read: HTMLElement, height?: number, out?: any, rename?: () => void }} View */
   const TYPES = ["col", "bar", "stacked", "line", "pie", "scatter"];
   /** @type {Record<string, string>} */
   const SVG = {
@@ -65,7 +65,10 @@ const swbChartsUi = (() => {
         const kind = x.t === "e" ? "e" : date || (typeof x.v === "number" && swbIsDateFormat(x.z)) ? "d" : typeof x.v === "number" ? "n" : typeof x.v === "boolean" ? "b" : "s";
         const z = date && (!x.z || x.z === "General") ? "m/d/yy" : x.z;
         // leniwie: tekst jest potrzebny tylko etykietom i odczytowi, a liczb bywa setki tysięcy
-        return { kind, num, z, get text() { return swbLocalizeCellText(String(x.w ?? (kind === "s" || kind === "e" ? x.v : (z && cfmtFormatValue(x.v, z)) || swbGeneralText(x.v))), x, currentLang); } };
+        return { kind, num, z, get text() {
+          if (x.w != null || kind === "e") return swbLocalizeCellText(String(x.w ?? x.v), x, currentLang);
+          return kind === "s" ? String(x.v) : (z && cfmtFormatValue(x.v, z)) || swbGeneralText(x.v); // już po polsku: drugi raz „1,234” stałoby się „1 234”
+        } };
       },
       size: (/** @type {string} */ sheet) => {
         const ws = workbook?.Sheets[sheet];
@@ -77,7 +80,11 @@ const swbChartsUi = (() => {
         const ws = workbook?.Sheets[sheet];
         return !!(ws?.["!rows"]?.[r]?.hidden || ws?.["!cols"]?.[c]?.hidden || filter?.get(sheet)?.has(r));
       },
-      name: (/** @type {string} */ name) => (workbook?.Workbook?.Names || []).find((/** @type {any} */ n) => String(n.Name).toLowerCase() === name.toLowerCase() && (n.Sheet == null || n.Sheet === workbook?.SheetNames.indexOf(currentSheetName)))?.Ref || null,
+      name: (/** @type {string} */ name, /** @type {string} */ sheet) => {
+        const same = (workbook?.Workbook?.Names || []).filter((/** @type {any} */ n) => String(n.Name).toLowerCase() === name.toLowerCase());
+        const at = workbook?.SheetNames.findIndex((/** @type {string} */ s) => s.toLowerCase() === sheet.toLowerCase()); // -1: przed „!” stoi nazwa pliku
+        return (same.find((/** @type {any} */ n) => n.Sheet === at) || same.find((/** @type {any} */ n) => n.Sheet == null))?.Ref || null;
+      },
     };
   }
   /** Zaznaczenie; jedna komórka oznacza całą tabelę, jak w Excelu. @returns {Area | null} */
@@ -86,7 +93,11 @@ const swbChartsUi = (() => {
     const last = currentStartCol + swbRealHeaderCount() - 1;
     const tg = swbRowOpsUi.target({ quiet: true });
     const [c1, c2] = tg && !tg.derived && !tg.wholeRows ? [tg.c0, tg.c1] : [currentStartCol, last];
-    if (tg && !tg.derived && (tg.rows.length > 1 || c1 !== c2)) return { sheet: currentSheetName, r1: tg.rows[0], c1, r2: tg.rows[tg.rows.length - 1], c2 };
+    if (tg && !tg.derived && (tg.rows.length > 1 || c1 !== c2)) {
+      const [r1, r2] = [tg.rows[0], tg.rows[tg.rows.length - 1]];
+      // po sortowaniu sąsiednie wiersze widoku nie stoją obok siebie w pliku: bierzemy same zaznaczone, bez tych pomiędzy
+      return swbChartsDraw.areaOf(currentSheetName, sortState.col ? tg.rows.map((/** @type {number} */ r) => [r, r]) : [[r1, r2]], c1, c2);
+    }
     let r1 = Infinity, r2 = -1;
     for (const row of baseRows) if (Number.isFinite(row?.rowIndex0)) { r1 = Math.min(r1, row.rowIndex0); r2 = Math.max(r2, row.rowIndex0); }
     return r2 < 0 || last < currentStartCol ? null : { sheet: currentSheetName, r1, c1: currentStartCol, r2, c2: last };
@@ -119,7 +130,8 @@ const swbChartsUi = (() => {
     const height = v.height || Math.round(Math.min(300, Math.max(210, width * 0.68))) + names;
     v.out = swbChartsDraw.draw(model, {
       ...colors(), width, height, measure, units: currentLang === "en" ? ["K", "M", "B"] : undefined,
-      num: (/** @type {number} */ n, /** @type {string} */ fmt) => (fmt && cfmtFormatValue(n, fmt)) || swbGeneralText(n),
+      // liczba z pliku 1904 → numer dnia, na którym liczy format; czas trwania ([h]:mm) nie ma początku kalendarza
+      num: (/** @type {number} */ n, /** @type {string} */ fmt) => (fmt && cfmtFormatValue(fcIs1904() && swbIsDateFormat(fmt) ? n + 1462 - fcDurationShift(fmt) : n, fmt)) || swbGeneralText(n),
       seriesName: (/** @type {number} */ i) => t("chSeries", { n: i + 1 }),
     });
     const box = el("div", { innerHTML: v.out.svg });
@@ -148,7 +160,7 @@ const swbChartsUi = (() => {
   function view(chart, name) {
     const plot = el("div", { className: "ch-plot", tabIndex: 0 });
     plot.setAttribute("role", "img");
-    plot.setAttribute("aria-label", `${name}. ${kindName(chart)}. ${t("chKeys")}`);
+    plot.setAttribute("aria-label", plotLabel(chart, name));
     const read = el("p", { className: "ch-read" });
     read.setAttribute("aria-live", "polite");
     /** @type {View} */
@@ -181,6 +193,7 @@ const swbChartsUi = (() => {
 
   // ── nazwy ────────────────────────────────────────────────────────────────────
   const kindName = (/** @type {SwbChart} */ c) => t(c.stack ? `chKind_${c.kind}_${c.stack}` : `chKind_${c.kind}`);
+  const plotLabel = (/** @type {SwbChart} */ c, /** @type {string} */ name) => `${name}. ${kindName(c)}. ${t("chKeys")}`;
   /** @param {SwbChart | SwbChartOther} c */
   function chartName(c) {
     if ("other" in c || !c.title) return c.name || t("rbChart");
@@ -251,18 +264,18 @@ const swbChartsUi = (() => {
     range.addEventListener("input", () => { form.range = range.value; });
     title.addEventListener("input", () => { form.title = title.value; });
     legend.addEventListener("change", () => { form.legend = legend.checked; });
-    for (const type of ["input", "change"]) node.addEventListener(type, () => { shownArea = ""; sync(); });
+    for (const type of ["input", "change"]) node.addEventListener(type, sync);
     node.addEventListener("submit", (/** @type {Event} */ e) => { e.preventDefault(); add(); });
     return node;
   }
   function syncForm() {
     if (!byId("chForm") || !preview) return;
     const area = form.range == null ? selected() : swbChartsDraw.parseArea(form.range, currentSheetName, workbook?.SheetNames || []);
-    const key = JSON.stringify([area, drawnFor, form]);
+    const key = JSON.stringify([area, drawnFor, { ...form, title: "" }]); // tytuł nie zmienia podglądu, a pisze się go po literze
     if (key === shownArea) return;
     shownArea = key;
     const { kind, stack } = pickedKind();
-    const got = area ? swbChartsDraw.suggest({ kind, stack, headerRow: area.sheet === currentSheetName ? currentHeaderRow - 1 : -1 }, area, book()) : { series: [], why: form.range == null ? "chPick" : "chBadRange" };
+    const got = area ? swbChartsDraw.suggest({ kind, stack, headerRow: area.sheet === currentSheetName ? currentHeaderRow - 1 : -1 }, area, book()) : { series: [], why: form.range == null ? "chPick" : "chBadRange", spread: false };
     ready = got.why || !area ? null : { series: got.series, area };
     byId("chTurn").classList.toggle("hidden", form.type !== "stacked");
     byId("chFollow").classList.toggle("hidden", form.range == null);
@@ -271,6 +284,7 @@ const swbChartsUi = (() => {
     byId("chAdd").disabled = !ready;
     const why = byId("chWhy");
     why.textContent = got.why ? t(got.why) : t(got.series.length === 1 ? "chOne" : "chMany", { n: got.series.length, names: got.series.slice(0, 3).map((/** @type {SwbChartSeries} */ s, /** @type {number} */ i) => s.name?.pts[0] || t("chSeries", { n: i + 1 })).join(", ") + (got.series.length > 3 ? "…" : "") });
+    if (area && got.spread) why.textContent += ` ${t("chSpread", { from: area.r1 + 1, to: area.r2 + 1 })}`;
     why.classList.toggle("is-off", !!got.why);
     if (got.why && form.range != null) byId("chRange").setAttribute("aria-invalid", "true"); else byId("chRange").removeAttribute("aria-invalid");
     preview.chart = { kind, stack, title: null, legend: hasLegend(), series: got.series };
@@ -297,11 +311,19 @@ const swbChartsUi = (() => {
         el("span", { className: "cf-range", textContent: `${t(`chOther_${c.other}`)} · ${t("chKept")}` })));
     }
     const v = view(c, name);
+    const title = el("span", { className: "cf-name", textContent: name });
+    const full = button("full", "chFull", name, () => openFull(c)), trash = c.canDelete ? button("trash", "chDel", name, () => remove(c)) : null;
+    v.rename = () => { // tytuł z komórki zmienia się razem z nią
+      const now = chartName(c);
+      if (now === title.textContent) return;
+      title.textContent = now;
+      v.plot.setAttribute("aria-label", plotLabel(c, now));
+      full.setAttribute("aria-label", t("chFull", { name: now }));
+      trash?.setAttribute("aria-label", t("chDel", { name: now }));
+    };
     views.push(v);
     return el("li", { className: "ch-card" },
-      el("div", { className: "ch-head" }, el("span", { className: "cf-text" }, el("span", { className: "cf-name", textContent: name }), el("span", { className: "cf-range", textContent: `${kindName(c)} · ${where}` })),
-        button("full", "chFull", name, () => openFull(c)),
-        ...(c.canDelete ? [button("trash", "chDel", name, () => remove(c))] : [])),
+      el("div", { className: "ch-head" }, el("span", { className: "cf-text" }, title, el("span", { className: "cf-range", textContent: `${kindName(c)} · ${where}` })), full, ...(trash ? [trash] : [])),
       v.plot, v.read);
   }
   /** @type {View | null} */
@@ -334,10 +356,10 @@ const swbChartsUi = (() => {
     }
     const cards = (charts || []).map(card);
     const scroller = body.closest(".sidebar-scroll"), top = scroller?.scrollTop || 0;
-    const asking = form.open || (charts && !charts.length);
+    const asking = !failed && (form.open || (charts && !charts.length)); // nie wiadomo, co jest w arkuszu: nic nie dopisujemy
     body.replaceChildren(
       ...(failed ? [el("p", { className: "cf-note", id: "chReadFail", textContent: t("chReadFail") })] : []),
-      ...(asking ? [buildForm()] : charts ? [el("button", { type: "button", className: "btn", id: "chNew", textContent: t("chNewTitle"), onclick: () => setTimeout(() => { form.open = true; build(); byId("chForm")?.scrollIntoView({ block: "nearest" }); /** @type {HTMLElement | null} */ (body.querySelector("input:checked"))?.focus({ preventScroll: true }); }) })] : []),
+      ...(asking ? [buildForm()] : charts && !failed ? [el("button", { type: "button", className: "btn", id: "chNew", textContent: t("chNewTitle"), onclick: () => setTimeout(() => { form.open = true; build(); byId("chForm")?.scrollIntoView({ block: "nearest" }); /** @type {HTMLElement | null} */ (body.querySelector("input:checked"))?.focus({ preventScroll: true }); }) })] : []),
       el("div", { className: "field-subtitle", id: "chListTitle", textContent: !charts ? t("chLoading") : charts.length ? t("chListTitle", { n: charts.length }) : "" }),
       el("p", { className: "cf-note hidden", id: "chNote" }),
       el("ul", { className: "cf-list ch-list", id: "chList" }, ...cards));
@@ -354,7 +376,7 @@ const swbChartsUi = (() => {
       const note = byId("chNote");
       note.textContent = [hiddenRows ? t("chFiltered") : "", sorted ? t("chSorted") : ""].filter(Boolean).join(" ");
       note.classList.toggle("hidden", !note.textContent);
-      for (const v of views) draw(v);
+      for (const v of views) { v.rename?.(); draw(v); }
       if (full) draw(full);
     }
     syncForm();

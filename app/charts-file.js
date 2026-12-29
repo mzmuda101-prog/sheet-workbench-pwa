@@ -10,7 +10,7 @@
 
 const swbChartsFile = (() => {
   const { workbookInfo, util } = typeof swbSheetOps !== "undefined" ? swbSheetOps : require("./sheet-ops.js");
-  const { read: readPart, write, relsPathOf, dirOf, resolveTarget, escText, escAttr } = util;
+  const { read: readPart, write, relsPathOf, dirOf, resolveTarget, escText } = util;
   const { xml: X, _sheetTree: sheetTree } = typeof swbCfRules !== "undefined" ? swbCfRules : require("./cf-rules.js");
   const { parse, all, attr, splice, textOf } = X;
   /** @typedef {{ local: string, prefix: string, tag: string, start: number, openEnd: number, closeStart: number, end: number, kids: Node[] }} Node */
@@ -127,7 +127,9 @@ const swbChartsFile = (() => {
     const cache = /Lit$/.test(ref.local) ? ref : ref.kids.find((n) => /Cache$/.test(n.local));
     const f = kid(ref, "f");
     const isNum = /^num/.test(ref.local);
-    const count = Math.min(Number(val(cache, "ptCount")) || 0, 1048576);
+    let count = Number(val(cache, "ptCount")) || 0; // element nieobowiązkowy: bez niego liczy się ostatni punkt
+    for (const n of all(cache ? [cache] : [], "pt")) count = Math.max(count, (Number(attr(n.tag, "idx")) || 0) + 1);
+    count = Math.min(count, 1048576);
     /** @type {(string | number | null)[]} */
     const pts = new Array(count).fill(null);
     for (const box of kid(cache, "lvl") ? [.../** @type {Node} */ (cache).kids].reverse() : [cache]) { // etykiety kilkupoziomowe: od poziomu najbardziej z zewnątrz
@@ -190,6 +192,7 @@ const swbChartsFile = (() => {
       return {
         order: Number(val(s, "order") ?? i), idx: Number(val(s, "idx") ?? i),
         name: sourceOf(xml, kid(s, "tx")), cat: sourceOf(xml, kid(s, kind === "scatter" ? "xVal" : "cat")), val: src,
+        // <c:scatterStyle> pomijamy celowo: Excel też (wyrocznia w charts-file-test.js), o linii i punktach decyduje wygląd serii
         line: stroke && !kid(lineOf(sp), "noFill"), marker: stroke && val(mark, "symbol") !== "none" && (kind === "scatter" || !!mark || flag(g, "marker", false)),
         color: stroke ? colorOf(lineOf(sp)) || colorOf(kid(mark, "spPr")) : colorOf(sp), points,
       };
@@ -224,7 +227,7 @@ const swbChartsFile = (() => {
         const path = resolveTarget(dirOf(part), rel.target);
         const name = attr(all([anchor], "cNvPr")[0]?.tag || "", "name") || "";
         const xml = /\/chart$/.test(rel.type) ? await readPart(zip, path) : null;
-        const d = xml ? describe(xml) : { other: "chartEx" };
+        const d = xml ? describe(xml) : { other: /\/chart$/.test(rel.type) ? "unknown" : "chartEx" };
         if ("other" in d) out.push({ other: d.other, path, name, at, canDelete: false });
         // wykres w grupie kształtów albo w dwóch wersjach (AlternateContent) zostaje: usunięcie zabrałoby też sąsiadów
         else out.push({ ...d, path, name, at, canDelete: !!kid(anchor, "graphicFrame") });
@@ -236,10 +239,15 @@ const swbChartsFile = (() => {
   // ── zapis nowego wykresu ─────────────────────────────────────────────────────
   /** @param {string} f @param {string} box @param {string} body */
   const refXml = (f, box, body) => `<c:${box}Ref><c:f>${escText(f)}</c:f><c:${box}Cache>${body}</c:${box}Cache></c:${box}Ref>`;
-  /** @param {SwbChartSource} src @param {boolean} [asText] */
-  function sourceXml(src, asText = false) {
-    const isNum = !asText && src.pts.some((p) => typeof p === "number") && src.pts.every((p) => p == null || typeof p === "number" || p[0] === "#");
-    const pts = src.pts.map((p, i) => (p == null || p === "" ? "" : `<c:pt idx="${i}"><c:v>${escText(cleanText(String(p)))}</c:v></c:pt>`)).join("");
+  /**
+   * mode: „str” nazwa serii, „num” wartości (schemat dopuszcza tam tylko liczby, także gdy cała seria to #N/D albo puste), „auto” etykiety: zależnie od treści.
+   * @param {SwbChartSource} src @param {"auto" | "str" | "num"} [mode]
+   */
+  function sourceXml(src, mode = "auto") {
+    const isErr = (/** @type {string | number | null} */ p) => typeof p === "string" && p[0] === "#";
+    const isNum = mode === "num" || (mode === "auto" && src.pts.some((p) => typeof p === "number") && src.pts.every((p) => p == null || typeof p === "number" || isErr(p)));
+    const skip = (/** @type {string | number | null} */ p) => p == null || p === "" || (typeof p === "number" ? !Number.isFinite(p) : isNum && !isErr(p));
+    const pts = src.pts.map((p, i) => (skip(p) ? "" : `<c:pt idx="${i}"><c:v>${escText(cleanText(String(p)))}</c:v></c:pt>`)).join("");
     return refXml(src.f || "", isNum ? "num" : "str", `${isNum ? `<c:formatCode>${escText(src.fmt || "General")}</c:formatCode>` : ""}<c:ptCount val="${src.pts.length}"/>${pts}`);
   }
   // znaki, których XML nie przyjmuje (Excel odmówiłby otwarcia pliku)
@@ -258,7 +266,7 @@ const swbChartsFile = (() => {
         : kind === "pie" ? "" : `<c:spPr>${fill}</c:spPr><c:invertIfNegative val="0"/>`;
       const cat = s.cat ? `<c:${xy ? "xVal" : "cat"}>${sourceXml(s.cat)}</c:${xy ? "xVal" : "cat"}>` : "";
       const v = xy ? "yVal" : "val";
-      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${s.name ? `<c:tx>${sourceXml(s.name, true)}</c:tx>` : ""}${look}${cat}<c:${v}>${sourceXml(s.val)}</c:${v}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
+      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${s.name ? `<c:tx>${sourceXml(s.name, "str")}</c:tx>` : ""}${look}${cat}<c:${v}>${sourceXml(s.val, "num")}</c:${v}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
     }).join("");
     const ids = '<c:axId val="111111111"/><c:axId val="222222222"/>';
     const group = kind === "pie" ? `<c:pieChart><c:varyColors val="1"/>${ser}<c:firstSliceAng val="0"/></c:pieChart>`
@@ -291,9 +299,11 @@ const swbChartsFile = (() => {
       xml = `${HEAD}<xdr:wsDr xmlns:xdr="${NS_XDR}" xmlns:a="${NS_A}"></xdr:wsDr>`;
       await addType(zip, part, CT_DRAWING);
       if (at.rel) await dropRel(zip, at.path, at.rel.id); // relacja do rysunku, którego nie ma w paczce
-      const id = await addRel(zip, at.path, "drawing", `../drawings/${part.slice(part.lastIndexOf("/") + 1)}`);
+      const id = await addRel(zip, at.path, "drawing", `${dirOf(at.path) === "xl/worksheets" ? "../drawings" : "/xl/drawings"}/${part.slice(part.lastIndexOf("/") + 1)}`);
       const next = at.tree.kids.find((/** @type {Node} */ n) => AFTER_DRAWING.includes(n.local));
-      const end = next ? next.start : at.xml.search(/<\/(?:[\w.-]+:)?worksheet>\s*$/);
+      // koniec arkusza szukany od ostatniego elementu: za </worksheet> mogą jeszcze stać komentarze
+      const end = next ? next.start : at.xml.indexOf(`</${at.tree.prefix}worksheet`, at.tree.kids.at(-1)?.end ?? at.tree.dataEnd);
+      if (end < 0) throw new Error("arkusz bez zakończenia");
       const tag = `<${at.tree.prefix}drawing xmlns:r="${OD}" r:id="${id}"/>`;
       write(zip, at.path, splice(at.xml, [at.node ? { start: at.node.start, end: at.node.end, text: tag } : { start: end, end, text: tag }]));
     }
@@ -306,12 +316,23 @@ const swbChartsFile = (() => {
     const name = `${add.lang === "en" ? "Chart" : "Wykres"} ${id - 1}`;
     write(zip, part, append(xml, "wsDr", (p) => {
       const spot = (/** @type {string} */ end, /** @type {number} */ col, /** @type {number} */ row) => `<${p}${end}><${p}col>${col}</${p}col><${p}colOff>0</${p}colOff><${p}row>${row}</${p}row><${p}rowOff>0</${p}rowOff></${p}${end}>`;
-      return `<${p}twoCellAnchor>${spot("from", c, r)}${spot("to", c + SIZE.cols, r + SIZE.rows)}<${p}graphicFrame macro=""><${p}nvGraphicFramePr><${p}cNvPr id="${id}" name="${name}"${add.title ? ` descr="${escAttr(cleanText(add.title.text))}"` : ""}/><${p}cNvGraphicFramePr/></${p}nvGraphicFramePr>`
+      return `<${p}twoCellAnchor>${spot("from", c, r)}${spot("to", c + SIZE.cols, r + SIZE.rows)}<${p}graphicFrame macro=""><${p}nvGraphicFramePr><${p}cNvPr id="${id}" name="${name}"/><${p}cNvGraphicFramePr/></${p}nvGraphicFramePr>`
         + `<${p}xfrm><a:off xmlns:a="${NS_A}" x="0" y="0"/><a:ext xmlns:a="${NS_A}" cx="0" cy="0"/></${p}xfrm><a:graphic xmlns:a="${NS_A}"><a:graphicData uri="${NS_C}"><c:chart xmlns:c="${NS_C}" xmlns:r="${OD}" r:id="${rid}"/></a:graphicData></a:graphic></${p}graphicFrame><${p}clientData/></${p}twoCellAnchor>`;
     }));
   }
 
   // ── usunięcie ────────────────────────────────────────────────────────────────
+  /** Części, do których prowadzi jakakolwiek relacja w paczce (małymi literami), bez relacji części `except`. @param {any} zip @param {string} except */
+  async function linked(zip, except) {
+    /** @type {Set<string>} */
+    const out = new Set();
+    for (const p of Object.keys(zip.files)) {
+      if (!/(?:^|\/)_rels\/[^/]*\.rels$/i.test(p) || p.toLowerCase() === relsPathOf(except).toLowerCase()) continue;
+      const dir = p.replace(/\/?_rels\/[^/]+$/i, "");
+      for (const r of relsOf(await readPart(zip, p))) if (!r.external) out.add(resolveTarget(dir, r.target).toLowerCase());
+    }
+    return out;
+  }
   /** @param {any} zip @param {any} at @param {string} path */
   async function removeChart(zip, at, path) {
     /** @type {Rel[]} */
@@ -327,17 +348,13 @@ const swbChartsFile = (() => {
     } else { // ostatni obiekt: Excel też nie zostawia pustego rysunku
       write(zip, at.path, splice(at.xml, [{ start: at.node.start, end: at.node.end, text: "" }]));
       await dropRel(zip, at.path, at.rel.id);
-      await dropPart(zip, at.part);
+      if (!(await linked(zip, "")).has(at.part.toLowerCase())) await dropPart(zip, at.part);
     }
     // część wykresu i to, co należy tylko do niej (style, kolory, osadzony skoroszyt)
-    const others = new Set();
-    for (const p of Object.keys(zip.files).filter((q) => /^xl\/(?:charts|drawings)\/_rels\/[^/]+\.rels$/i.test(q) && q !== relsPathOf(path))) {
-      const from = p.replace("/_rels/", "/").replace(/\.rels$/, "");
-      relsOf(await readPart(zip, p)).forEach((r) => { if (!r.external) others.add(resolveTarget(dirOf(from), r.target)); });
-    }
-    if (others.has(path)) return;
+    const others = await linked(zip, path);
+    if (others.has(path.toLowerCase())) return;
     const own = (await relsFor(zip, path)).list.filter((r) => !r.external).map((r) => resolveTarget(dirOf(path), r.target));
-    for (const p of [path, ...own]) if (!others.has(p) && zip.file(p)) await dropPart(zip, p);
+    for (const p of [path, ...own]) if (!others.has(p.toLowerCase()) && zip.file(p)) await dropPart(zip, p);
   }
 
   /**

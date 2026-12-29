@@ -109,4 +109,17 @@ const books = async () => ({
   "złożone wykresy": await book({ tail: D, charts: Object.values(COMPLEX), ex: true, draw: drawing("xdr:", Object.keys(COMPLEX).map((k, i) => frame("xdr:", i + 2, `rId${i + 1}`, i * 14)).join("") + frameEx(9, "rId5", 60)) }),
   "dziwna nazwa arkusza": await book({ sheet: ODD }),
 });
-module.exports = { books, book, chart, ODD, COLUMN, COMPLEX, DATA, drawing, frame, picture, space, plot, bars, axes, ser };
+// wykres wypełniony obrazkiem; ten sam plik obrazka jest (albo nie) tłem drugiego arkusza
+async function withImage(background, target = "../media/image1.png") {
+  const filled = COLUMN.replace("<c:cat>", '<c:spPr><a:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></c:spPr><c:invertIfNegative val="0"/><c:cat>');
+  const rels = (type, to) => `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${NS_REL}/${type}" Target="${to}"/></Relationships>`;
+  const zip = await JSZip.loadAsync(await book({ tail: D, charts: [filled], draw: drawing("xdr:", frame("xdr:", 2, "rId1", 1)), types: '<Default Extension="png" ContentType="image/png"/>', extra: { "xl/media/image1.png": PNG, "xl/charts/_rels/chart1.xml.rels": rels("image", "../media/image1.png") } }));
+  if (background) {
+    zip.file("xl/worksheets/_rels/sheet2.xml.rels", rels("image", target));
+    zip.file("xl/worksheets/sheet2.xml", (await zip.file("xl/worksheets/sheet2.xml").async("string")).replace("</worksheet>", '<picture r:id="rId1"/></worksheet>').replace(/<worksheet\b(?![^>]*xmlns:r=)/, `<worksheet xmlns:r="${NS_REL}"`));
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+const ownImage = () => withImage(false);
+const sharedImage = async () => ({ "obrazek jest też tłem arkusza": await withImage(true), "obrazek jest też tłem arkusza (inne litery w ścieżce)": await withImage(true, "../Media/Image1.png") });
+module.exports = { ownImage, sharedImage, books, book, chart, ODD, COLUMN, COMPLEX, DATA, drawing, frame, picture, space, plot, bars, axes, ser };

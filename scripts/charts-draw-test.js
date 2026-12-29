@@ -4,9 +4,13 @@
 // 2. zmiana komórki nie zmienia wykresu, a ukryty wiersz w nim zostaje,
 // 3. zaznaczenie daje złe serie: nagłówek jako liczba, tekst jako seria, kolumna „Lp.” jako dane, pusty ogon jako punkty,
 // 4. w rysunku jest NaN, Infinity albo nieuciekający tekst z komórki; etykieta wychodzi poza 390 px,
-// 5. bardzo dużo wierszy zawiesza rysowanie.
+// 5. bardzo dużo wierszy albo zakres sięgający daleko za dane zawiesza rysowanie,
+// 6. gęsta linia znika (ścieżka bez „M”) albo rysuje się przez przerwę w danych,
+// 7. oś dat pokazuje „46 tys.”, a oś procentów „0,5” zamiast „50%”,
+// 8. zakres z kawałków bierze wiersze spomiędzy nich albo jest dłuższy, niż Excel umie odczytać.
 // Wyrocznia Excela (Mac 16, 2026-12-28; pamięć wykresu zapisana przez Excela): 10, „tekst”, pusta, =1/0, =NA(), -8, „12,5” (tekst), PRAWDA, 12
 //   → 10, 0, brak punktu, 0, #N/A, -8, 0, 1, 12.
+// Wyrocznia Excela (2026-12-29): zakres z kawałków do 7281 znaków czyta cały; przy 8321 po cichu zostawia jeden punkt ={"="}.
 const D = require("../app/charts-draw.js");
 const fails = [];
 const check = (name, ok, got) => { if (!ok) fails.push(name); console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : ` — ${typeof got === "string" ? got.slice(0, 600) : JSON.stringify(got)}`}`); };
@@ -16,13 +20,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function book(sheets, hidden = new Set(), names = {}) {
   return {
     size: (s) => (sheets[s] ? { rows: sheets[s].length, cols: sheets[s].reduce((n, r) => Math.max(n, r.length), 0) } : null),
-    hidden: (s, r) => hidden.has(r), name: (n) => names[n] || null,
+    hidden: (s, r) => hidden.has(r), name: (n, sheet) => names[`${sheet}!${n}`] || names[n] || null,
     cell: (s, r, c) => {
       const v = sheets[s]?.[r]?.[c];
       if (v == null) return null;
       if (typeof v === "number") return { kind: "n", num: v, text: String(v).replace(".", ",") };
       if (typeof v === "boolean") return { kind: "b", num: v ? 1 : 0, text: v ? "PRAWDA" : "FAŁSZ" };
-      if (typeof v === "object") return "e" in v ? { kind: "e", num: 0, text: v.e } : { kind: "d", num: v.d, text: `d${v.d}`, z: "d.mm.yyyy" };
+      if (typeof v === "object" && "n" in v) return { kind: "n", num: v.n, text: String(v.n), z: v.z };
+      if (typeof v === "object") return "e" in v ? { kind: "e", num: 0, text: v.e } : { kind: "d", num: v.d, text: `d${v.d}`, z: v.z || "d.mm.yyyy" };
       return { kind: "s", num: 0, text: v };
     },
   };
@@ -56,6 +61,9 @@ check("wykres „pokaż także ukryte” zostawia je", D.resolve(chartOf(s, "col
 const gone = { ...s, series: [{ ...s.series[0], val: { f: "'[inny.xlsx]Dane'!$B$2:$B$4", pts: [1, null, 3] } }] };
 check("dane z innego pliku: wartości zapisane w wykresie", same(D.resolve(chartOf(gone, "col"), b).series[0].vals, [1, null, 3]));
 check("nazwany zakres", same(D.resolve(chartOf({ series: [{ ...s.series[1], val: { f: "plik.xlsx!Koszty", pts: [] } }] }, "col"), book({ Dane: ORACLE }, new Set(), { Koszty: "Dane!$C$2:$C$3" })).series[0].vals, [5, 6]));
+const scoped = book({ Dane: ORACLE, Arkusz2: [[7], [8]] }, new Set(), { "Dane!Moje": "Dane!$C$2:$C$3", "Arkusz2!Moje": "Arkusz2!$A$1:$A$2" });
+const byName = (f) => D.resolve(chartOf({ series: [{ ...s.series[1], val: { f, pts: [] } }] }, "col"), scoped).series[0]?.vals;
+check("nazwa z zakresem arkusza: ta z arkusza w formule", same([byName("Arkusz2!Moje"), byName("'Dane'!Moje")], [[7, 8], [5, 6]]), [byName("Arkusz2!Moje"), byName("'Dane'!Moje")]);
 for (const [f, want] of [["Dane!$B$2:$B$3", [[1, 1, 2, 1]]], ["'Moje ''dane'''!A1", [[0, 0, 0, 0]]], ["(Dane!$B$2,Dane!$B$5:$B$6)", [[1, 1, 1, 1], [4, 1, 5, 1]]], ["Dane!$B:$B", [[0, 1, 1048575, 1]]], ["Dane!$2:$2", [[1, 0, 1, 16383]]], ["#REF!", null], ["[1]Dane!$A$1", null], ["SUM(A1)", null]]) {
   const got = D.parseRef(f);
   check(`odwołanie ${f}`, same(got && got.map((a) => [a.r1, a.c1, a.r2, a.c2]), want), got);
@@ -84,6 +92,21 @@ for (const [text, want] of [["b2:c10", ["Dane", 1, 1, 9, 2]], ["$B$2", ["Dane", 
   const a = D.parseArea(text, "Dane", ["Dane", "Drugi"]);
   check(`wpisany zakres „${text}”`, same(a && [a.sheet, a.r1, a.c1, a.r2, a.c2], want), a);
 }
+
+// kawałki: zaznaczenie w posortowanym widoku, wiersze pliku 2, 4, 5 i 9
+const runs = { ...rect(1, 0, 8, 1), runs: [[1, 1], [3, 4], [8, 8]] };
+const split = make("col", runs, b, { headerRow: 0 });
+check("zakres z kawałków: tylko zaznaczone wiersze", same(names(split), ["Sprzedaż|(Dane!$A$2,Dane!$A$4:$A$5,Dane!$A$9)|(Dane!$B$2,Dane!$B$4:$B$5,Dane!$B$9)"]) && same(split.series[0].val.pts, [10, null, 0, 1]), split);
+check("zakres z kawałków: podgląd ma te same punkty", same(D.resolve(chartOf(split, "col"), b).series[0].vals, [10, null, 0, 1]) && same(D.resolve(chartOf(split, "col"), b).cats, ["Sty", "Mar", "Kwi", "Sie"]), D.resolve(chartOf(split, "col"), b).cats);
+check("zakres z kawałków: nagłówek w pierwszym kawałku", same(names(make("col", { ...rect(0, 0, 9, 1), runs: [[0, 1], [9, 9]] }, b)), ["Sprzedaż|(Dane!$A$2,Dane!$A$10)|(Dane!$B$2,Dane!$B$10)"]), names(make("col", { ...rect(0, 0, 9, 1), runs: [[0, 1], [9, 9]] }, b)));
+check("zakres z kawałków: Lp. dalej jest etykietą", same(names(make("col", { ...rect(1, 0, 3, 3), runs: [[1, 1], [3, 3]] }, lp, { headerRow: 0 })), ["Kwota|(Dane!$B$2,Dane!$B$4)|(Dane!$D$2,Dane!$D$4)"]), names(make("col", { ...rect(1, 0, 3, 3), runs: [[1, 1], [3, 3]] }, lp, { headerRow: 0 })));
+check("zakres z kawałków tam i z powrotem jako tekst", D.areaText(runs) === "A2:B2,A4:B5,A9:B9" && same(D.parseArea("A9:B9; a2:b2,A4:B5", "Dane", ["Dane"]), runs) && same(D.parseArea("A2:B3,A4:B5", "Dane", ["Dane"]), rect(1, 0, 4, 1)), [D.areaText(runs), D.parseArea("A9:B9; a2:b2,A4:B5", "Dane", ["Dane"])]);
+check("kawałki w różnych kolumnach: nie rozumiem zakresu", D.parseArea("A2:B2,C4:D4", "Dane", ["Dane"]) === null);
+const tall = T([["K", "A"], ...Array.from({ length: 4000 }, (_, i) => [`w${i}`, i])]);
+const many = make("col", { ...rect(1, 0, 3999, 1), runs: Array.from({ length: 2000 }, (_, i) => [1 + 2 * i, 1 + 2 * i]) }, tall);
+check("za dużo kawałków dla Excela: cały zakres i znacznik dla komunikatu", many.spread === true && many.series[0].val.f === "Dane!$B$2:$B$4000", [many.spread, many.series[0]?.val.f.slice(0, 80)]);
+const some = make("col", { ...rect(1, 0, 799, 1), runs: Array.from({ length: 400 }, (_, i) => [1 + 2 * i, 1 + 2 * i]) }, tall);
+check("400 kawałków mieści się w limicie Excela", !some.spread && some.series[0].val.f.length < 7281 && some.series[0].val.pts.length === 400, [some.spread, some.series[0]?.val.f.length]);
 
 // ── 4. rysunek ──
 const nasty = T([["<b>&\"'", "Bardzo długa nazwa serii, która nie zmieści się na telefonie & <script>"], ...Array.from({ length: 24 }, (_, i) => [`Bardzo długa nazwa kategorii numer ${i} <i>`, (i - 12) * 1234567.891])]);
@@ -119,6 +142,57 @@ for (const kind of ["col", "bar", "line", "scatter", "pie"]) {
   const t0 = Date.now();
   const out = draw(chartOf(make(kind, rect(0, 0, N, 2), big), kind), big);
   check(`200 tys. wierszy, ${kind}: szybko i lekko`, Date.now() - t0 < 4000 && out.svg.length < 600000 && clean(out.svg), [Date.now() - t0, out.svg.length]);
+}
+
+// zakres daleko za danymi: 26 i 702 kolumny do przedostatniego wiersza Excela
+const tiny = T([["K", "A", "B"], ["a", 1, 2], ["b", 3, 4], ["c", 5, 6], ["d", 7, 8]]);
+for (const end of ["Z", "ZZ"]) {
+  const t0 = Date.now();
+  const wideRef = { f: `Dane!$A$2:$${end}$1048575`, pts: [] };
+  const m = D.resolve({ kind: "col", stack: "", title: null, legend: true, series: [{ name: null, cat: wideRef, val: wideRef, line: false }] }, tiny);
+  check(`zakres A2:${end}1048575 na małym arkuszu: od razu`, Date.now() - t0 < 1000 && m.cats.length <= 12, [Date.now() - t0, m.cats.length]);
+}
+{
+  const t0 = Date.now(), puffed = { ...tiny, size: () => ({ rows: 1000, cols: 16384 }) };
+  const got = make("col", rect(0, 0, 999, 16383), puffed);
+  check("arkusz z rozdętym rozmiarem A1:XFD1000: od razu", Date.now() - t0 < 2500 && got.series.length === 2, [Date.now() - t0, got.series.length]);
+}
+
+// ── 6. gęsta linia ──
+const paths = (svg) => [...svg.matchAll(/<path d="([^"]*)"[^>]*fill="none"/g)].map((q) => q[1]);
+const dense = (at) => T([["K", "W"], ...Array.from({ length: 3000 }, (_, i) => [`w${i}`, at(i)])]);
+const wave = (i) => (i === 0 ? 50 : i === 1 ? 0 : i === 2 ? 100 : 40 + (i % 7));
+let d = paths(draw(chartOf(make("line", rect(0, 0, 3000, 1), dense(wave)), "line"), dense(wave)).svg)[0];
+check("3000 punktów: ścieżka zaczyna się od M i jest jedna", /^M/.test(d) && d.match(/M/g).length === 1, d.slice(0, 60));
+// przerwa w środku; pierwszy punkt po niej nie jest skrajny w swoim pikselu
+const hole = (i) => (i >= 1400 && i < 1600 ? null : i === 1600 ? 50 : i === 1601 ? 0 : i === 1602 ? 100 : wave(i));
+d = paths(draw(chartOf(make("line", rect(0, 0, 3000, 1), dense(hole)), "line"), dense(hole)).svg)[0];
+const jumps = d.split("M").slice(1).map((part) => part.split("L").map((q) => Number(q.split(" ")[0]))).flatMap((xs) => xs.slice(1).map((x, i) => x - xs[i]));
+check("3000 punktów z przerwą: dwa odcinki, nic nie łączy ich nad przerwą", d.match(/M/g).length === 2 && Math.max(...jumps) < 5, [d.match(/M/g).length, Math.max(...jumps)]);
+{
+  const comb = T([["K", "W"], ...Array.from({ length: N }, (_, i) => [`w${i}`, i % 2 ? null : Math.sin(i / 999) * 100])]);
+  const t0 = Date.now(), out = draw(chartOf(make("line", rect(0, 0, N, 1), comb), "line"), comb);
+  check("200 tys. wierszy co drugi pusty, liniowy: szybko i lekko", Date.now() - t0 < 4000 && out.svg.length < 1200000 && clean(out.svg), [Date.now() - t0, out.svg.length]);
+}
+
+// ── 7. podpisy osi, gdy pełny format się nie mieści ──
+const day = (v, o) => new Date(Date.UTC(1899, 11, 30) + v * 864e5).toLocaleDateString("pl-PL", { timeZone: "UTC", ...o });
+const asked = new Set();
+const num = (v, f) => {
+  asked.add(f);
+  if (f === "d mmmm yyyy") return day(v, { day: "numeric", month: "long", year: "numeric" });
+  if (f === "m/d/yy") return day(v, { day: "numeric", month: "2-digit", year: "numeric" });
+  const p = /^0(?:\.(0+))?%$/.exec(f);
+  return p ? `${(v * 100).toFixed(p[1]?.length || 0).replace(".", ",")}%` : f ? `?${f}?` : String(v).replace(".", ",");
+};
+const ticks = (svg) => [...svg.matchAll(/<text [^>]*>([^<]*)</g)].map((q) => q[1]);
+const dated = T([["Data", "Ile"], ...Array.from({ length: 9 }, (_, i) => [{ d: 46023 + i * 40, z: "d mmmm yyyy" }, i + 1])]);
+let seen = ticks(draw(chartOf(make("scatter", rect(0, 0, 9, 1), dated), "scatter", { legend: false }), dated, { num }).svg);
+check("długie daty na osi: krótka data, nie „46 tys.”", !seen.some((x) => /tys\.|mln/.test(x)) && seen.filter((x) => /^\d+\.\d\d\.20\d\d$/.test(x)).length >= 2, seen);
+for (const [z, vals, want] of [["0.000000%", [0.1, 0.5, 0.95], "50%"], ["0.000000%", [0.001, 0.004], "0,4%"]]) {
+  const pct = T([["K", "W"], ...vals.map((n, i) => [`k${i}`, { n, z }])]);
+  seen = ticks(draw(chartOf(make("col", rect(0, 0, vals.length, 1), pct), "col", { legend: false }), pct, { num, width: 240 }).svg);
+  check(`szerokie procenty na osi: zostaje znak % (${want})`, seen.some((x) => x.replace(/,0+%$/, "%") === want || x === want) && seen.filter((x) => /^[\d,]+$/.test(x)).length === 0, seen);
 }
 
 console.log(fails.length ? `\n✗ ${fails.length} z listy nie przeszło` : "\nok dane i rysunek wykresu");
