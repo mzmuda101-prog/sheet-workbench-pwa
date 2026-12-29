@@ -664,8 +664,14 @@ function cfmtApplyWhole(row, col, fmt) {
   const m = (currentMerges || []).find((x) => x?.s && x.e && x.s.r === row.rowIndex0 && x.s.c === currentStartCol + col);
   if (!m) { cfmtApplyAt(row, col, fmt); return; }
   const fb = fmt.border || {};
+  // mapa zamiast swbRowForIndex0 w pętli: scalenie na tysiące wierszy szukałoby każdego od początku; wiersze nad nagłówkiem mają pierwszeństwo
+  const view = swbSelView();
+  const byIndex = new Map();
+  for (const x of [...view.rows.slice(0, view.preCount || 0), ...(baseRows || [])]) {
+    if (x && !x.isLongViewRow && !byIndex.has(x.rowIndex0)) byIndex.set(x.rowIndex0, x);
+  }
   for (let r = m.s.r; r <= m.e.r; r++) {
-    const at = r === m.s.r ? row : swbRowForIndex0(r);
+    const at = r === m.s.r ? row : byIndex.get(r) || swbRowForIndex0(r);
     for (let c = m.s.c; c <= m.e.c; c++) {
       const border = {
         top: (r === m.s.r && fb.top) || null, bottom: (r === m.e.r && fb.bottom) || null,

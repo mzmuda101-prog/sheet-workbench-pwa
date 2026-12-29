@@ -1086,8 +1086,13 @@ const readLabels = (page) => page.evaluate(() => {
       ok("P-6 (telefon): po przejściu na EN tłumaczy się pasek, menu Trybu i nazwa karty",
         enPh.bold === "Bold" && enPh.fx === "Insert function" && enPh.paste === "Paste" && enPh.insert === "Insert"
         && enPh.mode.includes("Edit") && enPh.mode.includes("View") && enPh.tab === "Home" && enPh.polish.length === 0, enPh);
+      const phAria = () => page.evaluate(() => ["panelToggle", "phBackBtn", "phSheetClose"].map((id) => document.getElementById(id).getAttribute("aria-label")).join());
+      const enAria = await phAria();
       await page.evaluate(() => applyLanguage("pl"));
       const plPh = await readLabels(page);
+      const plAria = await phAria();
+      ok("P-6 (telefon): „Filtry”, „Wróć do plików” i „Zamknij” mają nazwy w obu językach",
+        enAria === "Filters,Back to files,Close" && plAria === "Filtry,Wróć do plików,Zamknij", { enAria, plAria });
       ok("P-6 (telefon): powrót na PL", plPh.tab === "Główne" && plPh.paste === "Wklej" && plPh.bold === "Pogrubienie", plPh);
 
       // „Wstaw funkcję” → SUMA: pasek formuły zostaje na ekranie z fokusem (dotyk i klawiatura)
@@ -1111,6 +1116,8 @@ const readLabels = (page) => page.evaluate(() => {
         }
         await page.keyboard.press("Escape");
         await page.waitForTimeout(50);
+        const stillEditing = await page.evaluate(() => document.body.classList.contains("ph-editing"));
+        ok(`Telefon (${how}): Escape po SUMA wychodzi z edycji`, !stillEditing, stillEditing);
       }
 
       // D-5: Raport pokazuje jeden panel naraz
@@ -1128,7 +1135,7 @@ const readLabels = (page) => page.evaluate(() => {
       const p3 = await panels();
       ok("D-5 (telefon): „Wygląd” i „Zawartość” zamykają się nawzajem",
         p1.look && !p1.content && !p2.look && p2.content && p2.lookAria === "false" && p2.contentAria === "true" && p3.look && !p3.content && p3.contentAria === "false", { p1, p2, p3 });
-      for (const width of [390, 375, 360]) {
+      for (const width of [390, 375, 360, 320]) {
         await page.setViewportSize({ width, height: 844 });
         const hit = await page.evaluate(() => {
           const list = [...document.querySelectorAll(".rp-look .rp-swatch")].filter((el) => el.checkVisibility());
@@ -1279,6 +1286,38 @@ const readLabels = (page) => page.evaluate(() => {
       const cutUndone = await edges();
       ok("Cofnij wycięcie przywraca ramkę źródła i czysty cel",
         same(cutUndone.src, FULL) && cutUndone.srcDom === 4 && same(cutUndone.dst, NONE) && cutUndone.dstDom === 0, cutUndone);
+      await page.click("#redoBtn");
+      await tableSettled(page);
+      const cutRedone = await edges();
+      ok("Ponów wycięcie znowu czyści źródło i daje ramkę celowi",
+        same(cutRedone.src, NONE) && cutRedone.srcDom === 0 && same(cutRedone.dst, FULL) && cutRedone.dstDom === 4, cutRedone);
+
+      // Kopia jednej komórki z ramką na cały wiersz 6: scalenia A6:B7 i D6:E7 wystają poza niego, więc wiersz 7 zostaje bez zmian
+      await openXlsx(page, sampleFile);
+      await page.evaluate(() => sheetEditUi.setMode("edit"));
+      await page.evaluate(() => setFocusedCell("wide:1", 2, { scroll: true }));
+      await page.click("#fmtBorderBtn");
+      await page.click("#fmtPop .fmt-pop-border:nth-child(2)");
+      const rowPaste = await page.evaluate(async () => {
+        await copySelectionToClipboard({ quiet: true });
+        setFocusedCell("wide:5", 0, { scroll: true });
+        setSelectedCell("wide:5", swbSelView().headers.length - 1, { scroll: false });
+        await pasteClipboardToSelection({ source: "app" });
+        return Object.keys(pendingEdits[currentSheetName] || {});
+      });
+      ok("Wklejenie jednej komórki w cały wiersz 6 nie zmienia wiersza 7 pod scaleniami",
+        rowPaste.includes("A6") && rowPaste.includes("C6") && !rowPaste.some((ref) => /7$/.test(ref)), rowPaste);
+
+      // Wycięta pusta komórka z samym formatem nie wchodzi pod scalenie
+      await openXlsx(page, sampleFile);
+      const under = await page.evaluate(() => {
+        sheetEditUi.setMode("edit");
+        delete workbook.Sheets[currentSheetName].C7; // pusta: format nadany w aplikacji nie tworzy komórki w arkuszu
+        cfmtApplyAt(swbRowForIndex0(6), 2, { b: true });
+        const moved = swbMoveBlock({ r1: 6, r2: 6, c1: 2, c2: 2 }, 0, -1); // C7 → B7 pod A6:B7
+        return { moved, b7: pendingEdits[currentSheetName]?.B7 || null };
+      });
+      ok("Przeniesienie samego formatu na komórkę pod scaleniem jest odmówione", under.moved === false && !under.b7, under);
 
       ok("Desktop (Paczka 2): zero błędów JS/konsoli", errors.length === 0, errors);
       await page.close();

@@ -674,9 +674,9 @@ body.rb-classic .rb-cl .fmt-gcap[data-g="num"] { grid-column: 11 / 13; }
 body.rb-classic .rb-cl .fmt-sep[data-g="num"] { grid-column: 13; }
 /* Edycja: kolumna Malarz / Wyczyść z podpisami, potem duże Σ i Formatuj jako tabelę (kolejność jak w DOM) */
 body.rb-classic .rb-cl #fmtSumSplit { grid-area: 1 / 15 / 3 / 16; flex-direction: column; align-self: stretch; }
-body.rb-classic .rb-cl #fmtSumBtn { flex: 1; block-size: auto; flex-direction: column; gap: 2px; border-radius: 8px 8px 0 0; }
+body.rb-classic .rb-cl #fmtSumBtn { flex: 1; block-size: auto; flex-direction: column; gap: 1px; border-radius: 8px 8px 0 0; }
 body.rb-classic .rb-cl #fmtSumMore { block-size: 20px; border-radius: 0 0 8px 8px; }
-body.rb-classic .rb-cl #fmtSumBtn .fmt-glyph { font-size: 20px; }
+body.rb-classic .rb-cl #fmtSumBtn .fmt-glyph { font-size: 17px; }
 body.rb-classic .rb-cl #fmtTableBtn { grid-area: 1 / 16 / 3 / 17; align-self: stretch; block-size: auto; flex-direction: column; justify-content: flex-start; gap: 3px; padding-block-start: 6px; }
 body.rb-classic .rb-cl #fmtTableBtn svg { inline-size: 22px; block-size: 22px; }
 body.rb-classic .rb-cl :is(#fmtSumBtn, #fmtTableBtn) .fmt-cl-t { display: block; max-inline-size: 76px; font-size: 12px; line-height: 1.15; white-space: normal; text-align: center; }
@@ -687,11 +687,16 @@ body.rb-classic .rb-cl :is(#fmtPainterBtn, #fmtClearBtn) { justify-content: flex
 body.rb-classic .rb-cl :is(#fmtPainterBtn, #fmtClearBtn) .fmt-cl-t { display: inline; font-size: 12px; white-space: nowrap; }
 body.rb-classic .rb-cl .fmt-gcap[data-g="edit"] { grid-column: 14 / 17; }
 /* strzałka Σ stoi POD ikoną, więc kreska między nimi jest pozioma */
-body.rb-classic .rb-cl #fmtSumMore::before { inset: -1px 8px auto; inline-size: auto; block-size: 1px; }
+body.rb-classic .rb-cl #fmtSumMore::before { inset: 0 8px auto; inline-size: auto; block-size: 1px; }
 /* Dotyk */
 body.rb-classic.rb-touch .rb-r2 { block-size: 104px; }
 body.rb-on.rb-classic.rb-touch .rb-panel.rb-cl .format-ribbon { grid-template-rows: 36px 36px auto; }
-body.rb-classic.rb-touch .rb-cl :is(#fmtSumMore, #fmtSize, #fmtNumFormat) { block-size: 36px; } /* listy: Safari pomija samo min-block-size */
+body.rb-classic.rb-touch .rb-cl :is(#fmtSize, #fmtNumFormat) { block-size: 36px; } /* listy: Safari pomija samo min-block-size */
+/* Σ i strzałka obok siebie: dwa cele po 36 px nie mieszczą się jeden pod drugim razem z podpisem */
+body.rb-classic.rb-touch .rb-cl #fmtSumSplit { flex-direction: row; }
+body.rb-classic.rb-touch .rb-cl #fmtSumBtn { border-radius: 8px 0 0 8px; }
+body.rb-classic.rb-touch .rb-cl #fmtSumMore { inline-size: 36px; block-size: auto; border-radius: 0 8px 8px 0; }
+body.rb-classic.rb-touch .rb-cl #fmtSumMore::before { inset: 8px auto 8px -1px; inline-size: 1px; block-size: auto; }
 
 /* ── telefon z plikiem (etap 7a, makieta v2 „Telefon”; ribbon.js placePhone) ──────────────────────────
    Pasek u góry: ← · Cofnij · nazwa pliku i arkusz · Tryb · Zapisz (tylko przy zmianach) · ⋯.

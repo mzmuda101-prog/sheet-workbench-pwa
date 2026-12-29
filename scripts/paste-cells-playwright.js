@@ -34,22 +34,27 @@ function budgetFile() {
 
 (async () => {
   const browser = await pw[ENGINE].launch();
-  const ctx = await browser.newContext({
-    viewport: MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 860 }, ...(MOBILE ? { isMobile: true, hasTouch: true } : {}),
-    serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw",
-  });
-  // schowek w pamięci strony: ten sam w Chromium i WebKit, bez pytania o zgodę
-  await ctx.addInitScript(() => {
-    localStorage.setItem("introPlayed", "true");
-    window.__clip = ""; window.__toasts = [];
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-      writeText: async (x) => { window.__clip = String(x); },
-      readText: async () => { if (window.__deny) throw new Error("odmowa"); return window.__clip; },
-    } });
-  });
+  // Każda część w osobnym kontekście: w jednym aplikacja po zamknięciu poprzedniej strony cicho wznawia jej plik (v1.17.15),
+  // więc zamiast ekranu startowego z „Nowy arkusz” był cudzy skoroszyt i test czekał na przycisk do limitu czasu.
+  const newCtx = async () => {
+    const ctx = await browser.newContext({
+      viewport: MOBILE ? { width: 390, height: 844 } : { width: 1280, height: 860 }, ...(MOBILE ? { isMobile: true, hasTouch: true } : {}),
+      serviceWorkers: "block", locale: "pl-PL", timezoneId: "Europe/Warsaw",
+    });
+    // schowek w pamięci strony: ten sam w Chromium i WebKit, bez pytania o zgodę
+    await ctx.addInitScript(() => {
+      localStorage.setItem("introPlayed", "true");
+      window.__clip = ""; window.__toasts = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async (x) => { window.__clip = String(x); },
+        readText: async () => { if (window.__deny) throw new Error("odmowa"); return window.__clip; },
+      } });
+    });
+    return ctx;
+  };
   const errors = [];
   const start = async (file) => {
-    const page = await ctx.newPage();
+    const page = await (await newCtx()).newPage();
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(APP_URL);
     await page.evaluate(() => {
@@ -561,8 +566,8 @@ function budgetFile() {
     while (queue.length) {
       const pages = [];
       const open = async (f) => { const h = await start(f); pages.push(h.page); return h; };
-      await queue.shift()(open).catch((e) => fails.push(String(e.message).split("\n")[0]));
-      for (const p of pages) await p.close();
+      await queue.shift()(open).catch((e) => fails.push(String(e.message).replace(/\s*\n\s*/g, " | ").slice(0, 500)));
+      for (const p of pages) await p.context().close();
     }
   }));
   if (errors.length) fails.push("błędy strony: " + errors.join(" | "));

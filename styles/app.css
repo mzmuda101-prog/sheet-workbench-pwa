@@ -8295,12 +8295,13 @@ body.rp-active { overflow: hidden; }
 .rp-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .rp-swatch:disabled { opacity: 0.3; cursor: default; }
 @media (pointer: coarse) { .rp-swatch { width: 30px; height: 30px; } }
-@media (max-width: 374px) {
+/* Wąski telefon: kółka maleją, a kolory biorą z rzędu tyle, ile trzeba na pięć pól po 36 px; reszta zostaje dla „Styl” obok. */
+@media (max-width: 389px) {
   .rp-swatch { width: 24px; height: 24px; }
   .rp-look .rp-swatch::after { inset: -8px; }
+  .rp-look > .rp-accents { flex-basis: 172px; }
+  .rp-look > .rp-field:has(#rpStyle) { flex: 1 1 0; }
 }
-/* pięć pól po 36 px nie mieści się w połowie wąskiego telefonu: kolory dostają cały rząd */
-@media (max-width: 389px) { .rp-look > .rp-accents { flex-basis: 100%; } }
 
 .rp-stage {
   flex: 1;
@@ -8913,6 +8914,7 @@ p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
 .fmt-numfmt { max-width: 150px; }
 .format-ribbon.is-disabled .fmt-btn,
 .format-ribbon.is-disabled .fmt-select,
+.format-ribbon.is-disabled .fmt-split::after,
 .edit-bars.is-long-view .format-ribbon { opacity: 0.45; }
 .edit-bars.is-long-view .format-ribbon { pointer-events: none; }
 

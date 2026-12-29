@@ -583,9 +583,10 @@ const swbRibbon = (() => {
     const file = document.getElementById("rbFileBtn");
     if (file) file.textContent = tr("rbFile");
     tabs.forEach((x) => { x.textContent = tr(`rbTab_${/** @type {HTMLElement} */ (x).dataset.rtab}`); });
+    if (document.body.classList.contains("ph-on")) document.getElementById("panelToggle")?.setAttribute("aria-label", tr("phFilters"));
     syncPhTab();
     tabsList?.setAttribute("aria-label", tr("rbTabsAria"));
-    for (const [id, key] of [["undoBtn", "undoAction"], ["redoBtn", "redoAction"], ["zoomGroup", "zoomMenuZoom"]]) document.getElementById(id)?.setAttribute("aria-label", tr(key));
+    for (const [id, key] of [["undoBtn", "undoAction"], ["redoBtn", "redoAction"], ["zoomGroup", "zoomMenuZoom"], ["phBackBtn", "phBack"], ["phSheetClose", "close"]]) document.getElementById(id)?.setAttribute("aria-label", tr(key));
     document.querySelectorAll(".rb-nudge-l").forEach((b) => b.setAttribute("aria-label", tr("rbScrollLeft")));
     document.querySelectorAll(".rb-nudge-r").forEach((b) => b.setAttribute("aria-label", tr("rbScrollRight")));
     if (typeof swbRibbonClassic !== "undefined") swbRibbonClassic?.labels();

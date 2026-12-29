@@ -1189,7 +1189,8 @@ function swbMoveBlock(s, dr, dc) {
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
   for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) {
     const cell = workbook.Sheets[currentSheetName][XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
-    if (cell && (cell.f || (cell.v != null && cell.v !== "")) && swbUnderMergeRefuse(r + dr, c + dc)) return false;
+    const filled = cell && (cell.f || (cell.v != null && cell.v !== ""));
+    if ((filled || (h === 1 && w === 1)) && swbUnderMergeRefuse(r + dr, c + dc)) return false; // jedna komórka: także pusta, bo niesie format
   }
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
@@ -1483,6 +1484,17 @@ async function pasteClipboardToSelection(opts = {}) {
     const single = grid.length === 1 && grid[0].length === 1; // kopia jednej komórki
     const one = repeats && single; // jedna wartość na całe zaznaczenie
     const rowsIn = new Set(targets.map((row) => row.rowIndex0));
+    // Format na całe scalenie tylko wtedy, gdy całe leży w miejscu wklejania; wklejenie w jedną komórkę obejmuje scalenie zawsze.
+    // Wiersze ukryte filtrem w środku scalenia nie są w rowsIn, więc liczą się skrajne.
+    const rowNos = [...rowsIn];
+    const topIn = Math.min(...rowNos);
+    const bottomIn = Math.max(...rowNos);
+    const wholeAt = (/** @type {any} */ row, /** @type {number} */ col) => {
+      if (!single) return false;
+      if (h === 1 && w === 1) return true;
+      const m = (currentMerges || []).find((x) => x?.s && x.e && x.s.r === row.rowIndex0 && x.s.c === currentStartCol + col);
+      return !m || (m.s.r >= topIn && m.e.r <= bottomIn && m.e.c - currentStartCol < at.col + w);
+    };
     const formulas = []; // po wartościach: wynik liczy się od razu z wklejonych danych, a lista ma gdzie się rozlać
     targets.forEach((row, rOff) => {
       for (let cOff = 0; cOff < w; cOff++) {
@@ -1499,11 +1511,11 @@ async function pasteClipboardToSelection(opts = {}) {
           if (text) { formulas.push({ row, col, src, text }); continue; }
           asValues += 1;
         }
-        bump(writeClipCell(model, row, col, src && src.spilled && withFormat ? { ...src, val: null } : src, raw, withFormat, single));
+        bump(writeClipCell(model, row, col, src && src.spilled && withFormat ? { ...src, val: null } : src, raw, withFormat, wholeAt(row, col)));
       }
     });
     formulas.forEach(({ row, col, src, text }) => {
-      bump(writeClipFormula(row, col, src.fmt, text, single));
+      bump(writeClipFormula(row, col, src.fmt, text, wholeAt(row, col)));
     });
   });
 
