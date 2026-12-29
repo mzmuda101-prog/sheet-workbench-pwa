@@ -111,16 +111,19 @@ const swbRibbon = (() => {
     }
     window.location.reload();
   });
-  // edycja komórki (pole w komórce albo pasek formuły) → pasek formuły w miejscu Szukaj
+  // edycja komórki (pole w komórce albo pasek formuły) → pasek formuły w miejscu Szukaj;
+  // utrzymuj pasek formuły także gdy otwarte jest okno „Wstaw funkcję” (.fx-dialog).
   const EDIT_SEL = "input.cell-editor, #formulaInput, #nameBox";
   const syncEditing = () => {
     const a = document.activeElement;
     const was = document.body.classList.contains("ph-editing");
-    const now = phOn && !!a?.matches?.(EDIT_SEL);
+    const fxDlgOpen = !!document.querySelector(".fx-dialog:not([hidden])");
+    const now = phOn && (!!a?.matches?.(EDIT_SEL) || fxDlgOpen);
     syncKeyRide();
     if (now === was) return;
     document.body.classList.toggle("ph-editing", now);
   };
+  document.addEventListener("swb:fx-dialog-closed", syncEditing);
   document.addEventListener("focusin", syncEditing);
   // pasek cyfr (key-bar.js) powstaje i pokazuje się chwilę po fokusie — sprawdź jeszcze raz; dalej pilnuje obserwator
   document.addEventListener("focusin", () => setTimeout(syncKeyRide, 50));
@@ -713,6 +716,7 @@ const swbRibbon = (() => {
   const setLayout = (v) => { if (typeof swbClosePopovers === "function") swbClosePopovers(); saved.layout = v === "classic" ? "classic" : null; save("layout", saved.layout); applyLayout(); };
   function setPeek(v) {
     if (peek === v) return;
+    if (!v && typeof swbClosePopovers === "function") swbClosePopovers();
     peek = v;
     syncPrefs();
     if (v) requestAnimationFrame(() => strips.find((x) => x.key === "cmds")?.sync());

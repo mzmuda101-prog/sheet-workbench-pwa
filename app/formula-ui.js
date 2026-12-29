@@ -567,7 +567,7 @@ let swbFormulaKeepsArrow = () => false;
       sumMore?.focus();
       return;
     }
-    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !menu.contains(/** @type {Node} */ (document.activeElement))) {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sumMore && (document.activeElement === sumMore || sumMore.contains(/** @type {Node} */ (document.activeElement)))) {
       const items = /** @type {HTMLElement[]} */ (Array.from(menu.querySelectorAll('[role="menuitem"]')));
       if (!items.length) return;
       e.preventDefault();
@@ -599,13 +599,14 @@ let swbFormulaKeepsArrow = () => false;
     if (dlg.hidden) return;
     dlg.hidden = true;
     if (fxBtn) fxBtn.setAttribute("aria-expanded", "false");
-    if (focusBack && fxBtn) fxBtn.focus();
+    if (focusBack && fxBtn && fxBtn.offsetParent !== null) fxBtn.focus();
+    document.dispatchEvent(new CustomEvent("swb:fx-dialog-closed"));
   }
   function placeDlg() {
-    if (!fxBtn) return false;
     if (typeof swbPlacePopover === "function") {
-      return swbPlacePopover(dlg, fxBtn, { align: "left", maxWidth: 420, minHeight: 180, onClose: () => closeDlg(false) });
+      return swbPlacePopover(dlg, fxBtn, { align: "left", maxWidth: 420, minHeight: 180, fallbackCenter: true, onClose: () => closeDlg(false) });
     }
+    if (!fxBtn) return false;
     const r = fxBtn.getBoundingClientRect();
     const w = Math.min(420, window.innerWidth - 16);
     dlg.style.width = `${w}px`;
@@ -721,9 +722,16 @@ let swbFormulaKeepsArrow = () => false;
     if (!placeDlg()) return;
     if (!matchMedia("(pointer: coarse)").matches) search.focus();
   });
-  // Esc na document w fazie capture — zamyka okno także na dotyku (bez fokusu w polu szukania) i po kliku w nagłówek
+  // Esc na document w fazie capture — zamyka okno także na dotyku (bez fokusu w polu szukania) i po kliku w nagłówek,
+  // ale ustępuje pierwszeństwa Palecie poleceń i oknom modalnym otwartym wyżej.
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !dlg.hidden) { e.preventDefault(); e.stopPropagation(); closeDlg(true); }
+    if (e.key !== "Escape" || dlg.hidden) return;
+    const cp = document.getElementById("cmdPaletteBackdrop");
+    if (cp && !cp.hidden) return;
+    if (document.querySelector(".modal:not(.hidden)")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeDlg(true);
   }, true);
   document.addEventListener("pointerdown", (e) => {
     if (!dlg.hidden && !dlg.contains(/** @type {Node} */ (e.target)) && e.target !== fxBtn && !fxBtn?.contains(/** @type {Node} */ (e.target))) closeDlg(false);
@@ -731,4 +739,5 @@ let swbFormulaKeepsArrow = () => false;
   const repositionDlg = () => { if (!dlg.hidden) placeDlg(); };
   window.addEventListener("resize", repositionDlg, { passive: true });
   window.visualViewport?.addEventListener("resize", repositionDlg, { passive: true });
+  document.addEventListener("swb:close-popovers", () => closeDlg(false));
 })();

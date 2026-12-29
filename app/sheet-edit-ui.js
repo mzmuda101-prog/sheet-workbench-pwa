@@ -112,7 +112,11 @@ var sheetEditUi = (() => {
       b.setAttribute("aria-pressed", String(on));
     });
     placeModePill(changed);
-    if (next === "view") stopPainter();
+    if (next === "view") {
+      stopPainter();
+      closePop(false);
+      if (typeof swbClosePopovers === "function") swbClosePopovers();
+    }
     sync();
     // pusty arkusz: siatka do wpisywania tylko w Edycji (table.js) — po zmianie trybu przerysuj
     if (changed && typeof baseRows !== "undefined" && !baseRows.length && typeof workbook !== "undefined" && workbook && typeof renderActiveTable === "function") renderActiveTable();
@@ -368,11 +372,13 @@ var sheetEditUi = (() => {
     b.className = "fmt-pop-swatch";
     b.style.background = `#${hex}`;
     b.dataset.color = hex;
-    b.setAttribute("aria-label", `#${hex}`);
     const names = typeof CFMT_PALETTE_NAMES !== "undefined" ? CFMT_PALETTE_NAMES[hex] : null;
+    const namePl = names ? `${names[0]} (#${hex})` : `#${hex}`;
+    const nameEn = names ? `${names[1]} (#${hex})` : `#${hex}`;
+    b.setAttribute("aria-label", typeof currentLang === "string" && currentLang === "en" ? nameEn : namePl);
     b.setAttribute("data-hint", "");
-    b.dataset.hintPl = names ? `${names[0]} (#${hex})` : `#${hex}`;
-    b.dataset.hintEn = names ? `${names[1]} (#${hex})` : `#${hex}`;
+    b.dataset.hintPl = namePl;
+    b.dataset.hintEn = nameEn;
     b.addEventListener("click", () => onPick(hex));
     return b;
   }
@@ -520,7 +526,7 @@ var sheetEditUi = (() => {
   document.addEventListener("keydown", (e) => {
     if (pop.hidden) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(true); return; }
-    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !pop.contains(/** @type {Node} */ (document.activeElement))) {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && popAnchor && (document.activeElement === popAnchor || popAnchor.contains(/** @type {Node} */ (document.activeElement)))) {
       const items = /** @type {HTMLElement[]} */ (Array.from(pop.querySelectorAll("button, input")));
       if (!items.length) return;
       e.preventDefault();
