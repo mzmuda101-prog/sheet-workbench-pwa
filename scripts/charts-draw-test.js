@@ -7,7 +7,8 @@
 // 5. bardzo dużo wierszy albo zakres sięgający daleko za dane zawiesza rysowanie,
 // 6. gęsta linia znika (ścieżka bez „M”) albo rysuje się przez przerwę w danych,
 // 7. oś dat pokazuje „46 tys.”, a oś procentów „0,5” zamiast „50%”,
-// 8. zakres z kawałków bierze wiersze spomiędzy nich albo jest dłuższy, niż Excel umie odczytać.
+// 8. zakres z kawałków bierze wiersze spomiędzy nich albo jest dłuższy, niż Excel umie odczytać,
+// 9. punktowy z odwróconą osią X rysuje się od lewej, a jego podpisy albo trafienie palcem idą w drugą stronę niż punkty.
 // Wyrocznia Excela (Mac 16, 2026-12-28; pamięć wykresu zapisana przez Excela): 10, „tekst”, pusta, =1/0, =NA(), -8, „12,5” (tekst), PRAWDA, 12
 //   → 10, 0, brak punktu, 0, #N/A, -8, 0, 1, 12.
 // Wyrocznia Excela (2026-12-29): zakres z kawałków do 7281 znaków czyta cały; przy 8321 po cichu zostawia jeden punkt ={"="}.
@@ -129,6 +130,14 @@ check("odczyt: pełna etykieta i wartość z komórki", wait.say(0).label === "B
 check("trafienie: środek pierwszej i ostatniej kolumny", wait.hit(wait.spot(0).x, 50) === 0 && wait.hit(wait.spot(23).x, 50) === 23);
 const flip = draw(chartOf(make("bar", rect(0, 0, 9, 1), b), "bar"), b);
 check("słupki poziome od dołu, jak w Excelu", flip.spot(0).y > flip.spot(8).y, [flip.spot(0), flip.spot(8)]);
+{
+  const chart = chartOf(make("scatter", rect(0, 0, 2, 2), xy), "scatter", { legend: false });
+  const plain = draw(chart, xy), back = draw({ ...chart, flipCat: true }, xy);
+  const labels = (out) => [...out.svg.matchAll(/<text x="([\d.]+)"[^>]*text-anchor="middle"[^>]*>([^<]*)</g)].map((q) => [Number(q[1]), Number(q[2].replace(/\s/g, "").replace(",", "."))]).sort((p, q) => p[0] - q[0]).map((q) => q[1]);
+  const up = labels(plain), down = labels(back);
+  check("punktowy z odwróconą osią X: punkty i podpisy od prawej", plain.spot(0).x < plain.spot(1).x && back.spot(0).x > back.spot(1).x && up.length > 1 && same(down, [...up].reverse()), [back.spot(0), back.spot(1), up, down]);
+  check("punktowy z odwróconą osią X: trafienie w ten sam punkt", [0, 1].every((k) => back.hit(back.spot(k).x, back.spot(k).y) === k) && back.say(0).label === plain.say(0).label);
+}
 check("bez liczb: pusty wykres zamiast błędu", draw(chartOf({ series: [{ ...s.series[0], val: { f: null, pts: [null, "#N/A"] } }] }, "col"), b).empty === true);
 check("oś: okrągłe liczby i zero", same(D.scale(0, 97, 5), { lo: 0, hi: 100, step: 20 }) && same(D.scale(-8, 12, 5), { lo: -10, hi: 15, step: 5 }), [D.scale(0, 97, 5), D.scale(-8, 12, 5)]);
 const lum = (h) => { const f = (i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(1) + 0.7152 * f(3) + 0.0722 * f(5); };

@@ -447,7 +447,7 @@ const swbChartsDraw = (() => {
         every = Math.ceil(16 / Math.max(0.001, (H - top - bottom) / n));
       } else {
         left = vtW + 8;
-        if (xy) right = Math.max(8, measure(xt.texts[xt.texts.length - 1]) / 2 + 2);
+        if (xy) right = Math.max(8, measure(xt.texts[chart.flipCat ? 0 : xt.texts.length - 1]) / 2 + 2);
         else {
           const step = (W - left - right) / n;
           if (labelMax + 8 > step) {
@@ -478,7 +478,7 @@ const swbChartsDraw = (() => {
         if (flat) { line(vx(v), top, vx(v), top + ph, strong ? o.muted : o.grid); text(vx(v), top + ph + 16, vt.texts[i], "middle"); }
         else { line(left, vy(v), left + pw, vy(v), strong ? o.muted : o.grid); text(left - 6, vy(v) + 4, vt.texts[i], "end"); }
       });
-      const xx = (/** @type {number} */ v) => left + pw * Math.min(1, Math.max(0, (v - xScale.lo) / (xScale.hi - xScale.lo)));
+      const xx = (/** @type {number} */ v) => { const t = Math.min(1, Math.max(0, (v - xScale.lo) / (xScale.hi - xScale.lo))); return left + pw * (chart.flipCat ? 1 - t : t); };
       if (xy) xt.list.forEach((v, i) => text(Math.max(measure(xt.texts[i]) / 2, xx(v)), top + ph + 16, xt.texts[i], "middle"));
       else for (let i = 0; i < n; i += every) {
         if (!cats[i]) continue;

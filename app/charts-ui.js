@@ -45,7 +45,8 @@ const swbChartsUi = (() => {
   const icon = (name, size = 16) => el("span", { innerHTML: `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[name]}</svg>` }).firstChild;
   const byId = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
   const isDark = () => document.documentElement.dataset.theme === "dark";
-  const isVisible = () => !!panel?.open && isSidebarOpen();
+  // przy wstążce szyna pokazuje jeden panel, a pozostałe zostają „open”
+  const isVisible = () => !!panel?.open && isSidebarOpen() && (!document.documentElement.classList.contains("rb-pane") || panel.classList.contains("rb-pane-on"));
 
   // ── komórki ──────────────────────────────────────────────────────────────────
   /** Komórki otwartego skoroszytu tak, jak widać je w tabeli. */
@@ -56,9 +57,12 @@ const swbChartsUi = (() => {
     const letters = (/** @type {number} */ c) => (cols[c] ||= enc.encode_col(c));
     const filter = typeof fcFilter !== "undefined" && fcFilter.wb === workbook ? fcFilter.rows : null;
     const shift = fcIs1904() ? 1462 : 0;
+    /** Nazwa z formuły jak w pliku: Excel nie rozróżnia w niej wielkości liter. @type {Map<string, string>} */
+    const real = new Map((workbook?.SheetNames || []).map((/** @type {string} */ s) => [s.toLowerCase(), s]));
+    const sheetOf = (/** @type {string} */ s) => (workbook?.Sheets[s] ? s : real.get(s.toLowerCase()) ?? s);
     return {
       cell: (/** @type {string} */ sheet, /** @type {number} */ r, /** @type {number} */ c) => {
-        const x = workbook?.Sheets[sheet]?.[letters(c) + (r + 1)];
+        const x = workbook?.Sheets[sheetOf(sheet)]?.[letters(c) + (r + 1)];
         if (!x || x.v == null || x.v === "") return null;
         const date = x.v instanceof Date;
         const num = date ? swbSerialFromDate(x.v) - shift : typeof x.v === "number" ? x.v : x.v === true ? 1 : 0;
@@ -71,14 +75,14 @@ const swbChartsUi = (() => {
         } };
       },
       size: (/** @type {string} */ sheet) => {
-        const ws = workbook?.Sheets[sheet];
+        const ws = workbook?.Sheets[sheetOf(sheet)];
         if (!ws) return null;
         const g = enc.decode_range(ws["!ref"] || "A1");
         return { rows: g.e.r + 1, cols: g.e.c + 1 };
       },
       hidden: (/** @type {string} */ sheet, /** @type {number} */ r, /** @type {number} */ c) => {
-        const ws = workbook?.Sheets[sheet];
-        return !!(ws?.["!rows"]?.[r]?.hidden || ws?.["!cols"]?.[c]?.hidden || filter?.get(sheet)?.has(r));
+        const ws = workbook?.Sheets[sheetOf(sheet)];
+        return !!(ws?.["!rows"]?.[r]?.hidden || ws?.["!cols"]?.[c]?.hidden || filter?.get(sheetOf(sheet))?.has(r));
       },
       name: (/** @type {string} */ name, /** @type {string} */ sheet) => {
         const same = (workbook?.Workbook?.Names || []).filter((/** @type {any} */ n) => String(n.Name).toLowerCase() === name.toLowerCase());
@@ -334,7 +338,7 @@ const swbChartsUi = (() => {
     const turn = () => { fit(); draw(v); };
     fit();
     addEventListener("resize", turn);
-    await appDialog({ title: chartName(c), content: el("div", {}, v.plot, v.read), className: "ch-dialog", actions: [{ label: t("close"), value: true, kind: "secondary" }] });
+    await appDialog({ title: chartName(c), content: el("div", {}, v.plot, v.read), className: "ch-dialog", actions: [] });
     removeEventListener("resize", turn);
     sizes.unobserve(v.plot);
     full = null;

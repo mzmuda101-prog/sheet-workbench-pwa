@@ -259,6 +259,19 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   ok("palec albo myszka czyta wartość", (await page.textContent(".ch-dialog .ch-read")).includes("Kwota:"), await page.textContent(".ch-dialog .ch-read"));
   await tap(".ch-dialog .modal-close");
   await page.waitForSelector(".ch-dialog", { state: "detached" });
+  if (!TOUCH) {
+    const at = () => page.evaluate(() => { const a = document.activeElement; return [!!a.closest(".ch-dialog"), a.className]; });
+    await page.focus("#chList > li:nth-child(1) .cf-full");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".ch-dialog .ch-plot svg");
+    await frames();
+    const first = await at();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".ch-dialog", { state: "detached", timeout: 3000 }).catch(() => {});
+    const left = await page.$(".ch-dialog");
+    if (left) await page.keyboard.press("Escape");
+    ok("pełny ekran z klawiatury: fokus na krzyżyku, Enter zamyka i fokus wraca na przycisk", first[0] && first[1] === "modal-close" && !left && /cf-full/.test((await at())[1]), [first, !!left, await at()]);
+  }
   await page.evaluate(() => { window.__appDialogMode = "accept"; });
   ok("po pełnym ekranie wracam do panelu wykresów", await page.evaluate(() => isSidebarOpen()), null);
   await page.evaluate(() => { document.documentElement.removeAttribute("data-theme"); });
@@ -382,10 +395,45 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   const cell = (await page.textContent('#dataTable tr[data-row-key="wide:1"] td[data-col-index="0"]')).trim();
   ok("plik 1904: odczyt punktu to data z komórki", /^1 stycz\S+ 2026$/.test(cell) && (await readAt(1, 0)).startsWith(cell), [cell, await readAt(1, 0)]);
 
-  // ── 17. nieczytelne wykresy: bez formularza ──
+  // ── 17. nazwa arkusza innymi literami i nazwy zakresów: globalna przed lokalną (Excel woli lokalną) ──
+  const mixedCase = F.COLUMN.replace(/<c:f>[^<]*<\/c:f>/g, (f) => f.replace("Dane!", "dANE!"));
+  const local = mixedCase.replace(/(<c:val>.*?<c:f>)[^<]*/, "$1dane!Metric");
+  const cased = await JSZip.loadAsync(await F.book({ tail: '<drawing r:id="rId1"/>', charts: [mixedCase, local], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1) + F.frame("xdr:", 3, "rId2", 20)) }));
+  cased.file("xl/workbook.xml", (await cased.file("xl/workbook.xml").async("string")).replace("</sheets>", '</sheets><definedNames><definedName name="Metric">Drugi!$C$2:$C$5</definedName><definedName name="Metric" localSheetId="0">Dane!$B$2:$B$5</definedName></definedNames>'));
+  await load("litery.xlsx", await cased.generateAsync({ type: "nodebuffer" }));
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card");
+  await page.evaluate(() => updateSheetCell(1, 1, { value: 4321, type: "number" }));
+  await frames();
+  ok("„dANE!” to arkusz „Dane”: wykres idzie za komórką", /4\s?321/.test(await readAt(1, 0)), await readAt(1, 0));
+  ok("nazwa lokalna przed globalną, także gdy globalna stoi pierwsza", /4\s?321/.test(await readAt(2, 0)), await readAt(2, 0));
+
+  // ── 18. inny panel boczny na wierzchu: wykresy nic nie liczą, po powrocie są aktualne ──
+  const show = (id) => page.evaluate((x) => swbRail.show([x]), id);
+  const drawsAfter = (value) => page.evaluate(async (v) => {
+    const { resolve, suggest } = swbChartsDraw;
+    let n = 0;
+    swbChartsDraw.resolve = (...a) => { n++; return resolve(...a); };
+    swbChartsDraw.suggest = (...a) => { n++; return suggest(...a); };
+    updateSheetCell(1, 1, { value: v, type: "number" });
+    await new Promise((r) => setTimeout(r, 200));
+    Object.assign(swbChartsDraw, { resolve, suggest });
+    return n;
+  }, value);
+  await newForm();
+  const seenDraws = await drawsAfter(5000);
+  await show("panel-sort-workbench");
+  await page.waitForTimeout(400);
+  const hiddenDraws = await drawsAfter(9876);
+  await show("panel-charts");
+  await page.waitForTimeout(400);
+  ok("wykresy pod innym panelem nic nie liczą", seenDraws > 0 && hiddenDraws === 0, [seenDraws, hiddenDraws]);
+  ok("po powrocie do wykresów widać nowe liczby", /9\s?876/.test(await readAt(1, 0)), await readAt(1, 0));
+
+  // ── 19. nieczytelne wykresy: bez formularza ──
   await page.evaluate(() => { swbChartsFile._real = swbChartsFile.read; swbChartsFile.read = async () => { throw new Error("test"); }; });
   await load("kwoty2.xlsx", buffer);
-  await page.evaluate(() => { setSidebarOpen(true); });
+  await show("panel-charts");
   await page.waitForSelector("#chReadFail");
   ok("nie udało się odczytać: samo zdanie, bez „Nowy wykres”", !(await page.$("#chForm")) && !(await page.$("#chNew")), null);
   await page.evaluate(() => { swbChartsFile.read = swbChartsFile._real; });

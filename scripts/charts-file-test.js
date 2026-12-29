@@ -8,7 +8,8 @@
 // 5. tytuł albo nazwa arkusza z &, <, ", ' psuje plik,
 // 6. seria z samych #N/D albo pustych daje <c:val> z tekstem (schemat dopuszcza tylko liczby),
 // 7. usunięcie kasuje część, z której korzysta coś innego (tło arkusza), także przy innej wielkości liter w ścieżce,
-// 8. komentarz albo instrukcja XML po </worksheet> psuje arkusz; tytuł zostaje drugi raz poza wykresem (opis w rysunku).
+// 8. komentarz albo instrukcja XML po </worksheet> psuje arkusz; tytuł zostaje drugi raz poza wykresem (opis w rysunku),
+// 9. po usunięciu jednej z dwóch ramek tego samego wykresu (ten sam rId) druga zostaje bez wykresu.
 // Wyrocznia Excela (2026-12-29): <c:scatterStyle> marker, line i lineMarker dają ten sam wykres z liniami i punktami, decyduje wygląd serii.
 const fs = require("fs");
 const os = require("os");
@@ -199,6 +200,20 @@ const order = (xml) => { const at = ORDER.map((n) => xml.search(new RegExp(`<(?:
   check("arkusz bez zakończenia: odmowa zamiast zapisu w złe miejsce", !!(await C.apply(cutOff, { sheet: "Dane", add: F.chart("col") }).then(() => null, (e) => e.message)));
   const titled = await partsOf(await edit(books["czysty"], { sheet: "Dane", add: { ...F.chart("col"), title: { text: "Wyniki Jan Kowalski" } } }));
   check("tytuł stoi tylko w części wykresu", same(Object.keys(titled).filter((p) => titled[p].includes("Kowalski")), ["xl/charts/chart1.xml"]), Object.keys(titled).filter((p) => titled[p].includes("Kowalski")));
+
+  // ── 9: dwie ramki, jeden wykres ──
+  const twins = await F.book({ tail: '<drawing r:id="rId1"/>', charts: [F.COLUMN], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1) + F.frame("xdr:", 3, "rId1", 20)) });
+  const removeOne = { sheet: "Dane", remove: { path: "xl/charts/chart1.xml" } };
+  for (const via of ["JSZip", "WASM"]) {
+    let one;
+    if (via === "JSZip") one = await edit(twins, removeOne);
+    else { const proxy = await wasm.createWasmZipProxy(twins); await C.apply(proxy, removeOne); one = await proxy.commit(); await proxy.close(); }
+    const p = await partsOf(one), list = await read(one);
+    check(`dwie ramki tego samego wykresu (${via}): druga dalej go pokazuje`, list.length === 1 && list[0].kind === "col" && list[0].at.r1 === 20 && !broken(p).length, [list, broken(p)]);
+    files.push([`dwie ramki (${via})`, twins, one]);
+    const zero = await partsOf(await edit(one, removeOne));
+    check(`dwie ramki tego samego wykresu (${via}): po drugiej nie zostaje nic`, !Object.keys(zero).some((k) => /charts|drawings/.test(k)) && !broken(zero).length, [Object.keys(zero), broken(zero)]);
+  }
 
   // ── odczyt: brak <c:ptCount>, brak części ──
   const noCount = C._describe(F.space(F.plot(F.bars("col", F.ser(0, "B").replace("$B$5</c:f>", "$B$5</c:f><c:numCache><c:pt idx=\"0\"><c:v>4</c:v></c:pt><c:pt idx=\"2\"><c:v>6</c:v></c:pt></c:numCache>"), 1, 2) + F.axes(1, 2))));

@@ -344,7 +344,8 @@ const swbChartsFile = (() => {
     const left = splice(at.drawing, [{ start: anchor.start, end: anchor.end, text: "" }]);
     if (anchorsOf(left).length) {
       write(zip, at.part, left);
-      await dropRel(zip, at.part, rel.id);
+      // skopiowana ramka bywa zapisana z tym samym rId: wtedy relacja i wykres należą dalej do niej
+      if (!all(parse(left), "chart").some((/** @type {Node} */ c) => relId(c.tag) === rel.id)) await dropRel(zip, at.part, rel.id);
     } else { // ostatni obiekt: Excel też nie zostawia pustego rysunku
       write(zip, at.path, splice(at.xml, [{ start: at.node.start, end: at.node.end, text: "" }]));
       await dropRel(zip, at.path, at.rel.id);
