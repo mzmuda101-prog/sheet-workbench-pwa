@@ -91,7 +91,7 @@ const swbCfRules = (() => {
   const sigOf = (/** @type {{ type: string, priority: number, operator: string, formulas: string[] }} */ r) => JSON.stringify([r.type, r.priority, r.operator, r.formulas]);
 
   // ── co mówi reguła ───────────────────────────────────────────────────────────
-  // values: liczby, tekst albo PRAWDA/FAŁSZ. null = reguła, której panel nie umie zmienić („z Excela”).
+  // values: liczby, tekst, PRAWDA/FAŁSZ albo daty „2026-12-29” (rodzaje z DATES). null = reguła, której panel nie umie zmienić („z Excela”).
   const NUM = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?$/i;
   function literal(/** @type {string | undefined} */ f) {
     const s = String(f ?? "").trim();
@@ -103,10 +103,62 @@ const swbCfRules = (() => {
   const toFormula = (/** @type {number | string | boolean} */ v) => (typeof v === "string" ? `"${v.replace(/"/g, '""')}"` : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v).replace("e", "E"));
   const searchFormula = (/** @type {string} */ text, /** @type {string} */ cell) => `NOT(ISERROR(SEARCH(${toFormula(text)},${cell})))`;
   const CELL_IS = { greaterThan: "gt", lessThan: "lt", between: "between", equal: "eq" };
+  // Okresy Excela (timePeriod) z formułami, jakie sam zapisuje. Tydzień od niedzieli.
+  /** @type {Record<string, (c: string) => string>} */
+  const PERIODS = {
+    today: (c) => `FLOOR(${c},1)=TODAY()`,
+    yesterday: (c) => `FLOOR(${c},1)=TODAY()-1`,
+    tomorrow: (c) => `FLOOR(${c},1)=TODAY()+1`,
+    last7Days: (c) => `AND(TODAY()-FLOOR(${c},1)<=6,FLOOR(${c},1)<=TODAY())`,
+    lastWeek: (c) => `AND(TODAY()-ROUNDDOWN(${c},0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(${c},0)<(WEEKDAY(TODAY())+7))`,
+    thisWeek: (c) => `AND(TODAY()-ROUNDDOWN(${c},0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(${c},0)-TODAY()<=7-WEEKDAY(TODAY()))`,
+    nextWeek: (c) => `AND(ROUNDDOWN(${c},0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(${c},0)-TODAY()<=(14-WEEKDAY(TODAY())))`,
+    lastMonth: (c) => `AND(MONTH(${c})=MONTH(EDATE(TODAY(),0-1)),YEAR(${c})=YEAR(EDATE(TODAY(),0-1)))`,
+    thisMonth: (c) => `AND(MONTH(${c})=MONTH(TODAY()),YEAR(${c})=YEAR(TODAY()))`,
+    nextMonth: (c) => `AND(MONTH(${c})=MONTH(EDATE(TODAY(),0+1)),YEAR(${c})=YEAR(EDATE(TODAY(),0+1)))`,
+  };
+  // Data w regule to DATE(r,m,d), a nie numer dnia: znaczy to samo w plikach z datami od 1900 i od 1904 i da się ją przeczytać w Excelu.
+  const dateFormula = (/** @type {string} */ iso) => `DATE(${iso.split("-").map(Number).join(",")})`;
+  // Warunki na dacie w komórce c. Puste i teksty odpadają (dla Excela pusta jest „przed” każdą datą, a tekst „po”), godzina nie zmienia dnia.
+  /** @type {Record<string, (c: string, a: string, b: string) => string>} */
+  const DATES = {
+    before: (c, a) => `AND(ISNUMBER(${c}),${c}<${dateFormula(a)})`,
+    after: (c, a) => `AND(ISNUMBER(${c}),${c}>=${dateFormula(a)}+1)`,
+    dbetween: (c, a, b) => `AND(ISNUMBER(${c}),${c}>=${dateFormula(a)},${c}<${dateFormula(b)}+1)`,
+    on: (c, a) => `AND(ISNUMBER(${c}),INT(${c})=${dateFormula(a)})`,
+    past: (c) => `AND(ISNUMBER(${c}),${c}<TODAY())`,
+  };
+  const DATE_VALUES = { before: 1, after: 1, dbetween: 2, on: 1 };
+  /** Ile wartości ma rodzaj reguły i czy to daty („2026-12-29”). */
+  const needs = (/** @type {string} */ kind) => ({ dates: !!DATE_VALUES[kind], count: DATE_VALUES[kind] ?? (kind === "between" ? 2 : /^(?:gt|lt|eq|contains)$/.test(kind) ? 1 : 0) });
+  /** Warunek jako formuła. @param {string} kind @param {any[]} v @param {string} c komórka, np. „D2” */
+  function condition(kind, v, c) {
+    if (DATES[kind]) return DATES[kind](c, v[0], v[1]);
+    return PERIODS[kind](c);
+  }
+  // Wartości wyczytane z formuły po kolei; czy to naprawdę ta reguła, rozstrzyga złożenie jej z powrotem.
+  function valuesIn(/** @type {string} */ f) {
+    return [...f.matchAll(/"(?:[^"]|"")*"|DATE\((\d+),(\d+),(\d+)\)/g)]
+      .map((m) => (m[1] ? `${m[1].padStart(4, "0")}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : literal(m[0])));
+  }
+  function describeFormula(/** @type {any} */ r) {
+    const f = String(r.formulas[0] ?? "");
+    if (!r.ranges?.length) return null;
+    const cell = anchorOf(sqrefOf(r.ranges));
+    /** @type {any[]} */
+    const found = valuesIn(f);
+    for (const kind of Object.keys(DATES)) {
+      const values = found.slice(0, needs(kind).count);
+      if (values.length === needs(kind).count && values.every((v) => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v)) && condition(kind, values, cell) === f) return { kind, values };
+    }
+    return null;
+  }
   /** @param {any} r reguła z parseSheetCF albo o tych samych polach @returns {{ kind: string, values: (number | string | boolean)[] } | null} */
   function describe(r) {
     if (r.x14 || r.pivot || r.link) return null;
     if (r.type === "duplicateValues") return { kind: "dup", values: [] };
+    if (r.type === "timePeriod") return PERIODS[r.timePeriod] ? { kind: r.timePeriod, values: [] } : null;
+    if (r.type === "expression") return describeFormula(r);
     if (r.type === "cellIs") {
       const kind = CELL_IS[r.operator];
       const values = r.formulas.slice(0, kind === "between" ? 2 : 1).map(literal);
@@ -133,6 +185,8 @@ const swbCfRules = (() => {
     const head = (/** @type {string} */ type) => `<${p}cfRule type="${type}"${dxfId == null ? "" : ` dxfId="${dxfId}"`} priority="${priority}"${stop ? ' stopIfTrue="1"' : ""}`;
     const f = (/** @type {string} */ text) => `<${p}formula>${escText(text)}</${p}formula>`;
     if (kind === "dup") return `${head("duplicateValues")}/>`;
+    if (PERIODS[kind]) return `${head("timePeriod")} timePeriod="${kind}">${f(condition(kind, values, anchor))}</${p}cfRule>`;
+    if (DATES[kind]) return `${head("expression")}>${f(condition(kind, values, anchor))}</${p}cfRule>`;
     if (kind === "contains") return `${head("containsText")} operator="containsText" text="${escAttr(values[0])}">${f(searchFormula(values[0], anchor))}</${p}cfRule>`;
     const operator = Object.keys(CELL_IS).find((k) => CELL_IS[k] === kind);
     return `${head("cellIs")} operator="${operator}">${values.map((/** @type {any} */ v) => f(toFormula(v))).join("")}</${p}cfRule>`;
@@ -270,7 +324,7 @@ const swbCfRules = (() => {
   }
 
   // xml: czytnik XML z pozycjami w tekście, z niego korzystają też wykresy (charts-file.js)
-  return { STYLES, apply, describe, sigOf, sqrefOf, xml: { parse, all, attr, splice, textOf }, _sheetTree: sheetTree, _parse: parse };
+  return { STYLES, PERIODS, needs, apply, describe, sigOf, sqrefOf, xml: { parse, all, attr, splice, textOf }, _sheetTree: sheetTree, _parse: parse };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbCfRules;

@@ -32,6 +32,7 @@ const app = vm.createContext({ console, DOMParser, XLSX: { utils: { decode_range
 vm.runInContext(fs.readFileSync(path.join(root, "app", "conditional-formatting.js"), "utf8"), app);
 const appRules = (xml) => app.parseSheetCF(xml, null).flatMap((b) => b.rules.map((r) => ({ ...r, ranges: b.ranges })));
 
+const PERIODS = require("./cf-dates-excel.json").rules.filter((r) => r.name.startsWith("tp:"));
 let seed = Number(process.env.SEED || 20261228);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 const int = (n) => Math.floor(rnd() * n);
@@ -112,11 +113,23 @@ const byPri = (rules) => rules.map((r, i) => ({ r, i })).filter(({ r }) => r.pri
 const dxfsOf = (xml) => { const m = xml.match(/<dxfs\b([^>]*?)(?:\/>|>([\s\S]*?)<\/dxfs>)/); return { count: m ? Number((m[1].match(/count="(\d+)"/) || [])[1]) : null, list: m && m[2] ? m[2].match(/<dxf>[\s\S]*?<\/dxf>/g) || [] : [], rest: m ? xml.replace(m[0], "") : xml }; };
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+const DAYS = ["2026-12-29", "2027-01-02", "1950-06-30", "2028-02-29"];
+const day = (iso) => `DATE(${Number(iso.slice(0, 4))},${Number(iso.slice(5, 7))},${Number(iso.slice(8))})`;
 const TEXTS = ["pilne", "a & b", 'z "cudzysłowem"', "<b>", "O'Neil", "żółć $1 $&", "x > y"];
 function randomRule() {
-  const kind = pick(["gt", "lt", "between", "eq", "eqText", "contains", "dup"]);
+  const kind = pick(["gt", "lt", "between", "eq", "eqText", "contains", "dup", "before", "after", "dbetween", "on", "past", "period"]);
   const num = () => pick([0, 5, -3, 12.5, 1000000, 0.1]);
   const text = pick(TEXTS);
+  const [d1, d2] = [pick(DAYS), pick(DAYS)];
+  const dated = {
+    before: (at) => `AND(ISNUMBER(${at}),${at}<${day(d1)})`, after: (at) => `AND(ISNUMBER(${at}),${at}>=${day(d1)}+1)`, on: (at) => `AND(ISNUMBER(${at}),INT(${at})=${day(d1)})`,
+    dbetween: (at) => `AND(ISNUMBER(${at}),${at}>=${day(d1)},${at}<${day(d2)}+1)`, past: (at) => `AND(ISNUMBER(${at}),${at}<TODAY())`,
+  }[kind];
+  if (dated) return { kind, values: kind === "past" ? [] : kind === "dbetween" ? [d1, d2] : [d1], expect: (p, at) => ["expression", [dated(at)]] };
+  if (kind === "period") { // wzory okresów porównane z Excelem w scripts/cf-dates-excel.json
+    const tp = pick(PERIODS);
+    return { kind: tp.name.slice(3), values: [], period: tp.name.slice(3), expect: (p, at) => ["timePeriod", [tp.f[0].replace(/@/g, at)]] };
+  }
   if (kind === "dup") return { kind, values: [], expect: (p) => ["duplicateValues", []] };
   if (kind === "contains") return { kind, values: [text], text, expect: (p, at) => ["containsText", [`NOT(ISERROR(SEARCH("${text.replace(/"/g, '""')}",${at})))`]] };
   if (kind === "eqText") return { kind: "eq", values: [text], expect: () => ["cellIs", [`"${text.replace(/"/g, '""')}"`]] };
@@ -171,7 +184,7 @@ async function randomChange(n, keep) {
   const at = target ? was.rules[target.pos] : null;
   const others = was.rules.filter((r, i) => i !== target?.pos && !(op === "remove" && target.link && !target.x14 && r.x14 && r.xml.includes(target.link)));
   const fresh = now.rules.slice();
-  for (const o of others) { const i = fresh.findIndex((r) => key(r) === key(o)); if (i < 0) return bad(`zmieniona cudza reguła ${key(o)}`); fresh.splice(i, 1); }
+  for (const o of others) { const twin = fresh.findIndex((r) => key(r) === key(o) && r.pri === o.pri); const i = twin >= 0 ? twin : fresh.findIndex((r) => key(r) === key(o)); if (i < 0) return bad(`zmieniona cudza reguła ${key(o)}`); fresh.splice(i, 1); }
   if (fresh.length !== (op === "remove" ? 0 : 1)) return bad("zła liczba reguł");
   const mine = fresh[0];
   const order = byPri(now.rules).filter((k) => !mine || k !== key(mine));
@@ -187,7 +200,7 @@ async function randomChange(n, keep) {
   const cells = wantSq.split(" ").map(range);
   const corner = toRef({ s: { r: Math.min(...cells.map((g) => g.s.r)), c: Math.min(...cells.map((g) => g.s.c)) }, e: { r: Math.min(...cells.map((g) => g.s.r)), c: Math.min(...cells.map((g) => g.s.c)) } });
   const [type, formulas] = rule.expect(null, corner);
-  if (back.type !== type || back.formulas.join("|") !== formulas.join("|") || (rule.text && back.text !== rule.text)) return bad(`treść ${mine.xml}`);
+  if (back.type !== type || back.formulas.join("|") !== formulas.join("|") || (rule.text && back.text !== rule.text) || back.timePeriod !== (rule.period || "")) return bad(`treść ${mine.xml}`);
   if (formulas.some((f) => !mine.xml.includes(`formula>${esc(f)}<`))) return bad("zły zapis formuły");
   const said = C.describe(back);
   if (!said || said.kind !== rule.kind || JSON.stringify(said.values) !== JSON.stringify(rule.values)) return bad(`panel czyta ${JSON.stringify(said)}`);
@@ -206,7 +219,7 @@ const thrown = async (fn) => { try { await fn(); return ""; } catch (e) { return
   const RUNS = Number(process.env.RUNS || 600);
   const kept = [];
   let good = 0;
-  for (let n = 0; n < RUNS; n++) if (await randomChange(n, n < 24 ? kept : null).catch((e) => { if (failed++ < 6) console.log(`✗ przebieg ${n}: ${e.stack}`); return false; })) good++;
+  for (let n = 0; n < RUNS; n++) if (await randomChange(n, n < 40 ? kept : null).catch((e) => { if (failed++ < 6) console.log(`✗ przebieg ${n}: ${e.stack}`); return false; })) good++;
   check(`${RUNS} losowych plików: dodana, zmieniona albo usunięta jedna reguła, reszta bez zmian`, good === RUNS, `${RUNS - good} złych`);
 
   // pasek danych: druga połowa w <extLst> znika razem z regułą, a pojemniki nie zostają puste
@@ -284,9 +297,11 @@ const thrown = async (fn) => { try { await fn(); return ""; } catch (e) { return
   // które reguły panel umie zmienić
   const say = (rule) => C.describe(appRules(`<worksheet><sheetData/><conditionalFormatting sqref="A1">${rule}</conditionalFormatting></worksheet>`)[0]);
   const is = (op, ...f) => `<cfRule type="cellIs" operator="${op}" priority="1">${f.map((x) => `<formula>${x}</formula>`).join("")}</cfRule>`;
+  const wz = (f) => `<cfRule type="expression" priority="1"><formula>${f}</formula></cfRule>`;
   const read = [[is("equal", "&quot;a&quot;&quot;b&quot;"), 'eq|["a\\"b"]'], [is("equal", "TRUE"), "eq|[true]"], [is("greaterThan", "-1.5E3"), "gt|[-1500]"], [is("greaterThan", "$B$1"), "null"], [is("greaterThan", "&quot;a&quot;"), "null"],
     [is("notEqual", "5"), "null"], [is("between", "1"), "null"], [is("lessThan", "TODAY()"), "null"], ['<cfRule type="containsText" operator="containsText" text="ala" priority="1"><formula>NOT(ISERROR(SEARCH($C$1,A1)))</formula></cfRule>', "null"],
-    ['<cfRule type="uniqueValues" priority="1"/>', "null"]].filter(([x, want]) => { const d = say(x); return (d ? `${d.kind}|${JSON.stringify(d.values)}` : "null") !== want; });
+    ['<cfRule type="uniqueValues" priority="1"/>', "null"], ['<cfRule type="timePeriod" timePeriod="thisMonth" priority="1"><formula>1</formula></cfRule>', "thisMonth|[]"], ['<cfRule type="timePeriod" timePeriod="inny" priority="1"/>', "null"],
+    [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29))"), 'before|["2026-12-29"]'], [wz("AND(ISNUMBER(A1),A1&lt;TODAY())"), "past|[]"], [wz("AND(ISNUMBER(B1),B1&lt;TODAY())"), "null"], [wz("AND(ISNUMBER(A1),A1&lt;DATE(2026,12,29),B1=1)"), "null"], [wz("A1&lt;TODAY()"), "null"]].filter(([x, want]) => { const d = say(x); return (d ? `${d.kind}|${JSON.stringify(d.values)}` : "null") !== want; });
   check("reguły ze wzorem albo innego typu zostają „z Excela”", !read.length, read);
 
   const V = require("./ooxml-validate.js");

@@ -10,7 +10,10 @@ const swbCfRulesUi = (() => {
   const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-color-rules"));
   // shortcut: tyle osobnych kawałków sprawdziliśmy w Excelu; więcej, gdy sprawdzimy więcej
   const MAX_RANGES = 2500;
-  const KINDS = ["gt", "lt", "between", "eq", "contains", "dup"];
+  const KINDS = {
+    cfGroupValue: ["gt", "lt", "between", "eq", "contains", "dup"],
+    cfGroupDate: ["before", "after", "dbetween", "on", "past", ...Object.keys(swbCfRules.PERIODS)],
+  };
   const TYPES = { colorScale: "Scale", dataBar: "Bar", iconSet: "Icons", expression: "Formula", top10: "Top", aboveAverage: "Average", timePeriod: "Date", uniqueValues: "Unique" };
   const SVG = {
     pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
@@ -57,8 +60,28 @@ const swbCfRulesUi = (() => {
     if (text[0] === "'") return { value: raw.trimStart().slice(1), type: "string" };
     return parseInputValue(/^[-+]?\d{1,3}(?:\s\d{3})+$/.test(text) ? text.replace(/\s/g, "") : text);
   }
+  // ── daty ─────────────────────────────────────────────────────────────────────
+  const isoOf = (/** @type {Date} */ d) => [String(d.getFullYear()).padStart(4, "0"), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+  const dayText = (/** @type {string} */ iso) => (currentLang === "en" ? iso : iso.split("-").reverse().join("."));
+  const todayText = () => dayText(isoOf(new Date()));
+  // Excel zapisuje datę w regule jako numer dnia (46385); pokazujemy ją jako datę, gdy w pierwszej wypełnionej komórce zakresu jest data.
+  function overDates(/** @type {any} */ r) {
+    const { s, e } = r.ranges[0], ws = workbook?.Sheets[currentSheetName] || {};
+    for (let i = s.r; i <= Math.min(e.r, s.r + 999); i++) {
+      const cell = ws[XLSX.utils.encode_cell({ r: i, c: s.c })];
+      if (cell?.v != null && cell.v !== "") return cell.v instanceof Date && !swbFillIsTimeFmt(cell.z);
+    }
+    return false;
+  }
+  function told(/** @type {any} */ r) {
+    const d = swbCfRules.describe(r);
+    if (d && swbCfRules.needs(d.kind).dates) return { ...d, values: d.values.map((/** @type {string} */ v) => new Date(`${v}T00:00`)) };
+    if (!d || !d.values.some((/** @type {any} */ v) => Number.isInteger(v) && v > 0) || !overDates(r)) return d;
+    return { ...d, values: d.values.map((/** @type {any} */ v) => (Number.isInteger(v) && v > 0 ? fcSerialToDate(v + (fcIs1904() ? 1462 : 0)) : v)) };
+  }
   // tekst, po którego wpisaniu w pole wyjdzie ta sama wartość (tekst „12” dostaje apostrof, jak w komórce)
   function shown(/** @type {any} */ v, /** @type {boolean} */ plain) {
+    if (v instanceof Date) return dayText(isoOf(v));
     if (typeof v === "boolean") return v ? (currentLang === "en" ? "TRUE" : "PRAWDA") : (currentLang === "en" ? "FALSE" : "FAŁSZ");
     if (typeof v === "number") return currentLang === "en" ? String(v) : String(v).replace(".", ",");
     const back = plain ? null : parse(v);
@@ -111,25 +134,32 @@ const swbCfRulesUi = (() => {
   // ── wartości z formularza ────────────────────────────────────────────────────
   /** @returns {{ values?: any[], why?: string, at?: string }} */
   function readValues(/** @type {string} */ kind) {
-    if (kind === "dup") return { values: [] };
+    const { count, dates } = swbCfRules.needs(kind);
+    /** @type {any[]} */
     const values = [];
-    for (const id of kind === "between" ? ["cfValue", "cfValue2"] : ["cfValue"]) {
+    for (const id of ["cfValue", "cfValue2"].slice(0, count)) {
       const text = byId(id).value;
       const p = kind === "contains" ? text && { value: text } : parse(text); // „zawiera” szuka też spacji, jak Excel
       if (!p) return { why: "cfNeedValue", at: id };
       if (kind === "contains") { values.push(p.value); continue; }
       // godzina to liczba w formacie godziny: „8:30” cicho dałoby regułę na 0,354…
       if (p.type === "formula" || p.type === "error") return { why: "cfNoFormula", at: id };
-      if (p.type === "date" || /\d:\d/.test(text) && p.type === "number") return { why: "cfNoDate", at: id };
+      if (/\d:\d/.test(text) && p.type !== "string") return { why: "cfNoTime", at: id };
+      if (dates && p.type !== "date") return { why: "cfNeedDate", at: id };
+      if (p.type === "date") {
+        if (p.value.getFullYear() < (fcIs1904() ? 1904 : 1900)) return { why: "cfNeedDate", at: id };
+        values.push(dates ? isoOf(p.value) : fcFileSerial(p.value));
+        continue;
+      }
       if (kind !== "eq" && p.type !== "number") return { why: "cfNeedNumber", at: id };
       values.push(p.value);
     }
-    if (kind === "between") values.sort((a, b) => a - b);
+    if (count === 2) values.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     return { values };
   }
   function complain(/** @type {string} */ why = "", /** @type {string} */ at = "") {
     const box = byId("cfError");
-    box.textContent = why ? t(why) : "";
+    box.textContent = why ? t(why, { day: todayText() }) : "";
     box.classList.toggle("hidden", !why);
     ["cfValue", "cfValue2"].forEach((id) => (id === at ? byId(id).setAttribute("aria-invalid", "true") : byId(id).removeAttribute("aria-invalid")));
     if (at) byId(at).focus();
@@ -179,12 +209,12 @@ const swbCfRulesUi = (() => {
   }
   function startForm(/** @type {any} */ rule) {
     editing = rule;
-    const d = rule && swbCfRules.describe(rule);
+    const d = rule && told(rule);
     const own = rule ? styleOf(rule) : "red";
     const field = (/** @type {string} */ id, /** @type {string} */ value) => el("label", { className: "field", id: `${id}Field` }, el("span", { id: `${id}Label` }),
       el("input", { id, type: "text", value, autocomplete: "off", spellcheck: false, enterKeyHint: "done" }));
     const value = (/** @type {number} */ i) => (d && d.values[i] != null ? shown(d.values[i], d.kind === "contains") : "");
-    const kind = el("select", { id: "cfKind" }, ...KINDS.map((k) => el("option", { value: k, textContent: t(`cfKind_${k}`) })));
+    const kind = el("select", { id: "cfKind" }, ...Object.entries(KINDS).map(([group, list]) => el("optgroup", { label: t(group) }, ...list.map((k) => el("option", { value: k, textContent: t(`cfKind_${k}`) })))));
     kind.value = d ? d.kind : "gt";
     kind.addEventListener("change", () => { syncKind(); complain(); });
     const group = (/** @type {string} */ id, /** @type {string} */ label, /** @type {string} */ cls, /** @type {any[]} */ ...kids) => {
@@ -220,9 +250,11 @@ const swbCfRulesUi = (() => {
   }
   function syncKind() {
     const kind = byId("cfKind").value;
-    byId("cfValueField").classList.toggle("hidden", kind === "dup");
-    byId("cfValue2Field").classList.toggle("hidden", kind !== "between");
-    byId("cfValueLabel").textContent = t(kind === "between" ? "cfFrom" : kind === "contains" ? "cfText" : kind === "eq" ? "cfEqual" : "cfNumber");
+    const { count, dates } = swbCfRules.needs(kind);
+    byId("cfValueField").parentElement.classList.toggle("hidden", !count);
+    byId("cfValue2Field").classList.toggle("hidden", count < 2);
+    byId("cfValueLabel").textContent = t(count === 2 ? "cfFrom" : dates ? "cfDate" : kind === "contains" ? "cfText" : kind === "eq" ? "cfEqual" : "cfNumber");
+    for (const id of ["cfValue", "cfValue2"]) byId(id).placeholder = dates ? todayText() : "";
     byId("cfValue2Label").textContent = t("cfTo");
   }
   function syncWhere() {
@@ -246,7 +278,7 @@ const swbCfRulesUi = (() => {
     return n;
   }
   function row(/** @type {any} */ r) {
-    const d = swbCfRules.describe(r);
+    const d = told(r);
     const name = title(r, d);
     const where = rangesText(r.ranges);
     const same = !!editing && editing.pos === r.pos;

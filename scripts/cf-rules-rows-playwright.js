@@ -1,0 +1,198 @@
+// cf-rules-rows-playwright.js — panel „Reguły kolorów”: daty, okresy i kolorowanie całego wiersza.
+//   node scripts/cf-rules-rows-playwright.js     ENGINE=webkit …     MOBILE=1 (390×844)     TABLET=1 (iPad pionowo, 820×1180)
+// TO NIE MOŻE SIĘ STAĆ:
+// 1. „29.12.2026” wpisane po polsku trafia do pliku jako inny dzień albo zamienia dzień z miesiącem,
+// 2. po zmianie, usunięciu, Cofnij albo Ponów ginie inna reguła, wcześniejszy wpis albo część historii.
+const pw = require("playwright");
+require("./evaluate-reply.cjs");
+const { autoAnswerAppDialogs } = require("./app-dialog-auto");
+const JSZip = require("../lib/jszip.min.js");
+const O = require("./row-ops-oracle/cf-ranges.js");
+const settled = require("./table-settled.js");
+
+const APP_URL = process.env.APP_URL || "http://127.0.0.1:4175/";
+const ENGINE = process.env.ENGINE || "chromium";
+const MOBILE = process.env.MOBILE === "1";
+const TABLET = process.env.TABLET === "1";
+const TOUCH = MOBILE || TABLET;
+const LABEL = `daty i cały wiersz w panelu reguł (${ENGINE}${MOBILE ? ", 390 px" : TABLET ? ", 820 px" : ""})`;
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const fails = [];
+const ok = (name, good, got) => { console.log(`${good ? "ok" : "✗ "} ${name}${good ? "" : ` | jest: ${String(JSON.stringify(got)).slice(0, 900)}`}`); if (!good) fails.push(name); };
+setTimeout(() => { console.error(`✗ ${LABEL}: przekroczony czas`); process.exit(1); }, 170000).unref();
+
+// Zlecenia: nagłówek w 1. wierszu, dane 2–41, wiersze 10 i 20 puste. Zegar strony: wtorek 29.12.2026.
+const TODAY = 46385, LAST = 41;
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const txt = (ref, s) => `<c r="${ref}" t="inlineStr"><is><t>${esc(s)}</t></is></c>`;
+const num = (ref, v, s = 0) => `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+const HEAD = ["Klient", "Status", "Kwota", "Termin", "Uwagi"];
+const STATUS = ["Pilne", "W toku", 'pół "etatu"', "Zrobione"];
+const empty = (r) => r === 10 || r === 20;
+const status = (r) => STATUS[r % 4];
+const amount = (r) => (r * 137) % 2000 + 0.5;
+const term = (r) => TODAY - 20 + r + (r % 3 ? 0 : 0.75); // co trzeci termin z godziną 18:00
+const ROWS = Array.from({ length: LAST - 1 }, (_, i) => i + 2);
+const filled = ROWS.filter((r) => !empty(r));
+const data = `<sheetData><row r="1">${HEAD.map((h, i) => txt(`${O.colName(i + 1)}1`, h)).join("")}</row>${ROWS.map((r) => (empty(r) ? `<row r="${r}"/>`
+  : `<row r="${r}">${txt(`A${r}`, `Klient ${r}`)}${txt(`B${r}`, status(r))}${num(`C${r}`, amount(r))}${num(`D${r}`, term(r), 1)}${r % 7 ? "" : txt(`E${r}`, "uwaga")}</row>`)).join("")}</sheetData>`;
+const OLD = '<conditionalFormatting sqref="E2:E41"><cfRule type="expression" dxfId="0" priority="1"><formula>LEN(E2)&gt;2</formula></cfRule></conditionalFormatting>';
+const STYLES = '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>';
+async function book(sheets, old1904 = false) {
+  const zip = await JSZip.loadAsync(await O.book(sheets));
+  zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<cellXfs[\s\S]*<\/cellXfs>/, STYLES));
+  if (old1904) zip.file("xl/workbook.xml", (await zip.file("xl/workbook.xml").async("string")).replace("<sheets>", '<workbookPr date1904="1"/><sheets>'));
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
+(async () => {
+  const browser = await pw[ENGINE].launch();
+  const context = await browser.newContext({ serviceWorkers: "block", locale: "pl-PL", viewport: MOBILE ? { width: 390, height: 844 } : TABLET ? { width: 820, height: 1180 } : { width: 1280, height: 860 }, ...(TOUCH ? { hasTouch: true, isMobile: true } : {}) });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await autoAnswerAppDialogs(page);
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 12, 0, 0));
+  await page.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  const load = async (name, buffer) => {
+    await page.setInputFiles("#fileInput", { name, mimeType: XLSX_TYPE, buffer });
+    await page.waitForFunction((n) => currentFileName === n && !!document.querySelector('#dataTable tbody tr[data-row-key^="wide:"]'), name);
+    await settled(page);
+    await page.evaluate(() => sheetEditUi.setMode("edit"));
+    await settled(page);
+  };
+  await page.goto(APP_URL);
+  await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); });
+  await load("zlecenia.xlsx", await book([{ name: "Zlecenia", tail: OLD, data }]));
+
+  // ── pomocnicze ──
+  const settle = async () => { await page.waitForFunction(() => document.body.getAttribute("aria-busy") !== "true" && !swbSheetOpsUi.isBusy()); await settled(page); };
+  const parts = async () => {
+    const bytes = await page.evaluate(async () => { const out = await buildOutputBytes("xlsx"); return [...new Uint8Array(out.bytes || out)]; });
+    const zip = await JSZip.loadAsync(Buffer.from(bytes)), all = {};
+    for (const f of Object.keys(zip.files)) if (!zip.files[f].dir) all[f] = await zip.file(f).async("base64");
+    const s1 = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    return { all, s1, tail: O.tailOf(s1), cells: s1.slice(0, s1.indexOf("</sheetData>")) };
+  };
+  const pick = (r1, c1, r2 = r1, c2 = c1) => page.evaluate(([a, b, c, d]) => {
+    setSelectionKind("cell", { repaint: false });
+    const key = (r) => getRowSelectionKey(swbSelView().rows.find((x) => x.rowIndex0 === r - 1));
+    setFocusedCell(key(a), b, { scroll: false });
+    if (a !== c || b !== d) setSelectedCell(key(c), d, { scroll: false });
+  }, [r1, c1, r2, c2]);
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))));
+  const tap = async (sel) => { await (TOUCH ? page.locator(sel).first().tap() : page.locator(sel).first().click()); await frame(); };
+  const openPanel = async () => {
+    if (!(await page.evaluate(() => isSidebarOpen() && document.getElementById("panel-color-rules").classList.contains("rb-pane-on")))) {
+      await page.evaluate(() => { swbRibbon.openPanel("panel-color-rules"); });
+      await page.waitForTimeout(400); // wysunięcie panelu
+    }
+    await page.waitForSelector("#cfListTitle");
+    await frame();
+  };
+  const fill = async (kind, values = [], style = "") => {
+    await page.selectOption("#cfKind", kind);
+    if (values[0] != null) await page.fill("#cfValue", values[0]);
+    if (values[1] != null) await page.fill("#cfValue2", values[1]);
+    if (style) await tap(`#cfForm .cf-swatch:has(input[value="${style}"])`);
+  };
+  const pill = (name, value) => tap(`#cfForm .cf-pill:has(input[name="${name}"][value="${value}"])`);
+  const where = () => page.textContent("#cfWhere");
+  const send = async () => { await tap("#cfSubmit"); await page.waitForTimeout(50); await settle(); if (MOBILE && !(await page.isVisible("#cfError"))) await page.waitForFunction(() => !isSidebarOpen()); };
+  const list = () => page.$$eval("#cfList .cf-rule", (l) => l.map((x) => `${x.querySelector(".cf-name").textContent} | ${x.querySelector(".cf-range").textContent}`));
+  const edit = async (n = 1) => { await openPanel(); await tap(`#cfList .cf-rule:nth-child(${n}) .cf-pencil`); await page.waitForSelector("#cfCancel"); };
+  // komórki o tym tle z reguł (wszystkie, także poza ekranem i odfiltrowane)
+  const painted = (rgb) => page.evaluate((want) => {
+    const out = [], map = getSheetCFMap(currentSheetName), used = XLSX.utils.decode_range(workbook.Sheets[currentSheetName]["!ref"]);
+    for (let r = 0; r <= used.e.r + 3; r++) for (let c = 0; c <= used.e.c + 1; c++) if (map?.at(r, c)?.fillColor?.replace("#", "").slice(-6).toUpperCase() === want) out.push(XLSX.utils.encode_cell({ r, c }));
+    return out;
+  }, rgb);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const undo = async () => { await page.evaluate(() => undoLast()); await settle(); };
+  const redo = async () => { await page.evaluate(() => redoLast()); await settle(); };
+  const RED = "FFC7CE", GREEN = "C6EFCE", BLUE = "BDD7EE", YELLOW = "FFEB9C";
+  const inCol = (letter, test) => filled.filter(test).map((r) => `${letter}${r}`);
+
+  // ── 1. data po polsku: wpis, plik, kolory, zmiana ──
+  await page.evaluate(() => updateSheetCell(1, 4, { value: "Wpis wcześniejszy", type: "string" }));
+  const start = await parts();
+  await pick(2, 3);
+  await openPanel();
+  await pill("cfScope", "col");
+  await fill("before");
+  ok("pole daty mówi, co wpisać", (await page.textContent("#cfValueLabel")) === "Data" && (await page.getAttribute("#cfValue", "placeholder")) === "29.12.2026", await page.getAttribute("#cfValue", "placeholder"));
+  for (const [text, say] of [["", "Wpisz wartość."], ["abc", "Wpisz datę, np. 29.12.2026."], ["46385", "Wpisz datę, np. 29.12.2026."], ["31.02.2026", "Wpisz datę, np. 29.12.2026."], ["29.12.2026 8:30", "Godziny w regułach"]]) {
+    await page.fill("#cfValue", text);
+    await send();
+    const got = await page.textContent("#cfError");
+    ok(`data „${text}” odrzucona zrozumiałym zdaniem`, got.startsWith(say), got);
+  }
+  await page.fill("#cfValue", "05.01.2027"); // dzień i miesiąc do pomylenia
+  await send();
+  const before = await parts();
+  ok("plik: „przed 5 stycznia” jako wzór z DATE, stara reguła tylko z numerem o 1 wyżej", before.tail === OLD.replace('priority="1"', 'priority="2"') + '<conditionalFormatting sqref="D2:D41"><cfRule type="expression" dxfId="3" priority="1"><formula>AND(ISNUMBER(D2),D2&lt;DATE(2027,1,5))</formula></cfRule></conditionalFormatting>', before.tail);
+  ok("kolory: terminy przed 5.01.2027, bez pustych wierszy", same(await painted(RED), inCol("D", (r) => term(r) < TODAY + 7)), await painted(RED));
+  await openPanel();
+  ok("lista mówi datą", (await list())[0] === "Przed 05.01.2027 | D2:D41", await list());
+  await edit();
+  ok("zmiana: formularz pokazuje rodzaj i datę", (await page.inputValue("#cfKind")) === "before" && (await page.inputValue("#cfValue")) === "05.01.2027", await page.inputValue("#cfValue"));
+  await fill("dbetween", ["2.1.2027", "2026-12-29"], "green");
+  await send();
+  await openPanel();
+  ok("„między”: odwrócone daty ustawione po kolei, ostatni dzień z godziną wchodzi", (await list())[0] === "Od 29.12.2026 do 02.01.2027 | D2:D41" && same(await painted(GREEN), inCol("D", (r) => Math.floor(term(r)) >= TODAY && Math.floor(term(r)) <= TODAY + 4)), [await list(), await painted(GREEN)]);
+
+  // ── 2. okres: bez pola wartości, zapis jak Excel ──
+  await fill("thisMonth", [], "blue");
+  ok("okres nie pyta o wartość", !(await page.isVisible("#cfValue")), null);
+  await pill("cfScope", "col");
+  await send();
+  const month = await parts();
+  ok("plik: timePeriod z formułą Excela", month.tail.includes('<cfRule type="timePeriod" dxfId="5" priority="1" timePeriod="thisMonth"><formula>AND(MONTH(D2)=MONTH(TODAY()),YEAR(D2)=YEAR(TODAY()))</formula></cfRule>'), month.tail);
+  ok("ten miesiąc: grudzień 2026", same(await painted(BLUE), inCol("D", (r) => term(r) < TODAY + 3)), await painted(BLUE));
+
+  // ── 3. usunięcie, Cofnij i Ponów przez wszystkie kroki ──
+  await openPanel();
+  await tap("#cfList .cf-trash");
+  await page.waitForTimeout(50);
+  await settle();
+  const removed = await parts();
+  ok("usunięty okres: data i reguła z Excela zostają", !removed.tail.includes("timePeriod") && removed.tail.includes("DATE(2027,1,2)") && (await list()).length === 2, await list());
+  await undo();
+  ok("Cofnij usunięcie", (await parts()).tail === month.tail, (await parts()).tail);
+  await undo(); await undo();
+  ok("Cofnij okres i zmianę daty", (await parts()).tail === before.tail, (await parts()).tail);
+  await undo();
+  ok("Cofnij dodanie: plik jak na początku, wcześniejszy wpis dalej jest", (await parts()).tail === start.tail && (await parts()).cells.includes("Wpis wcześniejszy"), (await parts()).tail);
+  for (let i = 0; i < 4; i++) await redo();
+  ok("Ponów do końca", (await parts()).tail === removed.tail, (await parts()).tail);
+
+  // ── 4. data przy liczbach („większe niż”) i numer dnia z Excela pokazany jako data ──
+  await pick(2, 3);
+  await openPanel();
+  await pill("cfScope", "col");
+  await fill("gt", ["29.12.2026"], "yellow");
+  await send();
+  ok("„większe niż” data: w pliku numer dnia jak w Excelu", (await parts()).tail.includes('operator="greaterThan"><formula>46385</formula>'), (await parts()).tail);
+  await openPanel();
+  ok("lista: numer dnia pokazany jako data", (await list())[0] === "Większe niż 29.12.2026 | D2:D41", await list());
+
+  // ── 5. plik z datami od 1904: ta sama data, inny numer dnia ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("stare.xlsx", await book([{ name: "Zlecenia", tail: "", data: data.replace(/(<c r="D\d+" s="1"><v>)([\d.]+)/g, (m, a, v) => a + (v - 1462)) }], true));
+  for (const [kind, rgb, style] of [["lt", YELLOW, "yellow"], ["before", RED, "red"]]) {
+    await pick(2, 3);
+    await openPanel();
+    await pill("cfScope", "col");
+    await fill(kind, ["29.12.2026"], style);
+    await send();
+    ok(`1904, „${kind}”: terminy przed 29.12.2026`, same(await painted(rgb), kind === "lt" ? ROWS.filter((r) => empty(r) || term(r) < TODAY).map((r) => `D${r}`) : inCol("D", (r) => term(r) < TODAY)), await painted(rgb));
+  }
+  ok("1904: numer dnia w systemie pliku", (await parts()).tail.includes('operator="lessThan"><formula>44923</formula>'), (await parts()).tail);
+
+
+  ok("bez błędów na stronie", !errors.length, errors);
+  await browser.close();
+  if (fails.length) { console.error(`✗ ${LABEL}: ${fails.length} nie przeszło`); process.exit(1); }
+  console.log(`✓ ${LABEL}`);
+})().catch((e) => { console.error(`✗ ${LABEL}: ${e.stack}`); process.exit(1); });

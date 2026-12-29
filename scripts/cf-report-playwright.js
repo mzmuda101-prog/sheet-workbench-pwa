@@ -35,7 +35,7 @@ const orders = `<sheetData><row r="1">${["Klient", "Status", "Kwota", "Termin", 
   : `<row r="${r}">${txt(`A${r}`, `Klient ${r}`)}${txt(`B${r}`, STATUS[r % 3])}${num(`C${r}`, (r * 137) % 2000)}${num(`D${r}`, TODAY - 20 + r, 1)}${num(`E${r}`, r % 11)}</row>`)).join("")}</sheetData>`;
 const ORDER_RULES = rule(`A2:E${N + 1}`, 'type="expression" dxfId="0" priority="1"', '$B2="Pilne"')
   + rule(`C2:C${N + 1}`, 'type="cellIs" dxfId="1" priority="2" operator="greaterThan"', "1000")
-  + rule(`D2:D${N + 1}`, 'type="cellIs" dxfId="2" priority="3" operator="between"', "TODAY()-2", "TODAY()+4")
+  + rule(`D2:D${N + 1}`, 'type="timePeriod" dxfId="2" priority="3" timePeriod="thisWeek"', "TRUE")
   + `<conditionalFormatting sqref="E2:E${N + 1}"><cfRule type="colorScale" priority="4"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFFFFFF"/><color rgb="FF63BE7B"/></colorScale></cfRule></conditionalFormatting>`;
 // Obieg: 3 cykle po 3 kolumny (etykiety scalone nad nagłówkiem) → układ „cykl jako wiersz”
 const loop = `<sheetData><row r="1">${[1, 2, 3].map((n) => txt(`${O.colName(n * 3 - 1)}1`, `${n} Cykl`)).join("")}</row><row r="2">${["Nr", "Osoba", "od", "do", "Osoba", "od", "do", "Osoba", "od", "do"].map((h, i) => txt(`${O.colName(i + 1)}2`, h)).join("")}</row>${Array.from({ length: 12 }, (_, i) => i + 3).map((r) => `<row r="${r}">${txt(`A${r}`, `T-${r}`)}${[0, 1, 2].filter((n) => n <= r % 3).map((n) => txt(`${O.colName(n * 3 + 2)}${r}`, `Osoba numer ${r + n}`) + num(`${O.colName(n * 3 + 3)}${r}`, TODAY - r - n * 9, 1) + num(`${O.colName(n * 3 + 4)}${r}`, TODAY - r - n * 9 + 4, 1)).join("")}</row>`).join("")}</sheetData>`;
