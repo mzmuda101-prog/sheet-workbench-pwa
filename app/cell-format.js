@@ -657,6 +657,25 @@ function cfmtPainterDelta(fmt, ctx) {
   return { reset: true, border };
 }
 
+// Format jednej komórki na komórkę arkusza; na lewym górnym rogu scalenia obejmuje całe scalenie, jak Malarz: krawędzie
+// na podkomórki brzegowe, reszta na róg. Po wierszach pliku, bo filtr może ukryć część scalenia.
+/** @param {any} row @param {number} col @param {any} fmt */
+function cfmtApplyWhole(row, col, fmt) {
+  const m = (currentMerges || []).find((x) => x?.s && x.e && x.s.r === row.rowIndex0 && x.s.c === currentStartCol + col);
+  if (!m) { cfmtApplyAt(row, col, fmt); return; }
+  const fb = fmt.border || {};
+  for (let r = m.s.r; r <= m.e.r; r++) {
+    const at = r === m.s.r ? row : swbRowForIndex0(r);
+    for (let c = m.s.c; c <= m.e.c; c++) {
+      const border = {
+        top: (r === m.s.r && fb.top) || null, bottom: (r === m.e.r && fb.bottom) || null,
+        left: (c === m.s.c && fb.left) || null, right: (c === m.e.c && fb.right) || null,
+      };
+      cfmtApplyAt(at, c - currentStartCol, { ...(at === row && c === m.s.c ? fmt : { reset: true }), border });
+    }
+  }
+}
+
 // Malarz formatów: kopiuje KOMPLET formatu aktywnej komórki (jak widać go w tabeli).
 function cfmtCaptureFormat() {
   const a = cfmtActiveCell();

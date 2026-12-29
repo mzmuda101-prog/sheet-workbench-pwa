@@ -330,12 +330,11 @@ function undoRedo(direction) {
         const fIdx = idxOfKey(selFocus.rowKey);
         const eIdx = idxOfKey(selEnd.rowKey);
         if (fIdx >= 0 && eIdx >= 0) {
-          const box = typeof swbWidenToMerges === "function"
-            ? swbWidenToMerges(view, {
-              r1: Math.min(fIdx, eIdx), r2: Math.max(fIdx, eIdx),
-              c1: Math.min(selFocus.colIndex0, selEnd.colIndex0), c2: Math.max(selFocus.colIndex0, selEnd.colIndex0),
-            })
-            : { r1: Math.min(fIdx, eIdx), r2: Math.max(fIdx, eIdx), c1: Math.min(selFocus.colIndex0, selEnd.colIndex0), c2: Math.max(selFocus.colIndex0, selEnd.colIndex0) };
+          const boxOf = (r, c) => {
+            const raw = { r1: Math.min(r, eIdx), r2: Math.max(r, eIdx), c1: Math.min(c, selEnd.colIndex0), c2: Math.max(c, selEnd.colIndex0) };
+            return typeof swbWidenToMerges === "function" ? swbWidenToMerges(view, raw) : raw;
+          };
+          const box = boxOf(fIdx, selFocus.colIndex0);
           const nowKeys = [];
           const nowRow0s = new Set();
           for (let i = box.r1; i <= box.r2; i++) {
@@ -349,8 +348,11 @@ function undoRedo(direction) {
             const c = typeof ch.absCol === "number" && Number.isInteger(ch.absCol) ? ch.absCol - currentStartCol : ch.col;
             return nowRow0s.has(ch.rowIndex0) && c >= box.c1 && c <= box.c2;
           });
-          if (sameRows && changesInside) {
-            const af = toAnchor(fIdx, selFocus.colIndex0);
+          const af = toAnchor(fIdx, selFocus.colIndex0);
+          // cały wiersz (kolumna) przecinający scalenie: kotwica leży poza nim i dociągnęłaby obce wiersze (kolumny)
+          const wide = boxOf(af.rowIdx, af.col);
+          const grew = wide.r1 < box.r1 || wide.r2 > box.r2 || wide.c1 < box.c1 || wide.c2 > box.c2;
+          if (sameRows && changesInside && !grew) {
             setFocusedCell(af.rowKey, af.col, { scroll: true });
             setSelectedCell(selEnd.rowKey, selEnd.colIndex0, { scroll: false });
             swbMergeLane = step.lane || null;
