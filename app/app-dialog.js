@@ -181,7 +181,7 @@ function appDialog(opts = {}) {
     let fitted = "";
     function followKeyboard() {
       if (done) return;
-      const open = document.documentElement.clientHeight - vv.height > 120; // innerHeight w Safari na iOS maleje razem z klawiaturą (zmierzone: 436 przy 390 widocznych z 659)
+      const open = swbKeyboardOpen();
       const next = open ? `${Math.round(vv.offsetTop)}px ${Math.round(vv.height)}px` : "";
       if (next !== fitted) {
         fitted = next;

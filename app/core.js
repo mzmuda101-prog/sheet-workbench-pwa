@@ -32,6 +32,8 @@ const SWB_APPLE_KB = (() => {
     return /mac|iphone|ipad|ipod/i.test(p) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   } catch { return false; }
 })();
+// Klawiatura ekranowa jest otwarta. Nie od innerHeight: w Safari na iOS maleje razem z klawiaturą (zmierzone: 436 przy 390 widocznych z 659).
+function swbKeyboardOpen() { return !!window.visualViewport && document.documentElement.clientHeight - window.visualViewport.height > 120; }
 // Modyfikator skrótów w zdarzeniu klawiatury: ⌘ na Macu (bez Controla), Ctrl gdzie indziej.
 function swbMod(e) { return SWB_APPLE_KB ? !!e.metaKey && !e.ctrlKey : !!(e.ctrlKey || e.metaKey); }
 // Napisy ze skrótami („Pogrubienie (Ctrl/⌘+B)”) w formie właściwej dla klawiatury: na Macu „⌘B”,

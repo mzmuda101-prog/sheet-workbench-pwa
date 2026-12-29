@@ -4624,7 +4624,7 @@ if (quickSearchColumnsBtn) {
   if (vv) {
     let kbOpen = false;
     vv.addEventListener("resize", () => {
-      const open = window.innerHeight - vv.height > 120;
+      const open = swbKeyboardOpen();
       const closed = kbOpen && !open;
       kbOpen = open;
       if (!closed) return;
