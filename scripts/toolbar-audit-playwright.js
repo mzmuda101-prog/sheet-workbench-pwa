@@ -1,5 +1,6 @@
-// toolbar-audit-playwright.js — testy regresji Paczki 1 audytu paska narzędzi, palet kolorów,
-// pozycjonowania nakładek, zapisu .xlsx i Cofnij/Ponów (K-1..K-4, P-2..P-5, P-7, D-1, D-3).
+// toolbar-audit-playwright.js — testy regresji audytu paska narzędzi. Paczka 1: palety kolorów, pozycje nakładek,
+// zapis .xlsx i Cofnij/Ponów (K-1..K-4, P-2..P-5, P-7, D-1, D-3). Paczka 2: cele dotykowe, tłumaczenia, spójność UI
+// (P-1, P-6, P-8, D-2, D-4..D-7) i scalenia przy Cofnij, Wklej, Wytnij.
 // Uruchom z serwerem na APP_URL (domyślnie http://127.0.0.1:4175/). ENGINE=webkit — Safari.
 
 const { chromium, webkit } = require("playwright");
@@ -108,6 +109,29 @@ async function openXlsx(page, filePath) {
   await tableSettled(page);
   await page.evaluate(() => { if (typeof setSidebarOpen === "function") setSidebarOpen(false); });
 }
+
+// Widoczne elementy mniejsze niż 36×36 px (cel dotykowy z AGENTS.md), razem z liczbą zmierzonych.
+const tooSmall = (page, sel) => page.evaluate((q) => {
+  const all = [...document.querySelectorAll(q)].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width > 0);
+  const bad = all.map((el) => {
+    const r = el.getBoundingClientRect();
+    return { id: el.id || el.dataset.rbAct || el.dataset.fmt || el.dataset.align || el.dataset.color || el.className, w: +r.width.toFixed(1), h: +r.height.toFixed(1) };
+  }).filter((x) => x.w < 35.9 || x.h < 35.9);
+  return { count: all.length, bad };
+}, sel);
+
+// Etykiety paska w bieżącym języku: aria-label kontrolek i widoczne napisy przenoszonych przycisków.
+const readLabels = (page) => page.evaluate(() => {
+  const aria = (q) => document.querySelector(q)?.getAttribute("aria-label") || "";
+  const text = (q) => document.querySelector(q)?.textContent.trim() || "";
+  return {
+    bold: aria('#formatRibbon [data-fmt="b"]'), color: aria("#fmtColorBtn"), sum: aria("#fmtSumBtn"), sumMore: aria("#fmtSumMore"), fx: aria("#fxInsertBtn"),
+    paste: aria('#rbCmds [data-rb-act="paste"]'), insert: text('#rbCmds [data-rb-act="rowOpsIns"]'), mode: text("#rbModeMenu"), modeAria: aria("#rbModeMenu"), tab: text("#phTabBtn"),
+    // żadna etykieta paska nie może mieć polskich liter po przejściu na angielski
+    polish: [...document.querySelectorAll("#formatRibbon [aria-label], #rbCmds [aria-label], #rbModeMenu [aria-label], #fxInsertBtn")]
+      .map((el) => el.getAttribute("aria-label")).filter((x) => /[ąćęłńóśźż]/i.test(x)),
+  };
+});
 
 (async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "swb-toolbar-audit-"));
@@ -901,6 +925,37 @@ async function openXlsx(page, filePath) {
       await page.keyboard.press("Escape");
       const fxClosedTouch = await page.evaluate(() => document.querySelector(".fx-dialog").hidden && document.getElementById("fxInsertBtn").getAttribute("aria-expanded") === "false");
       ok("P-3 (tablet touch): Escape zamyka .fx-dialog otwarty dotykiem", fxClosedTouch, fxClosedTouch);
+      // P-1 (tablet): cele co najmniej 36 px w obu układach, w palecie i na pasku formuły
+      const CMDS = "#rbCmds .rb-panel:not([hidden]) :is(button, select), #rbCmds .undo-btn, #rbOptsBtn";
+      for (const layout of ["simple", "classic"]) {
+        await page.evaluate((l) => { swbRibbon.setLayout(l); swbRibbon.select("home"); setFocusedCell("wide:1", 0, { scroll: true }); }, layout);
+        await tableSettled(page);
+        const cmds = await tooSmall(page, CMDS);
+        ok(`P-1 (tablet, ${layout}): wszystkie polecenia karty Narzędzia główne mają >= 36 px`, cmds.count >= 27 && cmds.bad.length === 0, cmds);
+        const clipped = await page.evaluate(() => {
+          const box = document.querySelector("#rbCmds").getBoundingClientRect();
+          return [...document.querySelectorAll("#rbCmds .rb-panel:not([hidden]) :is(button, select, .rb-gcap, .fmt-gcap)")]
+            .filter((el) => el.checkVisibility() && el.getBoundingClientRect().height > 0)
+            .filter((el) => { const r = el.getBoundingClientRect(); return r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5; }).map((el) => el.id || el.textContent);
+        });
+        ok(`P-1 (tablet, ${layout}): rząd poleceń niczego nie ucina`, clipped.length === 0, clipped);
+      }
+      await page.tap("#fmtFillMore");
+      await page.waitForSelector("#fmtPop:not([hidden])");
+      const swTab = await tooSmall(page, "#fmtPop .fmt-pop-swatch");
+      const colsTab = await page.evaluate(() => getComputedStyle(document.querySelector(".fmt-pop-grid")).gridTemplateColumns.split(" ").length);
+      ok("P-1 (tablet): paleta ma 6 kolumn i 30 kafelków >= 36 px", swTab.count === 30 && swTab.bad.length === 0 && colsTab === 6, { swTab, colsTab });
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => swbRibbon.setLayout("simple"));
+      await page.tap("#formulaInput");
+      await page.keyboard.type("1");
+      await page.waitForSelector("#formulaOk:not([hidden])");
+      const fbTab = await tooSmall(page, "#nameBox, #fxInsertBtn, #formulaInput, #formulaOk, #formulaCancel");
+      ok("P-1 (tablet): pasek formuły ma cele >= 36 px", fbTab.count === 5 && fbTab.bad.length === 0, fbTab);
+      await page.tap("#formulaCancel");
+      const qsTab = await page.evaluate(() => { const el = document.getElementById("quickSearch"); el.focus(); const h = el.getBoundingClientRect().height; el.blur(); return h; });
+      ok("P-1 (tablet): pole Szukaj ma >= 36 px", qsTab >= 35.9, qsTab);
+
       ok("Tablet: zero błędów JS/konsoli", errors.length === 0, errors);
       await page.close();
       await ctx.close();
@@ -1003,7 +1058,229 @@ async function openXlsx(page, filePath) {
       ok("Telefon 390×844: przełączenie na Podgląd zamyka .fx-dialog, #fmtPop i .fx-sum-menu",
         fxClosedByView && popClosedByView && sumClosedByView, { fxClosedByView, popClosedByView, sumClosedByView });
 
+      // ── Paczka 2 na telefonie ──
+      await page.evaluate(() => { sheetEditUi.setMode("edit"); setFocusedCell("wide:1", 0, { scroll: true }); });
+      await tableSettled(page);
+      const cmdsPh = await tooSmall(page, "#phBottom button, #phBottom select, #phTop button, #quickSearch");
+      ok("P-1 (telefon): górny i dolny pasek oraz Szukaj mają cele >= 36 px", cmdsPh.count > 20 && cmdsPh.bad.length === 0, cmdsPh);
+      await page.evaluate(() => document.querySelector("#fmtFillMore").scrollIntoView({ inline: "center", block: "nearest" }));
+      await page.tap("#fmtFillMore");
+      await page.waitForSelector("#fmtPop:not([hidden])");
+      const swPh = await tooSmall(page, "#fmtPop .fmt-pop-swatch");
+      ok("P-1 (telefon): 30 kafelków palety >= 36 px", swPh.count === 30 && swPh.bad.length === 0, swPh);
+      await page.keyboard.press("Escape");
+
+      // D-7: tapanie komórek nie rusza napisu powiększenia
+      await page.evaluate(() => {
+        window.__zoomMut = 0;
+        new MutationObserver((l) => { window.__zoomMut += l.length; }).observe(document.getElementById("zoomNowText"), { childList: true, characterData: true, subtree: true });
+      });
+      for (const [r, c] of [[2, 0], [3, 0], [4, 0]]) await page.tap(`tbody tr[data-row-key="wide:${r}"] td[data-col-index="${c}"]`);
+      await tableSettled(page);
+      const zoomMut = await page.evaluate(() => ({ n: window.__zoomMut, focus: focusedCellState?.rowKey, text: document.getElementById("zoomNowText").textContent }));
+      ok("D-7 (telefon): tapanie komórek daje 0 mutacji #zoomNowText", zoomMut.n === 0 && zoomMut.focus === "wide:4" && /%$/.test(zoomMut.text), zoomMut);
+
+      // P-6 (telefon): polecenia i menu Trybu stoją poza #ribbon
+      await page.evaluate(() => applyLanguage("en"));
+      const enPh = await readLabels(page);
+      ok("P-6 (telefon): po przejściu na EN tłumaczy się pasek, menu Trybu i nazwa karty",
+        enPh.bold === "Bold" && enPh.fx === "Insert function" && enPh.paste === "Paste" && enPh.insert === "Insert"
+        && enPh.mode.includes("Edit") && enPh.mode.includes("View") && enPh.tab === "Home" && enPh.polish.length === 0, enPh);
+      await page.evaluate(() => applyLanguage("pl"));
+      const plPh = await readLabels(page);
+      ok("P-6 (telefon): powrót na PL", plPh.tab === "Główne" && plPh.paste === "Wklej" && plPh.bold === "Pogrubienie", plPh);
+
+      // „Wstaw funkcję” → SUMA: pasek formuły zostaje na ekranie z fokusem (dotyk i klawiatura)
+      for (const how of ["dotyk", "klawiatura"]) {
+        await page.evaluate(() => { setFocusedCell("wide:7", 4, { scroll: true }); sheetEditUi.sync(); document.activeElement?.blur?.(); });
+        await page.evaluate(() => document.getElementById("fxInsertBtn").click()); // jak z Palety poleceń: pasek formuły ukryty
+        await page.waitForSelector(".fx-dialog:not([hidden])");
+        await page.tap(".fx-dialog-search");
+        await page.keyboard.type("SUMA");
+        if (how === "dotyk") await page.tap(".fx-dialog-item >> nth=0"); else await page.keyboard.press("Enter");
+        await page.waitForTimeout(150); // syncEditing sprawdza fokus w setTimeout po zamknięciu okna
+        const fxAfter = await page.evaluate(() => {
+          const i = document.getElementById("formulaInput"), r = i.getBoundingClientRect();
+          return { value: i.value, caret: i.selectionStart, focus: document.activeElement === i, editing: document.body.classList.contains("ph-editing"), w: r.width, h: r.height, top: r.top };
+        });
+        ok(`Telefon (${how}): po wyborze SUMA pasek formuły ma fokus i „=SUMA()” z kursorem w nawiasie`,
+          fxAfter.value === "=SUMA()" && fxAfter.caret === 6 && fxAfter.focus && fxAfter.editing && fxAfter.w > 100 && fxAfter.h >= 35.9 && fxAfter.top >= 0, fxAfter);
+        if (how === "dotyk") {
+          const fbPh = await tooSmall(page, "#nameBox, #fxInsertBtn, #formulaInput, #formulaOk, #formulaCancel");
+          ok("P-1 (telefon): pasek formuły ma cele >= 36 px", fbPh.count >= 4 && fbPh.bad.length === 0, fbPh);
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(50);
+      }
+
+      // D-5: Raport pokazuje jeden panel naraz
+      await page.evaluate(() => openReport());
+      await page.waitForSelector("#rpLookBtn", { state: "visible" });
+      const panels = () => page.evaluate(() => ({
+        look: document.querySelector(".rp-overlay").classList.contains("look-open"), lookAria: document.getElementById("rpLookBtn").getAttribute("aria-expanded"),
+        content: !document.getElementById("rpContentPanel").classList.contains("hidden"), contentAria: document.getElementById("rpContentBtn").getAttribute("aria-expanded"),
+      }));
+      await page.tap("#rpLookBtn");
+      const p1 = await panels();
+      await page.tap("#rpContentBtn");
+      const p2 = await panels();
+      await page.tap("#rpLookBtn");
+      const p3 = await panels();
+      ok("D-5 (telefon): „Wygląd” i „Zawartość” zamykają się nawzajem",
+        p1.look && !p1.content && !p2.look && p2.content && p2.lookAria === "false" && p2.contentAria === "true" && p3.look && !p3.content && p3.contentAria === "false", { p1, p2, p3 });
+      for (const width of [390, 375, 360]) {
+        await page.setViewportSize({ width, height: 844 });
+        const hit = await page.evaluate(() => {
+          const list = [...document.querySelectorAll(".rp-look .rp-swatch")].filter((el) => el.checkVisibility());
+          const boxes = list.map((el) => { const r = el.getBoundingClientRect(), a = getComputedStyle(el, "::after"); return { x: r.x + r.width / 2, w: parseFloat(a.width) }; });
+          return { boxes, overlap: boxes.some((b, i) => i && b.x - boxes[i - 1].x < Math.min(36, b.w) - 0.5), right: Math.max(...list.map((el) => el.getBoundingClientRect().right)), vw: innerWidth };
+        });
+        ok(`D-5 (telefon ${width} px): kolory Raportu mają pole dotyku >= 36 px, bez nachodzenia`,
+          hit.boxes.length === 5 && hit.boxes.every((b) => b.w >= 35.9) && !hit.overlap && hit.right <= hit.vw, hit);
+      }
+
       ok("Telefon: zero błędów JS/konsoli", errors.length === 0, errors);
+      await page.close();
+      await ctx.close();
+    }
+    // ── 4. Desktop 1440×900: Paczka 2 (przyciski dzielone, tłumaczenia, Klasyczna, mini pasek, scalenia) ──
+    {
+      const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+      await ctx.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+      page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
+      await openXlsx(page, sampleFile);
+      await page.evaluate(() => { sheetEditUi.setMode("edit"); setFocusedCell("wide:1", 0, { scroll: true }); });
+      await tableSettled(page);
+
+      // D-4: strzałka węższa od ikony, wspólna ramka i kreska
+      const splits = await page.evaluate(() => ["fmtColorSplit", "fmtFillSplit", "fmtSumSplit"].map((id) => {
+        const el = document.getElementById(id);
+        const caret = el.querySelector(".fmt-split-caret");
+        return { id, caretW: caret.getBoundingClientRect().width, mainW: el.querySelector(".fmt-split-main").getBoundingClientRect().width,
+          frame: getComputedStyle(el, "::after").borderTopStyle, sepW: getComputedStyle(caret, "::before").width };
+      }));
+      ok("D-4: przyciski dzielone mają wspólną ramkę, kreskę i strzałkę 18-20 px",
+        splits.every((x) => x.caretW >= 18 && x.caretW <= 20 && x.mainW > x.caretW && x.frame === "solid" && x.sepW === "1px"), splits);
+
+      // P-8 i P-1 (mysz): Klasyczna ma oba wypełniania, a strzałka Σ da się trafić
+      await page.evaluate(() => swbRibbon.setLayout("classic"));
+      await tableSettled(page);
+      const classic = await page.evaluate(() => ({
+        fills: ["fillDown", "fillRight"].map((a) => !!document.querySelector(`.rb-panel.rb-cl:not([hidden]) [data-rb-act="${a}"]`)?.checkVisibility()),
+        sumMoreH: document.getElementById("fmtSumMore").getBoundingClientRect().height,
+      }));
+      ok("P-8: Klasyczna pokazuje „Wypełnij w dół” i „Wypełnij w prawo”", classic.fills.every(Boolean), classic);
+      ok("P-1 (mysz): strzałka Autosumowania w Klasycznej ma co najmniej 20 px", classic.sumMoreH >= 20, classic);
+      const sumFit = await page.evaluate(() => { const t = document.querySelector("#fmtSumBtn .fmt-cl-t").getBoundingClientRect(), b = document.getElementById("fmtSumSplit").getBoundingClientRect(); return { t: [t.left, t.right], b: [b.left, b.right] }; });
+      ok("Klasyczna: napis „Autosumowanie” mieści się w ramce przycisku", sumFit.t[0] >= sumFit.b[0] && sumFit.t[1] <= sumFit.b[1], sumFit);
+      await page.evaluate(() => { setFocusedCell("wide:1", 2, { scroll: true }); setSelectedCell("wide:2", 2, { scroll: false }); });
+      await page.click('.rb-panel.rb-cl [data-rb-act="fillDown"]');
+      await tableSettled(page);
+      const filled = await page.evaluate(() => [1, 2].map((r) => document.querySelector(`tbody tr[data-row-key="wide:${r}"] td[data-col-index="2"]`).textContent));
+      ok("P-8: „Wypełnij w dół” z Klasycznej kopiuje górną komórkę", !!filled[0] && filled[0] === filled[1], filled);
+      await page.click("#undoBtn");
+      await tableSettled(page);
+      await page.evaluate(() => swbRibbon.setLayout("simple"));
+
+      // P-6: PL → EN → PL
+      const pl = await readLabels(page);
+      await page.evaluate(() => applyLanguage("en"));
+      const en = await readLabels(page);
+      ok("P-6 (desktop): po przejściu na EN pasek formatu, Σ i fx mają angielskie etykiety",
+        en.bold === "Bold" && en.color === "Font color" && en.sum === "AutoSum" && en.sumMore === "Choose an AutoSum function"
+        && en.fx === "Insert function" && en.paste === "Paste" && en.polish.length === 0, en);
+      await page.evaluate(() => applyLanguage("pl"));
+      const plBack = await readLabels(page);
+      ok("P-6 (desktop): powrót na PL przywraca te same etykiety", JSON.stringify(plBack) === JSON.stringify(pl) && pl.sum === "Autosumowanie", { pl, plBack });
+
+      // D-6: mini pasek
+      const mini = await page.evaluate(() => document.querySelector('#miniBar [data-mini="sum"]')?.textContent.trim());
+      ok("D-6: przycisk Σ mini paska nie niesie ukrytego napisu „Autosumowanie”", mini === "Σ", mini);
+
+      // D-2: bez wybranej komórki palety się nie otwierają, jest komunikat
+      await page.evaluate(() => { focusedCellState = null; selectedCellState = null; renderActiveTable(); sheetEditUi.sync(); });
+      const noCell = [];
+      for (const btn of ["#fmtColorMore", "#fmtFillMore", "#fmtBorderBtn"]) {
+        noCell.push(await page.evaluate((q) => {
+          document.querySelectorAll(".toast").forEach((x) => x.remove());
+          document.querySelector(q).click();
+          return { q, off: document.getElementById("formatRibbon").getAttribute("aria-disabled"), popHidden: document.getElementById("fmtPop").hidden,
+            expanded: document.querySelector(q).getAttribute("aria-expanded"), toast: document.querySelector(".toast-container")?.textContent || "" };
+        }, btn));
+      }
+      ok("D-2: bez wybranej komórki strzałki kolorów i obramowań dają sam komunikat, bez palety",
+        noCell.every((x) => x.off === "true" && x.popHidden && x.expanded !== "true" && x.toast.includes("Najpierw kliknij komórkę")), noCell);
+
+      // Cofnij po formacie całego wiersza 7, który przecina scalenie A6:B7: bez wiersza 6
+      await openXlsx(page, sampleFile);
+      await page.evaluate(() => {
+        sheetEditUi.setMode("edit");
+        setSelectionKind("cell", { repaint: false });
+        setFocusedCell("wide:6", 0, { scroll: true });
+        setSelectedCell("wide:6", swbSelView().headers.length - 1, { scroll: false });
+      });
+      await page.click('#formatRibbon [data-fmt="b"]');
+      await tableSettled(page);
+      const rowEdited = await page.evaluate(() => Object.keys(pendingEdits[currentSheetName] || {}));
+      await page.click("#undoBtn");
+      await tableSettled(page);
+      const rowUndo = await page.evaluate(() => { const r = getSelectionRectangle(); return { rows: r ? [...r.rowKeys] : null, focus: focusedCellState }; });
+      ok("Cofnij po formacie wiersza przecinającego scalenie nie dociąga sąsiedniego wiersza",
+        rowEdited.length > 0 && rowEdited.every((ref) => /^[A-E]7$/.test(ref)) && (rowUndo.rows === null || rowUndo.rows.join() === "wide:6") && !!rowUndo.focus, { rowEdited, rowUndo });
+
+      // Wklej i Wytnij pojedyncze scalenie z ramką na inne scalenie
+      const edges = () => page.evaluate(() => {
+        const pend = pendingEdits[currentSheetName] || {};
+        const sides = (ref) => { const b = pend[ref]?.fmt?.border || {}; return ["top", "bottom", "left", "right"].filter((x) => b[x]?.style && b[x].style !== "none").join(); };
+        const dom = (col) => { const st = document.querySelector(`tbody tr[data-row-key="wide:5"] td[data-col-index="${col}"]`).style; return [st.borderTop, st.borderBottom, st.borderLeft, st.borderRight].filter(Boolean).length; };
+        return { src: ["A6", "B6", "A7", "B7"].map(sides), dst: ["D6", "E6", "D7", "E7"].map(sides), srcDom: dom(0), dstDom: dom(3) };
+      });
+      const FULL = ["top,left", "top,right", "bottom,left", "bottom,right"], NONE = ["", "", "", ""];
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const border = async (col, nth) => {
+        await page.evaluate((c) => setFocusedCell("wide:5", c, { scroll: true }), col);
+        await page.click("#fmtBorderBtn");
+        await page.click(`#fmtPop .fmt-pop-border:nth-child(${nth})`);
+        await tableSettled(page);
+      };
+      await openXlsx(page, sampleFile);
+      await page.evaluate(() => sheetEditUi.setMode("edit"));
+      await border(0, 2); // A6:B7: zewnętrzne
+      await border(3, 8); // D6:E7: bez obramowania
+      await page.evaluate(async () => {
+        setFocusedCell("wide:5", 0, { scroll: true });
+        await copySelectionToClipboard({ quiet: true });
+        setFocusedCell("wide:5", 3, { scroll: true });
+        await pasteClipboardToSelection({ source: "app" });
+      });
+      await tableSettled(page);
+      const pasted = await edges();
+      ok("Wklejenie scalenia z ramką na scalenie „Bez obramowania” rozkłada krawędzie na D6, E6, D7, E7",
+        same(pasted.dst, FULL) && pasted.dstDom === 4 && same(pasted.src, FULL), pasted);
+      await page.click("#undoBtn");
+      await tableSettled(page);
+      const pasteUndone = await edges();
+      ok("Cofnij wklejenie na scalenie zdejmuje krawędzie ze wszystkich podkomórek", same(pasteUndone.dst, NONE) && pasteUndone.dstDom === 0, pasteUndone);
+      await page.evaluate(async () => {
+        setFocusedCell("wide:5", 0, { scroll: true });
+        await cutSelectionToClipboard();
+        setFocusedCell("wide:5", 3, { scroll: true });
+        await pasteClipboardToSelection({ source: "app" });
+      });
+      await tableSettled(page);
+      const cut = await edges();
+      ok("Wycięcie scalenia z ramką czyści krawędzie źródła i zapisuje je w podkomórkach celu",
+        same(cut.src, NONE) && cut.srcDom === 0 && same(cut.dst, FULL) && cut.dstDom === 4, cut);
+      await page.click("#undoBtn");
+      await tableSettled(page);
+      const cutUndone = await edges();
+      ok("Cofnij wycięcie przywraca ramkę źródła i czysty cel",
+        same(cutUndone.src, FULL) && cutUndone.srcDom === 4 && same(cutUndone.dst, NONE) && cutUndone.dstDom === 0, cutUndone);
+
+      ok("Desktop (Paczka 2): zero błędów JS/konsoli", errors.length === 0, errors);
       await page.close();
       await ctx.close();
     }
@@ -1012,7 +1289,7 @@ async function openXlsx(page, filePath) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  console.log(failures.length ? `\n✗ ${failures.length} porażek (${ENGINE_NAME})` : `\nOK: wszystkie testy Paczki 1 przeszły (${ENGINE_NAME})`);
+  console.log(failures.length ? `\n✗ ${failures.length} porażek (${ENGINE_NAME})` : `\nOK: wszystkie testy audytu paska przeszły (${ENGINE_NAME})`);
   process.exit(failures.length ? 1 : 0);
 })().catch((e) => {
   console.error(`✗ ${e.stack}`);

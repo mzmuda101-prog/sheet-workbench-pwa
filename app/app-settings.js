@@ -8,6 +8,19 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.17", pl: [
+    "Na iPadzie i telefonie łatwiej trafić palcem: kolory w palecie są prawie dwa razy większe, a przyciski wstążki Klasycznej i paska formuły mają wygodny rozmiar.",
+    "Kolor tekstu, wypełnienie i Autosumowanie wyglądają teraz jak jeden przycisk ze strzałką, a bez wybranej komórki od razu widać podpowiedź zamiast pustej palety.",
+    "Wstążka Klasyczna ma też „Wypełnij w dół” i „Wypełnij w prawo”.",
+    "Na telefonie po wybraniu funkcji, np. SUMA, od razu widać formułę i można dopisać zakres. W Raporcie „Wygląd” i „Zawartość” nie zasłaniają się już nawzajem.",
+    "Po zmianie języka na angielski tłumaczy się cały pasek, także na telefonie. Ramka scalonej komórki przenosi się w całości przy kopiowaniu i wycinaniu.",
+  ], en: [
+    "Easier to tap on iPad and phone: palette colors are almost twice as large, and the Classic ribbon and formula bar buttons are a comfortable size.",
+    "Font color, fill and AutoSum now look like one button with an arrow, and with no cell selected you get a hint right away instead of an empty palette.",
+    "The Classic ribbon now has “Fill down” and “Fill right” too.",
+    "On phones, picking a function such as SUM shows the formula right away so you can add the range. In the Report, “Look” and “Contents” no longer cover each other.",
+    "Switching the language now translates the whole toolbar, on phones too. Borders of a merged cell carry over completely when you copy or cut it.",
+  ] },
   { v: "v1.17.16", pl: [
     "Na telefonie palety kolorów, obramowania i menu Autosumowania otwierają się teraz nad dolnym paskiem, zawsze w całości na ekranie.",
     "Czarne wypełnienie oraz czarny i biały kolor tekstu zostają po zapisaniu pliku .xlsx i jego ponownym otwarciu, a także w Malarzu formatów. Paleta kolorów ma 30 różnych barw z czytelnymi nazwami.",
