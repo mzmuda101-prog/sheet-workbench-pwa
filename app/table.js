@@ -3193,6 +3193,7 @@ function swbHeaderCellEmpty(i) {
 }
 function computeRenderEnvKey(model, headers, useExcelLayout, limit, hasCfMap) {
   return [
+    currentSheetName, // arkusze z tymi samymi nagłówkami („Styczeń”, „Luty”) mają te same klucze wierszy
     model.mode,
     headers.length,
     headers.join("\u0001"),
@@ -3211,7 +3212,7 @@ function computeRenderEnvKey(model, headers, useExcelLayout, limit, hasCfMap) {
     limit,
     manualRowHeightAll,
     typeof currentLang === "string" ? currentLang : "",
-    hasCfMap ? 1 : 0,
+    hasCfMap ? cfToday() : 0, // „dziś” w regułach: po północy te same wiersze mogą mieć inne kolory
     currentStartCol,
     tableViewMode,
     typeof currentHeaderRow === "number" ? currentHeaderRow : 0,
@@ -3436,6 +3437,8 @@ function applyCfToCell(td, cf) {
     const cbg = hexToRgba(cf.fillColor, 1); // pełne krycie, jak w Excelu (2026-10-31)
     if (cbg) { td.style.background = cbg; td.style.setProperty("--cell-fill", cbg); if (!cf.fontColor) td.style.color = isLightColor(cf.fillColor) ? "#000000" : "#FFFFFF"; }
   }
+  if (cf.bold != null) td.style.fontWeight = cf.bold ? "700" : "400";
+  if (cf.italic != null) td.style.fontStyle = cf.italic ? "italic" : "normal";
   // shortcut: ramka z reguły rysowana jako obwódka całej komórki w kolorze z dxf (bez stylów/boków osobno)
   if (cf.borderColor) td.style.boxShadow = `inset 0 0 0 2px ${cf.borderColor}`;
 }
@@ -3825,6 +3828,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Pamiętamy TYLKO wiersze faktycznie narysowane — żeby nie hodować odłączonych węzłów.
   _rowNodeCache = nextRowNodes;
   _rowNodeEnvKey = reuseBlocked ? "" : envKey;
+  cfShownDay = cfToday();
 
   updateTableStatus(model);
   syncFocusedCellInDom({ clearMissing: true, focusDom: hadGridFocus });

@@ -3,7 +3,7 @@
 //
 // Siatka (grid) = to, co ma trafić na papier, już jako tekst:
 //   names   nazwy kolumn siatki,
-//   rows    [{ cells: string[], no: "12" }] — `no` to numer wiersza w arkuszu,
+//   rows    [{ cells: string[], no: "12", look? }] — `no` to numer wiersza w arkuszu, look = wygląd komórek z reguł kolorów,
 //   fixed   kolumny opisujące wiersz (powtarzane przy podziale wszerz),
 //   groups  powtarzające się bloki [{ label, cols }]; cols[i] = kolumna i-tego pola albo -1,
 //   fields  nazwy pól bloku („od”, „do”…), rest = kolumny spoza bloków i spoza `fixed`.
@@ -115,8 +115,15 @@ const SwbReportLayout = (() => {
       if (row.total) { totals.push(row); return; }
       let shown = groups.filter((g) => (!skipEmpty || groupHasData(row, g)) && (!accept || accept(row, g.block)));
       if (!shown.length) shown = [null];
+      const look = row.look;
       shown.forEach((g, i) => {
         rows.push({
+          look: look && [
+            ...fixed.map((c) => look[c]),
+            null,
+            ...fields.map((_, f) => (g && g.cols[f] >= 0 ? look[g.cols[f]] : null)),
+            ...rest.map((c) => (i > 0 ? null : look[c])),
+          ],
           no: row.no,
           cont: i > 0,
           more: i < shown.length - 1,

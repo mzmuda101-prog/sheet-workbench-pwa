@@ -2343,10 +2343,16 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
   if (totals.filter(Boolean).length > Math.max(3, rows.length / 10)) totals = [];
   const accept = smart && plan && typeof smartFilterIsActive === "function" && smartFilterIsActive()
     ? (row, block) => (group.filter ? group.filter[block] < 0 || smartRecordAccepted(row.source, group.filter[block]) : smartRecordAccepted(row.source, block)) : null;
+  // kolory z reguł jak w tabeli: tylko zwykły widok i gdy są tam włączone (table.js cfMapForRender)
+  const cf = cellStyleShowConditionalFormatting && !rows[0]?.isLongViewRow ? getSheetCFMap(currentSheetName) : null;
+  // Tła z pliku i pasków tabeli Raport nie drukuje, więc jasny tekst z samej reguły zniknąłby na białej kartce.
+  const onPaper = (/** @type {any} */ look, /** @type {any} */ row, /** @type {number} */ c) => (look?.fontColor && !look.fillColor && isLightColor(look.fontColor)
+    && (row.cellStyles?.[c]?.hasCustomFill || tableBandColorAt(row.rowIndex0, currentStartCol + c)) ? { ...look, fontColor: null } : look);
   return {
     names,
     short,
     rows: rows.map((row, i) => ({
+      look: cf && need.map((c) => onPaper(cf.at(row.rowIndex0, currentStartCol + c), row, c)),
       cells: need.map((c) => String(getDisplayValue(row, c) ?? "")),
       no: String((row.rowIndex0 ?? i) + 1),
       total: !!totals[i],
@@ -2430,14 +2436,18 @@ function rpWidthOf(grid, scale = 1) {
     const wordW = (s) => Math.max(0, ...String(s).split(/\s+/).map(textW));
     rpMeasureCtx.font = `700 ${px}px ${family}`;
     const cols = grid.names.map((name, c) => ({ min: Math.max(wordW(name), wordW(grid.short[c])), full: textW(name) }));
-    rpMeasureCtx.font = `400 ${px}px ${family}`;
-    cols.forEach((col, c) => {
-      new Set(grid.rows.map((row) => row.cells[c].trim())).forEach((s) => {
-        const w = textW(s);
-        col.full = Math.max(col.full, w);
-        col.min = Math.max(col.min, rpIsToken(s) ? w : wordW(s));
+    // pogrubienie z reguły kolorów jest szersze, więc takie teksty mierzymy pogrubione
+    for (const bold of [false, true]) {
+      rpMeasureCtx.font = `${bold ? 700 : 400} ${px}px ${family}`;
+      cols.forEach((col, c) => {
+        new Set(grid.rows.filter((row) => !!row.look?.[c]?.bold === bold).map((row) => row.cells[c].trim())).forEach((s) => {
+          const w = textW(s);
+          col.full = Math.max(col.full, w);
+          col.min = Math.max(col.min, rpIsToken(s) ? w : wordW(s));
+        });
       });
-    });
+    }
+    rpMeasureCtx.font = `400 ${px}px ${family}`;
     grid.measured = { key, cols, no: Math.max(textW("00000"), wordW(t("rpRowNo")) * 1.1) };
   }
   const mm = rpMmToPx;
@@ -2524,7 +2534,9 @@ function rpGridTable(grid, band = null, rowIdx = null) {
       const cls = [tight.has(c) ? "is-break" : rpIsToken(text) ? "is-token" : ""];
       if (c === grid.groupCol) cls.push("rp-grp");
       else if (row.cont && own.has(c)) cls.push("rp-cont");
-      tr.appendChild(rpEl("td", cls.filter(Boolean).join(" "), text));
+      const td = rpEl("td", cls.filter(Boolean).join(" "), text);
+      if (c >= 0 && row.look && row.look[c]) { applyCfToCell(td, row.look[c]); td.classList.remove("cell-has-fill", "cell-light-text"); td.classList.add("rp-cf"); } // tamte klasy zmieniają odstępy w tabeli na ekranie
+      tr.appendChild(td);
     });
     tbody.appendChild(tr);
   });
@@ -3651,6 +3663,7 @@ function closeReport() {
   rpReturnFocusEl = null;
   if (back && document.contains(back) && !back.closest("[inert]")) back.focus();
   else if (reportBtn) reportBtn.focus();
+  cfRepaintAfterEdit(); // Raport otwarty przez północ: tabela pod nim ma wczorajsze „dziś”
 }
 
 // Orientacja i marginesy druku: jedna zwykła (nienazwana) reguła @page, podmieniana przy każdej
