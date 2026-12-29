@@ -74,8 +74,14 @@ const MERGES = ["A10:F10", "C14:D17", "E20:F22", "A30:F30"];
     const spot = (ref) => page.evaluate((r) => { const at = XLSX.utils.decode_cell(r); const b = findCellElement({ rowKey: `wide:${at.r}`, colIndex0: at.c }).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, ref);
     const drag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps: 6 }); await page.mouse.up(); await settled(page); };
     for (const [name, left] of [["w dół", 0], ["w dół i w bok", 600]]) {
-      await page.evaluate((x) => { setFocusedCell("", -1); tableWrapEl.scrollTo(x, 300); }, left);
-      await page.waitForFunction(() => tableWrapEl.scrollTop === 300 && !__freezePane.isActive());
+      // Nakładkę włącza dopiero zdarzenie „scroll”, klatkę po scrollTo. Pod nią prawdziwe komórki odjeżdżają w bok,
+      // więc miejsca mierzymy po tym zdarzeniu i po zniknięciu nakładki (inaczej mysz trafiała 600 px w lewo, poza ekran).
+      await page.evaluate((x) => new Promise((done) => {
+        setFocusedCell("", -1);
+        tableWrapEl.addEventListener("scroll", done, { once: true });
+        tableWrapEl.scrollTo(x, 300);
+      }), left);
+      await page.waitForFunction((x) => tableWrapEl.scrollTop === 300 && tableWrapEl.scrollLeft === x && !__freezePane.isActive(), left);
       const pane = async () => { await page.evaluate(() => document.activeElement?.blur()); return page.evaluate(() => __freezePane.start()); }; // sama zostaje do następnego przewinięcia
       const [a, b] = [await spot("A16"), await spot("A20")];
       ok(`blokada, przewinięte ${name}: nakładka jak w trakcie przewijania`, await pane(), true);
