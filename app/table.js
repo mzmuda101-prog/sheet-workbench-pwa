@@ -2495,13 +2495,16 @@ function reuseNumberFormat(cachedW, num) {
 // `wb` = skoroszyt, z którego motywu jest kolor; w trakcie wczytywania podaje się nowy, bo `workbook` to jeszcze poprzedni plik.
 function colorFromStyleNode(node, resolveTheme = false, wb = workbook) {
   if (!node || typeof node !== "object") return null;
+  // Systemowe kolory Excela (64 = System Foreground / auto, 65 = System Background):
+  // SheetJS dopisuje im syntetyczne rgb ("000"/"ffffff"), ale to kolor domyślny, nie jawny.
+  const idx = node.indexed ?? node.Indexed ?? node.index;
+  if (Number.isInteger(idx) && idx >= 64) return null;
   const direct = normalizeHexColor(node.rgb ?? node.RGB);
   if (direct) return direct;
   if (resolveTheme) {
     const tint = Number(node.tint ?? node.Tint) || 0;
     // SheetJS zapisuje kolor czcionki z palety jako {index, rgb} i psuje rgb (indexed 2 → "ff00"
     // bez zer, normalizeHexColor go odrzuca), więc wtedy bierzemy numer z palety.
-    const idx = node.indexed ?? node.Indexed ?? node.index;
     if (Number.isInteger(idx) && INDEXED_COLORS[idx]) {
       return tint ? applyColorTint(INDEXED_COLORS[idx], tint) : INDEXED_COLORS[idx];
     }
@@ -2522,7 +2525,7 @@ function isDefaultLikeFill(fill, fillColor) {
   if (!patternType || patternType === "none") return true;
   if (!fillColor) return true;
   const fg = fill.fgColor || fill.FgColor || null;
-  const fgIdx = fg && typeof fg === "object" ? (fg.indexed ?? fg.Indexed) : null;
+  const fgIdx = fg && typeof fg === "object" ? (fg.indexed ?? fg.Indexed ?? fg.index) : null;
   const hasExplicitFgColor = !!(
     fg
     && typeof fg === "object"
@@ -2550,10 +2553,12 @@ function isDefaultLikeFontColor(fontColor, colorNode = null) {
   if (!fontColor) return true;
   const normalized = String(fontColor).toUpperCase();
   if (normalized !== "#000000" && normalized !== "#FFFFFF") return false;
-  // Jawny rgb="FF000000" / rgb="FFFFFFFF" (bez theme/auto) pochodzi z ręcznego wyboru koloru
+  // Jawny rgb="FF000000" / rgb="FFFFFFFF" (bez theme/auto/indexed) pochodzi z ręcznego wyboru koloru
   // (w tym po zapisie .xlsx) — nie traktujemy go jak domyślny kolor z importu.
   if (colorNode && typeof colorNode === "object") {
+    const idx = colorNode.indexed ?? colorNode.Indexed ?? colorNode.index;
     const hasExplicitRgb = !!(colorNode.rgb || colorNode.RGB)
+      && idx == null
       && colorNode.theme == null && colorNode.Theme == null
       && !colorNode.auto;
     if (hasExplicitRgb) return false;
@@ -2842,11 +2847,15 @@ function applyCellStyle(td, style) {
     }
   }
   if (cellStyleShowFontColors && style.hasCustomFontColor && style.fontColor) {
-    // Czerń/biel trzymamy tylko PO TO, by pasowały do własnego tła komórki. Jeśli tło
-    // nie jest renderowane (wyłączone „Pokaż wypełnienia" albo brak fill), nie nakładamy
-    // takiego koloru — inaczej np. biały tekst zniknąłby na jasnym tle (regresja).
+    // Czerń/biel i jasny tekst na komórce z wypełnieniem z pliku trzymamy tylko PO TO,
+    // by pasowały do własnego tła komórki. Jeśli „Pokaż wypełnienia” jest wyłączone,
+    // nie nakładamy ich na biały arkusz (inaczej np. biały nagłówek na ciemnym tle zniknie).
+    // Ręczny wybór #FFFFFF/#000000 na komórce BEZ wypełnienia nadal działa 1:1.
     const fillShown = cellStyleShowFills && style.hasCustomFill;
-    if (!style.fontColorIsDefaultLike || fillShown) {
+    const normFont = String(style.fontColor).toUpperCase();
+    const hideOnDisabledFill = style.hasCustomFill && !cellStyleShowFills
+      && (normFont === "#FFFFFF" || normFont === "#000000" || isLightColor(style.fontColor));
+    if (!hideOnDisabledFill && (!style.fontColorIsDefaultLike || fillShown)) {
       td.style.color = style.fontColor;
       // Jasny tekst: pod zaznaczeniem wiersza (które zakrywa tło) CSS zamieni go na czytelny var(--ink).
       if (isLightColor(style.fontColor)) td.classList.add("cell-light-text");
