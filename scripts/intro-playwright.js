@@ -27,6 +27,22 @@ const LIMIT_MS = 8000; // aplikacja puszcza po 4 s od swojego startu; reszta to 
     console.log(`${ok ? "ok" : "✗ "} ${name}: intro zakrywa start (${covered}) i puszcza po ${Date.now() - t0} ms (${free})`);
     await context.close();
   }
+  {
+    // pełna pamięć przeglądarki: intro i tak ma zniknąć do końca, bez błędu strony
+    const page = await (await browser.newContext({ serviceWorkers: "block" })).newPage();
+    /** @type {string[]} */ const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      const real = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (this === sessionStorage) throw new DOMException("full", "QuotaExceededError"); real.call(this, k, v); };
+    });
+    await page.goto(APP_URL, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => !document.body.classList.contains("splashing") && getComputedStyle(/** @type {Element} */ (document.getElementById("heroSplash"))).display === "none", null, { timeout: LIMIT_MS }).catch(() => {});
+    const left = await page.evaluate(() => document.body.classList.contains("splashing"));
+    const ok = !left && !errors.length;
+    if (!ok) bad++;
+    console.log(`${ok ? "ok" : "✗ "} pełna pamięć przeglądarki: intro znika do końca i bez błędu ${JSON.stringify({ left, errors })}`);
+  }
   await browser.close();
   console.log(bad ? `✗ intro (${ENGINE})` : `✅ intro (${ENGINE})`);
   process.exit(bad ? 1 : 0);

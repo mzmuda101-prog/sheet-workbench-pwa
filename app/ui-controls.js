@@ -1012,7 +1012,7 @@ function initIntroSplash() {
     if (!splash || splash.classList.contains("hide")) return;
     clearTimeout(maxTimer);
     splash.classList.add("hide");
-    sessionStorage.setItem(INTRO_PLAYED_KEY, "true");
+    try { sessionStorage.setItem(INTRO_PLAYED_KEY, "true"); } catch { /* brak miejsca: intro najwyżej zagra jeszcze raz */ }
     setTimeout(() => {
       splash.style.display = "none";
       document.body.classList.remove("splashing");
