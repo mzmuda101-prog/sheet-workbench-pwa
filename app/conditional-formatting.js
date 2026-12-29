@@ -36,6 +36,52 @@ function cfCellValue(sheet, r, c) {
   return String(v);
 }
 
+// Wartość komórki dla reguł: data z godziną to ułamek doby, a godzina „8:30” nie jest zerem (cfCellValue zna same dni).
+function cfRuleValue(sheet, r, c) {
+  const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+  return cell && cell.v instanceof Date && typeof fcDateSerial === "function" ? fcDateSerial(cell) : cfCellValue(sheet, r, c);
+}
+// Plik z datami od 1904: Date liczymy w systemie 1900, a liczba w regule („mniejsze niż 44923”) jest w systemie pliku.
+function cfDateShift(sheet, r, c) {
+  if (typeof fcIs1904 !== "function" || !fcIs1904()) return 0;
+  const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+  return cell && cell.v instanceof Date ? 1462 - fcDurationShift(cell.z) : 0;
+}
+// To samo w formule: $D2<44923 albo $D2<+44923 obok daty (ast z formula-engine.js, już przesunięty do tej komórki).
+const cfLiteral = (n) => (n.t === "num" ? n.v : n.t === "paren" ? cfLiteral(n.a) : n.t === "un" && cfLiteral(n.a) !== null ? cfLiteral(n.a) * (n.op === "-" ? -1 : 1) : null);
+function cfShiftLiterals(n, sheet) {
+  if (n.t === "bin" && /^[<>=]/.test(n.op)) {
+    for (const [lit, ref] of [["a", "b"], ["b", "a"]]) {
+      const v = cfLiteral(n[lit]);
+      if (v !== null && n[ref].t === "ref" && !n[ref].sheet) return { ...n, [lit]: { t: "num", v: v + cfDateShift(sheet, n[ref].r, n[ref].c) } };
+    }
+  }
+  if (n.t === "bin") return { ...n, a: cfShiftLiterals(n.a, sheet), b: cfShiftLiterals(n.b, sheet) };
+  if (n.t === "paren" || n.t === "un") return { ...n, a: cfShiftLiterals(n.a, sheet) };
+  return n.t === "call" ? { ...n, args: n.args.map((x) => (x ? cfShiftLiterals(x, sheet) : x)) } : n;
+}
+// „Dziś”, „w tym tygodniu”… Excel czyta tylko nazwę okresu (formuły obok nie), a tydzień liczy od niedzieli (wyrocznia 2026-12-29).
+function cfInPeriod(/** @type {string} */ period, v) {
+  const n = typeof v === "string" && typeof FormulaEngine !== "undefined" ? FormulaEngine.parseNumberText(v) : v;
+  if (typeof n !== "number" || n < 0) return false;
+  const now = new Date(), day = Math.floor(n), today = cfDateToSerial(now);
+  const week = Math.floor((day - today + now.getDay()) / 7);
+  const month = (/** @type {number} */ s) => { const d = cfSerialToDate(s); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  switch (period) {
+    case "today": return day === today;
+    case "yesterday": return day === today - 1;
+    case "tomorrow": return day === today + 1;
+    case "last7Days": return day <= today && day > today - 7;
+    case "lastWeek": return week === -1;
+    case "thisWeek": return week === 0;
+    case "nextWeek": return week === 1;
+    case "lastMonth": return month(day) === month(today) - 1;
+    case "thisMonth": return month(day) === month(today);
+    case "nextMonth": return month(day) === month(today) + 1;
+  }
+  return false;
+}
+
 function cfNum(v) {
   if (v === null) return 0;
   if (typeof v === "number") return v;
@@ -348,8 +394,14 @@ function cfColorFromEl(el, wb) {
 const cfEl = (el, name) => el.getElementsByTagNameNS("*", name)[0];
 function parseDxfEl(dxf, wb) {
   let fontColor = null;
+  /** @type {(boolean | null)[]} */ let [bold, italic] = [null, null]; // null = reguła o tym nie mówi, false = zdejmuje pogrubienie komórki
   const fontEl = cfEl(dxf, "font");
-  if (fontEl) fontColor = cfColorFromEl(cfEl(fontEl, "color"), wb);
+  if (fontEl) {
+    fontColor = cfColorFromEl(cfEl(fontEl, "color"), wb);
+    const on = (/** @type {Element | undefined} */ el) => (el ? !/^(?:0|false)$/.test(el.getAttribute("val") || "") : null);
+    bold = on(cfEl(fontEl, "b"));
+    italic = on(cfEl(fontEl, "i"));
+  }
   let fillColor = null;
   const pf = cfEl(dxf, "patternFill");
   if (pf && pf.getAttribute("patternType") !== "none") fillColor = cfColorFromEl(cfEl(pf, "bgColor"), wb) || cfColorFromEl(cfEl(pf, "fgColor"), wb);
@@ -365,7 +417,7 @@ function parseDxfEl(dxf, wb) {
       }
     }
   }
-  return { fontColor, fillColor, borderColor };
+  return { fontColor, fillColor, borderColor, bold, italic };
 }
 function parseDxfs(stylesXml, wb) {
   const out = [];
@@ -412,6 +464,7 @@ function parseSheetCF(sheetXml, wb) {
         priority: re.hasAttribute("priority") ? parseInt(re.getAttribute("priority"), 10) : 0,
         operator: re.getAttribute("operator") || "",
         text: re.getAttribute("text") || "",
+        timePeriod: re.getAttribute("timePeriod") || "",
         stopIfTrue: flag(re, "stopIfTrue"),
         formulas: Array.from(re.children).filter((el) => el.localName === "formula" || el.localName === "f").map((f) => f.textContent),
         dxf: cfEl(re, "dxf") ? parseDxfEl(cfEl(re, "dxf"), wb) : null,
@@ -531,17 +584,20 @@ function getSheetCFMap(sheetName) {
 // zupełnie inne (wyszukiwarka „=D2=$G$2”), więc gdy zmienił się kolor narysowanej komórki, rysujemy tabelę.
 // Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole. Porównujemy tylko wiersze w tabeli; odłączone
 // (pula przewijania, virt-rows.js) wyrzucamy, więc po przewinięciu zbudują się od nowa z aktualnym kolorem.
+let cfShownDay = 0; // dzień, dla którego stoją kolory w tabeli (renderActiveTable); Raport i filtr liczą kolory od nowa bez niej
 function cfRepaintAfterEdit() {
   if (typeof currentSheetName === "undefined" || !cellStyleShowConditionalFormatting) return;
   const hit = cfEvalCache.get(currentSheetName);
-  if (!hit || hit.current()) return; // nic nie narysowano albo już aktualne
+  if (!hit || (hit.current() && cfShownDay === cfToday())) return; // nic nie narysowano albo już aktualne
   _rowNodeCache.forEach((tr, key) => { if (!tr.isConnected) _rowNodeCache.delete(key); });
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
   if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
+  cfShownDay = cfToday();
   if (hit.drawnChanged([...theadEl.rows, ..._rowNodeCache.values()])) renderActiveTable();
 }
-const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
-  && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cfRepaintAfterEdit(); });
+const CF_LOOK = ["fontColor", "fillColor", "borderColor", "bold", "italic"];
+const cfSameColors = (a, b) => CF_LOOK.every((k) => (a?.[k] ?? null) === (b?.[k] ?? null));
 // „Powtórzone” liczy jak LICZ.JEŻELI: 5 i tekst „5” to to samo, * i ? w tekście pasują do innych wartości, a pusty wynik formuły do pustych.
 function cfCountKey(v) {
   if (typeof v === "number") return cf15(v);
@@ -608,7 +664,7 @@ function cfBlockStats(sheet, block, used) {
     const c2 = used ? Math.min(range.e.c, used.e.c) : range.e.c;
     blanks += (range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1);
     for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
-      const v = cfCellValue(sheet, r, c);
+      const v = cfRuleValue(sheet, r, c);
       if (v === null) continue;
       blanks--;
       if (typeof v === "number") nums.push(v);
@@ -678,7 +734,10 @@ function cfEvalFull(rule, i, ctx) {
   }
   if (!ast) return undefined;
   let v;
-  try { v = FE.evaluate(FE.shift(ast, ctx.dr, ctx.dc, true), fcContext(ctx.sheetName, ctx.r, ctx.c)); } catch { return undefined; }
+  try {
+    const here = FE.shift(ast, ctx.dr, ctx.dc, true);
+    v = FE.evaluate(fcIs1904() ? cfShiftLiterals(here, ctx.sheet) : here, fcContext(ctx.sheetName, ctx.r, ctx.c));
+  } catch { return undefined; }
   if (v === FE.UNSUPPORTED) return undefined;
   return FE.isErr(v) ? CF_ERR : v;
 }
@@ -692,7 +751,7 @@ function cfRuleFormula(rule, i, ctx) {
 function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   const t = rule.type;
   if (t === "colorScale") {
-    const col = cfColorScaleColor(rule, cfCellValue(sheet, r, c), stats);
+    const col = cfColorScaleColor(rule, cfRuleValue(sheet, r, c), stats);
     return col ? { fillColor: col } : null;
   }
   let matched = false;
@@ -702,6 +761,8 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
     matched = typeof v !== "string" && cfBool(v) === true;
   } else if (t === "cellIs") {
     matched = cfCellIs(rule, sheet, r, c, dr, dc, sheetName);
+  } else if (t === "timePeriod") {
+    matched = cfInPeriod(rule.timePeriod, cfRuleValue(sheet, r, c));
   } else if (t === "containsText" || t === "notContainsText" || t === "beginsWith" || t === "endsWith") {
     const val = cfCellValue(sheet, r, c);
     const str = cfShownText(val).toLowerCase();
@@ -716,7 +777,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
       else matched = str.endsWith(needle);
     }
   } else if (t === "top10") {
-    const v = cfCellValue(sheet, r, c);
+    const v = cfRuleValue(sheet, r, c);
     const len = stats.sorted.length;
     if (typeof v === "number" && len) {
       let k = rule.rank || 10;
@@ -726,14 +787,14 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
       matched = th != null && (rule.bottom ? v <= th : v >= th);
     }
   } else if (t === "aboveAverage") {
-    const v = cfCellValue(sheet, r, c);
+    const v = cfRuleValue(sheet, r, c);
     if (typeof v === "number") {
       const above = rule.aboveAverage !== false;
       if (rule.equalAverage) matched = above ? v >= stats.avg : v <= stats.avg;
       else matched = above ? v > stats.avg : v < stats.avg;
     }
   } else if (t === "duplicateValues" || t === "uniqueValues") {
-    const v = cfCellValue(sheet, r, c);
+    const v = cfRuleValue(sheet, r, c);
     if (v !== null) {
       const cnt = cfCountOf(stats.counts, v);
       matched = t === "duplicateValues" ? cnt > 1 : cnt === 1;
@@ -744,12 +805,16 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   if (!matched) return null;
   const dxf = rule.dxf || (rule.dxfId != null ? currentDxfs[rule.dxfId] : null);
   if (!dxf) return {}; // „nie formatuj”: bez koloru, ale „zatrzymaj” dalej działa
-  return { fontColor: dxf.fontColor, fillColor: dxf.fillColor, borderColor: dxf.borderColor };
+  return dxf;
 }
 function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
-  const val = cfCellValue(sheet, r, c);
+  const val = cfRuleValue(sheet, r, c);
   if (cfIsErr(val)) return false;
-  const ev = (i) => cfRuleFormula(rule, i, { sheet, sheetName, r, c, dr, dc });
+  const shift = cfDateShift(sheet, r, c);
+  const ev = (i) => {
+    const v = cfRuleFormula(rule, i, { sheet, sheetName, r, c, dr, dc });
+    return shift && /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?\s*$/i.test(rule.formulas[i] || "") ? v + shift : v;
+  };
   const v1 = ev(0);
   if (cfIsErr(v1)) return false;
   const op = rule.operator;
@@ -765,7 +830,7 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   return o ? cfCompare(o, val, v1) === true : false;
 }
 const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicateValues", "uniqueValues"]);
-// Kolory jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor } albo null. Progi i sumy reguł liczą się raz, przy
+// Wygląd z reguł jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor, bold, italic } albo null. Progi i sumy reguł liczą się raz, przy
 // pierwszej komórce, która ich potrzebuje; po zmianie danych (sheetDataStamp) wszystko od nowa, także dla wierszy dorysowanych
 // przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
 function cfSheetColors(sheetName) {
@@ -777,6 +842,7 @@ function cfSheetColors(sheetName) {
   let ordered = [], stats = new Map(), matrixCache = null;
   let rowOf = -1, rowRules = [];
   let checked = sheetDataStamp; // stan danych, dla którego narysowane wiersze mają aktualne kolory (nowy obiekt = pełne rysowanie)
+  let day = cfToday(); // „dziś” zmienia się też bez zmiany danych: aplikacja bywa otwarta przez noc
 
   function refresh() {
     if (stamp === sheetDataStamp) return;
@@ -803,17 +869,17 @@ function cfSheetColors(sheetName) {
     if (used && (r < used.s.r || r > used.e.r || c < used.s.c || c > used.e.c)) return null;
     // tabela pyta wierszami: reguły spoza wiersza odpadają raz (pliki z setkami pociętych reguł)
     if (rowOf !== r) { rowOf = r; rowRules = ordered.filter((x) => x.block.ranges.some((g) => r >= g.s.r && r <= g.e.r)); }
-    let fontColor = null, fillColor = null, borderColor = null;
+    /** @type {Record<string, any>} */
+    const look = { fontColor: null, fillColor: null, borderColor: null, bold: null, italic: null };
+    let left = CF_LOOK.length;
     for (const { block, rule } of rowRules) {
       if (!block.ranges.some((g) => r >= g.s.r && r <= g.e.r && c >= g.s.c && c <= g.e.c)) continue;
       const res = cfRuleResult(rule, sheet, r, c, r - block.anchor.r, c - block.anchor.c, statsOf(block), sheetName);
       if (!res) continue;
-      fontColor = fontColor || res.fontColor || null;
-      fillColor = fillColor || res.fillColor || null;
-      borderColor = borderColor || res.borderColor || null;
-      if (rule.stopIfTrue || (fontColor && fillColor && borderColor)) break;
+      for (const k of CF_LOOK) if (look[k] === null && res[k] != null) { look[k] = res[k]; left--; }
+      if (rule.stopIfTrue || !left) break;
     }
-    return fontColor || fillColor || borderColor ? { fontColor, fillColor, borderColor } : null;
+    return left < CF_LOOK.length ? look : null;
   }
   function at(r, c) {
     refresh();
@@ -835,10 +901,11 @@ function cfSheetColors(sheetName) {
       tr._swbCf.cols[c] = color;
       return color;
     },
-    current: () => checked === sheetDataStamp,
+    current: () => checked === sheetDataStamp && day === cfToday(),
     // czy po zmianie danych któraś komórka narysowanych wierszy ma inny kolor
     drawnChanged(rows) {
       checked = sheetDataStamp;
+      day = cfToday();
       for (const { _swbCf: row } of rows) {
         if (row && row.cols.some((old, c) => !cfSameColors(old, at(row.r, c)))) return true;
       }

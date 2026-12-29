@@ -112,7 +112,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   ok("lista: reguły z Excela w kolejności, pasek danych raz", JSON.stringify(await list()) === JSON.stringify(["Paski danych | E4:E63 · z Excela", "Formuła | A4:A63 · z Excela"]), await list());
   await send();
   ok("bez wartości: zdanie w panelu, plik bez zmian", (await page.textContent("#cfError")) === "Wpisz wartość." && !(await page.evaluate(() => undoStack.some((s) => s.file))), await page.textContent("#cfError"));
-  for (const [text, say] of [["abc", "Wpisz liczbę, np. 12,5."], ["2026-01-05", "Daty i godziny"], ["8:30", "Daty i godziny"], ["=A1", "Wpisz zwykłą wartość"]]) {
+  for (const [text, say] of [["abc", "Wpisz liczbę, np. 12,5."], ["8:30", "Godziny w regułach"], ["29.12.2026 8:30", "Godziny w regułach"], ["=A1", "Wpisz zwykłą wartość"]]) {
     await fill("gt", [text]);
     await send();
     const got = await page.textContent("#cfError");
