@@ -232,6 +232,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await tap(".ch-dialog .modal-close");
   await page.waitForSelector(".ch-dialog", { state: "detached" });
   await page.evaluate(() => { window.__appDialogMode = "accept"; });
+  ok("po pełnym ekranie wracam do panelu wykresów", await page.evaluate(() => isSidebarOpen()), null);
   await page.evaluate(() => { document.documentElement.removeAttribute("data-theme"); });
 
   // ── 9. drugi arkusz ──
