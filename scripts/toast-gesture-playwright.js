@@ -151,26 +151,33 @@ async function touchPart(browser) {
     check(n("po schowaniu klawiatury dymek wraca na miejsce"), Math.abs((await box(page)).top - rest.top) < 0.6, [rest, await box(page)]);
     await clear(page);
 
-    // złapanie w locie: dymek wyrzucany, zatrzymany w pół drogi
+    // złapanie w locie: dymek wyrzucany, zatrzymany w pół drogi. Klatki przychodzą co 16 ms z zegara testu,
+    // a czas gestu niosą zdarzenia: na zajętym serwerze jedna klatka trwała dłużej niż cały lot i nie było czego łapać.
     await show(page, "Zapisano plik", "success");
     const home = await box(page);
-    const caught = await page.evaluate(([x, y, up]) => new Promise((done) => {
-      const el = liveToasts()[0];
-      const ev = (t, dy) => el.dispatchEvent(new PointerEvent(`pointer${t}`, { pointerId: 3, pointerType: "touch", bubbles: true, clientX: x, clientY: y + dy }));
-      ev("down", 0); ev("move", 8 * up); ev("move", 30 * up);
-      setTimeout(() => {
-        ev("move", 34 * up); ev("up", 34 * up);
-        const t0 = el.getBoundingClientRect().top;
-        requestAnimationFrame(() => {
-          const out = el.classList.contains("out");
-          ev("down", 34 * up);
-          const t1 = el.getBoundingClientRect().top;
-          setTimeout(() => { const t2 = el.getBoundingClientRect().top; ev("up", 34 * up); done({ out, alive: el.isConnected && !el.classList.contains("out"), hold: Math.abs(t2 - t1) < 0.6, on: (t1 - t0) * up >= 0 }); }, 60);
-        });
-      }, 20);
-    }), [a.x, a.y, up]);
+    const caught = await page.evaluate(async ([x, y, up]) => {
+      const el = liveToasts()[0], raf = window.requestAnimationFrame;
+      let now = performance.now();
+      performance.now = () => now;
+      window.requestAnimationFrame = (f) => raf.call(window, () => f(now));
+      const frame = () => new Promise((r) => { now += 16; window.requestAnimationFrame(r); });
+      const ev = (t, dy, at) => { const e = new PointerEvent(`pointer${t}`, { pointerId: 3, pointerType: "touch", bubbles: true, clientX: x, clientY: y + dy }); Object.defineProperty(e, "timeStamp", { value: at }); el.dispatchEvent(e); };
+      const top = () => el.getBoundingClientRect().top;
+      ev("down", 0, 0); ev("move", 8 * up, 2); ev("move", 30 * up, 4); ev("move", 34 * up, 24); ev("up", 34 * up, 24);
+      const t0 = top();
+      await frame();
+      const out = el.classList.contains("out");
+      ev("down", 34 * up, 40);
+      const t1 = top();
+      for (let i = 0; i < 4; i++) await frame();
+      const t2 = top();
+      ev("up", 34 * up, 104);
+      window.requestAnimationFrame = raf;
+      delete (/** @type {any} */ (performance).now);
+      return { out, alive: el.isConnected && !el.classList.contains("out"), hold: Math.abs(t2 - t1) < 0.6, on: (t1 - t0) * up > 0 };
+    }, [a.x, a.y, up]);
     await still(page);
-    check(n("wyrzucony da się złapać w locie i zostaje"), caught.alive && caught.hold && caught.on && Math.abs((await box(page))?.top - home.top) < 0.6, caught);
+    check(n("wyrzucony da się złapać w locie i zostaje"), caught.out && caught.alive && caught.hold && caught.on && Math.abs((await box(page))?.top - home.top) < 0.6, caught);
     await clear(page);
 
     // długi tekst + szczegóły
