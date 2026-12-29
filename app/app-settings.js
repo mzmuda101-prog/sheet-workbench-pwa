@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.12", pl: [
+    "Nowość na karcie Wstaw: „Wykres”. Zaznacz liczby, wybierz jeden z sześciu rodzajów (kolumnowy, słupkowy, skumulowany, liniowy, kołowy, punktowy) i dodaj. Podgląd widać od razu, a w Excelu to zwykły wykres do dalszej pracy.",
+    "Wykresy już zapisane w pliku .xlsx widać teraz w panelu „Wykresy”, na komputerze, iPadzie i telefonie. Zmieniają się same, gdy zmienisz komórkę albo wynik formuły. Dotknij wykresu, żeby odczytać wartość, albo otwórz go na pełnym ekranie.",
+    "Dodanie i usunięcie wykresu można cofnąć. Rodzaje, których panel jeszcze nie rysuje, np. 3D i kombinowane, są na liście i zostają w pliku bez zmian.",
+  ], en: [
+    "New on the Insert tab: “Chart”. Select numbers, pick one of six types (column, bar, stacked, line, pie, scatter) and add it. You see a preview right away, and in Excel it is a regular chart you can keep working on.",
+    "Charts already saved in an .xlsx file now show in the “Charts” panel, on computer, iPad and phone. They update by themselves when you change a cell or a formula result changes. Tap a chart to read a value, or open it full screen.",
+    "Adding and deleting a chart can be undone. Types the panel does not draw yet, such as 3D and combo charts, are on the list and stay in the file unchanged.",
+  ] },
   { v: "v1.17.11", pl: [
     "Zanonimizowana kopia zapisuje się także wtedy, gdy w trakcie jej tworzenia zamkniesz i ponownie otworzysz okno anonimizacji.",
     "„Wyjaśnij formułę” działa też dla warunków z tekstem w dwóch liniach.",

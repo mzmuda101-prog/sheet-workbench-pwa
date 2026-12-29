@@ -454,7 +454,7 @@ document.addEventListener("click", (e) => {
   if (panelHandle && panelHandle.contains(/** @type {Node} */ (e.target))) return;
   // szyna i wstążka (rail.js, ribbon.js) same otwierają panel — ich klik go nie zamyka
   // telefon (etap 7b/7c): rząd poleceń, arkusz kart i ⋯ też otwierają panele
-  if (/** @type {HTMLElement} */ (e.target).closest && /** @type {HTMLElement} */ (e.target).closest("#sidebarRail, #ribbon, #phBottom, #phSheet, #appMenu")) return;
+  if (/** @type {HTMLElement} */ (e.target).closest && /** @type {HTMLElement} */ (e.target).closest("#sidebarRail, #ribbon, #phBottom, #phSheet, #appMenu, .ch-dialog")) return; // .ch-dialog: wykres na pełnym ekranie wraca do panelu
   if (columnPickerEl && !columnPickerEl.classList.contains("hidden") && columnPickerEl.contains(/** @type {Node} */ (e.target))) return;
   if (quickSearchPopupEl && !quickSearchPopupEl.classList.contains("hidden") && quickSearchPopupEl.contains(/** @type {Node} */ (e.target))) return;
   setSidebarOpen(false);

@@ -628,7 +628,14 @@ async function swbAnonCleanZip(bytes, session, opts = {}, ctx = {}) {
     if (o.charts && /^xl\/(charts|drawings)\/[^/]+\.xml$/i.test(p)) {
       const xml = await swbAnonText(zip, p);
       const r = swbAnonRewriteTextNodes(xml, /(<(?:c:v|a:t)>)([^<]*)(<\/(?:c:v|a:t)>)/g, rewrite);
-      if (r.count) { zipWriteUtf8Xml(zip, p, r.xml); bump("charts", r.count); }
+      // tekst alternatywny obrazka, kształtu i wykresu stoi w atrybutach
+      let count = r.count;
+      const out = r.xml.replace(/<(?:[\w.-]+:)?cNvPr\s[^<>]*>/g, (tag) => {
+        const a = swbAnonRewriteAttr(tag, /(\s(?:descr|title)=")([^"]*)(")/g, rewrite);
+        count += a.count;
+        return a.xml;
+      });
+      if (count) { zipWriteUtf8Xml(zip, p, out); bump("charts", count); }
     } else if (o.pivots && /^xl\/pivotCache\/pivotCacheDefinition\d*\.xml$/i.test(p)) {
       // Pozycje pola (sharedItems) muszą być UNIKALNE (bez wielkości liter) — rekordy wskazują je
       // numerem. Dwie formy tej samej osoby („B. Bielak”, „Bogdan Bielak”) dostają ten sam

@@ -1973,6 +1973,7 @@ function updateCellStats() {
   updateCellActionBar();
   renderCellStats();
   if (typeof swbCfRulesUi !== "undefined") swbCfRulesUi.sync(); // zakres nowej reguły kolorów
+  if (typeof swbChartsUi !== "undefined") swbChartsUi.sync(); // zakres nowego wykresu, filtr i sortowanie
 }
 
 // Sam pasek liczb — bez paska formuły i przycisków, więc bezpieczny także w trakcie pisania (analysis.js).

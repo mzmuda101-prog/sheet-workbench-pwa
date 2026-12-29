@@ -240,7 +240,7 @@ function appDialog(opts = {}) {
         const safe = buttons.find(({ a }) => a.kind === "primary") || buttons.find(({ a }) => a.value === null || a.value === false) || buttons[0];
         // akcja niebezpieczna nigdy nie dostaje fokusu domyślnie (Enter nie może skasować)
         const pick = safe && safe.a.kind !== "danger" ? safe : buttons.find(({ a }) => a.value === null || a.value === false);
-        if (pick) pick.b.focus();
+        (pick ? pick.b : x).focus(); // okno bez przycisków: krzyżyk, żeby fokus nie został pod oknem
       });
     } else {
       // fokus nie może zostać w polu pod spodem (Enter z klawiatury ekranowej poszedłby tam)

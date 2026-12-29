@@ -392,7 +392,7 @@ var frameCompact = (() => {
     closeFlyout({ returnFocus: !!(sidebar && sidebar.contains(document.activeElement)) });
   }, true);
   document.addEventListener("pointerdown", (e) => {
-    if (!flyoutOpen()) return;
+    if (!flyoutOpen() || root.classList.contains("panel-beside") && root.classList.contains("sidebar-docked")) return;
     const t0 = /** @type {Element} */ (e.target);
     if (!t0 || !t0.closest) return;
     if (t0.closest(".sidebar, .sidebar-rail, .app-menu, .modal, .cell-menu, .fx-suggest, .toast-container, .qs-live, .sheet-picker-overlay, #cellTooltip")) return;

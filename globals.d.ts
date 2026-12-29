@@ -21,6 +21,8 @@ declare var swbKeyBar: any;
 declare var swbSheetOps: any;
 declare var swbRowOps: any;
 declare var swbCfRules: any;
+declare var swbChartsFile: any;
+declare var swbChartsDraw: any;
 declare var buildPatchedXlsx: any;
 declare var swbGrow: any;
 declare var SwbAnon: any;
@@ -60,3 +62,14 @@ interface SwbUndoStep {
 }
 // Czyszczenie śladów, które czeka na zapis po anonimizacji „w otwartym pliku” (anonymize-ui.js); `prev` = wcześniejszy przebieg.
 interface SwbAnonCleanup { session: any; opts: any; file: number; headerCells?: any; protectedCells?: any; prev: SwbAnonCleanup | null; restored?: boolean; said?: string }
+// Wykresy (charts-file.js, charts-draw.js, charts-ui.js). Źródło serii: formuła z pliku i zapisane przy niej wartości.
+interface SwbChartSource { f: string | null; pts: (string | number | null)[]; fmt?: string }
+interface SwbChartColor { hex?: string; scheme?: string; tint?: number }
+interface SwbChartSeries { name: SwbChartSource | null; cat: SwbChartSource | null; val: SwbChartSource; line: boolean; marker?: boolean; idx?: number; color?: SwbChartColor | null; points?: Record<number, SwbChartColor> }
+interface SwbChart {
+  kind: "col" | "bar" | "line" | "pie" | "scatter"; stack: "" | "stacked" | "percent"; title: { text: string; f?: string } | null; legend: boolean; series: SwbChartSeries[];
+  path?: string; name?: string; canDelete?: boolean; vary?: boolean; min?: number | null; max?: number | null; xMin?: number | null; xMax?: number | null; axisFmt?: string; flipCat?: boolean; flipVal?: boolean;
+  blanks?: string; naGap?: boolean; visibleOnly?: boolean; at?: { r1: number; c1: number; r2: number; c2: number };
+}
+// Wykres, którego podgląd nie rysuje: zostaje w pliku bez zmian. other: rodzaj do opisania w panelu.
+interface SwbChartOther { other: string; path: string; name: string; canDelete: false; at: { r1: number; c1: number; r2: number; c2: number } }

@@ -56,6 +56,7 @@ const swbRail = (() => {
   // stan otwarty na przyciskach szyny i na przyciskach wstążki otwierających panel
   function syncButtons() {
     const open = !!current && ribbonOn() && isOpen();
+    root.classList.toggle("panel-beside", open && current.panels.includes("panel-charts")); // wykresy stoją obok tabeli: zaznacza się w niej dane i patrzy na wynik
     btns.forEach((b) => {
       const v = String(open && current.key === b.dataset.rbRail);
       b.setAttribute("aria-pressed", v);
