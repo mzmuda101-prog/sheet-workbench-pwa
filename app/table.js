@@ -3436,6 +3436,8 @@ function applyCfToCell(td, cf) {
     const cbg = hexToRgba(cf.fillColor, 1); // pełne krycie, jak w Excelu (2026-10-31)
     if (cbg) { td.style.background = cbg; td.style.setProperty("--cell-fill", cbg); if (!cf.fontColor) td.style.color = isLightColor(cf.fillColor) ? "#000000" : "#FFFFFF"; }
   }
+  if (cf.bold != null) td.style.fontWeight = cf.bold ? "700" : "400";
+  if (cf.italic != null) td.style.fontStyle = cf.italic ? "italic" : "normal";
   // shortcut: ramka z reguły rysowana jako obwódka całej komórki w kolorze z dxf (bez stylów/boków osobno)
   if (cf.borderColor) td.style.boxShadow = `inset 0 0 0 2px ${cf.borderColor}`;
 }

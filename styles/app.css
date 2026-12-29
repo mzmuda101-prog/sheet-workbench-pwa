@@ -8647,6 +8647,8 @@ p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
 .rp-table th, .rp-table td.rp-th { font-weight: 700; color: var(--rp-muted); border-bottom: 0.4mm solid var(--rp-accent); }
 .rp-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .rp-table td { color: var(--rp-ink); }
+/* Kolory z reguł jak w tabeli; „Oszczędny (cz-b)” zostawia z nich samo pogrubienie i kursywę. */
+.rp-page[data-style="ink"] .rp-table td.rp-cf { background: none !important; color: var(--rp-ink) !important; box-shadow: none !important; }
 .rp-table td.is-num { white-space: nowrap; }
 /* Nagłówki (np. imiona i nazwiska w tabeli krzyżowej) zawijają się zamiast nachodzić na siebie. */
 .rp-table th { hyphens: manual; } /* bez dzielenia wyrazów („(pu-ste)”) — zawijanie tylko na spacjach */

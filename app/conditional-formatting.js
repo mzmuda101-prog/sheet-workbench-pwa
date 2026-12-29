@@ -348,8 +348,14 @@ function cfColorFromEl(el, wb) {
 const cfEl = (el, name) => el.getElementsByTagNameNS("*", name)[0];
 function parseDxfEl(dxf, wb) {
   let fontColor = null;
+  /** @type {(boolean | null)[]} */ let [bold, italic] = [null, null]; // null = reguła o tym nie mówi, false = zdejmuje pogrubienie komórki
   const fontEl = cfEl(dxf, "font");
-  if (fontEl) fontColor = cfColorFromEl(cfEl(fontEl, "color"), wb);
+  if (fontEl) {
+    fontColor = cfColorFromEl(cfEl(fontEl, "color"), wb);
+    const on = (/** @type {Element | undefined} */ el) => (el ? !/^(?:0|false)$/.test(el.getAttribute("val") || "") : null);
+    bold = on(cfEl(fontEl, "b"));
+    italic = on(cfEl(fontEl, "i"));
+  }
   let fillColor = null;
   const pf = cfEl(dxf, "patternFill");
   if (pf && pf.getAttribute("patternType") !== "none") fillColor = cfColorFromEl(cfEl(pf, "bgColor"), wb) || cfColorFromEl(cfEl(pf, "fgColor"), wb);
@@ -365,7 +371,7 @@ function parseDxfEl(dxf, wb) {
       }
     }
   }
-  return { fontColor, fillColor, borderColor };
+  return { fontColor, fillColor, borderColor, bold, italic };
 }
 function parseDxfs(stylesXml, wb) {
   const out = [];
@@ -540,8 +546,8 @@ function cfRepaintAfterEdit() {
   if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
   if (hit.drawnChanged([...theadEl.rows, ..._rowNodeCache.values()])) renderActiveTable();
 }
-const cfSameColors = (a, b) => (a ? a.fontColor : null) === (b ? b.fontColor : null)
-  && (a ? a.fillColor : null) === (b ? b.fillColor : null) && (a ? a.borderColor : null) === (b ? b.borderColor : null);
+const CF_LOOK = ["fontColor", "fillColor", "borderColor", "bold", "italic"];
+const cfSameColors = (a, b) => CF_LOOK.every((k) => (a?.[k] ?? null) === (b?.[k] ?? null));
 // „Powtórzone” liczy jak LICZ.JEŻELI: 5 i tekst „5” to to samo, * i ? w tekście pasują do innych wartości, a pusty wynik formuły do pustych.
 function cfCountKey(v) {
   if (typeof v === "number") return cf15(v);
@@ -744,7 +750,7 @@ function cfRuleResult(rule, sheet, r, c, dr, dc, stats, sheetName) {
   if (!matched) return null;
   const dxf = rule.dxf || (rule.dxfId != null ? currentDxfs[rule.dxfId] : null);
   if (!dxf) return {}; // „nie formatuj”: bez koloru, ale „zatrzymaj” dalej działa
-  return { fontColor: dxf.fontColor, fillColor: dxf.fillColor, borderColor: dxf.borderColor };
+  return dxf;
 }
 function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   const val = cfCellValue(sheet, r, c);
@@ -765,7 +771,7 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   return o ? cfCompare(o, val, v1) === true : false;
 }
 const CF_STATS_TYPES = new Set(["top10", "aboveAverage", "colorScale", "duplicateValues", "uniqueValues"]);
-// Kolory jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor } albo null. Progi i sumy reguł liczą się raz, przy
+// Wygląd z reguł jednego arkusza: at(r, c) → { fontColor, fillColor, borderColor, bold, italic } albo null. Progi i sumy reguł liczą się raz, przy
 // pierwszej komórce, która ich potrzebuje; po zmianie danych (sheetDataStamp) wszystko od nowa, także dla wierszy dorysowanych
 // przy przewijaniu. Narysowane kolory pamięta sam wiersz (tr._swbCf), więc znikają razem z nim: pamięć nie rośnie przy przewijaniu.
 function cfSheetColors(sheetName) {
@@ -803,17 +809,17 @@ function cfSheetColors(sheetName) {
     if (used && (r < used.s.r || r > used.e.r || c < used.s.c || c > used.e.c)) return null;
     // tabela pyta wierszami: reguły spoza wiersza odpadają raz (pliki z setkami pociętych reguł)
     if (rowOf !== r) { rowOf = r; rowRules = ordered.filter((x) => x.block.ranges.some((g) => r >= g.s.r && r <= g.e.r)); }
-    let fontColor = null, fillColor = null, borderColor = null;
+    /** @type {Record<string, any>} */
+    const look = { fontColor: null, fillColor: null, borderColor: null, bold: null, italic: null };
+    let left = CF_LOOK.length;
     for (const { block, rule } of rowRules) {
       if (!block.ranges.some((g) => r >= g.s.r && r <= g.e.r && c >= g.s.c && c <= g.e.c)) continue;
       const res = cfRuleResult(rule, sheet, r, c, r - block.anchor.r, c - block.anchor.c, statsOf(block), sheetName);
       if (!res) continue;
-      fontColor = fontColor || res.fontColor || null;
-      fillColor = fillColor || res.fillColor || null;
-      borderColor = borderColor || res.borderColor || null;
-      if (rule.stopIfTrue || (fontColor && fillColor && borderColor)) break;
+      for (const k of CF_LOOK) if (look[k] === null && res[k] != null) { look[k] = res[k]; left--; }
+      if (rule.stopIfTrue || !left) break;
     }
-    return fontColor || fillColor || borderColor ? { fontColor, fillColor, borderColor } : null;
+    return left < CF_LOOK.length ? look : null;
   }
   function at(r, c) {
     refresh();
