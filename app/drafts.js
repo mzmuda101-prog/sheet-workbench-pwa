@@ -270,9 +270,12 @@ const swbDrafts = (() => {
     if (typeof swbFormulaReindex === "function") swbFormulaReindex();
   }
 
-  async function restore(id) {
+  async function restore(id, opts = {}) {
+    const autoResume = !!opts.autoResume;
+    const silent = !!opts.silent;
     const rec = await getRec(id);
-    if (!rec?.bytes) { toast(t("draftGone"), "info"); renderRecovery(); return false; }
+    if (!rec?.bytes) { if (!silent) toast(t("draftGone"), "info"); renderRecovery(); return false; }
+    if (rec.locked && autoResume) return false; // plik z hasłem nigdy nie wznawia się bez podania hasła
     if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
     let password;
     if (rec.locked) {
@@ -282,9 +285,11 @@ const swbDrafts = (() => {
       rec.data = swbUnpackData(opened.value);
     }
     let handle = null;
-    if (rec.handle && typeof rec.handle.requestPermission === "function") {
+    if (rec.handle) {
       try {
-        const perm = await rec.handle.requestPermission({ mode: "readwrite" });
+        const perm = autoResume
+          ? (typeof rec.handle.queryPermission === "function" ? await rec.handle.queryPermission({ mode: "readwrite" }) : "prompt")
+          : (typeof rec.handle.requestPermission === "function" ? await rec.handle.requestPermission({ mode: "readwrite" }) : "prompt");
         if (perm === "granted") {
           const f = await rec.handle.getFile();
           if (rec.stamp && (f.size !== rec.stamp.size || f.lastModified !== rec.stamp.lastModified)) toast(t("draftOriginalChanged", { name: rec.fileName }), "warning");
@@ -317,7 +322,7 @@ const swbDrafts = (() => {
       loadBtn?.click();
       restoring = { wb: workbook, seq: sheetLoadSeq, data: rec.data };
     }
-    toast(t("draftRestored", { name: rec.fileName }), "success");
+    if (!silent) toast(t("draftRestored", { name: rec.fileName }), "success");
     saveImmediately();
     renderRecovery();
     return true;
@@ -398,6 +403,9 @@ const swbDrafts = (() => {
       const r = origSetDirty.call(this, isDirty, ...rest);
       if (isDirty) save();
       else if (!suspended) dropOwn(); // zapisane / nowy plik
+      if (!suspended && typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") {
+        swbSessionResume.saveActiveSession();
+      }
       return r;
     };
     const origHandleFile = window.handleFile;
@@ -414,7 +422,7 @@ const swbDrafts = (() => {
     renderRecovery();
   }
 
-  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, 
+  return { init, save, saveImmediately, applyEdits, entryClosed, renderRecovery, restore, recoverable, _id: () => sessionId, _aliveIds: aliveIds,
     /** Czeka na trwające zapisy szkicu. false = ostatni się nie udał, więc zmian w szkicu nie ma. */
     _flush: () => Promise.resolve(saving).then(() => !failed) };
 })();

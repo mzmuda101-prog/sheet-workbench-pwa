@@ -980,16 +980,48 @@ function toggleThemeQuick() {
   applyThemePref(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
 }
 
+function releaseIntroVideo(/** @type {HTMLVideoElement | null} */ vid) {
+  if (!vid) return;
+  try {
+    vid.pause();
+    vid.removeAttribute("src");
+    vid.load();
+  } catch { /* ignoruj błąd zwalniania */ }
+  vid.remove();
+}
+
+function recordIntroTimestamp() {
+  try { localStorage.setItem(INTRO_LAST_AT_KEY, String(Date.now())); } catch { /* brak miejsca / tryb prywatny */ }
+}
+
+function shouldSkipIntro() {
+  if (document.documentElement.getAttribute("data-skip-intro") === "1") return true;
+  try { if (sessionStorage.getItem(INTRO_PLAYED_KEY)) return true; } catch { /* pamięć zablokowana */ }
+  try {
+    if (localStorage.getItem(INTRO_PLAYED_KEY) === "true") return true;
+    const raw = localStorage.getItem(INTRO_LAST_AT_KEY);
+    const at = raw ? Number(raw) : 0;
+    const now = Date.now();
+    if (at > 0 && Number.isFinite(at) && now - at < INTRO_COOLDOWN_MS && at <= now + 60000) return true;
+  } catch { /* pamięć zablokowana */ }
+  return false;
+}
+
 function initIntroSplash() {
   const splash = document.getElementById("heroSplash");
   const vid = /** @type {HTMLVideoElement | null} */ (document.getElementById("introVideo"));
   if (!splash) return;
 
-  let played = "";
-  try { played = sessionStorage.getItem(INTRO_PLAYED_KEY) || ""; } catch { /* pamięć zablokowana: intro zagra */ }
-  if (played) {
+  // Przy zejściu w tło odśwież czas ostatniej aktywności, żeby powrót < 12 h pominął intro.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") recordIntroTimestamp();
+  });
+  window.addEventListener("pagehide", recordIntroTimestamp);
+
+  if (shouldSkipIntro()) {
     splash.style.display = "none";
     document.body.classList.remove("splashing");
+    releaseIntroVideo(vid);
     return;
   }
 
@@ -1015,9 +1047,11 @@ function initIntroSplash() {
     clearTimeout(maxTimer);
     splash.classList.add("hide");
     try { sessionStorage.setItem(INTRO_PLAYED_KEY, "true"); } catch { /* brak miejsca: intro najwyżej zagra jeszcze raz */ }
+    recordIntroTimestamp();
     setTimeout(() => {
       splash.style.display = "none";
       document.body.classList.remove("splashing");
+      releaseIntroVideo(vid);
     }, 700);
   };
   const maybeHide = () => { if (videoDone && appReady) hideSplash(); };
@@ -1036,6 +1070,11 @@ function initIntroSplash() {
   if (vid) {
     vid.addEventListener("ended", finishVideo, { once: true });
     try {
+      const src = vid.dataset.src || vid.getAttribute("src") || "";
+      if (src && !vid.getAttribute("src")) {
+        vid.preload = "auto";
+        vid.src = src;
+      }
       vid.currentTime = 0;
       vid.muted = true;
       vid.defaultPlaybackRate = introRate();

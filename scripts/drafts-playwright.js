@@ -88,7 +88,7 @@ const cellState = (page, rows, texts) => page.evaluate(({ rows, texts }) => rows
 async function run() {
   const browser = await ENGINE.launch({ headless: true });
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
-  await context.addInitScript(() => localStorage.setItem("introPlayed", "true"));
+  await context.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.removeItem("swb-active-session-v1"); });
 
   // ── 1. edycja → tło → zabicie → odzyskanie ─────────────────────────────────
   let page = await openPage(context);

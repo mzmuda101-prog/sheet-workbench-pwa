@@ -320,6 +320,7 @@ print(json.dumps([ws[r].value for r in sys.argv[3].split(",")]))`, path.join(tmp
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
       await swbDrafts._flush();
+      localStorage.removeItem("swb-active-session-v1"); // ten test sprawdza ręczną kartę „Przywróć”
     });
     await page.close({ runBeforeUnload: false });
     page = await blank();

@@ -33,7 +33,7 @@ async function run() {
 
   const browser = await ENGINE.launch({ headless: true });
   const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 }, acceptDownloads: true });
-  await ctx.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.setItem("swb-lang", localStorage.getItem("swb-lang") || "pl"); });
+  await ctx.addInitScript(() => { localStorage.setItem("introPlayed", "true"); localStorage.setItem("swb-lang", localStorage.getItem("swb-lang") || "pl"); localStorage.removeItem("swb-active-session-v1"); });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));

@@ -4106,23 +4106,36 @@ function getBuildRowsWorker() {
   }
 }
 
+let buildRowsWorkerBusy = 0;
+
+function releaseIdleBuildRowsWorker() {
+  if (!buildRowsWorker || buildRowsWorkerBusy > 0) return false;
+  try { buildRowsWorker.terminate(); } catch (_) { /* noop */ }
+  buildRowsWorker = null;
+  return true;
+}
+
 function buildRowsViaWorker(sheet, headerRow, wb) {
   const worker = getBuildRowsWorker();
   if (!worker) return Promise.reject(new Error("worker unavailable"));
   swbFillMissingCellText({ Sheets: { [currentSheetName]: sheet }, Workbook: wb?.Workbook }); // wątek roboczy nie umie sformatować komórek wpisanych w aplikacji
   const id = ++buildRowsWorkerJobId;
+  buildRowsWorkerBusy++;
   return new Promise((resolve, reject) => {
+    const done = () => { buildRowsWorkerBusy = Math.max(0, buildRowsWorkerBusy - 1); };
     const onMessage = (event) => {
       const msg = event.data || {};
       if (msg.id !== id) return;
       worker.removeEventListener("message", onMessage);
       worker.removeEventListener("error", onError);
+      done();
       if (msg.ok) resolve(msg.result);
       else reject(new Error(msg.error || "buildRows worker failed"));
     };
     const onError = () => {
       worker.removeEventListener("message", onMessage);
       worker.removeEventListener("error", onError);
+      done();
       reject(new Error("buildRows worker error"));
     };
     worker.addEventListener("message", onMessage);

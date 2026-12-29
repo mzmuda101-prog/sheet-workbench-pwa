@@ -1110,3 +1110,21 @@ if ("serviceWorker" in navigator) {
     window.setInterval(checkForUpdate, 30 * 60 * 1000);
   }).catch(() => { window.dispatchEvent(new Event("dwb:sw-failed")); }); // offline-status.js: „nie zadziała bez internetu”
 }
+
+// Zwalnianie bezczynnych ciężkich workerów po zejściu w tło (iOS / Android — mniej RAM = mniejsze
+// ryzyko ubicia procesu). Rejestrowane w bootstrap.js (na końcu), więc drafts.js i session-resume.js
+// zdążyły już zapisać szkic i migawkę; każdy worker wstaje leniwie przy kolejnej akcji.
+function swbReleaseIdleWorkersForBackground() {
+  /** @type {string[]} */
+  const released = [];
+  if (typeof LocalAI !== "undefined" && typeof LocalAI.releaseIdle === "function" && LocalAI.releaseIdle()) released.push("local-ai");
+  const xlsxWasm = /** @type {any} */ (window).SWB_XLSX_WASM;
+  if (xlsxWasm && typeof xlsxWasm.releaseIdleWorker === "function" && xlsxWasm.releaseIdleWorker()) released.push("xlsx-wasm");
+  if (typeof swbOfficeCrypt !== "undefined" && typeof swbOfficeCrypt.releaseIdle === "function" && swbOfficeCrypt.releaseIdle()) released.push("office-crypt");
+  if (typeof releaseIdleBuildRowsWorker === "function" && releaseIdleBuildRowsWorker()) released.push("build-rows");
+  if (typeof swbFormulaReleaseIdle === "function" && swbFormulaReleaseIdle()) released.push("formula-wasm");
+  return released;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") swbReleaseIdleWorkersForBackground();
+});

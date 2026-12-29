@@ -67,7 +67,14 @@ const swbOfficeCrypt = (() => {
       reject(failure("load", e?.message));
     }
   });
-  return { run, _drop: drop };
+  function releaseIdle() {
+    if (!worker || waiting.size > 0) return false;
+    try { worker.terminate(); } catch { /* noop */ }
+    worker = null;
+    if (watch) { clearInterval(watch); watch = 0; }
+    return true;
+  }
+  return { run, releaseIdle, _drop: drop, _hasWorker: () => !!worker };
 })();
 
 /** Plik Office z hasłem: opakowanie OLE ze strumieniem „EncryptedPackage”. Zwykły .xls ma to samo opakowanie, ale bez niego.

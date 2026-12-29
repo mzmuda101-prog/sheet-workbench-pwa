@@ -9,6 +9,7 @@
   /** @type {any} */ let wasm = null;
   /** @type {Promise<boolean>|null} */ let wasmPromise = null;
   /** @type {Worker|null} */ let readWorker = null;
+  let openZipSessions = 0;
   let readJobSeq = 0;
   /** @type {Map<number, { resolve: (v:any)=>void, reject: (e:Error)=>void }>} */
   const readPending = new Map();
@@ -908,6 +909,7 @@
       w.onerror = () => {
         for (const p of readPending.values()) p.reject(new Error("Worker XLSX przestał działać"));
         readPending.clear();
+        openZipSessions = 0;
         try { w.terminate(); } catch { /* noop */ }
         readWorker = null;
       };
@@ -1071,6 +1073,7 @@
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
         names = await callWorker(w, { op: "zipOpen", sid, bytes: copy }, [copy.buffer]);
+        openZipSessions++;
         useWorker = true;
       } catch {
         useWorker = false;
@@ -1159,6 +1162,7 @@
         if (closed) return;
         closed = true;
         if (useWorker && w) {
+          openZipSessions = Math.max(0, openZipSessions - 1);
           try { await callWorker(w, { op: "zipClose", sid }); } catch { /* noop */ }
         }
       },
@@ -1173,6 +1177,7 @@
         const reqBytes = utf8Enc.encode(JSON.stringify({ replace: replaceObj, remove: Array.from(removed) }));
         if (useWorker && w) {
           closed = true;
+          openZipSessions = Math.max(0, openZipSessions - 1);
           const reqCopy = new Uint8Array(reqBytes.byteLength);
           reqCopy.set(reqBytes);
           /** @type {Uint8Array} */
@@ -1185,6 +1190,13 @@
       },
     };
     return proxy;
+  }
+
+  function releaseIdleWorker() {
+    if (!readWorker || readPending.size > 0 || openZipSessions > 0) return false;
+    try { readWorker.terminate(); } catch { /* noop */ }
+    readWorker = null;
+    return true;
   }
 
   const API = {
@@ -1204,6 +1216,8 @@
     zipRepackBytes,
     zipRepackAsync,
     createWasmZipProxy,
+    releaseIdleWorker,
+    _hasReadWorker: () => !!readWorker,
   };
   /** @type {any} */ (global).SWB_XLSX_WASM = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;

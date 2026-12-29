@@ -251,6 +251,7 @@ print(json.dumps({ws.title: {c.coordinate: [c.comment.text, c.comment.author] fo
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
     await swbDrafts._flush();
+    localStorage.removeItem("swb-active-session-v1"); // ten test sprawdza ręczną kartę „Przywróć”
   });
   await page.close({ runBeforeUnload: false });
   const page2 = await context.newPage();

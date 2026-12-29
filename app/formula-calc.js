@@ -168,6 +168,19 @@ function swbFormulaDispose() {
   if (fcBackend) fcBackend.dispose();
 }
 
+function swbFormulaReleaseIdle() {
+  if (swbFormulaBusy() || !fcBackend || !fcBackend.isActive()) return false;
+  fcWasmVersion++;
+  fcWasmWb = null;
+  fcWasmLoadedCols = null;
+  fcWasmLoadedSheets = null;
+  fcWasmNeedsReload = false;
+  fcWasmHiddenRowsBySheet.clear();
+  fcWasmPendingUpdates.clear();
+  fcBackend.dispose();
+  return true;
+}
+
 function swbFormulaBackendStats() {
   return fcBackend ? fcBackend.stats() : { spawns: 0, terminates: 0, active: false };
 }

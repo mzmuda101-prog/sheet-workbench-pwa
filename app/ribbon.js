@@ -105,6 +105,9 @@ const swbRibbon = (() => {
   // ekran startowy z ostatnimi plikami. Przeładowanie zamiast ręcznego czyszczenia stanu wszystkich modułów.
   document.getElementById("phBackBtn")?.addEventListener("click", async () => {
     if (typeof confirmReloadWithUnsaved === "function" && !(await confirmReloadWithUnsaved())) return;
+    if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.clearActiveSession === "function") {
+      swbSessionResume.clearActiveSession();
+    }
     window.location.reload();
   });
   // edycja komórki (pole w komórce albo pasek formuły) → pasek formuły w miejscu Szukaj

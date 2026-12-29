@@ -31,7 +31,8 @@ async function run() {
   const man = await (await p0.request.get(new URL("manifest.json", APP_URL).href)).json();
   const exts = Object.values(man.file_handlers?.[0]?.accept || {}).flat();
   check("1. manifest: file_handlers dla .xlsx i .xlsm", exts.includes(".xlsx") && exts.includes(".xlsm"), man.file_handlers);
-  check("1. manifest: każdy plik we własnym oknie", man.launch_handler?.client_mode === "navigate-new", man.launch_handler);
+  const cm = man.launch_handler?.client_mode;
+  check("1. manifest: powrót do otwartego okna (focus-existing)", Array.isArray(cm) && cm[0] === "focus-existing" && cm.includes("auto"), man.launch_handler);
   check("1. manifest: share_target na ./share-target", man.share_target?.action === "./share-target" && man.share_target?.method === "POST", man.share_target);
   await ctx0.close();
 

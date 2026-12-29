@@ -356,6 +356,22 @@ const LocalAI = (() => {
     emit();
   }
 
+  // Zwalnianie w tle (visibilitychange === "hidden"): zabija bezczynny worker WebGPU i sesję Chrome,
+  // żeby odzyskać pamięć zanim iOS/Android ubije proces. Aktywne generowanie lub ładowanie zostawia w spokoju.
+  function releaseIdle() {
+    if (pending.size > 0 || loadWaiters.length > 0 || state.status === "loading") return false;
+    const had = !!(worker || chromeSession || state.status === "ready");
+    if (!had) return false;
+    if (chromeSession) { try { chromeSession.destroy(); } catch {} chromeSession = null; }
+    if (worker) { try { worker.terminate(); } catch {} worker = null; }
+    if (state.status === "ready") {
+      state.status = "off";
+      state.backend = null;
+      emit();
+    }
+    return true;
+  }
+
   function removeModel() {
     ensureWorker().postMessage({ type: "delete-cache", cacheKey: CACHE_KEY });
   }
@@ -511,7 +527,7 @@ const LocalAI = (() => {
     openSettings();
   });
 
-  return { ensure, generate, json, firstJson, isReady, readyName, openSettings, onChange, release, probe, status: snapshot, MODELS };
+  return { ensure, generate, json, firstJson, isReady, readyName, openSettings, onChange, release, releaseIdle, probe, status: snapshot, MODELS };
 })();
 
 window.LocalAI = LocalAI;

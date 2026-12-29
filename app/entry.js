@@ -2955,6 +2955,7 @@ const swbEntry = (() => {
     ui.panel = null;
     secret.tell();
     render();
+    if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") swbSessionResume.saveActiveSession();
     return true;
   }
 
@@ -2973,6 +2974,7 @@ const swbEntry = (() => {
     const back = ui.returnFocus;
     ui.returnFocus = null;
     persistNow();
+    if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.saveActiveSession === "function") swbSessionResume.saveActiveSession();
     if (back && document.contains(back) && back.getClientRects().length) back.focus();
     else if (document.body.classList.contains("rb-on")) document.getElementById("rbModeBtn")?.focus(); // wstążka: Wpisywanie w menu trybu
     else document.getElementById("moreMenuBtn")?.focus();
