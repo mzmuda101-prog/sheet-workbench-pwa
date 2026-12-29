@@ -2532,7 +2532,7 @@ function rpGridTable(grid, band = null, rowIdx = null) {
       if (c === grid.groupCol) cls.push("rp-grp");
       else if (row.cont && own.has(c)) cls.push("rp-cont");
       const td = rpEl("td", cls.filter(Boolean).join(" "), text);
-      if (c >= 0 && row.look && row.look[c]) { applyCfToCell(td, row.look[c]); td.classList.add("rp-cf"); }
+      if (c >= 0 && row.look && row.look[c]) { applyCfToCell(td, row.look[c]); td.classList.remove("cell-has-fill", "cell-light-text"); td.classList.add("rp-cf"); } // tamte klasy zmieniają odstępy w tabeli na ekranie
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
