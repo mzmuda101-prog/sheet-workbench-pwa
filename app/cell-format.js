@@ -151,11 +151,14 @@ function cfmtStyleWithFmt(base, fmt) {
     // Jawny kolor wybrany przez użytkownika (także #000000 i #FFFFFF) — widoczny na ekranie i zachowany w Malarzu.
     // null („Automatyczny”) zdejmuje wymuszenie.
     s.userFontColor = !!s.fontColor;
+    s.fontColorIsDefaultLike = !s.fontColor;
   }
   if ("color" in fmt || "fill" in fmt) {
-    s.fontColorIsDefaultLike = s.userFontColor
-      ? false
-      : (typeof isDefaultLikeFontColor === "function" ? isDefaultLikeFontColor(s.fontColor) : !s.fontColor);
+    if (typeof s.fontColorIsDefaultLike !== "boolean") {
+      s.fontColorIsDefaultLike = s.userFontColor
+        ? false
+        : (typeof isDefaultLikeFontColor === "function" ? isDefaultLikeFontColor(s.fontColor) : !s.fontColor);
+    }
     s.hasCustomFontColor = !!s.fontColor && (!s.fontColorIsDefaultLike || !!s.hasCustomFill);
     // Kolor wybrany ręcznie pokazujemy pełnym tłem (jak w Excelu), nie przygaszonym.
     if ("fill" in fmt) s.userFill = !!s.fillColor;

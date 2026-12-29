@@ -144,7 +144,7 @@ async function openXlsx(page, filePath) {
           cx.clearRect(0, 0, 1, 1); cx.fillStyle = css; cx.fillRect(0, 0, 1, 1);
           const [r, g, b] = cx.getImageData(0, 0, 1, 1).data;
           const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-          return 0.2126 * f(r) + 0.7152 * f(g) + 0.722 * 0 + 0.0722 * f(b);
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
         };
         const ratio = (sel) => {
           const td = document.querySelector(sel);
