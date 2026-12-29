@@ -4,6 +4,7 @@
 // 2. jeden obiekt kolorów przez zmianę danych: progi liczone od nowa, zmiana koloru narysowanej komórki wykryta,
 // 3. 10 tys. komórek szybko (dawniej kilkanaście sekund: sortowanie dla każdej komórki),
 // 4. 500 tys. komórek pokolorowanych w całości (dawniej kolory urywały się po 400 tys.),
+// 6. LICZ.JEŻELI z pamięcią wyników i do końca arkusza (B2:B1048576) daje to samo co liczenie wprost,
 // 5. reguły z panelu kolorują te same komórki co prawdziwy Excel: puste, teksty, błędy, PRAWDA, znaki * ? ~ (cf-rules-excel.json).
 const fs = require("fs");
 const path = require("path");
@@ -129,6 +130,26 @@ check(`wpis w ostatnim wierszu po przewinięciu 500 tys. komórek: ${editMs.toFi
 // liczymy tylko to, czego reguły potrzebują
 const parts = (rule) => { const st = app.cfBlockStats({ A1: cell(1), A2: cell(2) }, { ranges: [range("A1:A2")], rules: [rule] }, null); return [!!st.sorted, !!st.counts].join(); };
 check("skala i „najwyższe” bez liczenia powtórzeń, powtórzenia bez sortowania", [scale, { type: "top10" }, { type: "duplicateValues" }, { type: "aboveAverage" }].map(parts).join(" ") === "true,false true,false false,true false,false");
+// 6. LICZ.JEŻELI: skróty (mapa liczb i tekstów, puste wiersze pod danymi) kontra liczenie komórka po komórce
+{
+  const FE = vm.runInContext("FormulaEngine", app);
+  const POOL = [0, 1, 5, -3, 0.1, 12.5, 1e6, "5", "5%", "12,5", "0", "abc", "ABC", "a*", "", null, null, true, false, "1e6", " 5"];
+  const CRITS = [...POOL, 0.05, "=5", ">1", "<>5", "<>", "=", "a?c", "<>abc", 7];
+  let seed = 5;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  const wrong = [];
+  for (let k = 0; k < 300; k++) {
+    const data = Array.from({ length: 12 }, () => POOL[rnd(POOL.length)]), crit = CRITS[rnd(CRITS.length)];
+    const r1 = rnd(15), r2 = [r1 + rnd(12), 1048575][rnd(2)];
+    const count = (ref, ctx) => FE.evaluate(FE.parse(`COUNTIF(${ref},$D$1)`), { sheet: "A", sheetName: "A", row: 0, col: 9, r: 0, c: 9, bounds: () => ({ r2: 11, c2: 3 }), get: (s, r, c) => (c === 1 ? data[r] ?? null : c === 3 && r === 0 ? crit : null), ...ctx });
+    // wprost: po jednej komórce, a wszystkie puste pod danymi mają ten sam wynik
+    let want = 0;
+    for (let r = r1; r <= Math.min(r2, 30); r++) want += count(`$B$${r + 1}`, {});
+    if (r2 > 30) want += count("$B$31", {}) * (r2 - 30);
+    for (const ctx of [{}, { matrixCache: FE.makeMatrixCache() }]) { const got = count(`$B$${r1 + 1}:$B$${r2 + 1}`, ctx); if (got !== want) wrong.push([data, crit, r1, r2, got, want]); }
+  }
+  check("LICZ.JEŻELI: 300 losowych kolumn i kryteriów jak liczone po jednej komórce", !wrong.length, wrong.slice(0, 3));
+}
 app.currentCFRules = new Map();
 check("arkusz bez reguł zwalnia pamięć poprzedniego", colors() === null && app.cfEvalCache.size === 0);
 

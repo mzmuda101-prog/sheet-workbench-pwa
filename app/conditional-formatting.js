@@ -47,23 +47,25 @@ function cfDateShift(sheet, r, c) {
   const cell = sheet[XLSX.utils.encode_cell({ r, c })];
   return cell && cell.v instanceof Date ? 1462 - fcDurationShift(cell.z) : 0;
 }
-// To samo w formule: $D2<44923 obok daty (ast z formula-engine.js, już przesunięty do tej komórki).
+// To samo w formule: $D2<44923 albo $D2<+44923 obok daty (ast z formula-engine.js, już przesunięty do tej komórki).
+const cfLiteral = (n) => (n.t === "num" ? n.v : n.t === "paren" ? cfLiteral(n.a) : n.t === "un" && cfLiteral(n.a) !== null ? cfLiteral(n.a) * (n.op === "-" ? -1 : 1) : null);
 function cfShiftLiterals(n, sheet) {
   if (n.t === "bin" && /^[<>=]/.test(n.op)) {
     for (const [lit, ref] of [["a", "b"], ["b", "a"]]) {
-      if (n[lit].t === "num" && n[ref].t === "ref" && !n[ref].sheet) return { ...n, [lit]: { ...n[lit], v: n[lit].v + cfDateShift(sheet, n[ref].r, n[ref].c) } };
+      const v = cfLiteral(n[lit]);
+      if (v !== null && n[ref].t === "ref" && !n[ref].sheet) return { ...n, [lit]: { t: "num", v: v + cfDateShift(sheet, n[ref].r, n[ref].c) } };
     }
   }
   if (n.t === "bin") return { ...n, a: cfShiftLiterals(n.a, sheet), b: cfShiftLiterals(n.b, sheet) };
-  if (n.t === "paren") return { ...n, a: cfShiftLiterals(n.a, sheet) };
+  if (n.t === "paren" || n.t === "un") return { ...n, a: cfShiftLiterals(n.a, sheet) };
   return n.t === "call" ? { ...n, args: n.args.map((x) => (x ? cfShiftLiterals(x, sheet) : x)) } : n;
 }
 // „Dziś”, „w tym tygodniu”… Excel czyta tylko nazwę okresu (formuły obok nie), a tydzień liczy od niedzieli (wyrocznia 2026-12-29).
 function cfInPeriod(/** @type {string} */ period, v) {
   const n = typeof v === "string" && typeof FormulaEngine !== "undefined" ? FormulaEngine.parseNumberText(v) : v;
   if (typeof n !== "number" || n < 0) return false;
-  const day = Math.floor(n), today = cfToday();
-  const week = Math.floor((day - today + new Date().getDay()) / 7);
+  const now = new Date(), day = Math.floor(n), today = cfDateToSerial(now);
+  const week = Math.floor((day - today + now.getDay()) / 7);
   const month = (/** @type {number} */ s) => { const d = cfSerialToDate(s); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
   switch (period) {
     case "today": return day === today;
@@ -582,13 +584,15 @@ function getSheetCFMap(sheetName) {
 // zupełnie inne (wyszukiwarka „=D2=$G$2”), więc gdy zmienił się kolor narysowanej komórki, rysujemy tabelę.
 // Przy otwartym edytorze czekamy: ponowne rysowanie zamknęłoby pole. Porównujemy tylko wiersze w tabeli; odłączone
 // (pula przewijania, virt-rows.js) wyrzucamy, więc po przewinięciu zbudują się od nowa z aktualnym kolorem.
+let cfShownDay = 0; // dzień, dla którego stoją kolory w tabeli (renderActiveTable); Raport i filtr liczą kolory od nowa bez niej
 function cfRepaintAfterEdit() {
   if (typeof currentSheetName === "undefined" || !cellStyleShowConditionalFormatting) return;
   const hit = cfEvalCache.get(currentSheetName);
-  if (!hit || hit.current()) return; // nic nie narysowano albo już aktualne
+  if (!hit || (hit.current() && cfShownDay === cfToday())) return; // nic nie narysowano albo już aktualne
   _rowNodeCache.forEach((tr, key) => { if (!tr.isConnected) _rowNodeCache.delete(key); });
   if (typeof activeCellEditor !== "undefined" && activeCellEditor) return;
   if (typeof swbEntry !== "undefined" && swbEntry.tableLater()) return; // Wpisywanie zasłania tabelę: narysuje ją po wyjściu
+  cfShownDay = cfToday();
   if (hit.drawnChanged([...theadEl.rows, ..._rowNodeCache.values()])) renderActiveTable();
 }
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cfRepaintAfterEdit(); });
@@ -809,7 +813,7 @@ function cfCellIs(rule, sheet, r, c, dr, dc, sheetName) {
   const shift = cfDateShift(sheet, r, c);
   const ev = (i) => {
     const v = cfRuleFormula(rule, i, { sheet, sheetName, r, c, dr, dc });
-    return shift && /^\s*\d+(?:\.\d+)?\s*$/.test(rule.formulas[i] || "") ? v + shift : v;
+    return shift && /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?\s*$/i.test(rule.formulas[i] || "") ? v + shift : v;
   };
   const v1 = ev(0);
   if (cfIsErr(v1)) return false;

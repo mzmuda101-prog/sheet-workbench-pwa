@@ -2769,6 +2769,8 @@ details.panel[open] > summary {
   background-repeat: no-repeat;
   background-position: right 9px center;
   padding-right: 30px;
+  overflow: hidden;
+  text-overflow: ellipsis; /* bardzo długa nazwa kolumny */
 }
 
 .field input:focus,
@@ -8648,7 +8650,9 @@ p.rp-band-title { margin: 0 0 1.5mm; font-size: 0.86em; font-weight: 700; }
 .rp-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .rp-table td { color: var(--rp-ink); }
 /* Kolory z reguł jak w tabeli; „Oszczędny (cz-b)” zostawia z nich samo pogrubienie i kursywę. */
-.rp-page[data-style="ink"] .rp-table td.rp-cf { background: none !important; color: var(--rp-ink) !important; box-shadow: none !important; }
+.rp-page[data-style="ink"] .rp-table td.rp-cf { background: none !important; box-shadow: none !important; }
+.rp-page[data-style="ink"] .rp-table td.rp-cf:not(.rp-cont) { color: var(--rp-ink) !important; }
+.rp-page[data-style="ink"] .rp-table td.rp-cont { color: var(--rp-muted) !important; } /* powtórzony opis dalej wyszarzony */
 .rp-table td.is-num { white-space: nowrap; }
 /* Nagłówki (np. imiona i nazwiska w tabeli krzyżowej) zawijają się zamiast nachodzić na siebie. */
 .rp-table th { hyphens: manual; } /* bez dzielenia wyrazów („(pu-ste)”) — zawijanie tylko na spacjach */

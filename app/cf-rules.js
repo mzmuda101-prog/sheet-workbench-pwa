@@ -81,6 +81,7 @@ const swbCfRules = (() => {
         // zwykła reguła paska danych wskazuje swój ciąg dalszy w <extLst> po identyfikatorze
         link: x14 ? attr(node.tag, "id") : all(node.kids, "id").map((k) => textOf(xml, k))[0] || null,
         operator: attr(node.tag, "operator") || "",
+        timePeriod: attr(node.tag, "timePeriod") || "",
         pivot: isOn(block.tag, "pivot"),
       };
     }));
@@ -88,7 +89,7 @@ const swbCfRules = (() => {
     return { prefix: /<((?:[\w.-]+:)?)worksheet[\s>]/.exec(xml)?.[1] ?? open[1], dataEnd, kids, rules };
   }
   // Bez zakresu: po dopisaniu wierszy rośnie w aplikacji osobno od pliku i dobra reguła byłaby odrzucana.
-  const sigOf = (/** @type {{ type: string, priority: number, operator: string, formulas: string[] }} */ r) => JSON.stringify([r.type, r.priority, r.operator, r.formulas]);
+  const sigOf = (/** @type {{ type: string, priority: number, operator: string, formulas: string[], timePeriod?: string }} */ r) => JSON.stringify([r.type, r.priority, r.operator, r.formulas, r.timePeriod || ""]);
 
   // ── co mówi reguła ───────────────────────────────────────────────────────────
   // values: liczby, tekst, PRAWDA/FAŁSZ albo daty „2026-12-29” (rodzaje z DATE_VALUES). null = reguła, której panel nie umie zmienić („z Excela”).
@@ -125,8 +126,10 @@ const swbCfRules = (() => {
   const toLiteral = (/** @type {any} */ v, /** @type {string} */ kind) => (v == null ? "" : DATE_VALUES[kind] ? dateFormula(v) : toFormula(v));
   function fromLiteral(/** @type {string} */ f, /** @type {string} */ kind) {
     if (!DATE_VALUES[kind]) return literal(f);
-    const d = /^DATE\((\d+),(\d+),(\d+)\)$/.exec(f);
-    return d ? `${d[1].padStart(4, "0")}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
+    const [, y, m, d] = (/^DATE\((\d+),(\d+),(\d+)\)$/.exec(f) || []).map(Number);
+    // DATE(2026,13,1) to dla Excela styczeń 2027, a DATE(26,1,1) rok 1926: takiej daty formularz nie pokaże wiernie
+    if (!(y >= 1900 && y <= 9999 && d <= 31) || new Date(Date.UTC(y, m - 1, d)).getUTCMonth() !== m - 1) return null;
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   }
   // Warunki jako wzór: c to komórka („D2”, a przy całym wierszu „$D2”), a i b to gotowe zapisy wartości.
   // Puste i teksty odpadają (dla Excela pusta jest „przed” każdą datą i „mniejsza” od każdej liczby, a tekst „większy”); godzina nie zmienia dnia.
@@ -139,7 +142,7 @@ const swbCfRules = (() => {
     on: (c, a) => `AND(ISNUMBER(${c}),INT(${c})=${a})`,
     past: (c) => `AND(ISNUMBER(${c}),${c}<TODAY())`,
   };
-  // Cały wiersz: każdy rodzaj reguły jest wzorem. „Powtórzone” liczy całą kolumnę, żeby dopisane wiersze też wchodziły.
+  // Cały wiersz: każdy rodzaj reguły jest wzorem („powtórzone” składa dupFormula).
   /** @type {Forms} */
   const ROW_FORMS = {
     ...DATES,
@@ -151,8 +154,24 @@ const swbCfRules = (() => {
     eq_boolean: (c, a) => `AND(ISLOGICAL(${c}),${c}=${a})`,
     eq_string: (c, a) => `${c}=${a}`,
     contains: (c, a) => `NOT(ISERROR(SEARCH(${a},${c})))`,
-    dup: (c) => { const col = c.replace(/\d+/, ""); return `AND(${c}<>"",COUNTIF(${col}:${col},${c})>1)`; },
   };
+  // „Powtórzone” w całym wierszu liczy tylko wiersze reguły, jak Excel dla samych komórek: nagłówek i reszta kolumny się nie wliczają.
+  // open: reguła sięga końca danych, więc liczymy do końca arkusza i wiersze dopisane pod spodem też wchodzą.
+  const LAST_ROW = 1048576;
+  function dupFormula(/** @type {string} */ c, /** @type {string} */ sqref, /** @type {boolean} */ open) {
+    const parts = rowRuns(sqref);
+    if (open) parts[parts.length - 1][1] = LAST_ROW;
+    const col = c.replace(/\d+/, "");
+    return `AND(${c}<>"",${parts.map(([r1, r2]) => `COUNTIF(${col}$${r1}:${col}$${r2},${c})`).join("+")}>1)`;
+  }
+  // Czyta też starszy zapis z całą kolumną ($B:$B). Koniec bywa dalej niż zakres reguły, a początek zawsze jest jej pierwszym wierszem.
+  function isDup(/** @type {string} */ f, /** @type {string} */ ref) {
+    const [, col, line] = /** @type {RegExpExecArray} */ (/^\$([A-Z]+)(\d+)$/.exec(ref)); // ref składa describeFormula
+    const one = `COUNTIF\\(\\$${col}(?:\\$\\d+)?:\\$${col}(?:\\$\\d+)?,\\$${col}${line}\\)`;
+    const m = new RegExp(`^AND\\(\\$${col}${line}<>"",(${one}(?:\\+${one})*)>1\\)$`).exec(f);
+    const from = m && /^COUNTIF\(\$[A-Z]+(?:\$(\d+))?:/.exec(m[1]);
+    return !!from && (!from[1] || from[1] === line);
+  }
   const condition = (/** @type {string} */ kind, /** @type {any[]} */ v, /** @type {string} */ c) => ROW_FORMS[kind === "eq" ? `eq_${typeof v[0]}` : kind](c, toLiteral(v[0], kind), toLiteral(v[1], kind));
   // Czyta wzór szablonami; czy to naprawdę ta reguła, rozstrzyga złożenie jej z powrotem.
   function describeFormula(/** @type {any} */ r) {
@@ -161,6 +180,9 @@ const swbCfRules = (() => {
     const cell = anchorOf(sqrefOf(r.ranges)), line = cell.replace(/[A-Z]+/, "");
     const cols = [...f.matchAll(/\$([A-Z]{1,3})(\d+)/g)].filter((m) => m[2] === line).map((m) => `$${m[1]}${line}`);
     for (const ref of [cell, ...new Set(cols)]) {
+      // warunek „$D2” na samej kolumnie D koloruje komórki, a nie wiersze
+      if (ref !== cell && r.ranges.every((/** @type {any} */ g) => g.s.c === colIndex(ref) && g.e.c === colIndex(ref))) continue;
+      if (ref !== cell && isDup(f, ref)) return { kind: "dup", values: [], col: colIndex(ref) };
       for (const [form, make] of Object.entries(ref === cell ? DATES : ROW_FORMS)) {
         const kind = form.replace(/_.*/, "");
         const re = make(ref, "\u0001", "\u0002").replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/[\u0001\u0002]/g, "([^]+)");
@@ -201,10 +223,26 @@ const swbCfRules = (() => {
     return cellName(at.reduce((n, m) => Math.min(n, Number(m?.[2]) || 1), Infinity) - 1, at.reduce((n, m) => Math.min(n, Math.max(0, colIndex(m?.[1] || ""))), Infinity));
   }
 
-  function ruleXml(/** @type {string} */ p, /** @type {any} */ { kind, values, col, dxfId, priority, stop, anchor }) {
+  /** Wiersze zakresu jako rosnące kawałki [od, do] (od jedynki), bez powtórek. @returns {[number, number][]} */
+  function rowRuns(/** @type {string} */ sqref) {
+    /** @type {[number, number][]} */
+    const out = [];
+    const rows = sqref.trim().split(/\s+/).map((ref) => ref.split(":").map((x) => Number(x.replace(/\D+/g, "")))).map(([a, b = a]) => [Math.min(a, b) || 1, Math.max(a, b) || LAST_ROW]);
+    for (const [r1, r2] of rows.sort((a, b) => a[0] - b[0])) {
+      const last = out[out.length - 1];
+      if (last && r1 <= last[1] + 1) last[1] = Math.max(last[1], r2); else out.push([r1, r2]);
+    }
+    return out;
+  }
+
+  function ruleXml(/** @type {string} */ p, /** @type {any} */ { kind, values, col, dxfId, priority, stop, sqref, open }) {
+    const anchor = anchorOf(sqref);
     const head = (/** @type {string} */ type) => `<${p}cfRule type="${type}"${dxfId == null ? "" : ` dxfId="${dxfId}"`} priority="${priority}"${stop ? ' stopIfTrue="1"' : ""}`;
     const f = (/** @type {string} */ text) => `<${p}formula>${escText(text)}</${p}formula>`;
-    if (col != null) return `${head("expression")}>${f(condition(kind, values, `$${colName(col)}${anchor.replace(/[A-Z]+/, "")}`))}</${p}cfRule>`;
+    if (col != null) {
+      const c = `$${colName(col)}${anchor.replace(/[A-Z]+/, "")}`;
+      return `${head("expression")}>${f(kind === "dup" ? dupFormula(c, sqref, open) : condition(kind, values, c))}</${p}cfRule>`;
+    }
     if (kind === "dup") return `${head("duplicateValues")}/>`;
     if (PERIODS[kind]) return `${head("timePeriod")} timePeriod="${kind}">${f(condition(kind, values, anchor))}</${p}cfRule>`;
     if (DATES[kind]) return `${head("expression")}>${f(condition(kind, values, anchor))}</${p}cfRule>`;
@@ -283,8 +321,9 @@ const swbCfRules = (() => {
 
   /**
    * Jedna zmiana reguł arkusza w paczce ZIP. Zwraca nazwę arkusza.
-   * add: { ranges, kind, values, style, col? }; edit: { pos, sig, ranges?, kind, values, style?, col? } (bez ranges / style zostają obecne); remove: { pos, sig }
+   * add: { ranges, kind, values, style, col?, open? }; edit: { pos, sig, ranges?, kind, values, style?, col?, open? } (bez ranges / style zostają obecne); remove: { pos, sig }
    * col: kolumna z warunkiem (od zera), gdy reguła ma kolorować cały wiersz zakresu, a nie samą komórkę.
+   * open: zakres sięga końca danych, więc „powtórzone” ma objąć też wiersze dopisane pod nim.
    * @param {any} zip @param {{ sheet: string, add?: any, edit?: any, remove?: any }} change
    */
   async function apply(zip, { sheet, add, edit, remove }) {
@@ -302,7 +341,7 @@ const swbCfRules = (() => {
       const edits = tree.rules.filter((r) => r.priority >= 1 && r.priority < free)
         .map((r) => ({ start: r.node.start, end: r.node.openEnd, text: setAttr(r.node.tag, "priority", r.priority + 1) }));
       const sqref = sqrefOf(add.ranges);
-      edits.push(insertBlock(tree, sqref, ruleXml(p, { ...add, dxfId, priority: 1, anchor: anchorOf(sqref) })));
+      edits.push(insertBlock(tree, sqref, ruleXml(p, { ...add, dxfId, priority: 1, sqref })));
       write(zip, path, splice(xml, edits));
       if (tree.rules.some((r) => r.pivot)) await renumberPivots(zip, path, free);
       return sheet;
@@ -324,7 +363,7 @@ const swbCfRules = (() => {
     const text = ruleXml(p, {
       ...edit, priority: rule.priority, stop: isOn(rule.node.tag, "stopIfTrue"),
       dxfId: edit.style ? await styleId(zip, info, edit.style) : attr(rule.node.tag, "dxfId"),
-      anchor: anchorOf(sqref),
+      sqref,
     });
     const only = all(rule.block.kids, "cfRule").length === 1;
     const edits = sqref === oldSqref || only
@@ -346,7 +385,7 @@ const swbCfRules = (() => {
   }
 
   // xml: czytnik XML z pozycjami w tekście, z niego korzystają też wykresy (charts-file.js)
-  return { STYLES, PERIODS, needs, apply, describe, sigOf, sqrefOf, xml: { parse, all, attr, splice, textOf }, _sheetTree: sheetTree, _parse: parse };
+  return { STYLES, PERIODS, needs, apply, describe, sigOf, sqrefOf, rowRuns, xml: { parse, all, attr, splice, textOf }, _sheetTree: sheetTree, _parse: parse };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbCfRules;

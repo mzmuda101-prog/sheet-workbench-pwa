@@ -1155,12 +1155,34 @@
     }
     return m;
   }
+  // To samo dla kryterium-liczby („ile razy jest 5”): liczba i tekst, który ją zapisuje („5”, „5%”), jak w makeCriterion.
+  const numberCountMemo = new WeakMap(); // macierz z pamięci zakresów → { locale, m: Map(liczba → ile) }
+  function numberCounts(mat) {
+    const hit = numberCountMemo.get(mat);
+    if (hit?.locale === numberLocale) return hit.m;
+    const m = new Map();
+    for (const row of mat) for (const v of row) {
+      const n = typeof v === "number" ? v : typeof v === "string" ? parseNumberText(v) : null;
+      if (n !== null) m.set(n, (m.get(n) || 0) + 1);
+    }
+    numberCountMemo.set(mat, { locale: numberLocale, m }); // „12,5” jest liczbą po polsku, a po angielsku nie
+    return m;
+  }
   FN.COUNTIF = (args) => {
-    const mat = cachedMatrix(args[0]);
-    const key = mat ? textEqKey(scalar(args[1])) : null;
+    let rng = args[0], below = 0;
+    const crit = scalar(args[1]);
+    // $B$2:$B$1048576: wierszy pod danymi nie budujemy (milion pustych), tylko doliczamy, gdy kryterium pasuje do pustych
+    const end = isRange(rng) ? Math.max(rng.r1, rng.ctx.bounds(rng.sheet).r2) : 0;
+    if (isRange(rng) && rng.r2 > end) {
+      below = makeCriterion(crit)(null) ? (rng.r2 - end) * rng.cols : 0;
+      rng = new Range(rng.ctx, rng.sheet, rng.r1, rng.c1, end, rng.c2);
+    }
+    const mat = cachedMatrix(rng);
+    if (mat && (typeof crit === "number" || crit === null)) return numberCounts(mat).get(crit || 0) || 0;
+    const key = mat ? textEqKey(crit) : null;
     if (key !== null) return textCounts(mat).get(key) || 0;
-    const m = criteriaMask([[args[0], args[1]]]);
-    return isErr(m) ? m : m.mask.reduce((a, b) => a + b, 0);
+    const m = criteriaMask([[rng, crit]]);
+    return isErr(m) ? m : below + m.mask.reduce((a, b) => a + b, 0);
   };
   FN.COUNTIFS = (args) => {
     const pairs = [];

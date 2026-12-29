@@ -60,6 +60,10 @@ function textCases() {
     ["SUM(Dane!C4:C5)", "Inne", "row", "del", 5, 2, "SUM(Dane!C4:C4)"],
     ["SUM(Dane!5:6)", "Inne", "row", "del", 5, 2, "SUM(Dane!#REF!)"],
     ["SUM(A1:A1048576)", "Dane", "row", "del", 5, 2, "SUM(A1:A1048576)"],
+    // „powtórzona” w całym wierszu (cf-rules.js) liczy do końca arkusza; wyrocznia Excela 2026-12-29
+    ["COUNTIF($B$2:$B$1048576,$B2)", "Dane", "row", "ins", 3, 1, "COUNTIF($B$2:$B$1048576,$B2)"],
+    ["COUNTIF($B$2:$B$1048576,$B2)", "Dane", "row", "del", 3, 2, "COUNTIF($B$2:$B$1048576,$B2)"],
+    ["COUNTIF($B$2:$B$1048576,5)", "Dane", "row", "ins", 2, 1, "COUNTIF($B$3:$B$1048576,5)"],
     ["$D5+SUM(A1:I1)", "Dane", "col", "ins", 3, 1, "$E5+SUM(A1:J1)"],
     ["SUM(4:6)", "Dane", "col", "ins", 3, 1, "SUM(4:6)"],
     ["C2*2", "Dane", "col", "del", 3, 1, "#REF!*2"],

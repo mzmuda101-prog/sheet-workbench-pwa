@@ -193,6 +193,119 @@ async function book(sheets, old1904 = false) {
     ok(`1904, „${kind}”: terminy przed 29.12.2026`, same(await painted(rgb), kind === "lt" ? ROWS.filter((r) => empty(r) || term(r) < TODAY).map((r) => `D${r}`) : inCol("D", (r) => term(r) < TODAY)), await painted(rgb));
   }
   ok("1904: numer dnia w systemie pliku", (await parts()).tail.includes('operator="lessThan"><formula>44923</formula>'), (await parts()).tail);
+  for (const [kind, rgb, style, hit] of [["after", GREEN, "green", (r) => Math.floor(term(r)) > TODAY], ["gt", BLUE, "blue", (r) => term(r) > TODAY + 2]]) {
+    await pick(3, 3);
+    await openPanel();
+    await pill("cfPaint", "row");
+    await fill(kind, [kind === "gt" ? "31.12.2026" : "29.12.2026"], style);
+    await send();
+    ok(`1904, cały wiersz, „${kind}”: właściwe wiersze od A do E`, same(await painted(rgb), filled.filter(hit).flatMap((r) => ["A", "B", "C", "D", "E"].map((c) => `${c}${r}`))), await painted(rgb));
+    await undo();
+  }
+
+  // ── 5a. progi, których nie da się pokazać jako data ──
+  const over = (n, sqref, op, f) => `<conditionalFormatting sqref="${sqref}"><cfRule type="${op ? "cellIs" : "expression"}" dxfId="0" priority="${n}"${op ? ` operator="${op}"` : ""}><formula>${f}</formula></cfRule></conditionalFormatting>`;
+  const names = async () => { await openPanel(); return (await list()).map((x) => x.split(" | ")[0]); };
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("progi-1904.xlsx", await book([{ name: "Zlecenia", tail: over(1, "D2:D41", "greaterThan", "0") + over(2, "D2:D41", "lessThan", "2957003") + over(3, "D2:D41", "lessThan", "2957004"), data: data.replace(/(<c r="D\d+" s="1"><v>)([\d.]+)/g, (m, a, v) => a + (v - 1462)) }], true));
+  ok("1904: dzień 0 to 01.01.1904, a za końcem kalendarza zostaje liczba", same(await names(), ["Większe niż 01.01.1904", "Mniejsze niż 31.12.9999", "Mniejsze niż 2957004"]), await names());
+  await edit();
+  ok("1904: formularz też pokazuje 01.01.1904", (await page.inputValue("#cfValue")) === "01.01.1904", await page.inputValue("#cfValue"));
+  await send();
+  ok("1904: zapis bez zmian zostawia dzień 0", (await parts()).tail.includes('operator="greaterThan"><formula>0</formula>'), (await parts()).tail);
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("progi.xlsx", await book([{ name: "Zlecenia", data, tail: [["greaterThan", "1000000000"], ["lessThan", "60"], ["lessThan", "59"], ["lessThan", "2958465"], ["lessThan", "2958466"], ["greaterThan", "0"]].map(([op, f], i) => over(i + 1, "D2:D41", op, f)).join("")
+    + over(7, "H2:H41 D2:D41", "greaterThan", "46385") + over(8, "D2:D41", "", "AND(ISNUMBER(D2),D2&lt;DATE(2026,13,1))") + over(9, "D2:D41", "", "AND(ISNUMBER(D2),D2&lt;DATE(2026,2,28))") }]));
+  const told = await names();
+  ok("progi na kolumnie dat: data tylko tam, gdzie wróci ten sam numer", same(told.slice(0, 7), ["Większe niż 1000000000", "Mniejsze niż 60", "Mniejsze niż 28.02.1900", "Mniejsze niż 31.12.9999", "Mniejsze niż 2958466", "Większe niż 0", "Większe niż 29.12.2026"]), told);
+  ok("DATE(2026,13,1) zostaje regułą z Excela, poprawna data dalej do zmiany", told[8] === "Przed 28.02.2026" && (await list())[7].includes("z Excela") && !/NaN|undefined/.test((await list()).join()), await list());
+  await edit(2);
+  await send();
+  ok("zapis progu 60 bez zmian zostawia 60", (await parts()).tail.includes('operator="lessThan"><formula>60</formula>'), (await parts()).tail);
+  // pierwsza komórka zakresu przestaje być datą → lista mówi numerem, bez zamykania panelu
+  await openPanel();
+  await page.evaluate(() => updateSheetCell(1, 3, { value: 7, type: "number" }));
+  await pick(3, 1);
+  await frame();
+  await frame();
+  ok("zmiana danych od razu zmienia opis progu na liście", (await list())[6].startsWith("Większe niż 46385"), await list());
+
+  // ── 5b. „1/2” poza kolumną z datami to tekst, a nie numer dnia ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  await load("ulamki.xlsx", await book([{ name: "Zlecenia", tail: "", data }]));
+  await pick(2, 1);
+  await openPanel();
+  await pill("cfScope", "col");
+  await fill("gt", ["1/2"], "red");
+  await send();
+  ok("„większe niż 1/2” poza datami: prośba o liczbę", (await page.textContent("#cfError")).startsWith("Wpisz liczbę"), await page.textContent("#cfError"));
+  await fill("eq", ["1/2"], "red");
+  await send();
+  ok("„równe 1/2” poza datami: w pliku tekst", (await parts()).tail.includes('operator="equal"><formula>"1/2"</formula>') && (await names())[0] === "Równe „1/2”", (await parts()).tail);
+  await edit();
+  ok("zmiana: „1/2” wraca jako tekst", (await page.inputValue("#cfValue")) === "'1/2", await page.inputValue("#cfValue"));
+  await tap("#cfCancel");
+  await page.waitForSelector("#cfCancel", { state: "detached" });
+  await pick(2, 3);
+  await frame();
+  await pill("cfScope", "col");
+  await fill("eq", ["1/2"], "red");
+  await send();
+  ok("„równe 1/2” na kolumnie z datami: 1 lutego", (await parts()).tail.includes('operator="equal"><formula>46054</formula>') && (await names())[0] === "Równe 01.02.2026", (await parts()).tail);
+
+  // ── 5c. „powtórzona” w całym wierszu liczy tylko wiersze reguły, bez nagłówka ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  const words = ["Status", "Pilne", "abc", "xyz", "Pilne"], five = ["A", "B"];
+  await load("powtorzone.xlsx", await book([{ name: "Zlecenia", tail: "", data: `<sheetData><row r="1">${txt("A1", "Klient")}${txt("B1", "Status")}</row>${words.map((w, i) => `<row r="${i + 2}">${txt(`A${i + 2}`, `K${i + 2}`)}${txt(`B${i + 2}`, w)}</row>`).join("")}</sheetData>` }]));
+  await pick(2, 1, 4, 1);
+  await openPanel();
+  await pill("cfPaint", "row");
+  await pill("cfScope", "sel");
+  await fill("dup", [], "red");
+  await send();
+  ok("powtórzona, wiersze 2–4: nagłówek „Status” i „Pilne” z wiersza 6 się nie liczą", (await parts()).tail.includes('sqref="A2:B4"') && (await parts()).tail.includes('COUNTIF($B$2:$B$4,$B2)&gt;1)') && !(await painted(RED)).length, [(await parts()).tail, await painted(RED)]);
+  await edit();
+  ok("powtórzona: formularz czyta ją z powrotem", (await page.inputValue("#cfKind")) === "dup" && (await page.isChecked('input[name="cfPaint"][value="row"]')), await list());
+  await pill("cfScope", "col");
+  await send();
+  const both = (rows) => rows.flatMap((r) => five.map((c) => `${c}${r}`));
+  ok("powtórzona, cała tabela: wiersze 3 i 6, liczenie do końca arkusza", (await parts()).tail.includes('COUNTIF($B$2:$B$1048576,$B2)&gt;1)') && same(await painted(RED), both([3, 6])), [(await parts()).tail, await painted(RED)]);
+
+  // ── 5d. zaznaczenie w kolumnie wyliczanej nie blokuje „całego wiersza” ──
+  await page.evaluate(() => { setSidebarOpen(false); document.getElementById("dcName").value = "Podwojona"; document.getElementById("dcExpr").value = "1+1"; document.getElementById("dcAddBtn").click(); });
+  await settle();
+  ok("kolumna wyliczana jest w tabeli", await page.evaluate(() => currentDisplayModel.headers.length > swbRealHeaderCount()), null);
+  await pick(3, 2);
+  await openPanel();
+  await pill("cfPaint", "cell");
+  const cellSay = await where();
+  await pill("cfPaint", "row");
+  const tableSay = await where();
+  await pill("cfScope", "sel");
+  ok("kolumna wyliczana: same komórki nie, cały wiersz tak", !cellSay.startsWith("Obejmie") && tableSay === "Obejmie A2:B6 (wierszy: 5)" && (await where()) === "Obejmie A3:B3 (wierszy: 1)", [cellSay, tableSay, await where()]);
+  await page.evaluate(() => { setSidebarOpen(false); updateSheetCell(6, 1, { value: "abc", type: "string" }); });
+  await settle();
+  ok("powtórzona: dopisany wiersz 7 też się liczy", same(await painted(RED), both([3, 4, 6, 7])) && (await parts()).tail.includes('sqref="A2:B7"'), [await painted(RED), (await parts()).tail]);
+
+  // ── 5e. filtr z setką kawałków i bardzo długa nazwa kolumny ──
+  await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); });
+  const LONG = "Bardzo długa nazwa kolumny ".repeat(12).trim();
+  await load("kawalki.xlsx", await book([{ name: "Zlecenia", tail: "", data: `<sheetData><row r="1">${txt("A1", "Klient")}${txt("B1", LONG)}</row>${Array.from({ length: 240 }, (_, i) => i + 2).map((r) => `<row r="${r}">${txt(`A${r}`, r % 2 ? "tak" : "nie")}${num(`B${r}`, r % 50)}</row>`).join("")}</sheetData>` }]));
+  await page.evaluate(() => { quickSearchOperatorsEl.checked = true; quickSearchEl.value = "Klient:tak"; commitQuickSearch(); });
+  await settle();
+  const last = await page.evaluate(() => swbSelView().rows.length);
+  await pick(3, 1, 241, 1);
+  await openPanel();
+  await pill("cfPaint", "row");
+  await pill("cfScope", "sel");
+  await page.selectOption("#cfKind", "dup");
+  const refused = await where();
+  await page.selectOption("#cfKind", "gt");
+  ok(`filtr z ${last} kawałkami: „powtórzona” odmawia zrozumiale, inne rodzaje działają`, last >= 120 && refused.startsWith("Zaznaczenie ma za dużo osobnych kawałków") && (await where()).startsWith("Obejmie"), [last, refused, await where()]);
+  const box = await page.evaluate(() => { const s = document.getElementById("cfCol"), b = document.getElementById("cfRulesBody"), cs = getComputedStyle(s); return [s.scrollWidth <= s.clientWidth + 1, b.scrollWidth <= b.clientWidth, cs.textOverflow, cs.overflowX]; });
+  ok("długa nazwa kolumny nie wychodzi z listy", box[0] && box[1] && box[2] === "ellipsis", box);
+  await page.evaluate(() => resetFiltersBtn.click());
+  await settle();
 
 
   // ── 6. cały wiersz: status ──

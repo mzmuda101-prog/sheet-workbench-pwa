@@ -6,6 +6,7 @@
 // 2. ciemny motyw zmienia kolory na kartce,
 // 3. kolory rozpychają kartkę: tekst ucięty, wiersz poza marginesem, inna liczba stron niż bez reguł,
 // 4. „Oszczędny (cz-b)” drukuje kolory, a wyłączone w Widoku kolory i tak są na kartce,
+// 6. jasny tekst z reguły znika na białej kartce, bo ciemne tło komórki (z pliku albo z paska tabeli) zostało na ekranie,
 // 5. plik bez reguł dostaje w Raporcie jakiekolwiek kolory.
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
@@ -41,11 +42,15 @@ const ORDER_RULES = rule(`A2:E${N + 1}`, 'type="expression" dxfId="0" priority="
 // Obieg: 3 cykle po 3 kolumny (etykiety scalone nad nagłówkiem) → układ „cykl jako wiersz”
 const loop = `<sheetData><row r="1">${[1, 2, 3].map((n) => txt(`${O.colName(n * 3 - 1)}1`, `${n} Cykl`)).join("")}</row><row r="2">${["Nr", "Osoba", "od", "do", "Osoba", "od", "do", "Osoba", "od", "do"].map((h, i) => txt(`${O.colName(i + 1)}2`, h)).join("")}</row>${Array.from({ length: 12 }, (_, i) => i + 3).map((r) => `<row r="${r}">${txt(`A${r}`, `T-${r}`)}${[0, 1, 2].filter((n) => n <= r % 3).map((n) => txt(`${O.colName(n * 3 + 2)}${r}`, `Osoba numer ${r + n}`) + num(`${O.colName(n * 3 + 3)}${r}`, TODAY - r - n * 9, 1) + num(`${O.colName(n * 3 + 4)}${r}`, TODAY - r - n * 9 + 4, 1)).join("")}</row>`).join("")}</sheetData>`;
 const LOOP_TAIL = `<mergeCells count="3"><mergeCell ref="B1:D1"/><mergeCell ref="E1:G1"/><mergeCell ref="H1:J1"/></mergeCells>${rule("E3:E14", 'type="containsText" dxfId="0" priority="1" operator="containsText" text="1"', 'NOT(ISERROR(SEARCH("1",E3)))')}${rule("J3:J14 D3:D14", 'type="cellIs" dxfId="1" priority="2" operator="lessThan"', "TODAY()-5")}`;
-const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf><dxf><font><color rgb="FF006100"/></font></dxf><dxf><fill><patternFill><bgColor rgb="FF1F4E79"/></patternFill></fill></dxf></dxfs>`;
+// Statusy z własnym ciemnym tłem (styl 2) i reguła, która zmienia tylko kolor tekstu na biały; kolumna C bez tła.
+const dark = orders.replace(/<c r="B(\d+)" t/g, (m, r) => (r === "1" ? m : `<c r="B${r}" s="2" t`));
+const DARK_RULES = rule(`A2:C${N + 1}`, 'type="expression" dxfId="3" priority="1"', '$B2="Pilne"');
+const DXFS = `<dxfs count="4"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf><dxf><font><color rgb="FF006100"/></font></dxf><dxf><fill><patternFill><bgColor rgb="FF1F4E79"/></patternFill></fill></dxf><dxf><font><b/><i/><color rgb="FFFFFFFF"/></font></dxf></dxfs>`;
 
 (async () => {
-  const zip = await JSZip.loadAsync(await O.book([{ name: "Zlecenia", tail: ORDER_RULES, data: orders }, { name: "Obieg", tail: LOOP_TAIL, data: loop }, { name: "Zwykły", tail: "", data: orders }, { name: "Panel", tail: "", data: orders }]));
-  zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<dxfs[\s\S]*<\/dxfs>/, DXFS).replace(/<cellXfs[\s\S]*<\/cellXfs>/, '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'));
+  const zip = await JSZip.loadAsync(await O.book([{ name: "Zlecenia", tail: ORDER_RULES, data: orders }, { name: "Obieg", tail: LOOP_TAIL, data: loop }, { name: "Zwykły", tail: "", data: orders }, { name: "Panel", tail: "", data: orders }, { name: "Ciemne", tail: DARK_RULES, data: dark }]));
+  zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<dxfs[\s\S]*<\/dxfs>/, DXFS).replace(/<cellXfs[\s\S]*<\/cellXfs>/, '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>')
+    .replace('<fills count="2">', '<fills count="3">').replace("</fills>", '<fill><patternFill patternType="solid"><fgColor rgb="FF1F2937"/></patternFill></fill></fills>'));
   // reguły zapisane tak, jak robi to panel: data w kolumnie, cały wiersz według statusu i według terminu
   const area = (c1, c2) => [{ s: { r: 1, c: c1 }, e: { r: N, c: c2 } }];
   await C.apply(zip, { sheet: "Panel", add: { ranges: area(0, 4), kind: "past", values: [], col: 3, style: C.STYLES.yellow } });
@@ -159,6 +164,7 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
   await openTable();
   const ink = await page.evaluate(() => [...new Set([...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden]) td")].map((td) => { const s = getComputedStyle(td); return `${s.backgroundColor} ${s.color}`; }))]);
   ok("cz-b: bez kolorów z reguł, pogrubienie zostaje", ink.length === 1 && ink[0].startsWith("rgba(0, 0, 0, 0)") && await page.evaluate(() => [...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden]) td")].some((td) => td.style.fontWeight === "700")), ink);
+  const plainInkOf = (/** @type {string[]} */ list) => list[0].replace(/^.*\) /, ""); // kolor zwykłego tekstu w cz-b
   await close();
   await page.evaluate(() => { rpPrefs.style = "modern"; rpSavePrefs(); showConditionalFormattingEl.click(); });
   await settled(page);
@@ -195,6 +201,9 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
     [who, from, to].forEach((cell, i) => { const ref = `${O.colName(n * 3 + 2 + i)}${r}`; if (loopWant[ref]) colored++; if ((loopWant[ref] || "") !== cell[1]) bad.push([ref, loopWant[ref], cell]); });
     if (nr[1] || group[1]) bad.push(["kolor w złej kolumnie", nr, group]);
   }
+  const cont = await page.evaluate(() => { rpPrefs.style = "ink"; rpRender(); return new Promise((done) => requestAnimationFrame(() => { const tds = [...document.querySelectorAll("#rpPage .rp-data td.rp-cont")]; const free = tds.map((td) => getComputedStyle(td).color); tds.forEach((td) => { td.classList.add("rp-cf"); td.style.color = "#9C0006"; }); done([[...new Set(free)], [...new Set(tds.map((td) => getComputedStyle(td).color))]]); })); });
+  ok("cz-b: powtórzony opis wyszarzony także z kolorem z reguły", cont[0].length === 1 && JSON.stringify(cont[0]) === JSON.stringify(cont[1]) && cont[0][0] !== plainInkOf(ink), cont);
+  await page.evaluate(() => { rpPrefs.style = "modern"; rpRender(); });
   ok(`„cykl jako wiersz”: ${colored} kolorowych komórek przy swoim cyklu`, long.length === 24 && colored > 8 && !bad.length, [long.length, colored, bad.slice(0, 5)]);
   await close();
 
@@ -210,6 +219,41 @@ const DXFS = `<dxfs count="3"><dxf><font><b/><i/><color rgb="FF9C0006"/></font><
   ok("kartka: te same wiersze i daty", !differ(byPaper(panelWant), panelPaper).length, differ(byPaper(panelWant), panelPaper));
   const panelFit = await fit();
   ok("reguły z panelu: nic nie ucięte i w marginesach", !panelFit.out.length && !panelFit.cut.length, panelFit);
+  await close();
+
+  // ── 6a. biały tekst z reguły na ciemnym tle komórki ──
+  await sheet("Ciemne");
+  // kolumna A dostaje tło z paska tabeli Excela (parzyste wiersze arkusza), jak przy „Formatuj jako tabelę”
+  await page.evaluate((last) => { currentTables = { pas: { sheetName: "Ciemne", ref: `A1:A${last}`, styleName: "TableStyleLight2", rowStripes: true, headerRows: 1, totalsRows: 0, columns: {}, colNames: ["Klient"] } }; renderActiveTable(); }, N + 1);
+  await settled(page);
+  const onScreenDark = await page.evaluate(() => { const td = document.querySelector('#dataTable tr[data-row-key="wide:2"] td[data-col-index="1"]'), s = getComputedStyle(td); return [s.backgroundColor, s.color, td.textContent.trim()]; });
+  ok("tabela: biały tekst na ciemnym tle", onScreenDark[0] === "rgb(31, 41, 55)" && onScreenDark[1] === "rgb(255, 255, 255)" && onScreenDark[2].includes("Pilne"), onScreenDark);
+  await openTable();
+  const inkOf = () => page.evaluate(() => [...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden])")].filter((tr) => tr.cells[1].textContent === "Pilne").map((tr) => [Number(tr.cells[0].textContent.slice(7)), ...[...tr.cells].slice(0, 3).map((td) => { const s = getComputedStyle(td); return `${s.color}|${s.backgroundColor}|${s.fontWeight}|${s.fontStyle}`; })]));
+  const plainInk = await page.evaluate(() => { const td = [...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden])")].find((tr) => tr.cells[1].textContent === "W toku").cells[1]; return getComputedStyle(td).color; });
+  const DARK = `${plainInk}|rgba(0, 0, 0, 0)|700|italic`, WHITE = "rgb(255, 255, 255)|rgba(0, 0, 0, 0)|700|italic";
+  const inks = await inkOf();
+  ok("kartka: status z własnym tłem ciemnym drukiem, pogrubienie i kursywa zostają", inks.length === 20 && inks.every((x) => x[2] === DARK), [plainInk, inks.slice(0, 2)]);
+  ok("kartka: to samo przy tle z paska tabeli", inks.filter((x) => x[0] % 2 === 0).every((x) => x[1] === DARK) && inks.filter((x) => x[0] % 2 === 1).every((x) => x[1] === WHITE), inks.slice(0, 4));
+  ok("kartka: komórka bez własnego tła jak w tabeli", inks.every((x) => x[3] === WHITE), inks.slice(0, 2));
+  // PDF: w miejscu słowa „Pilne” są ciemne piksele
+  const pdfDark = await page.evaluate(async () => {
+    await rpEnsureHtml2canvas();
+    const real = window.html2canvas, shots = [];
+    window.html2canvas = async (...a) => { const c = await real(...a); const copy = document.createElement("canvas"); copy.width = c.width; copy.height = c.height; copy.getContext("2d").drawImage(c, 0, 0); shots.push({ copy, y: a[1].y, k: c.width / a[1].width }); return c; };
+    const box = rpPageEl.getBoundingClientRect(), scale = box.width / rpPageEl.offsetWidth;
+    const cells = [...document.querySelectorAll("#rpPage .rp-data tbody tr:not([aria-hidden]) td:nth-child(2)")].filter((td) => td.textContent === "Pilne").map((td) => { const b = td.getBoundingClientRect(); return { x: (b.left - box.left) / scale, y: (b.top - box.top) / scale, w: b.width / scale, h: b.height / scale }; });
+    await __report.downloadPdf({ deliver: false });
+    window.html2canvas = real;
+    return cells.map((c) => {
+      const shot = shots.find((s) => c.y >= s.y && c.y < s.y + s.copy.height / s.k);
+      const p = shot.copy.getContext("2d").getImageData(Math.round(c.x * shot.k) + 2, Math.round((c.y - shot.y) * shot.k) + 2, Math.round(c.w * shot.k) - 4, Math.round(c.h * shot.k) - 6).data;
+      let low = 255;
+      for (let i = 0; i < p.length; i += 4) low = Math.min(low, Math.max(p[i], p[i + 1], p[i + 2]));
+      return low;
+    });
+  });
+  ok("PDF: status czytelny w każdym takim wierszu", pdfDark.length === 20 && pdfDark.every((v) => v < 110), pdfDark);
   await close();
 
   // ── 7. arkusz bez reguł ──

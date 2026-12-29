@@ -1,6 +1,6 @@
 // cf-rows-fixture.js — reguły „całego wiersza” zapisane przez app/cf-rules.js, jeden plik dla Excela (wyrocznia) i dla aplikacji (cf-dates-playwright.js).
 //   node scripts/cf-rows-fixture.js plik.xlsx      zapisuje plik; wyniki Excela są w scripts/cf-rows-excel.json
-// Warunek czyta kolumnę A (różne wartości) albo AB (daty), a reguła nr k koloruje kolumnę FIRST_COL + k. Ostatnia ma dwa kawałki.
+// Warunek czyta kolumnę A (różne wartości) albo AB (daty), a reguła nr k koloruje kolumnę FIRST_COL + k. pieces: reguła ma dwa kawałki; open: zakres sięga końca danych.
 const JSZip = require("../lib/jszip.min.js");
 const O = require("./row-ops-oracle/cf-ranges.js");
 const C = require("../app/cf-rules.js");
@@ -12,7 +12,8 @@ const DATES = [-400, -70, -33, -32, -29, -28, -27, -16, -15, -10, -9, -8, -7, -6
 const iso = (d) => new Date(Date.UTC(1899, 11, 30) + (TODAY + d) * 864e5).toISOString().slice(0, 10);
 const A = [["gt", [1000.5]], ["lt", [5]], ["between", [-3, 12.5]], ["eq", [12.5]], ["eq", [0]], ["eq", ["Pilne"]], ["eq", ['pół "etatu"']], ["eq", ["5"]], ["eq", [""]], ["eq", [true]], ["eq", [false]], ["contains", ["pil"]], ["contains", ['ł "']], ["contains", ["a*"]], ["contains", ["12,5"]], ["dup", []]];
 const AB = [["before", [iso(0)]], ["after", [iso(0)]], ["on", [iso(0)]], ["dbetween", [iso(-1), iso(4)]], ["past", []], ["gt", [TODAY]], ...Object.keys(C.PERIODS).map((k) => [k, []])];
-const RULES = [...A.map(([kind, values]) => ({ kind, values, col: 0 })), ...AB.map(([kind, values]) => ({ kind, values, col: 27 })), { kind: "eq", values: ["Pilne"], col: 0, pieces: true }];
+const RULES = [...A.map(([kind, values]) => ({ kind, values, col: 0 })), ...AB.map(([kind, values]) => ({ kind, values, col: 27 })), { kind: "eq", values: ["Pilne"], col: 0, pieces: true },
+  { kind: "dup", values: [], col: 0, pieces: true }, { kind: "dup", values: [], col: 0, open: true }, { kind: "dup", values: [], col: 0, pieces: true, open: true }, { kind: "dup", values: [], col: 27, open: true }];
 const LAST = FIRST + VALUES.length - 1;
 
 async function book() {
@@ -25,9 +26,9 @@ async function book() {
   const data = `<sheetData><row r="1">${head}</row><row r="2"/>${VALUES.map((v, i) => `<row r="${FIRST + i}">${cell(`A${FIRST + i}`, v)}${day(`AB${FIRST + i}`, DATES[i])}</row>`).join("")}</sheetData>`;
   const zip = await JSZip.loadAsync(await O.book([{ name: "Wiersze", tail: "", data }]));
   zip.file("xl/styles.xml", (await zip.file("xl/styles.xml").async("string")).replace(/<cellXfs[\s\S]*<\/cellXfs>/, '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'));
-  for (const [k, { kind, values, col, pieces }] of RULES.entries()) {
+  for (const [k, { kind, values, col, pieces, open }] of RULES.entries()) {
     const part = (a, b) => ({ s: { r: a - 1, c: FIRST_COL + k }, e: { r: b - 1, c: FIRST_COL + k } });
-    await C.apply(zip, { sheet: "Wiersze", add: { ranges: pieces ? [part(FIRST + 9, FIRST + 11), part(FIRST + 4, FIRST + 7)] : [part(FIRST, LAST)], kind, values, col, style: { font: "FF000000", fill: "FFFF0000" } } });
+    await C.apply(zip, { sheet: "Wiersze", add: { ranges: pieces ? [part(FIRST + 9, FIRST + 11), part(FIRST + 4, FIRST + 7)] : [part(FIRST, LAST)], kind, values, col, open, style: { font: "FF000000", fill: "FFFF0000" } } });
   }
   return zip.generateAsync({ type: "nodebuffer" });
 }

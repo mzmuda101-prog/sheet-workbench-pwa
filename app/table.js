@@ -3212,7 +3212,7 @@ function computeRenderEnvKey(model, headers, useExcelLayout, limit, hasCfMap) {
     limit,
     manualRowHeightAll,
     typeof currentLang === "string" ? currentLang : "",
-    hasCfMap ? 1 : 0,
+    hasCfMap ? cfToday() : 0, // „dziś” w regułach: po północy te same wiersze mogą mieć inne kolory
     currentStartCol,
     tableViewMode,
     typeof currentHeaderRow === "number" ? currentHeaderRow : 0,
@@ -3828,6 +3828,7 @@ function renderTable(modelOrHeaders, maybeRows) {
   // Pamiętamy TYLKO wiersze faktycznie narysowane — żeby nie hodować odłączonych węzłów.
   _rowNodeCache = nextRowNodes;
   _rowNodeEnvKey = reuseBlocked ? "" : envKey;
+  cfShownDay = cfToday();
 
   updateTableStatus(model);
   syncFocusedCellInDom({ clearMissing: true, focusDom: hadGridFocus });

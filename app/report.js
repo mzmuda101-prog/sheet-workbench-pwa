@@ -2345,11 +2345,14 @@ function rpMakeGrid({ headers, rows, cols, group, complete = false, smart = fals
     ? (row, block) => (group.filter ? group.filter[block] < 0 || smartRecordAccepted(row.source, group.filter[block]) : smartRecordAccepted(row.source, block)) : null;
   // kolory z reguł jak w tabeli: tylko zwykły widok i gdy są tam włączone (table.js cfMapForRender)
   const cf = cellStyleShowConditionalFormatting && !rows[0]?.isLongViewRow ? getSheetCFMap(currentSheetName) : null;
+  // Tła z pliku i pasków tabeli Raport nie drukuje, więc jasny tekst z samej reguły zniknąłby na białej kartce.
+  const onPaper = (/** @type {any} */ look, /** @type {any} */ row, /** @type {number} */ c) => (look?.fontColor && !look.fillColor && isLightColor(look.fontColor)
+    && (row.cellStyles?.[c]?.hasCustomFill || tableBandColorAt(row.rowIndex0, currentStartCol + c)) ? { ...look, fontColor: null } : look);
   return {
     names,
     short,
     rows: rows.map((row, i) => ({
-      look: cf && need.map((c) => cf.at(row.rowIndex0, currentStartCol + c)),
+      look: cf && need.map((c) => onPaper(cf.at(row.rowIndex0, currentStartCol + c), row, c)),
       cells: need.map((c) => String(getDisplayValue(row, c) ?? "")),
       no: String((row.rowIndex0 ?? i) + 1),
       total: !!totals[i],
@@ -3660,6 +3663,7 @@ function closeReport() {
   rpReturnFocusEl = null;
   if (back && document.contains(back) && !back.closest("[inert]")) back.focus();
   else if (reportBtn) reportBtn.focus();
+  cfRepaintAfterEdit(); // Raport otwarty przez północ: tabela pod nim ma wczorajsze „dziś”
 }
 
 // Orientacja i marginesy druku: jedna zwykła (nienazwana) reguła @page, podmieniana przy każdej

@@ -11,6 +11,7 @@ const swbCfRulesUi = (() => {
   const panel = /** @type {HTMLDetailsElement | null} */ (document.getElementById("panel-color-rules"));
   // shortcut: tyle osobnych kawałków sprawdziliśmy w Excelu; więcej, gdy sprawdzimy więcej
   const MAX_RANGES = 2500;
+  const MAX_DUP_ROWS = 100; // „powtórzone” w całym wierszu liczy każdy kawałek osobno, a wzór w Excelu ma limit 8192 znaków
   const KINDS = {
     cfGroupValue: ["gt", "lt", "between", "eq", "contains", "dup"],
     cfGroupDate: ["before", "after", "dbetween", "on", "past", ...Object.keys(swbCfRules.PERIODS)],
@@ -67,19 +68,29 @@ const swbCfRulesUi = (() => {
   const dayText = (/** @type {string} */ iso) => (currentLang === "en" ? iso : iso.split("-").reverse().join("."));
   const todayText = () => dayText(isoOf(new Date()));
   // Excel zapisuje datę w regule jako numer dnia (46385); pokazujemy ją jako datę, gdy w pierwszej wypełnionej komórce zakresu jest data.
-  function overDates(/** @type {any} */ r, /** @type {number} */ col) {
-    const { s, e } = r.ranges[0], ws = workbook?.Sheets[currentSheetName] || {};
-    for (let i = s.r; i <= Math.min(e.r, s.r + 999); i++) {
-      const cell = ws[XLSX.utils.encode_cell({ r: i, c: col })];
-      if (cell?.v != null && cell.v !== "") return cell.v instanceof Date && !swbFillIsTimeFmt(cell.z);
+  function overDates(/** @type {any[]} */ ranges, /** @type {number | undefined} */ col) {
+    const ws = workbook?.Sheets[currentSheetName] || {};
+    let left = 1000;
+    for (const { s, e } of ranges) {
+      for (let i = s.r; i <= e.r && left-- > 0; i++) {
+        const cell = ws[XLSX.utils.encode_cell({ r: i, c: col ?? s.c })];
+        if (cell?.v != null && cell.v !== "") return cell.v instanceof Date && !swbFillIsTimeFmt(cell.z);
+      }
     }
     return false;
+  }
+  // Numer dnia jako data, ale tylko gdy z tej daty wróci ten sam numer: w systemie 1900 dzień 60 (29.02.1900) nie istnieje.
+  function dayOf(/** @type {any} */ v) {
+    const old = fcIs1904();
+    if (!Number.isInteger(v) || v < (old ? 0 : 1) || v > (old ? 2957003 : 2958465)) return v;
+    const d = fcSerialToDate(v + (old ? 1462 : 0));
+    return fcFileSerial(d) === v ? d : v;
   }
   function told(/** @type {any} */ r) {
     const d = swbCfRules.describe(r);
     if (d && swbCfRules.needs(d.kind).dates) return { ...d, values: d.values.map((/** @type {string} */ v) => new Date(`${v}T00:00`)) };
-    if (!d || !d.values.some((/** @type {any} */ v) => Number.isInteger(v) && v > 0) || !overDates(r, d.col ?? r.ranges[0].s.c)) return d;
-    return { ...d, values: d.values.map((/** @type {any} */ v) => (Number.isInteger(v) && v > 0 ? fcSerialToDate(v + (fcIs1904() ? 1462 : 0)) : v)) };
+    if (!d || !d.values.some(Number.isInteger) || !overDates(r.ranges, d.col)) return d;
+    return { ...d, values: d.values.map(dayOf) };
   }
   // tekst, po którego wpisaniu w pole wyjdzie ta sama wartość (tekst „12” dostaje apostrof, jak w komórce)
   function shown(/** @type {any} */ v, /** @type {boolean} */ plain) {
@@ -109,8 +120,18 @@ const swbCfRulesUi = (() => {
   };
   const wholeRow = () => picked("cfPaint") === "row";
   const keepsPaint = () => (swbCfRules.describe(editing)?.col != null) === wholeRow();
+  function dataRows() {
+    let r1 = Infinity, r2 = -1;
+    for (const row of baseRows) if (Number.isFinite(row?.rowIndex0)) { r1 = Math.min(r1, row.rowIndex0); r2 = Math.max(r2, row.rowIndex0); }
+    return { r1, r2 };
+  }
   /** @returns {{ ranges?: any[], why?: string }} */
   function scope(/** @type {string} */ mode) {
+    const s = cellsOf(mode);
+    return s.ranges && wholeRow() && byId("cfKind").value === "dup" && swbCfRules.rowRuns(swbCfRules.sqrefOf(s.ranges)).length > MAX_DUP_ROWS ? { why: "cfTooManyRows" } : s;
+  }
+  /** @returns {{ ranges?: any[], why?: string }} */
+  function cellsOf(/** @type {string} */ mode) {
     if (mode === "keep" && keepsPaint()) return { ranges: editing.ranges };
     if (!currentDisplayModel || currentDisplayModel.mode !== "wide") return { why: "cfNotWide" };
     const lastCol = currentStartCol + swbRealHeaderCount() - 1;
@@ -127,17 +148,16 @@ const swbCfRulesUi = (() => {
     }
     const from = wholeRow() ? [{ s: { c: currentStartCol }, e: { c: lastCol } }] : editing ? editing.ranges : tg ? [{ s: { c: tg.c0 }, e: { c: tg.c1 } }] : null;
     if (mode === "col" && from) {
-      let r1 = Infinity, r2 = -1;
-      for (const row of baseRows) if (Number.isFinite(row?.rowIndex0)) { r1 = Math.min(r1, row.rowIndex0); r2 = Math.max(r2, row.rowIndex0); }
+      const { r1, r2 } = dataRows();
       if (r2 < 0) return { why: "cfNoRows" };
-      if (!editing && tg?.derived) return { why: "roDerived" };
+      if (!editing && !wholeRow() && tg?.derived) return { why: "roDerived" };
       const cols = new Set();
       for (const g of from) for (let c = g.s.c; c <= Math.min(g.e.c, lastCol); c++) cols.add(c);
       const ranges = runs([...cols].sort((a, b) => a - b)).map(([c1, c2]) => ({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } }));
       return ranges.length ? { ranges } : { why: "cfNoRows" };
     }
     if (!tg) return { why: "cfPick" };
-    if (tg.derived) return { why: "roDerived" };
+    if (tg.derived && !wholeRow()) return { why: "roDerived" };
     const [c1, c2] = tg.wholeRows || wholeRow() ? [currentStartCol, lastCol] : [tg.c0, tg.c1];
     const merge = tg.rows.length === 1 && c1 === c2 && (currentMerges || []).find((/** @type {any} */ m) => m?.s && m.e && m.s.r <= tg.rows[0] && m.e.r >= tg.rows[0] && m.s.c <= c1 && m.e.c >= c1);
     if (merge) return { ranges: [{ s: { ...merge.s }, e: { ...merge.e } }] };
@@ -147,7 +167,7 @@ const swbCfRulesUi = (() => {
 
   // ── wartości z formularza ────────────────────────────────────────────────────
   /** @returns {{ values?: any[], why?: string, at?: string }} */
-  function readValues(/** @type {string} */ kind) {
+  function readValues(/** @type {string} */ kind, /** @type {any[]} */ ranges) {
     const { count, dates } = swbCfRules.needs(kind);
     /** @type {any[]} */
     const values = [];
@@ -160,6 +180,12 @@ const swbCfRulesUi = (() => {
       if (p.type === "formula" || p.type === "error") return { why: "cfNoFormula", at: id };
       if (/\d:\d/.test(text) && p.type !== "string") return { why: "cfNoTime", at: id };
       if (dates && p.type !== "date") return { why: "cfNeedDate", at: id };
+      // „1/2” to dla Excela data; poza kolumną z datami chodzi o ten tekst, a nie o numer dnia
+      if (p.type === "date" && !dates && !/\d{4}/.test(text) && !overDates(ranges, wholeRow() ? Number(byId("cfCol").value) : undefined)) {
+        if (kind !== "eq") return { why: "cfNeedNumber", at: id };
+        values.push(text.trim());
+        continue;
+      }
       if (p.type === "date") {
         if (p.value.getFullYear() < (fcIs1904() ? 1904 : 1900)) return { why: "cfNeedDate", at: id };
         values.push(dates ? isoOf(p.value) : fcFileSerial(p.value));
@@ -190,12 +216,13 @@ const swbCfRulesUi = (() => {
   }
   async function submit() {
     const kind = byId("cfKind").value;
-    const { values, why, at } = readValues(kind);
-    if (why) { complain(why, at); return; }
     const mode = picked("cfScope");
     const where = scope(mode);
-    const col = wholeRow() ? { col: Number(byId("cfCol").value) } : {};
-    if (where.why) { complain(where.why); return; }
+    const { values, why, at } = readValues(kind, where.ranges || []);
+    if (why) { complain(why, at); return; }
+    if (!where.ranges) { complain(where.why); return; }
+    // zakres do końca danych rośnie po dopisaniu wiersza (row-grow.js), więc liczenie „powtórzonych” też
+    const col = wholeRow() ? { col: Number(byId("cfCol").value), open: Math.max(...where.ranges.map((g) => g.e.r)) >= dataRows().r2 } : {};
     complain();
     const rule = editing;
     // nietknięty kolor zostaje ze stylem z pliku: Excel trzyma w nim też pogrubienie, przekreślenie i format liczby
@@ -351,7 +378,7 @@ const swbCfRulesUi = (() => {
   }
   function syncList() {
     const list = rules();
-    const key = JSON.stringify([list.map((r) => [r.pos, swbCfRules.sigOf(r), r.dxfId, r.text, swbCfRules.sqrefOf(r.ranges)]), editing?.pos, currentHeaders]);
+    const key = JSON.stringify([list.map((r) => [r.pos, swbCfRules.sigOf(r), r.dxfId, r.text, swbCfRules.sqrefOf(r.ranges)]), editing?.pos, currentHeaders, sheetDataStamp]); // dane mówią, czy próg pokazać jako datę
     if (key === shownList) return;
     shownList = key;
     byId("cfListTitle").textContent = list.length ? t("cfListTitle", { n: list.length }) : t("cfListEmpty");
