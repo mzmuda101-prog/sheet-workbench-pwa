@@ -615,13 +615,19 @@ let swbFormulaKeepsArrow = () => false;
     dlg.style.maxHeight = `${Math.max(240, window.innerHeight - r.bottom - 20)}px`;
     return true;
   }
-  function insertFn(en) {
-    closeDlg(false);
-    if (!fxInput || fxInput.disabled) return;
-    if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
-    const name = fnLabel(en) + "(";
-    let v = fxInput.value;
+  // Fokus w pasku formuły, dopiero potem zamknięcie okna: na telefonie pasek widać tylko podczas edycji (ph-editing),
+  // więc zamknięcie przed fokusem chowało go razem z wstawioną formułą. false = nie ma dokąd pisać.
+  function focusFx() {
+    if (!fxInput || fxInput.disabled || (typeof swbEditGuard === "function" && !swbEditGuard())) { closeDlg(false); return false; }
+    if (document.body.classList.contains("ph-on")) document.body.classList.add("ph-editing");
     fxInput.focus();
+    closeDlg(false);
+    return true;
+  }
+  function insertFn(en) {
+    if (!focusFx() || !fxInput) return;
+    const name = fnLabel(en) + "(";
+    const v = fxInput.value;
     if (!v.trimStart().startsWith("=")) {
       setInput(fxInput, "=" + name + ")", name.length + 1);
     } else {
@@ -701,10 +707,7 @@ let swbFormulaKeepsArrow = () => false;
     // ✦ Opisz słowami (formula-explain.js): formuła od AI, sprawdzona i wyjaśniona przed wstawieniem
     const writer = typeof swbFormulaWriterSection === "function" && typeof LocalAI !== "undefined"
       ? swbFormulaWriterSection((formula) => {
-        closeDlg(false);
-        if (!fxInput || fxInput.disabled) return;
-        if (typeof swbEditGuard === "function" && !swbEditGuard()) return;
-        fxInput.focus();
+        if (!focusFx() || !fxInput) return;
         setInput(fxInput, formula, formula.length);
         render(fxInput);
       })

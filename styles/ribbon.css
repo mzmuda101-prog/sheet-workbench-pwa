@@ -182,7 +182,7 @@ body.rb-on .rb-search > .quick-search .qs-field { flex: 1 1 120px; min-inline-si
   body.rb-on .rb-act .app-menu-btn { inline-size: 36px; block-size: 36px; }
   body.rb-on .rb-search > .quick-search { min-block-size: 36px; }
   body.rb-on .rb-search > .quick-search input,
-  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) input { block-size: 34px; }
+  body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) input { block-size: 36px; margin-block: -1px; }
   body.rb-on .rb-search > .quick-search :is(.btn, .nlq-open-btn) { block-size: 36px; min-inline-size: 36px; margin-block: -1px; border-color: transparent; }
   body.rb-on .rb-search > .quick-search:is(:focus-within, .qs-expanded) .qs-flag { block-size: 36px; min-inline-size: 36px; }
   /* przełączniki leżą W polu — szersze zjadałyby miejsce na tekst i wchodziły pod listę „Filtruj” */
@@ -219,6 +219,8 @@ body:is(.rb-on, .ph-on) .rb-panel .format-ribbon {
 }
 body:is(.rb-on, .ph-on) .rb-panel :is(.fmt-btn, .tb-btn) { block-size: 28px; min-inline-size: 28px; }
 body:is(.rb-on, .ph-on) .rb-panel .tb-menu-btn { block-size: 28px; }
+/* strzałka przycisku dzielonego: węższa od ikony, żeby było widać, do której należy */
+body:is(.rb-on, .ph-on) .rb-panel .fmt-split-caret { min-inline-size: 18px; }
 
 /* ── przewijany rząd z podpowiedzią ── */
 .rb-strip { display: flex; align-items: stretch; min-inline-size: 0; position: relative; }
@@ -590,9 +592,10 @@ body.rb-show-tabs:not(.rb-peek) .rb-tab[aria-selected="true"]::after { display: 
 
 /* Dotyk: większe cele w rzędzie poleceń (28 → 36 px, rząd 36 → 50 px; makieta .mk[data-dens=touch]) */
 body.rb-touch:not(.rb-classic) .rb-r2 { block-size: 50px; }
-body.rb-touch:not(.rb-classic) .rb-r2 :is(.rb-btn, .fmt-btn, .undo-btn, .rb-slot > .btn) { block-size: 36px; min-block-size: 36px; min-inline-size: 36px; }
+body.rb-touch .rb-r2 :is(.rb-btn, .fmt-btn, .fmt-select, .undo-btn, .rb-slot > :is(.btn, .app-menu-item)) { min-block-size: 36px; min-inline-size: 36px; }
+body.rb-touch:not(.rb-classic) .rb-r2 :is(.rb-btn, .fmt-btn, .undo-btn, .rb-slot > .btn) { block-size: 36px; }
 body.rb-touch:not(.rb-classic) .rb-r2 .rb-btn.rb-ic,
-body.rb-on.rb-touch:not(.rb-classic) .rb-fixed .undo-btn { inline-size: 36px; block-size: 36px; }
+body.rb-on.rb-touch .rb-fixed .undo-btn { inline-size: 36px; block-size: 36px; }
 body.rb-touch:not(.rb-classic) .rb-r2 .fmt-select { block-size: 36px; }
 body.rb-touch.rb-show-auto.rb-tucked .rb-r2 { block-size: 0; }
 
@@ -610,8 +613,8 @@ body.rb-on .field:has(> #rowDensity) { display: none; }
 .density-glyph-auto { --gl: 5px; opacity: .45; }
 
 /* ── wstążka Klasyczna (etap 6b; app/ribbon-classic.js, makieta v2 .r2.classic) ──
-   Duże przyciski, kolumny małych z podpisami, nazwy grup pod spodem. Gęstość Dotyk jej nie zmienia
-   (duże przyciski i tak mają 66 px). */
+   Duże przyciski, kolumny małych z podpisami, nazwy grup pod spodem. W gęstości Dotyk małe przyciski
+   rosną do 36 px, a rząd o tyle samo (reguły na końcu bloku). */
 .rb-menu-cap { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
 body.rb-classic .rb-r2 { block-size: 92px; align-items: stretch; padding-block-start: 4px; }
 body.rb-classic.rb-show-auto.rb-tucked .rb-r2 { block-size: 0; padding-block: 0; }
@@ -671,17 +674,29 @@ body.rb-classic .rb-cl .fmt-gcap[data-g="num"] { grid-column: 11 / 13; }
 body.rb-classic .rb-cl .fmt-sep[data-g="num"] { grid-column: 13; }
 /* Edycja: kolumna Malarz / Wyczyść z podpisami, potem duże Σ i Formatuj jako tabelę (kolejność jak w DOM) */
 body.rb-classic .rb-cl #fmtSumSplit { grid-area: 1 / 15 / 3 / 16; flex-direction: column; align-self: stretch; }
-body.rb-classic .rb-cl #fmtSumBtn { flex: 1; block-size: auto; flex-direction: column; gap: 2px; border-radius: 8px 8px 0 0; }
-body.rb-classic .rb-cl #fmtSumMore { block-size: 14px; min-block-size: 0; border-radius: 0 0 8px 8px; }
-body.rb-classic .rb-cl #fmtSumBtn .fmt-glyph { font-size: 20px; }
+body.rb-classic .rb-cl #fmtSumBtn { flex: 1; block-size: auto; flex-direction: column; gap: 1px; border-radius: 8px 8px 0 0; }
+body.rb-classic .rb-cl #fmtSumMore { block-size: 20px; border-radius: 0 0 8px 8px; }
+body.rb-classic .rb-cl #fmtSumBtn .fmt-glyph { font-size: 17px; }
 body.rb-classic .rb-cl #fmtTableBtn { grid-area: 1 / 16 / 3 / 17; align-self: stretch; block-size: auto; flex-direction: column; justify-content: flex-start; gap: 3px; padding-block-start: 6px; }
 body.rb-classic .rb-cl #fmtTableBtn svg { inline-size: 22px; block-size: 22px; }
 body.rb-classic .rb-cl :is(#fmtSumBtn, #fmtTableBtn) .fmt-cl-t { display: block; max-inline-size: 76px; font-size: 12px; line-height: 1.15; white-space: normal; text-align: center; }
+body.rb-classic .rb-cl #fmtSumBtn .fmt-cl-t { max-inline-size: none; white-space: nowrap; }
 body.rb-classic .rb-cl #fmtPainterBtn { grid-area: 1 / 14; }
 body.rb-classic .rb-cl #fmtClearBtn { grid-area: 2 / 14; }
 body.rb-classic .rb-cl :is(#fmtPainterBtn, #fmtClearBtn) { justify-content: flex-start; gap: 6px; }
 body.rb-classic .rb-cl :is(#fmtPainterBtn, #fmtClearBtn) .fmt-cl-t { display: inline; font-size: 12px; white-space: nowrap; }
 body.rb-classic .rb-cl .fmt-gcap[data-g="edit"] { grid-column: 14 / 17; }
+/* strzałka Σ stoi POD ikoną, więc kreska między nimi jest pozioma */
+body.rb-classic .rb-cl #fmtSumMore::before { inset: 0 8px auto; inline-size: auto; block-size: 1px; }
+/* Dotyk */
+body.rb-classic.rb-touch .rb-r2 { block-size: 104px; }
+body.rb-on.rb-classic.rb-touch .rb-panel.rb-cl .format-ribbon { grid-template-rows: 36px 36px auto; }
+body.rb-classic.rb-touch .rb-cl :is(#fmtSize, #fmtNumFormat) { block-size: 36px; } /* listy: Safari pomija samo min-block-size */
+/* Σ i strzałka obok siebie: dwa cele po 36 px nie mieszczą się jeden pod drugim razem z podpisem */
+body.rb-classic.rb-touch .rb-cl #fmtSumSplit { flex-direction: row; }
+body.rb-classic.rb-touch .rb-cl #fmtSumBtn { border-radius: 8px 0 0 8px; }
+body.rb-classic.rb-touch .rb-cl #fmtSumMore { inline-size: 36px; block-size: auto; border-radius: 0 8px 8px 0; }
+body.rb-classic.rb-touch .rb-cl #fmtSumMore::before { inset: 8px auto 8px -1px; inline-size: 1px; block-size: auto; }
 
 /* ── telefon z plikiem (etap 7a, makieta v2 „Telefon”; ribbon.js placePhone) ──────────────────────────
    Pasek u góry: ← · Cofnij · nazwa pliku i arkusz · Tryb · Zapisz (tylko przy zmianach) · ⋯.
@@ -730,7 +745,7 @@ body.ph-on .ph-top #undoBtn.hidden { display: inline-grid !important; opacity: 0
 .ph-top #rbModeMenu .rb-slot > .btn { font-size: 16px; }
 .ph-top #rbModeMenu .rb-slot > .btn::before { margin-inline-end: 2px; }
 /* Szukaj: 16 px tekstu — mniej i iPhone powiększa stronę przy stuknięciu w pole */
-body.ph-on #quickSearch { font-size: 16px; }
+body.ph-on #quickSearch { font-size: 16px; block-size: 36px; }
 /* lupa zbędna: szukanie uruchamia klawisz „Szukaj” na klawiaturze (enterkeyhint) — więcej miejsca na pole */
 body.ph-on #quickSearchBtn { display: none; }
 /* rząd Szukaj: pole i przyciski obok 40 px, przyciski w polu 36 px (cel dotykowy) */

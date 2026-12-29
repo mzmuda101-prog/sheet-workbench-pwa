@@ -3238,6 +3238,7 @@ function rpToggleContentPanel(force) {
   const open = typeof force === "boolean" ? force : rpContentPanelEl.classList.contains("hidden");
   rpContentPanelEl.classList.toggle("hidden", !open);
   if (rpContentBtn) rpContentBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open && rpLookBtn?.offsetParent) rpToggleLook(false); // telefon: jeden panel naraz, inaczej nie widać kartki
   if (open) rpFit();
 }
 
@@ -3548,6 +3549,7 @@ const rpLookBtn = document.getElementById("rpLookBtn");
 function rpToggleLook(open = !rpOverlayEl.classList.contains("look-open")) {
   rpOverlayEl.classList.toggle("look-open", open);
   rpLookBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) rpToggleContentPanel(false);
 }
 rpLookBtn?.addEventListener("click", () => { rpToggleLook(); rpFit(); });
 if (rpPresetsEl) {

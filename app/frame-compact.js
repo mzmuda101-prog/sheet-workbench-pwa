@@ -127,7 +127,8 @@ var frameCompact = (() => {
     if (next) setZoom(next);
   }
   function syncZoomText() {
-    if (zoomText && zoomSel) zoomText.textContent = zoomPct();
+    const next = zoomPct();
+    if (zoomText && zoomSel && zoomText.textContent !== next) zoomText.textContent = next; // sync idzie przy każdym tapnięciu komórki
     if (openMenu && openMenu.el.id === "zoomMenu") buildZoomMenu(openMenu.el);
   }
   const zoomOut = /** @type {HTMLButtonElement} */ (document.getElementById("zoomOutBtn"));

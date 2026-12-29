@@ -424,19 +424,31 @@ async function focus(page) {
   check("po zapisie z „Inaczej…” fokus zostaje w Raporcie", (await now()) === "rpContentBtn", await now());
   const look = () => page.evaluate(() => ["rpContentBtn", "rpLookBtn"].map((id) => getComputedStyle(document.getElementById(id)).backgroundColor));
   const shut = await look();
+  const lit = (i) => page.waitForFunction(([id, was]) => getComputedStyle(document.getElementById(id)).backgroundColor !== was, [["rpContentBtn", "rpLookBtn"][i], shut[i]], { timeout: 5000 }).catch(() => {});
+  // „Zawartość” i „Wygląd” zamykają się nawzajem (jeden panel naraz), więc każdy przycisk sprawdzamy przy jego otwartym panelu.
+  const openNow = () => page.evaluate(() => ({ report: window.__report.isOpen(), content: !document.getElementById("rpContentPanel").classList.contains("hidden"), look: document.getElementById("reportOverlay").classList.contains("look-open") }));
   await page.locator("#rpContentBtn").click();
-  if (MOBILE) await page.locator("#rpLookBtn").click();
-  await page.waitForFunction((was) => getComputedStyle(document.getElementById("rpContentBtn")).backgroundColor !== was, shut[0], { timeout: 5000 }).catch(() => {});
+  await lit(0);
   await page.waitForTimeout(250);
   const opened = await look();
-  check("otwarte przyciski wyglądają inaczej niż zamknięte", shut[0] !== opened[0] && (!MOBILE || shut[1] !== opened[1]), [shut, opened]);
+  check("otwarta „Zawartość” wygląda inaczej niż zamknięta", shut[0] !== opened[0], [shut, opened]);
   await shot(page, "otwarte");
   if (MOBILE) {
     const h = await page.evaluate(() => document.querySelector("#rpStructLine button").getBoundingClientRect().height);
     check("„Zmień” ma co najmniej 44 px na dotyku", h >= 44, h);
     await page.keyboard.press("Escape");
+    const s1 = await openNow();
+    check("Escape zamyka „Zawartość” przed Raportem i oddaje fokus", (await now()) === "rpContentBtn" && s1.report && !s1.content, [await now(), s1]);
+    await page.locator("#rpContentBtn").click();
+    await page.locator("#rpLookBtn").click();
+    await lit(1);
+    await page.waitForTimeout(250);
+    const s2 = await openNow();
+    const swapped = await look();
+    check("otwarty „Wygląd” wygląda inaczej niż zamknięty i zamyka „Zawartość”", shut[1] !== swapped[1] && shut[0] === swapped[0] && s2.look && !s2.content, [shut, swapped, s2]);
     await page.keyboard.press("Escape");
-    check("Escape zamyka „Wygląd” przed Raportem i oddaje fokus", (await now()) === "rpLookBtn" && await page.evaluate(() => window.__report.isOpen() && !document.getElementById("reportOverlay").classList.contains("look-open")), await now());
+    const s3 = await openNow();
+    check("Escape zamyka „Wygląd” przed Raportem i oddaje fokus", (await now()) === "rpLookBtn" && s3.report && !s3.look, [await now(), s3]);
     await page.locator("#rpLookBtn").click();
     await page.evaluate(() => { window.__report.close(); window.__report.open(); });
     check("zamknięcie Raportu zamyka też „Wygląd”", await page.evaluate(() => document.getElementById("rpLookBtn").getAttribute("aria-expanded") === "false" && !document.getElementById("reportOverlay").classList.contains("look-open")));

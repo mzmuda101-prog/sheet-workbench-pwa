@@ -1189,7 +1189,8 @@ function swbMoveBlock(s, dr, dc) {
   if (s.r1 + dr <= hdrR && s.r2 + dr >= hdrR && !swbHeaderWritable(s.c1 + dc, s.c2 + dc)) return false;
   for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) {
     const cell = workbook.Sheets[currentSheetName][XLSX.utils.encode_cell({ r, c: currentStartCol + c })];
-    if (cell && (cell.f || (cell.v != null && cell.v !== "")) && swbUnderMergeRefuse(r + dr, c + dc)) return false;
+    const filled = cell && (cell.f || (cell.v != null && cell.v !== ""));
+    if ((filled || (h === 1 && w === 1)) && swbUnderMergeRefuse(r + dr, c + dc)) return false; // jedna komórka: także pusta, bo niesie format
   }
   undoNoteCols(swbRealHeaderCount());
   swbRowGrow.growGrid(s.r2 + dr, s.c2 + dc);
@@ -1248,7 +1249,7 @@ function swbMoveBlock(s, dr, dc) {
     if (inDest(sn.r, sn.c)) continue;
     const row = swbRowForIndex0(sn.r);
     writeClipCell(model, row, sn.c, { val: null, fmt: null }, "", false); // także wartość w wierszu widoku — inaczej tabela dalej ją pokazuje
-    if (typeof cfmtApplyAt === "function") cfmtApplyAt(row, sn.c, { reset: true });
+    if (isSingleCell) cfmtApplyWhole(row, sn.c, { reset: true }); else cfmtApplyAt(row, sn.c, { reset: true });
   }
   // 4. cel: format i wartości, na końcu przesunięte formuły (lista ma gdzie się rozlać)
   for (const pass of ["values", "formulas"]) for (const sn of snaps) {
@@ -1258,8 +1259,8 @@ function swbMoveBlock(s, dr, dc) {
     const row = swbRowForIndex0(r);
     const clip = sn.clip || { val: null, fmt: null };
     const text = sn.f ? moveFormula(sn.f) : null;
-    if (text && writeClipFormula(row, c, clip.fmt, text) === "ok") continue;
-    writeClipCell(model, row, c, clip.spilled ? { ...clip, val: null } : clip, "", true);
+    if (text && writeClipFormula(row, c, clip.fmt, text, isSingleCell) === "ok") continue;
+    writeClipCell(model, row, c, clip.spilled ? { ...clip, val: null } : clip, "", true, isSingleCell);
   }
   // 5. formuły zależne idą za blokiem
   deps.forEach((d) => swbFormulaCommitAt(d.r, d.c, d.text, { silent: true }));
@@ -1480,8 +1481,20 @@ async function pasteClipboardToSelection(opts = {}) {
     if (missing) targets = targets.concat(baseRows.slice(-missing));
     if (targets.includes(header)) targets[targets.indexOf(header)] = swbHeaderRowObj(); // z dołożonymi kolumnami
     const model = swbSelView();
-    const one = repeats && grid.length === 1 && grid[0].length === 1; // jedna wartość na całe zaznaczenie
+    const single = grid.length === 1 && grid[0].length === 1; // kopia jednej komórki
+    const one = repeats && single; // jedna wartość na całe zaznaczenie
     const rowsIn = new Set(targets.map((row) => row.rowIndex0));
+    // Format na całe scalenie tylko wtedy, gdy całe leży w miejscu wklejania; wklejenie w jedną komórkę obejmuje scalenie zawsze.
+    // Wiersze ukryte filtrem w środku scalenia nie są w rowsIn, więc liczą się skrajne.
+    const rowNos = [...rowsIn];
+    const topIn = Math.min(...rowNos);
+    const bottomIn = Math.max(...rowNos);
+    const wholeAt = (/** @type {any} */ row, /** @type {number} */ col) => {
+      if (!single) return false;
+      if (h === 1 && w === 1) return true;
+      const m = (currentMerges || []).find((x) => x?.s && x.e && x.s.r === row.rowIndex0 && x.s.c === currentStartCol + col);
+      return !m || (m.s.r >= topIn && m.e.r <= bottomIn && m.e.c - currentStartCol < at.col + w);
+    };
     const formulas = []; // po wartościach: wynik liczy się od razu z wklejonych danych, a lista ma gdzie się rozlać
     targets.forEach((row, rOff) => {
       for (let cOff = 0; cOff < w; cOff++) {
@@ -1498,11 +1511,11 @@ async function pasteClipboardToSelection(opts = {}) {
           if (text) { formulas.push({ row, col, src, text }); continue; }
           asValues += 1;
         }
-        bump(writeClipCell(model, row, col, src && src.spilled && withFormat ? { ...src, val: null } : src, raw, withFormat));
+        bump(writeClipCell(model, row, col, src && src.spilled && withFormat ? { ...src, val: null } : src, raw, withFormat, wholeAt(row, col)));
       }
     });
     formulas.forEach(({ row, col, src, text }) => {
-      bump(writeClipFormula(row, col, src.fmt, text));
+      bump(writeClipFormula(row, col, src.fmt, text, wholeAt(row, col)));
     });
   });
 
@@ -1553,19 +1566,19 @@ function clipFormulaText(clip, src, r, c, cutFrom) {
 }
 
 // Formuła z własnej kopii: format, potem formuła wprost — przez parser wpisywania format „Tekst” zrobiłby z niej napis.
-function writeClipFormula(row, col, fmt, text) {
-  if (fmt) cfmtApplyAt(row, col, fmt);
+function writeClipFormula(row, col, fmt, text, whole = false) {
+  if (fmt) (whole ? cfmtApplyWhole : cfmtApplyAt)(row, col, fmt);
   return swbFormulaCommit(row, col, text, { silent: true }) === "ok" ? "ok" : "formula";
 }
 
 // Komórka z własnej kopii: najpierw format (Cofnij łapie stan „przed” przy pierwszym dotyku),
-// potem wartość wprost — bez przepuszczania tekstu z ekranu przez parser.
-function writeClipCell(model, row, col, src, raw, withFormat) {
+// potem wartość wprost — bez przepuszczania tekstu z ekranu przez parser. whole = format jednej komórki na całe scalenie.
+function writeClipCell(model, row, col, src, raw, withFormat, whole = false) {
   if (!src) return writeCellFromInput(model, row, col, SWB_CODE_RE.test(raw.trim()) ? `'${raw.trim()}` : raw);
   if (!row || row.isLongViewRow || !Number.isFinite(row.rowIndex0)) return "skip";
   if (col < 0 || col >= model.headers.length) return "skip";
   if (typeof cfmtIsRealCol === "function" && !cfmtIsRealCol(col)) return "skip";
-  if (withFormat && src.fmt && typeof cfmtApplyAt === "function") cfmtApplyAt(row, col, src.fmt);
+  if (withFormat && src.fmt) (whole ? cfmtApplyWhole : cfmtApplyAt)(row, col, src.fmt);
   const val = src.val ? { ...src.val, value: src.val.value instanceof Date ? new Date(src.val.value.getTime()) : src.val.value } : null;
   updateSheetCell(row.rowIndex0, col, val);
   const newVal = val ? val.value : null;

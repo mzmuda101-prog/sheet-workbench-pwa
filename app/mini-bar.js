@@ -41,8 +41,8 @@ const swbMiniBar = (() => {
     const src = $(srcSel);
     if (!src) return;
     for (const n of Array.from(src.childNodes)) {
-      // bez podpisu karty (goły <span>); litery B / Σ (.fmt-glyph) i pasek koloru zostają
-      if (n.nodeType !== 1 || (n.nodeName === "SPAN" && !(/** @type {HTMLElement} */ (n).className))) continue;
+      // bez podpisu karty (goły <span>) i podpisu Klasycznej (.fmt-cl-t); litery B / Σ (.fmt-glyph) i pasek koloru zostają
+      if (n.nodeType !== 1 || (n.nodeName === "SPAN" && /^(fmt-cl-t)?$/.test(/** @type {HTMLElement} */ (n).className))) continue;
       const c = /** @type {HTMLElement} */ (n.cloneNode(true));
       c.removeAttribute("id");
       b.append(c);
