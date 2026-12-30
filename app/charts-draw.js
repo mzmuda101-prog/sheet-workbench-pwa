@@ -8,10 +8,11 @@
 const swbChartsDraw = (() => {
   /** @typedef {{ kind: string, num: number, text: string, z?: string }} Cell kind: n liczba, d data, s tekst, b PRAWDA/FAŁSZ, e błąd */
   /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number, runs?: [number, number][] }} Area runs: tylko te kawałki wierszy, gdy wybrane nie stoją w pliku obok siebie */
-  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string, sheet: string) => string | null }} Book */
+  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string, sheet: string) => string | null, dropped?: (sheet: string, r: number) => boolean }} Book dropped: wiersz spoza zakresu Raportu, pomijany także w wykresie „pokaż ukryte” */
+  /** @typedef {(sheet: string, r: number, c: number) => boolean} Skip */
   /** @typedef {{ name: string, vals: (number | string | null)[], texts: (string | null)[], xs: (number | null)[], src: SwbChartSeries }} Line */
-  /** @typedef {{ chart: SwbChart, cats: string[], ordinal: boolean, series: Line[], fmt: string, xFmt: string }} Model */
-  /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string, units?: string[] }} Opts */
+  /** @typedef {{ chart: SwbChart, cats: string[], ordinal: boolean, series: Line[], fmt: string, xFmt: string, catTitle: string, valTitle: string, lost: number }} Model lost: ile serii wskazywało usunięty arkusz */
+  /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string, units?: string[], gray?: boolean, font?: string }} Opts */
 
   const MAX_R = 1048575, MAX_C = 16383;
   // Dłuższe odwołanie Excel po cichu zamienia w jeden punkt (7281 znaków czyta, 8321 już nie); zapas na wstawione wiersze i dłuższą nazwę arkusza.
@@ -73,13 +74,19 @@ const swbChartsDraw = (() => {
   // ── wartości ─────────────────────────────────────────────────────────────────
   /** @param {Cell | null} x @returns {number | string | null} */
   const plotted = (x) => (!x ? null : x.kind === "e" ? (x.text === "#N/A" || x.text === "#N/D" ? "#N/A" : 0) : x.num);
-  /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @returns {(Cell | null)[] | null} */
-  function cellsOf(src, book, visibleOnly) {
-    let areas = parseRef(src.f);
-    if (!areas && src.f) { // nazwa: ta sama może w innym arkuszu znaczyć inny zakres
-      const m = /^=?(?:(?:'((?:[^']|'')+)'|([^!]*))!)?(.+)$/.exec(src.f);
-      areas = m && parseRef(book.name(m[3], m[1]?.replace(/''/g, "'") ?? m[2] ?? ""));
-    }
+  /** Na co wskazuje nazwa z formuły; ta sama może w innym arkuszu znaczyć inny zakres. @param {string} f @param {Book} book */
+  function named(f, book) {
+    const m = parseRef(f) ? null : /^=?(?:(?:'((?:[^']|'')+)'|([^!]*))!)?(.+)$/.exec(f);
+    return m && book.name(m[3], m[1]?.replace(/''/g, "'") ?? m[2] ?? "");
+  }
+  /** #REF! poza apostrofami, bo w nich może to być nazwa arkusza. @param {string} f */
+  const hasRef = (f) => f.replace(/'(?:[^']|'')*'/g, "").includes("#REF!");
+  /** Czy arkusz albo komórki źródła usunięto, wprost albo pod nazwą. @param {string | null | undefined} f @param {Book} book */
+  const isLost = (f, book) => !!f && (hasRef(f) || hasRef(named(f, book) || ""));
+  /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {Skip} [skip] @returns {(Cell | null)[] | null} */
+  function cellsOf(src, book, skip) {
+    if (isLost(src.f, book)) return []; // dawne liczby z pliku byłyby nieprawdą
+    const areas = parseRef(src.f) || (src.f ? parseRef(named(src.f, book)) : null);
     if (!areas) return null;
     /** @type {(Cell | null)[]} */
     const out = [];
@@ -87,12 +94,12 @@ const swbChartsDraw = (() => {
       const size = book.size(a.sheet);
       if (!size) return null;
       const r2 = Math.min(a.r2, size.rows - 1), c2 = Math.min(a.c2, size.cols - 1); // zakres bywa zapisany „z zapasem”, prawie do końca arkusza
-      for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) if (!visibleOnly || !book.hidden(a.sheet, r, c)) out.push(book.cell(a.sheet, r, c));
+      for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) if (!skip?.(a.sheet, r, c)) out.push(book.cell(a.sheet, r, c));
     }
     return out;
   }
-  /** Etykiety kilkupoziomowe (kilka kolumn albo wierszy): „2026 · Sty”. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @param {number} count */
-  function labelsOf(src, book, visibleOnly, count) {
+  /** Etykiety kilkupoziomowe (kilka kolumn albo wierszy): „2026 · Sty”. @param {SwbChartSource} src @param {Book} book @param {Skip} skip @param {number} count */
+  function labelsOf(src, book, skip, count) {
     const areas = parseRef(src.f);
     const a = areas && areas.length === 1 ? areas[0] : null, size = a && book.size(a.sheet);
     if (!a || !size) return null;
@@ -103,7 +110,7 @@ const swbChartsDraw = (() => {
     const out = [];
     const last = new Array(down ? wide : tall).fill("");
     for (let i = 0; i < (down ? tall : wide); i++) {
-      if (visibleOnly && book.hidden(a.sheet, down ? a.r1 + i : a.r1, down ? a.c1 : a.c1 + i)) continue;
+      if (skip(a.sheet, down ? a.r1 + i : a.r1, down ? a.c1 : a.c1 + i)) continue;
       const text = last.map((prev, k) => (last[k] = book.cell(a.sheet, a.r1 + (down ? i : k), a.c1 + (down ? k : i))?.text || prev)).filter(Boolean).join(" · ");
       out.push({ kind: "s", num: 0, text });
     }
@@ -112,13 +119,15 @@ const swbChartsDraw = (() => {
   /** Bieżące wartości wykresu. Czego nie da się odczytać z komórek (inny plik), to z zapisanych w wykresie. @param {SwbChart} chart @param {Book} book @returns {Model} */
   function resolve(chart, book) {
     const only = chart.visibleOnly !== false;
+    /** @type {Skip} */
+    const skip = (sheet, r, c) => (only && book.hidden(sheet, r, c)) || !!book.dropped?.(sheet, r);
     let fmt = "", xFmt = "";
     const cache = new Map(); // wszystkie serie mają zwykle te same etykiety
     /** @param {SwbChartSource | null} src @param {number} [count] */
     const read = (src, count = 0) => {
       if (!src) return null;
       const key = `${src.f}|${count}`;
-      if (!src.f || !cache.has(key)) cache.set(key, (count && labelsOf(src, book, only, count)) || cellsOf(src, book, only) || src.pts.map((p) => (p == null ? null : typeof p === "number" ? { kind: "n", num: p, text: "", z: src.fmt } : p[0] === "#" ? { kind: "e", num: 0, text: p } : { kind: "s", num: 0, text: p })));
+      if (!src.f || !cache.has(key)) cache.set(key, (count && labelsOf(src, book, skip, count)) || cellsOf(src, book, skip) || src.pts.map((p) => (p == null ? null : typeof p === "number" ? { kind: "n", num: p, text: "", z: src.fmt } : p[0] === "#" ? { kind: "e", num: 0, text: p } : { kind: "s", num: 0, text: p })));
       return /** @type {(Cell | null)[]} */ (cache.get(key));
     };
     /** @type {(Cell | null)[]} */
@@ -137,7 +146,9 @@ const swbChartsDraw = (() => {
       };
     }).filter((s) => s.vals.length); // cała seria w ukrytej kolumnie znika, jak w Excelu
     const count = Math.max(0, ...series.map((s) => s.vals.length));
+    const axisTitle = (/** @type {SwbChart["title"] | undefined} */ x) => (x?.f && cellsOf({ f: x.f, pts: [] }, book)?.[0]?.text) || x?.text || "";
     return {
+      catTitle: axisTitle(chart.catTitle), valTitle: axisTitle(chart.valTitle), lost: chart.series.filter((x) => isLost(x.val.f, book)).length,
       chart, series, fmt: chart.axisFmt && chart.axisFmt !== "General" ? chart.axisFmt : fmt, xFmt,
       cats: Array.from({ length: count }, (_, i) => labels[i]?.text || (labels[i]?.kind === "n" ? String(labels[i]?.num) : labels.length ? "" : String(i + 1))),
       ordinal: !labels.length || labels.every((x) => !x || x.kind === "n" || x.kind === "d"),
@@ -232,12 +243,15 @@ const swbChartsDraw = (() => {
   const lum = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   /** @param {string} a @param {string} b */
   const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const GRAYS = ["#3a3a3a", "#8c8c8c", "#c4c4c4", "#5f5f5f", "#a8a8a8", "#1a1a1a"]; // wydruk czarno-biały: sąsiednie różnią się jasnością
   /** Kolor z pliku albo kolejny akcent motywu; w ciemnym motywie rozjaśniony, aż go widać na tle. @param {SwbChartColor | null | undefined} color @param {number} i @param {Opts} o */
   function hexOf(color, i, o) {
+    if (o.gray) return GRAYS[i % GRAYS.length];
     const alias = { tx1: "dk1", tx2: "dk2", bg1: "lt1", bg2: "lt2" };
     let hex = color?.hex || (color?.scheme && o.theme[alias[/** @type {"tx1"} */ (color.scheme)] || color.scheme]) || "";
     if (/^#[0-9a-f]{6}$/i.test(hex)) hex = tinted(hex, color?.tint || 0);
     else hex = tinted(o.theme[`accent${(i % 6) + 1}`] || "#4472C4", i < 6 ? 0 : i < 12 ? -0.4 : 0.4);
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) hex = "#4472C4"; // kolor z pliku trafia do SVG: nic poza #rrggbb
     for (let k = 0; o.dark && k < 12 && contrast(hex, o.surface) < 3; k++) {
       hex = `#${[1, 3, 5].map((at) => { const v = parseInt(hex.slice(at, at + 2), 16); return Math.round(v + (255 - v) * 0.15).toString(16).padStart(2, "0"); }).join("")}`;
     }
@@ -355,7 +369,26 @@ const swbChartsDraw = (() => {
         if (more) text(0, o.height - legendH + 6 + lines * 20 + 12, `+${more}`);
       };
     }
-    const H = o.height - legendH; // miejsce na sam wykres
+    // tytuły osi: poziomy pod podziałką, pionowy z lewej, obrócony
+    const [titleX, titleY] = pie || empty ? ["", ""] : kind === "bar" ? [model.valTitle, model.catTitle] : [model.catTitle, model.valTitle];
+    const padL = titleY ? 18 : 0;
+    const H = o.height - legendH - (titleX ? 18 : 0); // miejsce na sam wykres
+    // wartości na wykresie: tylko tam, gdzie się mieszczą i nie zachodzą na siebie
+    const labelled = shown.filter((s) => s.src.labels).length > 0 && shown.reduce((n, s) => n + s.vals.length, 0) <= 600;
+    const valueText = (/** @type {number} */ si, /** @type {number} */ i) => { const v = series[si].vals[i]; return typeof v === "number" ? series[si].texts[i] || num(v, model.fmt) : ""; };
+    /** @type {{ x1: number, y1: number, x2: number, y2: number }[]} */
+    const taken = [];
+    /** @type {string[]} */
+    const labels = [];
+    /** @param {number} x środek @param {number} y linia pisma @param {string} s @param {string} fill */
+    const label = (x, y, s, fill) => {
+      const w = measure(s), b = { x1: x - w / 2, y1: y - 10, x2: x + w / 2, y2: y + 3 };
+      if (!s || b.x1 < 0 || b.x2 > W || b.y1 < 0 || b.y2 > H || taken.some((q) => b.x1 < q.x2 + 2 && b.x2 > q.x1 - 2 && b.y1 < q.y2 && b.y2 > q.y1)) return;
+      taken.push(b);
+      labels.push(`<text x="${px(x)}" y="${px(y)}" text-anchor="middle" fill="${fill}" font-size="${FONT}">${esc(s)}</text>`);
+    };
+    /** Napis na kolorowym polu. @param {string} fill */
+    const onFill = (fill) => (contrast(fill, "#ffffff") >= 3.4 ? "#ffffff" : "#111111");
     const none = { x: 0, y: 0, w: 0, h: 0 };
     /** @type {(x: number, y: number) => number} */
     let hit = () => -1;
@@ -385,9 +418,9 @@ const swbChartsDraw = (() => {
           : `<path d="M${px(cx)} ${px(cy)}L${point(from, R)}A${px(R)} ${px(R)} 0 ${a - from > Math.PI ? 1 : 0} 1 ${point(a, R)}Z" fill="${colorAt(0, i)}"${gap}/>`);
         if (shares[i] >= 0.07 && R > 50) {
           const mid = a - (v / sum) * Math.PI, fill = colorAt(0, i);
-          const pct = `${Math.round(shares[i] * 100)}%`;
+          const pct = labelled ? cut(valueText(0, i), R * 0.8) : `${Math.round(shares[i] * 100)}%`;
           const at = shares[i] > 0.99 ? [cx, cy] : [cx + R * 0.68 * Math.sin(mid), cy - R * 0.68 * Math.cos(mid)];
-          out.push(`<text x="${px(at[0])}" y="${px(at[1] + 4)}" text-anchor="middle" fill="${contrast(fill, "#ffffff") >= 3.4 ? "#ffffff" : "#111111"}" font-size="${FONT}" font-weight="600">${pct}</text>`);
+          out.push(`<text x="${px(at[0])}" y="${px(at[1] + 4)}" text-anchor="middle" fill="${onFill(fill)}" font-size="${FONT}" font-weight="600">${esc(pct)}</text>`);
         }
         from = a;
       });
@@ -432,7 +465,7 @@ const swbChartsDraw = (() => {
       const labelMax = Math.max(0, ...(n > 400 ? cats.filter((_, i) => i % Math.ceil(n / 400) === 0) : cats).map(measure));
 
       let left, right = 8, bottom = 22;
-      const top = 8;
+      const top = labelled && !flat && !stack ? 20 : 8; // miejsce na wartość nad najwyższym punktem
       const val = scale(min, max, flat ? Math.max(2, Math.floor(W / 90)) : Math.max(2, Math.floor((H - 40) / 38)), chart.min, chart.max);
       const vt = tickText(val, fmt, flat ? 84 : Math.max(44, W * 0.2));
       const vtW = Math.max(...vt.texts.map(measure));
@@ -442,11 +475,11 @@ const swbChartsDraw = (() => {
       const xt = xy ? tickText(xScale, model.xFmt, 84) : { list: [], texts: [] };
       let slant = 0, every = 1;
       if (flat) {
-        left = Math.min(labelMax, W * 0.36) + 8;
-        right = Math.max(8, measure(vt.texts[vt.texts.length - 1]) / 2 + 2);
+        left = padL + Math.min(labelMax, W * 0.36) + 8;
+        right = Math.max(8, measure(vt.texts[vt.texts.length - 1]) / 2 + 2, labelled && !stack ? Math.min(W * 0.2, Math.max(0, ...series.flatMap((s, si) => (s.src.labels ? s.vals.map((_, i) => measure(valueText(si, i))) : [])))) + 8 : 0);
         every = Math.ceil(16 / Math.max(0.001, (H - top - bottom) / n));
       } else {
-        left = vtW + 8;
+        left = padL + vtW + 8;
         if (xy) right = Math.max(8, measure(xt.texts[chart.flipCat ? 0 : xt.texts.length - 1]) / 2 + 2);
         else {
           const step = (W - left - right) / n;
@@ -456,7 +489,7 @@ const swbChartsDraw = (() => {
               every = Math.ceil(16 / step);
               slant = Math.min(labelMax, 104, (H * 0.36) / 0.71);
               bottom = slant * 0.71 + 16;
-              left = Math.max(left, slant * 0.71 - step / 2 + 6);
+              left = Math.max(left, padL + slant * 0.71 - step / 2 + 6);
             }
           }
         }
@@ -482,10 +515,13 @@ const swbChartsDraw = (() => {
       if (xy) xt.list.forEach((v, i) => text(Math.max(measure(xt.texts[i]) / 2, xx(v)), top + ph + 16, xt.texts[i], "middle"));
       else for (let i = 0; i < n; i += every) {
         if (!cats[i]) continue;
-        if (flat) text(left - 6, mid(i) + 4, cut(cats[i], left - 8), "end");
+        if (flat) text(left - 6, mid(i) + 4, cut(cats[i], left - padL - 8), "end");
         else if (slant) text(mid(i) + 4, top + ph + 14, cut(cats[i], slant), "end", ` transform="rotate(-45 ${px(mid(i) + 4)} ${px(top + ph + 14)})"`);
-        else { const half = measure(cats[i]) / 2; text(Math.min(Math.max(mid(i), half), W - half), top + ph + 16, cats[i], "middle"); }
+        else { const half = measure(cats[i]) / 2; text(Math.min(Math.max(mid(i), padL + half), W - half), top + ph + 16, cats[i], "middle"); }
       }
+
+      if (titleX) text(left + pw / 2, H + 12, cut(titleX, pw), "middle");
+      if (titleY) text(12, top + ph / 2, cut(titleY, ph), "middle", ` transform="rotate(-90 12 ${px(top + ph / 2)})"`);
 
       if (bars) {
         const groups = stack ? 1 : series.length;
@@ -506,6 +542,12 @@ const swbChartsDraw = (() => {
             const w = Math.max(skip > 1 ? 1 : 0.8, thick - gap);
             const at = mid(k) - (thick * groups) / 2 + (stack ? 0 : (backwards ? groups - 1 - si : si) * thick) + gap / 2;
             const color = colorAt(si, k);
+            if (labelled && s.src.labels) {
+              const a = flat ? vx(from) : vy(from), b = flat ? vx(to) : vy(to), side = at + w / 2, words = valueText(si, k);
+              if (stack) { if (Math.abs(b - a) >= (flat ? measure(words) + 4 : 15) && w >= (flat ? 14 : measure(words))) label(flat ? (a + b) / 2 : side, flat ? side + 4 : (a + b) / 2 + 4, words, onFill(color)); }
+              else if (flat) label(b + (b >= a ? 1 : -1) * (measure(words) / 2 + 5), side + 4, words, o.ink);
+              else label(side, b <= a ? b - 5 : b + 14, words, o.ink);
+            }
             if (!paths.has(color)) paths.set(color, []);
             const p0 = flat ? vx(from) : vy(from), p1 = flat ? vx(to) : vy(to);
             const len = Math.abs(p1 - p0), dir = Math.sign(p1 - p0) || 1;
@@ -557,6 +599,7 @@ const swbChartsDraw = (() => {
         const roomy = xy || (marks && step >= 10);
         const dots = pts.filter((p, i) => roomy || (p.cut && (i === pts.length - 1 || pts[i + 1].cut))); // samotny punkt między przerwami zawsze widać
         for (const p of marks || !wants ? dots : dots.filter((q) => q.cut)) out.push(`<circle cx="${px(p.x)}" cy="${px(p.y)}" r="${xy ? 4 : 3.5}" fill="${color}" stroke="${o.surface}" stroke-width="1.5"/>`);
+        if (labelled && s.src.labels) for (const p of pts) label(p.x, p.y - 8 < 10 ? p.y + 17 : p.y - 8, valueText(si, p.i), o.ink);
       });
 
       if (xy) {
@@ -572,6 +615,7 @@ const swbChartsDraw = (() => {
           return { label: `${num(/** @type {number} */ (p.x), model.xFmt)}`, items: [{ name: nameOf(p.si), text: s.texts[p.i] || num(/** @type {number} */ (p.v), model.fmt), color: colors[p.si] }] };
         };
         if (drawLegend) drawLegend();
+        out.push(...labels);
         return { svg: wrap(out), width: W, height: o.height, empty, count: spots.length, shares, hit, spot, say };
       }
       hit = (x, y) => {
@@ -582,6 +626,7 @@ const swbChartsDraw = (() => {
       spot = (i) => (flat ? { x: left + pw / 2, y: mid(i), w: pw, h: step } : { x: mid(i), y: top + ph / 2, w: step, h: ph });
     }
     if (drawLegend) drawLegend();
+    out.push(...labels);
     const say = (/** @type {number} */ i) => ({
       label: cats[i] || String(i + 1),
       items: shown.map((s, si) => ({ name: pie && one ? "" : nameOf(si), color: colorAt(si, i), v: s.vals[i], t: s.texts[i] }))
@@ -591,11 +636,11 @@ const swbChartsDraw = (() => {
 
     /** @param {string[]} parts */
     function wrap(parts) {
-      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${px(W)} ${px(o.height)}" width="${px(W)}" height="${px(o.height)}">${parts.join("")}</svg>`;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${px(W)} ${px(o.height)}" width="${px(W)}" height="${px(o.height)}"${o.font ? ` font-family="${esc(o.font)}"` : ""}>${parts.join("")}</svg>`;
     }
   }
 
-  return { parseRef, parseArea, areaText, areaOf, suggest, resolve, draw, scale };
+  return { parseRef, parseArea, areaText, areaOf, suggest, isLost, resolve, draw, scale };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbChartsDraw;

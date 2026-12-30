@@ -2164,6 +2164,7 @@ function rpRender() {
       parts.push(el);
     }
   });
+  if (rpMode !== "table") rpPickedCharts().forEach((c) => parts.push(rpChartBlock(c, d)));
   parts.push(rpEl("footer", "rp-foot", t("rpFooter")));
   rpPageEl.append(...parts);
   rpCutPages();
@@ -2173,6 +2174,91 @@ function rpRender() {
   if (rpMode !== "table") rpRenderContentPanel();
   rpRenderStructure();
   rpFit();
+}
+
+// ── Wykresy z arkusza ──
+// Te same, które pokazuje panel „Wykresy”, do wyboru w „Zawartości”. Wybór pamiętany do zamknięcia pliku (swbFileId, bo nazwy plików się powtarzają), bez wpływu na długość raportu.
+/** @type {{ file: number, paths: Set<string> }} */
+let rpChartPicks = { file: -1, paths: new Set() };
+function rpPickedPaths() {
+  if (rpChartPicks.file !== swbFileId) rpChartPicks = { file: swbFileId, paths: new Set() };
+  return rpChartPicks.paths;
+}
+/** Nowy wykres dostaje pierwszą wolną ścieżkę, czasem po usuniętym: nie dziedziczy jego zaznaczenia. @param {string} path */
+function rpForgetChart(path) { rpPickedPaths().delete(path); }
+/** @type {(SwbChart | SwbChartOther)[]} */
+let rpCharts = [];
+let rpChartsFailed = false;
+let rpChartsNo = 0;
+/** @type {Promise<void> | null} */
+let rpChartsReady = null; // null = nic się nie czyta: druk i PDF ruszają od razu, w tym samym stuknięciu
+function rpLoadCharts() {
+  const no = ++rpChartsNo;
+  rpCharts = [];
+  rpChartsFailed = false;
+  rpChartsReady = null;
+  if (rpMode === "table") return;
+  rpChartsReady = swbChartsUi.list().then((list) => list, (err) => { log(`Raport: nie udało się odczytać wykresów (${err?.message || err})`, "error"); return null; }).then((list) => {
+    if (no !== rpChartsNo || !rpIsOpen) return;
+    rpChartsReady = null;
+    rpChartsFailed = !list;
+    rpCharts = list || [];
+    if (rpPickedCharts().length) rpRender();
+    else rpRenderChartPick();
+  });
+}
+/** Wybrane wcześniej wykresy mogą się jeszcze czytać z pliku; false = Raport w tym czasie zamknięto albo otwarto na nowo. */
+async function rpWaitForCharts() {
+  const no = rpChartsNo;
+  await rpChartsReady;
+  return no === rpChartsNo;
+}
+/** @returns {SwbChart[]} */
+function rpPickedCharts() {
+  const picked = rpPickedPaths();
+  return /** @type {SwbChart[]} */ (rpCharts.filter((c) => !("other" in c) && picked.has(c.path || "")));
+}
+function rpChartBlock(c, d) {
+  const name = swbChartsUi.nameOf(c);
+  const sec = rpSection(name, "rp-sheet-chart");
+  const rows = d.filtering ? new Set(d.rowsList.map((row) => row.rowIndex0)) : null;
+  const { svg, problem } = swbChartsUi.paper(c, { width: Math.floor(rpAvailPx(rpOrient())), gray: rpPrefs.style === "ink", rows });
+  if (problem) { sec.appendChild(rpEl("p", "rp-note", problem)); return sec; }
+  const box = rpEl("div");
+  box.innerHTML = svg; // teksty i kolory z pliku zabezpiecza charts-draw.js (esc, hexOf)
+  box.setAttribute("role", "img");
+  box.setAttribute("aria-label", name);
+  sec.appendChild(box);
+  return sec;
+}
+function rpRenderChartPick() {
+  const box = document.getElementById("rpChartPick");
+  if (!box) return;
+  box.classList.toggle("rp-chart-pick", rpCharts.length > 0 || rpChartsFailed);
+  if (rpChartsFailed) { box.replaceChildren(rpEl("p", "rp-angle-info", t("chReadFail"))); return; }
+  if (!rpCharts.length) { box.replaceChildren(); return; }
+  const picked = rpPickedPaths();
+  const list = rpEl("div", "rp-section-list");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", t("rpSheetCharts"));
+  rpCharts.forEach((c) => {
+    const drawn = !("other" in c), path = c.path || "";
+    const label = rpEl("label", `rp-sec${drawn ? "" : " is-unavailable"}`);
+    const cb = /** @type {HTMLInputElement} */ (rpEl("input"));
+    cb.type = "checkbox";
+    cb.value = path;
+    cb.disabled = !drawn;
+    cb.checked = drawn && picked.has(path);
+    cb.addEventListener("change", () => {
+      if (cb.checked) picked.add(path); else picked.delete(path);
+      rpRender();
+      /** @type {HTMLElement | undefined} */ ([...box.querySelectorAll("input")].find((x) => x.value === path))?.focus({ preventScroll: true }); // lista powstała od nowa
+    });
+    label.append(cb, rpEl("span", "rp-sec-text", swbChartsUi.nameOf(c)));
+    if (!drawn) label.appendChild(rpEl("span", "rp-sec-why", t("rpSheetChartNo")));
+    list.appendChild(label);
+  });
+  box.replaceChildren(rpEl("div", "rp-angle-label", t("rpSheetCharts")), list);
 }
 
 // ── Tryb „tabela” (druk z okna Eksport) ──
@@ -3134,6 +3220,7 @@ function rpRenderContentPanel() {
     if (!available) label.appendChild(rpEl("span", "rp-sec-why", t("rpSecUnavailable")));
     rpSectionListEl.appendChild(label);
   });
+  rpRenderChartPick();
 }
 
 // Wybór kąta + (dla porównania) „co z czym”. Każdy kąt mówi, co wykrył albo czemu go nie ma.
@@ -3645,6 +3732,7 @@ function rpShowOverlay() {
   rpBackgroundInert(true);
   rpIsOpen = true;
   rpSecret = swbFilePassword !== null;
+  rpLoadCharts();
   rpRender();
   if (rpPrintBtn) rpPrintBtn.focus();
 }
@@ -3656,6 +3744,7 @@ function closeReport() {
   rpToggleLook(false);
   rpOpenedForPrint = false;
   rpIsOpen = false;
+  rpChartsNo++;
   rpRenderNo++;
   document.getElementById("rpPrintPage")?.remove();
   rpOverlayEl.classList.add("hidden");
@@ -3709,8 +3798,11 @@ let rpOpenedForPrint = false;
 let rpPlainAgreed = false;
 const rpFromSecret = () => (rpIsOpen && rpSecret) || swbFilePassword !== null;
 window.addEventListener("keydown", async (e) => {
-  if (!swbMod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "p" || !rpFromSecret()) return;
+  if (!swbMod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "p") return;
+  const wait = rpIsOpen && !!rpChartsReady;
+  if (!wait && !rpFromSecret()) return;
   e.preventDefault();
+  if (wait) { if (!document.querySelector(".app-dialog")) printReport(); return; }
   if (document.querySelector(".app-dialog") || !(await swbConfirmPlainCopy(true))) return;
   rpPlainAgreed = true;
   window.print();
@@ -3729,6 +3821,7 @@ window.addEventListener("beforeprint", () => {
 });
 
 async function printReport() {
+  if (rpChartsReady && !(await rpWaitForCharts())) return;
   if (!rpIsOpen || !(await swbConfirmPlainCopy(rpSecret)) || !rpIsOpen) return; // z okna druku też zapisuje się PDF
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
@@ -3917,6 +4010,7 @@ async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})
 }
 
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
+  if (rpChartsReady && !(await rpWaitForCharts())) return null;
   if (!rpIsOpen || rpBusy) return null;
   if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
     const how = await appDialog({

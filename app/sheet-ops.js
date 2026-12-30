@@ -115,8 +115,8 @@ const swbSheetOps = (() => {
   // ── części paczki ────────────────────────────────────────────────────────────
   const attr = (tag, name) => { const m = String(tag).match(new RegExp(`\\s${name}="([^"]*)"`)); return m ? m[1] : null; };
   const setAttr = (tag, name, value) => (attr(tag, name) == null
-    ? tag.replace(/\s*(\/?)>$/, ` ${name}="${value}"$1>`)
-    : tag.replace(new RegExp(`(\\s${name}=")[^"]*(")`), `$1${value}$2`));
+    ? tag.replace(/\s*(\/?)>$/, (m, end) => ` ${name}="${value}"${end}>`)
+    : tag.replace(new RegExp(`(\\s${name}=")[^"]*(")`), (m, a, b) => a + value + b)); // funkcja: „$” w nazwie arkusza to zwykły znak
   const dropAttr = (tag, name) => tag.replace(new RegExp(`\\s${name}="[^"]*"`), "");
   const read = async (zip, p) => (zip.file(p) ? zip.file(p).async("string") : null);
   const write = (zip, p, s) => zip.file(p, typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : s);
@@ -149,6 +149,20 @@ const swbSheetOps = (() => {
     return { wb, relsXml, rels, sheets };
   }
 
+  // Wykres poza samymi formułami. Zmiana nazwy: źródło wykresu przestawnego „[plik.xlsx]Arkusz!Tabela1”. Usunięcie: z pamięci wykresu znikają
+  // dane usuniętego arkusza (wyrocznia Excela 2026-12-30: przy #REF! zostaje jeden punkt, „1” albo „#REF!”).
+  function rewriteChart(xml, map) {
+    return xml.replace(/(<((?:[\w-]+:)?)pivotSource\b[^>]*>\s*<\2name>)([^<]*)(<\/\2name>)/, (m, a, p, body, b) => {
+      const at = /^((?:'?)\[[^\]]*\])([\s\S]*?)('?![^!]*)$/.exec(decodeXml(body));
+      const act = at && map(at[2].replace(/''/g, "'"));
+      return act && act.name != null ? `${a}${escText(at[1] + (at[1][0] === "'" ? act.name.replace(/'/g, "''") : act.name) + at[3])}${b}` : m;
+    }).replace(/(<((?:[\w-]+:)?)(num|str|multiLvlStr)Ref\b[^>]*>\s*<\2f>([^<]*#REF![^<]*)<\/\2f>\s*)<\2\3Cache\b[^>]*>[\s\S]*?<\/\2\3Cache>/g, (m, head, p, kind, f) => {
+      if (!decodeXml(f).replace(/'(?:[^']|'')*'/g, "").includes("#REF!")) return m; // arkusz może się tak nazywać
+      const pt = `<${p}pt idx="0"><${p}v>${kind === "num" ? "1" : "#REF!"}</${p}v></${p}pt>`;
+      return `${head}<${p}${kind}Cache>${kind === "num" ? `<${p}formatCode>General</${p}formatCode>` : ""}<${p}ptCount val="1"/>${kind === "multiLvlStr" ? `<${p}lvl>${pt}</${p}lvl>` : pt}</${p}${kind}Cache>`;
+    });
+  }
+
   // Wszystkie części XML poza arkuszem usuwanym — w nich poprawiamy formuły.
   async function rewriteAllFormulas(zip, map, skip = new Set()) {
     const paths = Object.keys(zip.files).filter((p) => !zip.files[p].dir && /^xl\/.*\.xml$/i.test(p) && !skip.has(p));
@@ -162,6 +176,7 @@ const swbSheetOps = (() => {
         if (!act) return tag;
         return act.name != null ? setAttr(tag, "sheet", escAttr(act.name)) : tag;
       });
+      if (/^xl\/charts\//i.test(p)) next = rewriteChart(next, map);
       if (next !== xml) write(zip, p, next);
     }
   }
@@ -259,8 +274,8 @@ const swbSheetOps = (() => {
     const relPfx = ((info.sheets[0] && info.sheets[0].raw.match(/\s([\w-]+):id="/)) || [])[1] || "r";
     const tag = `<${pfx}sheet name="${escAttr(name)}" sheetId="${sheetId}" ${relPfx}:id="rId${rid}"/>`;
     let wb = info.wb;
-    if (at < info.sheets.length) wb = wb.replace(info.sheets[at].raw, tag + info.sheets[at].raw);
-    else wb = wb.replace(info.sheets[info.sheets.length - 1].raw, info.sheets[info.sheets.length - 1].raw + tag);
+    if (at < info.sheets.length) wb = wb.replace(info.sheets[at].raw, (raw) => tag + raw);
+    else wb = wb.replace(info.sheets[info.sheets.length - 1].raw, (raw) => raw + tag);
     // nazwy lokalne (localSheetId) arkuszy za wstawionym przesuwają się o jeden
     wb = shiftLocalSheetIds(wb, (id) => (id >= at ? id + 1 : id));
     const sheets = info.sheets.slice();
@@ -290,7 +305,7 @@ const swbSheetOps = (() => {
     await rewriteAllFormulas(zip, map);
     let wb = await read(zip, "xl/workbook.xml");
     const s = sheetTags(wb)[idx];
-    wb = wb.replace(s.raw, setAttr(s.raw, "name", escAttr(to)));
+    wb = wb.replace(s.raw, (raw) => setAttr(raw, "name", escAttr(to)));
     write(zip, "xl/workbook.xml", wb);
     await syncAppXml(zip, map, null);
     return to;

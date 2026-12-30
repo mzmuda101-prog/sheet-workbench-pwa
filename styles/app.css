@@ -8427,6 +8427,10 @@ body.rp-active { overflow: hidden; }
 .rp-preset-custom.hidden { display: none; }
 .rp-section-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 14px; }
 .rp-sec { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 30px; cursor: pointer; }
+.rp-chart-pick { margin-top: 12px; }
+.rp-chart-pick .rp-sec { min-height: 36px; }
+.rp-chart-pick .rp-sec-text { min-width: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .rp-chart-pick .rp-sec { min-height: 44px; } }
 .rp-sec input { width: 17px; height: 17px; accent-color: var(--accent); }
 .rp-sec.is-unavailable { color: var(--muted); cursor: default; }
 .rp-sec-why { font-size: 11.5px; color: var(--muted); }
@@ -8586,6 +8590,7 @@ body.rp-active { overflow: hidden; }
 .rp-bar-fill { height: 100%; background: var(--rp-accent); border-radius: 1mm; }
 .rp-bar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--rp-muted); }
 
+.rp-sheet-chart svg { display: block; max-width: 100%; height: auto; font-variant-numeric: tabular-nums; }
 .rp-h3 { margin: 0 0 1.5mm; font-size: 0.95em; font-weight: 700; }
 .rp-note { margin: 0 0 2mm; font-size: 0.82em; color: var(--rp-muted); }
 .rp-cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(80mm, 1fr)); gap: 4mm 6mm; }
@@ -10365,8 +10370,13 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 #chForm .field input[type="text"] { min-height: 36px; }
 #chForm input[aria-invalid="true"] { border-color: var(--danger); }
 .ch-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.ch-axes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ch-card { min-width: 0; padding: 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: #ffffff; }
 .ch-list { gap: 12px; }
+/* Edycja: wykres zostaje na oczach przy przewijaniu ustawień; przy pisaniu klawiatura zabiera pół telefonu, więc wtedy się przewija. */
+#chForm.is-edit { scroll-margin-top: 10px; }
+#chForm.is-edit .ch-card { position: sticky; top: 0; z-index: 2; }
+#chForm.is-edit:has(input[type="text"]:focus) .ch-card { position: static; }
 .ch-head { display: flex; align-items: flex-start; gap: 2px; margin-bottom: 8px; }
 .ch-other { display: flex; align-items: center; gap: 4px; padding: 6px 0; }
 .ch-plot { position: relative; min-height: 120px; border-radius: 4px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }

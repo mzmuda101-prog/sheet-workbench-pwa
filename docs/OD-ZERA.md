@@ -67,7 +67,7 @@ Każde polecenie ma jedno miejsce; telefon (do 480 px) — te same miejsca.
   znikają części tylko tego arkusza (tabele, notatki, rysunki), nazwy lokalne arkusza, łańcuch obliczeń.
   Ostatniego widocznego arkusza nie da się usunąć.
 - **Jak**: poprawki trafiają do pliku w pamięci, operacja zmienia plik (`app/sheet-ops.js`), skoroszyt wczytuje się
-  od nowa (`app/sheet-ops-ui.js`). Jak w Excelu, operacji na arkuszach nie da się cofnąć (historia Cofnij od nowa).
+  od nowa (`app/sheet-ops-ui.js`). Usunięcie arkusza można cofnąć (2026-12-30); dodania i zmiany nazwy, jak w Excelu, nie (historia Cofnij od nowa).
 - **Testy**: `node scripts/sheet-ops-test.js` (plik, bez przeglądarki) i `scripts/sheet-ops-playwright.js`
   (aplikacja, też `ENGINE=webkit TOUCH=1`); `EXCEL_DIR=/private/tmp/swb-excel-check` + `scripts/excel-real-check.py`
   — prawdziwy Excel otwiera wyniki bez naprawiania.

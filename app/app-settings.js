@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.20", pl: [
+    "Wykresy da się edytować: ołówek przy wykresie w panelu „Wykresy” zmienia zakres danych, rodzaj, tytuł, tytuły osi, legendę i wartości na wykresie. Widać to od razu, a Cofnij wraca do poprzedniego.",
+    "Raport i PDF mogą mieć wykresy z arkusza: zaznacz je w „Zawartości” Raportu.",
+    "Wykres zostaje przy swoich danych po zmianie nazwy arkusza, a usunięcie arkusza można cofnąć.",
+  ], en: [
+    "Charts can now be edited: the pencil next to a chart in the “Charts” panel changes its data range, type, title, axis titles, legend and values. You see it right away, and Undo brings the old one back.",
+    "The Report and PDF can include charts from the sheet: tick them under “Contents” in the Report.",
+    "A chart keeps its data when you rename a sheet, and deleting a sheet can be undone.",
+  ] },
   { v: "v1.17.19", pl: [
     "Pobrany model Asystenta AI zostaje na urządzeniu po aktualizacji aplikacji, więc nie trzeba pobierać go od nowa.",
     "„Usuń pobrany model” działa też po przerwanym pobieraniu i w przeglądarce, która nie uruchomi modelu.",
