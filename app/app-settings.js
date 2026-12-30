@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.18", pl: [
+    "W plikach z rzadszymi funkcjami, np. LET albo XIRR, liczby połączone z tekstem mają polski przecinek („Kwota: 1,125”), a tekst „1,125” liczy się jako 1,125, a nie 1125.",
+    "TEKST() w takich plikach zaokrągla i pokazuje kwoty, daty i godziny jak polski Excel, także wewnątrz LET.",
+  ], en: [
+    "In files that use less common functions such as LET or XIRR, the Polish version now writes and reads numbers in text with a decimal comma, like Polish Excel. The English version still uses a point.",
+    "In those files, TEXT() in the Polish version rounds and shows amounts, dates and times like Polish Excel, also inside LET.",
+  ] },
   { v: "v1.17.17", pl: [
     "Na iPadzie i telefonie łatwiej trafić palcem: kolory w palecie są prawie dwa razy większe, a przyciski wstążki Klasycznej i paska formuły mają wygodny rozmiar.",
     "Kolor tekstu, wypełnienie i Autosumowanie wyglądają teraz jak jeden przycisk ze strzałką, a bez wybranej komórki od razu widać podpowiedź zamiast pustej palety.",

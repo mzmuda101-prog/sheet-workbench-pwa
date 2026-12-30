@@ -136,6 +136,8 @@ let fcWasmLoadedCols = null;
 /** @type {string[]|null} */
 let fcWasmLoadedSheets = null;
 let fcWasmNeedsReload = false;
+let fcWasmLocale = ""; // język, w którym Worker łączy i czyta liczby w tekście; zmiana języka = ładowanie od nowa
+const fcTextLocale = () => (typeof currentLang === "string" && currentLang === "pl" ? "pl" : "en");
 /** @type {Promise<void>|null} */
 let fcWasmInFlight = null;
 /** @type {Map<string, Set<number>>} */
@@ -1062,11 +1064,10 @@ function fcLookupDefinedNameDef(wb, name, sheetName) {
 // Przygotowuje AST formuły dla IronCalc:
 // 1) rozwija Tabela[...] na A1,
 // 2) rozwija nazwy zdefiniowane (stałe Kurs/Vat, zakresy Lista, tabele Tabela1[Cena]) bez naruszania LET/LAMBDA,
-// 3) dla zwykłych (nie-tablicowych) formuł rozwiązuje przecięcie niejawne (np. =A:A*2, =VLOOKUP(A:A;...)),
-// 4) tłumaczy polskie kody formatu w TEKST() (rrrr->yyyy, gg->hh, przecinek->kropka).
+// 3) dla zwykłych (nie-tablicowych) formuł rozwiązuje przecięcie niejawne (np. =A:A*2, =VLOOKUP(A:A;...)).
+// Polskie kody TEKST() i polski przecinek w tekście Worker czyta sam (rust/sheet-formula/ironcalc-pl.patch).
 function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
   const ctx = fcContext(sheet, r, c);
-  const plMode = typeof currentLang === "string" && currentLang === "pl";
   const allowImplicit = !(cell && cell.F) && !FC.isSpillFormula(ast);
 
   const intersectRange = (n) => {
@@ -1139,12 +1140,7 @@ function fcRewriteForBackend(ast, wb, sheet, r, c, cell) {
       }
       const childInArray = inArrayFn || FC_ARRAY_ACCEPTING_FNS.has(n.name);
       const scalar0 = allowImplicit && !inArrayFn && FC_SCALAR_ARG0_FNS.has(n.name);
-      const newArgs = n.args.map((a, idx) => {
-        if (plMode && n.name === "TEXT" && idx === 1 && a && a.t === "str" && typeof FC.plTextFormatToEn === "function") {
-          return { ...a, v: FC.plTextFormatToEn(a.v) };
-        }
-        return walk(a, bound, childInArray, idx === 0 && scalar0, depth + 1);
-      });
+      const newArgs = n.args.map((a, idx) => walk(a, bound, childInArray, idx === 0 && scalar0, depth + 1));
       return { ...n, args: newArgs };
     }
     if (n.t === "invoke") {
@@ -1338,7 +1334,7 @@ function fcBuildWasmSnapshot(wb, idx) {
     }
   }
 
-  return { snapshot: { sheets, names, cells, hiddenRows }, loadedCols, sheets };
+  return { snapshot: { sheets, names, cells, hiddenRows, locale: fcTextLocale() }, loadedCols, sheets };
 }
 
 function fcFromWasmVal(t, v) {
@@ -1576,20 +1572,21 @@ function fcApplyWasmResults(wb, idx, results, t0) {
   return js.again;
 }
 
-// AGREGUJ (nie ma go w ironcalc_base 0.9.1) i polski TEKST() liczymy sami, już na świeżych wynikach Workera. Worker miał
+// AGREGUJ (nie ma go w ironcalc_base 0.9.1) i TEKST() z listą, na której Worker się zatrzymał (np. POŁĄCZ.TEKSTY z TEKST(A1:A4;…)
+// daje w nim #N/IMPL), liczymy sami, już na świeżych wynikach Workera. Worker miał
 // w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
 // again = komórki z nowym wynikiem, z którego korzysta formuła znana tylko Workerowi: trzeba policzyć ponownie.
-const FC_PL_NUM_TEXT = /^-?[\d \u00a0]*,\d+%?$/;
 function fcFinishInJs(idx) {
-  const isPl = typeof currentLang === "string" && currentLang === "pl";
+  const isPl = fcTextLocale() === "pl";
   const seeds = [];
   const loose = [];
   const textBefore = new Map();
   idx.entries.forEach((e, key) => {
     if (e.inexact) loose.push(key);
     if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
-    seeds.push(key);
     const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
+    if (!e.hasAggregate && !e.viaJs && !e.frozen && cell?.t !== "e") return;
+    seeds.push(key);
     const mine = pendingEdits[e.sheet] && pendingEdits[e.sheet][e.ref];
     if (cell && !cell.F && mine && mine.f && FC.isSpillFormula(e.ast)) { // wpisana lista, np. FILTRUJ z progiem z AGREGUJ
       cell.F = `${e.ref}:${e.ref}`;
@@ -1605,10 +1602,11 @@ function fcFinishInJs(idx) {
   const done = fcEvalOrder(fcTopoOrder([...keys], idx), idx);
   textBefore.forEach((v, key) => {
     const e = idx.entries.get(key);
-    if (workbook?.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker formatuje inaczej: od teraz dostaje gotowy tekst
+    if (workbook?.Sheets[e.sheet][e.ref].v !== v) e.viaJs = true; // Worker tego nie umie: od teraz dostaje gotowy tekst
   });
-  let onlyWorker = false, looseWorker = false;
-  let stale = [];
+  let needsWorker = false;
+  /** @type {[string, number, number][]} */
+  const stale = [];
   keys.forEach((key) => {
     const e = idx.entries.get(key);
     const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
@@ -1616,20 +1614,17 @@ function fcFinishInJs(idx) {
     if (e.ok) fcSyncPendingFormulaResult(e.sheet, e.ref, cell);
     if (!fcIsFrozenFormula(cell, e)) {
       if (e.ok && !e.spill) return;
-      if (direct.has(key)) onlyWorker = true;
-      else looseWorker = true;
+      needsWorker = true;
     } else if (e.ok && e.sent !== fcSpecKey(fcStaticValueSpec(cell))) stale.push([e.sheet, e.r, e.c]);
   });
   done.spillTouched.forEach(([sheet, r, c]) => {
     const cell = workbook?.Sheets[sheet][XLSX.utils.encode_cell({ r, c })];
     if (cell && (cell.f || !cell._spill || !fcSpillIsFrozen(sheet, cell))) return;
     stale.push([sheet, r, c]);
-    onlyWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
+    needsWorker = true; // formuły czytające pozycje listy zna tylko kolejność Workera
   });
-  // „354,625” z TEKST() Worker przeczytałby jako 354625. Dla samego ADR.POŚR zostaje więc jego własny tekst, z kropką.
-  if (!onlyWorker && looseWorker) stale = stale.filter(([sheet, r, c]) => !FC_PL_NUM_TEXT.test(String(workbook?.Sheets[sheet][XLSX.utils.encode_cell({ r, c })].v)));
-  if (onlyWorker || looseWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
-  return { ...done, again: onlyWorker || looseWorker ? stale.map((x) => x.join("\u0000")) : [] };
+  if (needsWorker) stale.forEach(([sheet, r, c]) => fcWasmPendingUpdates.set(`${sheet}\u0000${r}\u0000${c}`, { sheet, r, c }));
+  return { ...done, again: needsWorker ? stale.map((x) => x.join("\u0000")) : [] };
 }
 
 // Na przemian AGREGUJ i funkcje Workera: runda na ogniwo. Bez odwołań w kółko każda runda zmienia choć jedną nową komórkę
@@ -1644,7 +1639,7 @@ function fcRunWasmEvalNow(wb, idx, run) {
   const sheetsNow = wb.SheetNames || [];
   const sheetsSame = fcWasmLoadedSheets && fcWasmLoadedSheets.length === sheetsNow.length
     && fcWasmLoadedSheets.every((s, i) => s === sheetsNow[i]);
-  const needFullLoad = !fcBackend.isActive() || fcWasmWb !== wb || fcWasmNeedsReload || !sheetsSame;
+  const needFullLoad = !fcBackend.isActive() || fcWasmWb !== wb || fcWasmNeedsReload || fcWasmLocale !== fcTextLocale() || !sheetsSame;
 
   const updates = [];
   if (!needFullLoad && fcWasmPendingUpdates.size) {
@@ -1671,6 +1666,7 @@ function fcRunWasmEvalNow(wb, idx, run) {
     fcWasmWb = wb;
     fcWasmLoadedCols = built.loadedCols;
     fcWasmLoadedSheets = built.sheets;
+    fcWasmLocale = built.snapshot.locale;
     fcWasmNeedsReload = false;
     job = fcBackend.loadWorkbook(built.snapshot).then((loadRes) => {
       if (loadRes && Array.isArray(loadRes.warnings) && loadRes.warnings.length && typeof log === "function") {

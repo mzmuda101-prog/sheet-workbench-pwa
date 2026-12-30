@@ -182,9 +182,9 @@ function ensureEngine() {
       }
 
       return {
-        init(tz) {
+        init(tz, locale) { // locale „pl”: przecinek w liczbach czytanych z tekstu i pisanych do tekstu; formuły zawsze po angielsku
           w.sf_reset();
-          check(w.sf_init(writeStr(`en|${tz || "UTC"}|en`)), "init");
+          check(w.sf_init(writeStr(`${locale === "pl" ? "pl" : "en"}|${tz || "UTC"}|en`)), "init");
         },
         addSheet(name) {
           check(w.sf_add_sheet(writeStr(name)), "addSheet");
@@ -222,7 +222,7 @@ self.onmessage = async (event) => {
   try {
     const eng = await ensureEngine();
     if (op === "loadWorkbook") {
-      eng.init(msg.tz || "UTC");
+      eng.init(msg.tz || "UTC", msg.locale);
       const sheets = Array.isArray(msg.sheets) && msg.sheets.length ? msg.sheets : ["Sheet1"];
       if (sheets[0] !== "Sheet1") {
         try { eng.renameSheet(0, sheets[0]); } catch { /* np. inna wielkość liter */ }

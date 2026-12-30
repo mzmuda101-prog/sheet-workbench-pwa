@@ -16,3 +16,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# IronCalc z poprawką „polski przecinek w tekście” (ironcalc-pl.patch). Źródła rozpakowuje scripts/build-wasm-formula.mjs.
+[patch.crates-io]
+ironcalc_base = { path = "target/ironcalc_base-0.9.1" }

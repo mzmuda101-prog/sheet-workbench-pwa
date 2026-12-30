@@ -185,6 +185,7 @@ pub extern "C" fn sf_error_len() -> usize {
 }
 
 /// Tworzy pusty skoroszyt. W `input[..len]` ciąg `"locale|tz|lang"` (np. `"en|Europe/Warsaw|en"`).
+/// Locale `pl`: formuły dalej po angielsku, a liczby w tekście i kody TEXT jak w polskim Excelu (ironcalc-pl.patch).
 #[no_mangle]
 pub extern "C" fn sf_init(len: usize) -> i32 {
     let s = state_mut();
@@ -194,7 +195,9 @@ pub extern "C" fn sf_init(len: usize) -> i32 {
         Err(e) => return set_err(s, format!("UTF-8: {e}")),
     };
     let mut parts = spec.split('|');
-    let locale = static_locale(parts.next().unwrap_or("en"));
+    let locale = parts.next().unwrap_or("en");
+    ironcalc_base::pl::set_polish_text(locale == "pl");
+    let locale = static_locale(locale);
     let tz = static_tz(parts.next().unwrap_or("UTC"));
     let lang = static_lang(parts.next().unwrap_or("en"));
     match Model::new_empty("wb", locale, tz, lang) {
@@ -497,6 +500,13 @@ pub extern "C" fn sf_get_results_json() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    // Silnik ma jeden stan globalny, a testy Rusta idą w kilku wątkach: bez kolejki psuły sobie nawzajem dane.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    fn alone() -> MutexGuard<'static, ()> {
+        ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn write_in(bytes: &[u8]) -> usize {
         let ptr = sf_input_ptr(bytes.len());
@@ -546,6 +556,7 @@ mod tests {
 
     #[test]
     fn evaluates_financial_365_dynamic_refs_spill_and_hidden_rows() {
+        let _guard = alone();
         sf_reset();
         assert_eq!(sf_init(write_in(b"en|UTC|en")), 1);
         assert_eq!(sf_rename_sheet(0, write_in(b"Dane")), 1);
@@ -605,6 +616,7 @@ mod tests {
 
     #[test]
     fn defined_names_work_without_leading_equals() {
+        let _guard = alone();
         sf_reset();
         assert_eq!(sf_init(write_in(b"en|UTC|en")), 1);
         assert_eq!(sf_rename_sheet(0, write_in(b"Dane")), 1);
@@ -631,5 +643,60 @@ mod tests {
         assert!(out.contains("[1,0,0,\"n\",60.0]"), "Inny!SUM(Lista): {out}");
 
         sf_reset();
+    }
+
+    /// Wyniki formuł z kolumny B (A1 = 1,125, A2 = tekst "1,125") jako JSON komórek.
+    fn results(locale: &str, formulas: &[&str]) -> Vec<String> {
+        sf_reset();
+        assert_eq!(sf_init(write_in(format!("{locale}|UTC|en").as_bytes())), 1);
+        let mut batch = Vec::new();
+        push_num(&mut batch, 0, 1, 1, 1.125);
+        push_text(&mut batch, 0, 2, 1, "1,125");
+        for (i, f) in formulas.iter().enumerate() {
+            push_formula(&mut batch, 0, i as i32 + 1, 2, f);
+        }
+        assert_eq!(sf_load_batch(write_in(&batch)), 1);
+        assert_eq!(sf_evaluate(), 1);
+        assert_eq!(sf_get_results_json(), 1);
+        let out = read_out();
+        sf_reset();
+        let cell = |i: usize| {
+            let start = format!("[0,{i},1,");
+            let from = out.find(&start).unwrap_or_else(|| panic!("brak wiersza {i}: {out}")) + start.len();
+            out[from..].split(']').next().unwrap_or("").to_string()
+        };
+        (0..formulas.len()).map(cell).collect()
+    }
+
+    // Kolumny: formuła, wynik po polsku (wyrocznia: Excel 16 PL, 2026-12-30), wynik po angielsku (IronCalc bez poprawki).
+    #[test]
+    fn numbers_in_text_follow_the_language() {
+        let _guard = alone();
+        let cases = [
+            ("=\"Kwota: \"&A1", "\"s\",\"Kwota: 1,125\"", "\"s\",\"Kwota: 1.125\""),
+            ("=CONCAT(A1,\"|\",2.5)", "\"s\",\"1,125|2,5\"", "\"s\",\"1.125|2.5\""),
+            ("=TEXTJOIN(\";\",TRUE,A1,2.5)", "\"s\",\"1,125;2,5\"", "\"s\",\"1.125;2.5\""),
+            ("=VALUE(\"1,125\")", "\"n\",1.125", "\"n\",1125.0"),
+            ("=VALUE(\"1.125\")", "\"n\",1.125", "\"n\",1.125"),
+            ("=\"2,5\"+1", "\"n\",3.5", "\"e\",\"#VALUE!\""),
+            ("=A2*10", "\"n\",11.25", "\"n\",11250.0"),
+            ("=COUNTIF(A1:A2,\"1,125\")", "\"n\",2.0", "\"n\",1.0"),
+            ("=LET(x,TEXT(1.005,\"0,00\"),x)", "\"s\",\"1,01\"", "\"s\",\"001\""),
+            ("=LET(x,TEXT(A1,\"0,000\"),x*10)", "\"n\",11.25", "\"n\",10.0"),
+            ("=TEXT(1234567.891,\"# ##0,00 zł\")", "\"s\",\"1\u{a0}234\u{a0}567,89 zł\"", ""),
+            ("=TEXT(1234567.891,\"#,##0.00\")", "\"e\",\"#VALUE!\"", "\"s\",\"1,234,567.89\""),
+            ("=TEXT(45731.52083,\"dddd, d mmmm rrrr gg:mm\")", "\"s\",\"sobota, 15 marzec 2025 12:30\"", ""),
+            ("=TEXT(45731,\"yyyy-mm-dd\")", "\"s\",\"yyyy-03-15\"", "\"s\",\"2025-03-15\""),
+            ("=TRUE&\"\"", "\"s\",\"PRAWDA\"", "\"s\",\"TRUE\""),
+            ("=\"a\"&1/0", "\"e\",\"#DIV/0!\"", "\"e\",\"#DIV/0!\""),
+        ];
+        let formulas = cases.map(|c| c.0);
+        // Na przemian, bo przełącznik języka jest wspólny dla modeli
+        for locale in ["pl", "en", "pl", "en"] {
+            for (got, (formula, pl, en)) in results(locale, &formulas).iter().zip(cases) {
+                let want = if locale == "pl" { pl } else { en };
+                assert!(want.is_empty() || got.starts_with(want), "{locale} {formula}: {got}, ma być {want}");
+            }
+        }
     }
 }

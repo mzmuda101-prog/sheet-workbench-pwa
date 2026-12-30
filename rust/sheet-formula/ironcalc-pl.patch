@@ -1,0 +1,1372 @@
+--- a/src/arithmetic.rs
++++ b/src/arithmetic.rs
+@@ -1,4 +1,4 @@
+-use crate::number_format::parse_finite_number;
++use crate::pl::parse_finite_number;
+ use crate::{
+     calc_result::CalcResult,
+     cast::{array_node_to_string, NumberOrArray, StringOrArray, ValueOrArray},
+--- a/src/cast.rs
++++ b/src/cast.rs
+@@ -1,5 +1,5 @@
+ use crate::functions::date_and_time::parse_time_of_day;
+-use crate::number_format::parse_finite_number;
++use crate::pl::{bool_text, number_text, parse_bool, parse_finite_number, parse_formatted_number};
+ use crate::{
+     calc_result::{CalcResult, Range},
+     expressions::{
+@@ -7,7 +7,6 @@
+         token::Error,
+         types::CellReferenceIndex,
+     },
+-    formatter::format::parse_formatted_number,
+     model::Model,
+ };
+ 
+@@ -45,13 +44,9 @@
+ /// [`Model::cast_to_string`]. Errors propagate.
+ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
+     match node {
+-        ArrayNode::Number(f) => Ok(format!("{f}")),
++        ArrayNode::Number(f) => Ok(number_text(*f)),
+         ArrayNode::String(s) => Ok(s.clone()),
+-        ArrayNode::Boolean(b) => Ok(if *b {
+-            "TRUE".to_string()
+-        } else {
+-            "FALSE".to_string()
+-        }),
++        ArrayNode::Boolean(b) => Ok(bool_text(*b)),
+         ArrayNode::Empty => Ok("".to_string()),
+         ArrayNode::Error(e) => Err(e.clone()),
+     }
+@@ -359,15 +354,9 @@
+         // See function Exact
+         let result = self.dereference(result, cell);
+         match result {
+-            CalcResult::Number(f) => Ok(format!("{f}")),
++            CalcResult::Number(f) => Ok(number_text(f)),
+             CalcResult::String(s) => Ok(s),
+-            CalcResult::Boolean(f) => {
+-                if f {
+-                    Ok("TRUE".to_string())
+-                } else {
+-                    Ok("FALSE".to_string())
+-                }
+-            }
++            CalcResult::Boolean(f) => Ok(bool_text(f)),
+             CalcResult::EmptyCell | CalcResult::EmptyArg => Ok("".to_string()),
+             error @ CalcResult::Error { .. } => Err(error),
+             CalcResult::Range { .. } => Err(CalcResult::Error {
+@@ -406,10 +395,8 @@
+                 Ok(true)
+             }
+             CalcResult::String(s) => {
+-                if s.to_lowercase() == *"true" {
+-                    return Ok(true);
+-                } else if s.to_lowercase() == *"false" {
+-                    return Ok(false);
++                if let Some(b) = parse_bool(&s) {
++                    return Ok(b);
+                 }
+                 Err(CalcResult::Error {
+                     error: Error::VALUE,
+--- a/src/functions/database.rs
++++ b/src/functions/database.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     calc_result::CalcResult,
+     expressions::{parser::Node, token::Error, types::CellReferenceIndex},
+-    formatter::format::parse_formatted_number,
++    pl::parse_formatted_number,
+     Model,
+ };
+ 
+--- a/src/functions/date_and_time.rs
++++ b/src/functions/date_and_time.rs
+@@ -606,6 +606,9 @@
+ }
+ 
+ pub(crate) fn parse_datevalue_text(value: &str) -> Result<i32, String> {
++    if let Some(serial) = crate::pl::date_in_text(value) {
++        return Ok(serial);
++    }
+     // Trim whitespace and split off any time component (e.g., "2024-02-29 06:00" -> "2024-02-29").
+     // The time component only counts through its whole days (e.g., "24:00:00" is the next day).
+     let squeezed = squeeze_separator_spaces(value.trim(), &['/', '-']);
+--- a/src/functions/engineering/complex.rs
++++ b/src/functions/engineering/complex.rs
+@@ -10,6 +10,7 @@
+     },
+     model::Model,
+     number_format::to_precision,
++    pl,
+ };
+ 
+ /// This implements all functions with complex arguments in the standard
+@@ -59,6 +60,11 @@
+         } else {
+             format!("{x}")
+         };
++        let (x_str, y_str) = if pl::on() {
++            (x_str.replace('.', ","), y_str.replace('.', ","))
++        } else {
++            (x_str, y_str)
++        };
+         if y == 0.0 && x == 0.0 {
+             write!(f, "0")
+         } else if y == 0.0 {
+@@ -74,6 +80,8 @@
+ }
+ 
+ fn parse_complex_number(s: &str) -> Result<(f64, f64, Suffix), String> {
++    let s = if pl::on() { s.replace(',', ".") } else { s.to_string() };
++    let s = s.as_str();
+     // Check for i, j, -i, -j
+     let (sign, s) = match s.strip_prefix('-') {
+         Some(r) => (-1.0, r),
+--- a/src/functions/logical/mod.rs
++++ b/src/functions/logical/mod.rs
+@@ -74,16 +74,7 @@
+     match node {
+         ArrayNode::Boolean(b) => Ok(*b),
+         ArrayNode::Number(n) => Ok(*n != 0.0),
+-        ArrayNode::String(s) => {
+-            let lower = s.to_lowercase();
+-            if lower == "true" {
+-                Ok(true)
+-            } else if lower == "false" {
+-                Ok(false)
+-            } else {
+-                Err(ArrayNode::Error(Error::VALUE))
+-            }
+-        }
++        ArrayNode::String(s) => crate::pl::parse_bool(s).ok_or(ArrayNode::Error(Error::VALUE)),
+         ArrayNode::Empty => Ok(false),
+         ArrayNode::Error(e) => Err(ArrayNode::Error(e.clone())),
+     }
+--- a/src/functions/statistical/count_and_average.rs
++++ b/src/functions/statistical/count_and_average.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::expressions::parser::ArrayNode;
+ use crate::expressions::types::CellReferenceIndex;
+-use crate::number_format::parse_finite_number;
++use crate::pl::parse_finite_number;
+ use crate::{
+     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
+ };
+--- a/src/functions/text/arraytotext.rs
++++ b/src/functions/text/arraytotext.rs
+@@ -4,6 +4,7 @@
+     calc_result::CalcResult,
+     expressions::{parser::ArrayNode, parser::Node, token::Error, types::CellReferenceIndex},
+     model::Model,
++    pl,
+ };
+ 
+ impl<'a> Model<'a> {
+@@ -41,11 +42,7 @@
+                 });
+             }
+             CalcResult::Boolean(b) => {
+-                return CalcResult::String(if b {
+-                    "TRUE".to_string()
+-                } else {
+-                    "FALSE".to_string()
+-                });
++                return CalcResult::String(pl::bool_text(b));
+             }
+             CalcResult::EmptyCell | CalcResult::EmptyArg => {
+                 return CalcResult::String(String::new());
+@@ -68,7 +65,7 @@
+                     row.iter()
+                         .map(|v| format_array_value(v, true))
+                         .collect::<Vec<_>>()
+-                        .join(",")
++                        .join(if pl::on() { "\\" } else { "," })
+                 })
+                 .collect();
+             format!("{{{}}}", rows.join(";"))
+@@ -78,7 +75,7 @@
+                 .iter()
+                 .flat_map(|row| row.iter().map(|v| format_array_value(v, false)))
+                 .collect();
+-            elements.join(", ")
++            elements.join(if pl::on() { "; " } else { ", " })
+         };
+         CalcResult::String(result)
+     }
+@@ -90,16 +87,10 @@
+             if *n == n.floor() && n.abs() < 1e15 {
+                 format!("{}", *n as i64)
+             } else {
+-                format!("{}", n)
++                pl::number_text(*n)
+             }
+         }
+-        ArrayNode::Boolean(b) => {
+-            if *b {
+-                "TRUE".to_string()
+-            } else {
+-                "FALSE".to_string()
+-            }
+-        }
++        ArrayNode::Boolean(b) => pl::bool_text(*b),
+         ArrayNode::String(s) => {
+             if strict {
+                 format!("\"{}\"", s.replace('"', "\"\""))
+--- a/src/functions/text/common.rs
++++ b/src/functions/text/common.rs
+@@ -7,13 +7,13 @@
+         token::Error,
+         types::CellReferenceIndex,
+     },
+-    formatter::format::{format_number, parse_formatted_number},
+     functions::{
+         text::util::{substitute, text_after, text_before, Case},
+         util::from_wildcard_to_regex,
+     },
+     model::Model,
+     number_format::to_precision,
++    pl::{bool_text, format_number, number_in_text, number_text, parse_formatted_number},
+ };
+ 
+ /// An argument of a text function that works element by element (LEFT, MID,
+@@ -308,7 +308,7 @@
+         for arg in args {
+             match self.evaluate_node_in_context(arg, cell) {
+                 CalcResult::String(value) => result = format!("{result}{value}"),
+-                CalcResult::Number(value) => result = format!("{result}{value}"),
++                CalcResult::Number(value) => result.push_str(&number_text(value)),
+                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
+                 CalcResult::Boolean(value) => {
+                     if value {
+@@ -336,7 +336,7 @@
+                                 CalcResult::String(value) => {
+                                     result = format!("{result}{value}");
+                                 }
+-                                CalcResult::Number(value) => result = format!("{result}{value}"),
++                                CalcResult::Number(value) => result.push_str(&number_text(value)),
+                                 CalcResult::Boolean(value) => {
+                                     if value {
+                                         result = format!("{result}TRUE");
+@@ -400,6 +400,12 @@
+                 for row in arr {
+                     let mut data_row = Vec::with_capacity(row.len());
+                     for node in row {
++                        let node = match &node {
++                            ArrayNode::String(s) => {
++                                number_in_text(s).map_or(node, ArrayNode::Number)
++                            }
++                            _ => node,
++                        };
+                         let out = match node {
+                             ArrayNode::Number(f) => {
+                                 let d = format_number(f, &format_code, locale);
+@@ -437,7 +443,10 @@
+                 };
+                 let value = match other {
+                     CalcResult::Number(f) => f,
+-                    CalcResult::String(s) => return CalcResult::String(s),
++                    CalcResult::String(s) => match number_in_text(&s) {
++                        Some(f) => f,
++                        None => return CalcResult::String(s),
++                    },
+                     CalcResult::Boolean(b) => return CalcResult::Boolean(b),
+                     CalcResult::Range { .. } => {
+                         return CalcResult::Error {
+@@ -1010,7 +1019,7 @@
+         let mut values = Vec::new();
+         for arg in &args[2..] {
+             match self.evaluate_node_in_context(arg, cell) {
+-                CalcResult::Number(value) => values.push(format!("{value}")),
++                CalcResult::Number(value) => values.push(number_text(value)),
+                 CalcResult::Range { left, right } => {
+                     if left.sheet != right.sheet {
+                         return CalcResult::new_error(
+@@ -1038,16 +1047,10 @@
+                                 column,
+                             }) {
+                                 CalcResult::Number(value) => {
+-                                    values.push(format!("{value}"));
++                                    values.push(number_text(value));
+                                 }
+                                 CalcResult::String(value) => values.push(value),
+-                                CalcResult::Boolean(value) => {
+-                                    if value {
+-                                        values.push("TRUE".to_string())
+-                                    } else {
+-                                        values.push("FALSE".to_string())
+-                                    }
+-                                }
++                                CalcResult::Boolean(value) => values.push(bool_text(value)),
+                                 CalcResult::EmptyCell => {
+                                     if !ignore_empty {
+                                         values.push("".to_string())
+@@ -1068,13 +1071,7 @@
+                 }
+                 error @ CalcResult::Error { .. } => return error,
+                 CalcResult::String(value) => values.push(value),
+-                CalcResult::Boolean(value) => {
+-                    if value {
+-                        values.push("TRUE".to_string())
+-                    } else {
+-                        values.push("FALSE".to_string())
+-                    }
+-                }
++                CalcResult::Boolean(value) => values.push(bool_text(value)),
+                 CalcResult::EmptyCell => {
+                     if !ignore_empty {
+                         values.push("".to_string())
+--- a/src/functions/text/string_format.rs
++++ b/src/functions/text/string_format.rs
+@@ -9,6 +9,7 @@
+         types::CellReferenceIndex,
+     },
+     model::Model,
++    pl,
+ };
+ 
+ use super::common::broadcast_text;
+@@ -81,6 +82,15 @@
+         } else {
+             2
+         };
++        if pl::on() {
++            let text = format!("{} zł", pl::fixed_text(value, decimals, true));
++            let zero = !text.contains(|c: char| ('1'..='9').contains(&c));
++            return CalcResult::String(if value < 0.0 && !zero {
++                format!("({text})")
++            } else {
++                text
++            });
++        }
+         let formatted = format_abs(value.abs(), decimals, true);
+         let result = if value < 0.0 {
+             format!("(${})", formatted)
+@@ -116,6 +126,12 @@
+             false
+         };
+         let use_thousands = !no_commas;
++        if pl::on() {
++            let text = pl::fixed_text(value, decimals, use_thousands);
++            let zero = !text.contains(|c: char| ('1'..='9').contains(&c));
++            let sign = if value < 0.0 && !zero { "-" } else { "" };
++            return CalcResult::String(format!("{sign}{text}"));
++        }
+         let formatted = format_abs(value.abs(), decimals, use_thousands);
+         let result = if value < 0.0 {
+             format!("-{}", formatted)
+@@ -141,7 +157,7 @@
+                 Err(e) => return e,
+             }
+         } else {
+-            ".".to_string()
++            if pl::on() { "," } else { "." }.to_string()
+         };
+         let group_sep = if args.len() == 3 {
+             match self.get_string(&args[2], cell) {
+@@ -149,7 +165,7 @@
+                 Err(e) => return e,
+             }
+         } else {
+-            ",".to_string()
++            if pl::on() { " " } else { "," }.to_string()
+         };
+ 
+         if decimal_sep.is_empty() || decimal_sep == group_sep {
+@@ -174,7 +190,12 @@
+         }
+ 
+         // Remove group separators, replace decimal separator with '.'
+-        let cleaned = trimmed.replace(&group_sep, "");
++        let cleaned = if pl::on() {
++            trimmed.replace([' ', '\u{a0}'], "")
++        } else {
++            trimmed.to_string()
++        };
++        let cleaned = cleaned.replace(&group_sep, "");
+         let cleaned = cleaned.replace(&decimal_sep, ".");
+ 
+         // Reject if more than one '.' after replacement
+--- a/src/functions/text/textsplit.rs
++++ b/src/functions/text/textsplit.rs
+@@ -6,6 +6,7 @@
+         types::CellReferenceIndex,
+     },
+     model::Model,
++    pl::number_text,
+ };
+ 
+ impl<'a> Model<'a> {
+@@ -185,7 +186,7 @@
+         let result = self.evaluate_node_in_context(node, cell);
+         match result {
+             CalcResult::String(s) => Ok(vec![s]),
+-            CalcResult::Number(n) => Ok(vec![n.to_string()]),
++            CalcResult::Number(n) => Ok(vec![number_text(n)]),
+             CalcResult::EmptyArg | CalcResult::EmptyCell => Ok(vec![]),
+             CalcResult::Array(arr) => {
+                 let mut delims = Vec::new();
+@@ -193,7 +194,7 @@
+                     for item in row {
+                         match item {
+                             ArrayNode::String(s) => delims.push(s),
+-                            ArrayNode::Number(n) => delims.push(n.to_string()),
++                            ArrayNode::Number(n) => delims.push(number_text(n)),
+                             ArrayNode::Empty => {}
+                             _ => {
+                                 return Err(CalcResult::new_error(
+@@ -214,7 +215,7 @@
+                     for item in row {
+                         match item {
+                             ArrayNode::String(s) => delims.push(s),
+-                            ArrayNode::Number(n) => delims.push(n.to_string()),
++                            ArrayNode::Number(n) => delims.push(number_text(n)),
+                             ArrayNode::Empty => {}
+                             _ => {
+                                 return Err(CalcResult::new_error(
+--- a/src/functions/util.rs
++++ b/src/functions/util.rs
+@@ -1,7 +1,7 @@
+ #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+ use regex_lite as regex;
+ 
+-use crate::number_format::parse_finite_number;
++use crate::pl::{parse_bool, parse_finite_number};
+ use crate::{
+     calc_result::CalcResult,
+     expressions::token::{is_english_error_string, Error},
+@@ -400,7 +400,7 @@
+             } else if let Some(v) = s.strip_prefix("<>") {
+                 if let Some(f) = parse_finite_number(v) {
+                     Box::new(move |x| result_is_not_equal_to_number(x, f))
+-                } else if let Ok(b) = v.to_lowercase().parse::<bool>() {
++                } else if let Some(b) = parse_bool(v) {
+                     Box::new(move |x| result_is_not_equal_to_bool(x, b))
+                 } else if is_english_error_string(v) {
+                     Box::new(move |x| result_is_not_equal_to_error(x, v))
+@@ -447,7 +447,7 @@
+                 };
+                 if let Some(f) = parse_finite_number(v) {
+                     Box::new(move |x| result_is_equal_to_number(x, f))
+-                } else if let Ok(b) = v.to_lowercase().parse::<bool>() {
++                } else if let Some(b) = parse_bool(v) {
+                     Box::new(move |x| result_is_equal_to_bool(x, b))
+                 } else if is_english_error_string(v) {
+                     Box::new(move |x| result_is_equal_to_error(x, v))
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -58,6 +58,7 @@
+ pub mod links;
+ mod merged_cells;
+ mod model;
++pub mod pl;
+ mod styles;
+ mod tz;
+ mod units;
+--- a/src/pl.rs
++++ b/src/pl.rs
+@@ -0,0 +1,902 @@
++//! Sheet Workbench: numbers inside text the way Polish Excel reads and writes them ("1,125", "1 234,50 zł").
++//!
++//! Off (the default) every function here is the upstream one, so other locales behave as before. The parser
++//! and the formula text always stay English; only the values are Polish. Oracle: Excel 16 PL, 2026-12-30.
++
++use std::cell::Cell;
++
++use crate::{
++    formatter::{
++        dates::date_to_serial_number,
++        format::{self, Formatted},
++    },
++    locale::{get_default_locale, Locale},
++    number_format,
++};
++
++thread_local! {
++    static POLISH: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Switches every model of this thread to Polish (or back to upstream) numbers in text.
++pub fn set_polish_text(on: bool) {
++    POLISH.with(|p| p.set(on));
++}
++
++pub(crate) fn on() -> bool {
++    POLISH.with(|p| p.get())
++}
++
++/// The 15 significant digits Excel sees (a tie on the 16th goes down) and the exponent of the first one.
++fn decimal15(value: f64) -> (Vec<u8>, i32) {
++    let value = value.abs();
++    let mut text = format!("{value:.14e}");
++    if format!("{value:.16e}").contains("50e") {
++        // maybe a tie: the exact expansion decides
++        let exact = format!("{value:.99e}");
++        let rest = exact[16..].split('e').next().and_then(|r| r.strip_prefix('5'));
++        if rest.is_some_and(|r| r.bytes().all(|b| b == b'0')) {
++            text = exact;
++        }
++    }
++    let (digits, exponent) = text.split_once('e').unwrap_or(("0", "0"));
++    let digits = digits.bytes().filter(u8::is_ascii_digit).take(15);
++    (
++        digits.map(|b| b - b'0').collect(),
++        exponent.parse().unwrap_or(0),
++    )
++}
++
++/// digits × 10^exponent rounded half up to `places` decimals, without the point and leading zeros.
++fn round_digits(digits: &[u8], exponent: i32, places: i32) -> String {
++    let keep = exponent + places + 1;
++    if keep < 0 {
++        return String::new();
++    }
++    let keep = keep as usize;
++    let mut out: Vec<u8> = digits.iter().copied().take(keep).collect();
++    out.resize(keep, 0);
++    if digits.get(keep).is_some_and(|d| *d >= 5) {
++        let mut i = keep;
++        loop {
++            if i == 0 {
++                out.insert(0, 1);
++                break;
++            }
++            i -= 1;
++            if out[i] < 9 {
++                out[i] += 1;
++                break;
++            }
++            out[i] = 0;
++        }
++    }
++    let text: String = out.iter().map(|d| char::from(b'0' + d)).collect();
++    text.trim_start_matches('0').to_string()
++}
++
++/// A number joined with text: `&`, CONCAT, TEXTJOIN, LEN…
++pub(crate) fn number_text(value: f64) -> String {
++    if !on() || (value.trunc() == value && value.abs() < 1e15) {
++        return format!("{value}");
++    }
++    let (digits, exponent) = decimal15(value);
++    let digits: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
++    let digits = digits.trim_end_matches('0');
++    let sign = if value < 0.0 { "-" } else { "" };
++    let count = digits.len() as i32;
++    // Excel gives up the plain notation when it does not fit in 20 characters
++    if exponent > 19 || (exponent < 0 && count - exponent - 1 > 18) {
++        let point = if count > 1 { "," } else { "" };
++        let e = if exponent < 0 { '-' } else { '+' };
++        let (first, rest) = digits.split_at(1);
++        return format!("{sign}{first}{point}{rest}E{e}{:02}", exponent.abs());
++    }
++    if exponent < 0 {
++        return format!("{sign}0,{}{digits}", "0".repeat((-exponent - 1) as usize));
++    }
++    let whole = exponent as usize + 1;
++    if digits.len() <= whole {
++        return format!("{sign}{digits}{}", "0".repeat(whole - digits.len()));
++    }
++    format!("{sign}{},{}", &digits[..whole], &digits[whole..])
++}
++
++const MONTHS: [&str; 12] = [
++    "styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień",
++    "październik", "listopad", "grudzień",
++];
++const MONTHS_SHORT: [&str; 12] = [
++    "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
++];
++const DAYS: [&str; 7] = [
++    "niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota",
++];
++const DAYS_SHORT: [&str; 7] = ["niedz", "pon", "wt", "śr", "czw", "pt", "sob"];
++
++/// 15.03.2025, 15/3/25, 15-mar-2025 or 2025-03-15: the day comes first unless the year does.
++fn parse_date(text: &str) -> Option<f64> {
++    let separator = text.chars().find(|c| matches!(c, '.' | '-' | '/'))?;
++    let parts: Vec<&str> = text.split(separator).collect();
++    let [first, month, last] = parts[..] else {
++        return None;
++    };
++    let number = |s: &str, max: usize| {
++        let ok = !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit());
++        ok.then(|| s.parse::<u32>().ok()).flatten()
++    };
++    let (day, year) = if first.len() == 4 {
++        (last, first)
++    } else {
++        (first, last)
++    };
++    let year = match (year.len(), number(year, 4)?) {
++        (2, y) => y + if y < 30 { 2000 } else { 1900 },
++        (4, y) => y,
++        _ => return None,
++    };
++    let month = number(month, 2).or_else(|| {
++        let name = month.to_lowercase();
++        let is_name = |m: &&str| *m == name;
++        let found = MONTHS_SHORT.iter().position(|m| is_name(m));
++        let found = found.or_else(|| MONTHS.iter().position(|m| is_name(m)));
++        found.map(|m| m as u32 + 1)
++    })?;
++    date_to_serial_number(number(day, 2)?, month, year as i32)
++        .ok()
++        .filter(|serial| *serial > 0)
++        .map(f64::from)
++}
++
++/// 12:30, 12:30:15,5 or 6:00 PM. One part may go over its limit (25:00, 12:75); minutes come first in 12:30,5.
++fn parse_time(text: &str) -> Option<f64> {
++    let mut text = text.trim().to_ascii_uppercase();
++    let mut afternoon = None;
++    for (mark, is_afternoon) in [("AM", false), ("PM", true)] {
++        if let Some(rest) = text.strip_suffix(mark) {
++            afternoon = Some(is_afternoon);
++            text = rest.trim_end().to_string();
++            break;
++        }
++    }
++    let (clock, fraction) = text.split_once(',').unwrap_or((&text, ""));
++    let mut parts = vec![];
++    for part in clock.split(':') {
++        if part.is_empty() || part.len() > 4 || !part.bytes().all(|b| b.is_ascii_digit()) {
++            return None;
++        }
++        parts.push(part.parse::<f64>().ok()?);
++    }
++    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
++        return None;
++    }
++    let (mut hours, minutes, seconds) = match parts[..] {
++        [m, s] if text.contains(',') => (0.0, m, s),
++        [h, m] => (h, m, 0.0),
++        [h, m, s] => (h, m, s),
++        _ => return None,
++    };
++    if u8::from(hours > 23.0) + u8::from(minutes > 59.0) + u8::from(seconds > 59.0) > 1 {
++        return None;
++    }
++    if let Some(is_afternoon) = afternoon {
++        if hours > 12.0 {
++            return None;
++        }
++        hours = hours % 12.0 + if is_afternoon { 12.0 } else { 0.0 };
++    }
++    let fraction: f64 = format!("0.{fraction}0").parse().ok()?;
++    Some((hours * 3600.0 + minutes * 60.0 + seconds + fraction) / 86400.0)
++}
++
++/// Text used as a number: VALUE, + and *, criteria. Shares its rules with parseNumberText in formula-engine.js;
++/// like it, and unlike Excel, it also takes a decimal point ("2.5" is a date in Polish Excel).
++fn parse_polish(text: &str) -> Option<f64> {
++    let text = text.trim();
++    // Names and descriptions fill whole columns: leave before any allocation
++    let first = text.chars().next()?;
++    if !first.is_ascii_digit() && !matches!(first, '+' | '-' | '(' | ',' | '.' | '%' | '€' | 'z' | 'Z') {
++        return None;
++    }
++    let text = text.replace('\u{a0}', " ");
++    let (day, time) = text.split_once(' ').unwrap_or((&text, ""));
++    if let Some(serial) = parse_date(day) {
++        return match time.trim() {
++            "" => Some(serial),
++            time => parse_time(time).map(|t| serial + t),
++        };
++    }
++    if text.contains(':') {
++        return parse_time(&text);
++    }
++    let mut rest = text.as_str();
++    let percent = rest.strip_suffix('%').or_else(|| rest.strip_prefix('%'));
++    let is_percent = percent.is_some();
++    rest = percent.unwrap_or(rest).trim();
++    let mut negative = false;
++    if let Some(inner) = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
++        negative = true;
++        rest = inner.trim();
++    } else if let Some(r) = rest.strip_prefix(['+', '-']) {
++        negative = rest.starts_with('-');
++        rest = r.trim_start();
++    }
++    for currency in ["zł", "€"] {
++        rest = rest.strip_suffix(currency).unwrap_or(rest).trim_end();
++        rest = rest.strip_prefix(currency).unwrap_or(rest).trim_start();
++    }
++    if let Some(r) = rest.strip_prefix('-').filter(|_| text.starts_with("€-")) {
++        negative = true;
++        rest = r;
++    }
++
++    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
++        Some((m, e)) => (m, Some(e)),
++        None => (rest, None),
++    };
++    let (whole, fraction) = match mantissa.split_once([',', '.']) {
++        Some((w, f)) => (w, f),
++        None => (mantissa, ""),
++    };
++    let is_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
++    let mut groups = whole.split(' ');
++    let lead = groups.next().unwrap_or("");
++    let grouped = whole.contains(' ');
++    if !is_digits(lead)
++        || (grouped && (lead.is_empty() || lead.starts_with('0')))
++        || !groups.all(|g| g.len() == 3 && is_digits(g))
++        || !is_digits(fraction)
++        || (lead.is_empty() && fraction.is_empty())
++        || (fraction.is_empty() && mantissa.ends_with('.'))
++    {
++        return None;
++    }
++    let mut number = format!("{}.{fraction}", whole.replace(' ', ""));
++    if let Some(e) = exponent {
++        let unsigned = e.strip_prefix(['+', '-']).unwrap_or(e);
++        if unsigned.is_empty() || !is_digits(unsigned) {
++            return None;
++        }
++        number.push('e');
++        number.push_str(e);
++    }
++    let mut value = number_format::parse_finite_number(&number)?;
++    if is_percent {
++        value /= 100.0;
++    }
++    Some(if negative { -value } else { value })
++}
++
++/// DATEVALUE, YEAR…: the day comes before the month ("03/04/2025" is 3 April). Skips the time.
++pub(crate) fn date_in_text(text: &str) -> Option<i32> {
++    let date = text.split_whitespace().next()?;
++    on().then(|| parse_date(date)).flatten().map(|serial| serial as i32)
++}
++
++/// A logical value joined with text.
++pub(crate) fn bool_text(value: bool) -> String {
++    let text = match (on(), value) {
++        (true, true) => "PRAWDA",
++        (true, false) => "FAŁSZ",
++        (false, true) => "TRUE",
++        (false, false) => "FALSE",
++    };
++    text.to_string()
++}
++
++pub(crate) fn parse_bool(text: &str) -> Option<bool> {
++    match text.to_lowercase().as_str() {
++        "true" => Some(true),
++        "false" => Some(false),
++        "prawda" if on() => Some(true),
++        "fałsz" if on() => Some(false),
++        _ => None,
++    }
++}
++
++/// The number in a text argument of TEXT; upstream leaves such text alone.
++pub(crate) fn number_in_text(text: &str) -> Option<f64> {
++    on().then(|| parse_polish(text)).flatten()
++}
++
++pub(crate) fn parse_finite_number(text: &str) -> Option<f64> {
++    if on() {
++        parse_polish(text)
++    } else {
++        number_format::parse_finite_number(text)
++    }
++}
++
++pub(crate) fn parse_formatted_number(
++    text: &str,
++    currencies: &[&str],
++    locale: &Locale,
++) -> Result<(f64, Option<String>), String> {
++    if !on() {
++        return format::parse_formatted_number(text, currencies, locale);
++    }
++    match parse_polish(text) {
++        Some(value) => Ok((value, None)),
++        None => Err("Cannot parse number".to_string()),
++    }
++}
++
++/// FIXED and DOLLAR: the absolute value rounded to `places` (also negative ones) with spaces between thousands.
++pub(crate) fn fixed_text(value: f64, places: i32, thousands: bool) -> String {
++    let (digits, exponent) = decimal15(value);
++    let mut text = round_digits(&digits, exponent, places);
++    if places < 0 && !text.is_empty() {
++        text.push_str(&"0".repeat(-places as usize));
++    }
++    let places = places.max(0) as usize;
++    let text = format!("{text:0>width$}", width = places + 1);
++    let (whole, fraction) = text.split_at(text.len() - places);
++    let mut out = String::new();
++    for (i, digit) in whole.chars().enumerate() {
++        if thousands && i > 0 && (whole.len() - i) % 3 == 0 {
++            out.push('\u{a0}');
++        }
++        out.push(digit);
++    }
++    if places > 0 {
++        out.push(',');
++        out.push_str(fraction);
++    }
++    out
++}
++
++// ── TEXT with Polish format codes ───────────────────────────────────────────
++
++enum Token {
++    Text(String),
++    /// A digit before the point, after it and in the exponent: '0', '#' or '?'
++    Whole(char),
++    Fraction(char),
++    Exponent(char),
++    Point,
++    /// "E+" (true) or "E-"
++    Scientific(bool),
++    General,
++}
++
++#[derive(Default)]
++struct Section {
++    tokens: Vec<Token>,
++    whole: usize,
++    places: usize,
++    thousands: bool,
++    power: i32,
++    scientific: bool,
++    condition: Option<(String, f64)>,
++    /// Has "@": a number comes out as it is, without the rest of the section
++    is_text: bool,
++    /// A date or time section, still in Polish
++    date: Option<Vec<char>>,
++}
++
++/// Copies `"text"`, `\x` and `[…]` whole. Returns the index after the piece that starts at `i`.
++fn piece_end(code: &[char], i: usize) -> usize {
++    let find = |c| {
++        let found = code[i + 1..].iter().position(|x| *x == c);
++        found.map_or(code.len(), |p| i + 2 + p)
++    };
++    match code[i] {
++        '"' => find('"'),
++        '[' => find(']'),
++        '\\' | '_' | '*' => (i + 2).min(code.len()),
++        _ => i + 1,
++    }
++}
++
++fn is_date_code(code: &[char]) -> bool {
++    let mut i = 0;
++    while i < code.len() {
++        let end = piece_end(code, i);
++        if code[i] == '[' && end - i > 2 {
++            let body = &code[i + 1..end - 1];
++            if body.iter().all(|c| matches!(c.to_ascii_lowercase(), 'g' | 'm' | 's')) {
++                return true;
++            }
++        }
++        if end == i + 1 {
++            match code[i].to_ascii_lowercase() {
++                'd' | 'm' | 'r' | 'g' | 's' => return true,
++                'a' if half_day_mark(&code[i..]).is_some() => return true,
++                'e' if !matches!(code.get(i + 1), Some('+' | '-'))
++                    && (i == 0 || !matches!(code[i - 1], '0' | '#' | '?' | ',')) =>
++                {
++                    return true
++                }
++                _ => {}
++            }
++        }
++        i = end;
++    }
++    false
++}
++
++/// Date, hour, minute, second and `places` digits of its fraction, rounded the way Excel does it: 12:29:59.7 is 12:30.
++struct Moment {
++    serial: i64,
++    seconds: i64,
++    fraction: i64,
++}
++
++impl Moment {
++    fn new(value: f64, places: usize) -> Option<Self> {
++        let unit = 10_i64.checked_pow(places as u32)?;
++        let total = (value * 86400.0 * unit as f64).round();
++        if !(0.0..2_958_466.0 * 86400.0 * unit as f64).contains(&total) {
++            return None;
++        }
++        let total = total as i64;
++        let seconds = total / unit;
++        Some(Moment { serial: seconds / 86400, seconds, fraction: total % unit })
++    }
++
++    /// Year, month and day; Excel has 0 January 1900 and 29 February 1900.
++    fn date(&self) -> Option<(i32, usize, u32)> {
++        use chrono::Datelike;
++        let serial = match self.serial {
++            0 => return Some((1900, 1, 0)),
++            60 => return Some((1900, 2, 29)),
++            s if s < 60 => s + 1,
++            s => s,
++        };
++        let date = crate::formatter::dates::from_excel_date(serial).ok()?;
++        Some((date.year(), date.month() as usize, date.day()))
++    }
++}
++
++/// A date or time section. `None` when it also has digit placeholders: Excel refuses it.
++fn render_date(code: &[char], value: f64) -> Option<String> {
++    let run = |i: usize| {
++        let same = |x: &&char| x.eq_ignore_ascii_case(&code[i]);
++        code[i..].iter().take_while(same).count()
++    };
++    // The letters that mean something, with their positions: they tell minutes from months
++    let mut fields = vec![];
++    let mut fraction = None;
++    let mut half_day = false;
++    let mut i = 0;
++    while i < code.len() {
++        let end = piece_end(code, i);
++        let c = code[i].to_ascii_lowercase();
++        match c {
++            'd' | 'm' | 'r' | 'e' | 'g' | 's' => {
++                fields.push((i, c));
++                i += run(i);
++                continue;
++            }
++            '[' if end - i > 2 && "gms".contains(code[i + 1].to_ascii_lowercase()) => {
++                fields.push((i, code[i + 1].to_ascii_lowercase()));
++            }
++            ',' if matches!(fields.last(), Some((_, 's'))) && code.get(end) == Some(&'0') => {
++                fraction = Some((i, run(end)));
++                i = end + run(end);
++                continue;
++            }
++            'a' if half_day_mark(&code[i..]).is_some() => half_day = true,
++            '0' | '#' | '?' | '@' => return None,
++            _ => {}
++        }
++        i = end;
++    }
++    let is_minute = |at: usize| {
++        let p = fields.iter().position(|f| f.0 == at).unwrap_or(0);
++        matches!(fields.get(p + 1), Some((_, 's')))
++            || (p > 0 && matches!(fields[p - 1].1, 'g' | 's'))
++    };
++
++    let moment = Moment::new(value, fraction.map_or(0, |f| f.1))?;
++    let (year, month, day) = moment.date()?;
++    let weekday = (moment.serial + 6) as usize % 7;
++    let time = moment.seconds % 86400;
++    let hour = match (time / 3600, half_day) {
++        (h, true) => (h + 11) % 12 + 1,
++        (h, false) => h,
++    };
++    let two = |n: i64, count: usize| if count > 1 { format!("{n:02}") } else { n.to_string() };
++    let english = &get_default_locale().dates;
++    let mut polish = true;
++    let mut out = String::new();
++    let mut i = 0;
++    while i < code.len() {
++        let mut end = piece_end(code, i);
++        let c = code[i].to_ascii_lowercase();
++        let n = run(i);
++        if matches!(c, 'd' | 'm' | 'r' | 'e' | 'g' | 's') {
++            end = i + n;
++        }
++        match c {
++            'g' => out.push_str(&two(hour, n)),
++            's' => out.push_str(&two(time % 60, n)),
++            'm' if n < 3 && is_minute(i) => out.push_str(&two(time / 60 % 60, n)),
++            'd' if n < 3 => out.push_str(&two(day as i64, n)),
++            'm' if n < 3 => out.push_str(&two(month as i64, n)),
++            'd' if polish => out.push_str((if n == 3 { DAYS_SHORT } else { DAYS })[weekday]),
++            'm' if polish && n == 3 => out.push_str(MONTHS_SHORT[month - 1]),
++            'm' if polish && n == 5 => out.push_str(&MONTHS[month - 1][..1]),
++            'm' if polish => out.push_str(MONTHS[month - 1]),
++            'd' if n == 3 => out.push_str(&english.day_names_short[weekday]),
++            'd' => out.push_str(&english.day_names[weekday]),
++            'm' if n == 3 => out.push_str(&english.months_short[month - 1]),
++            'm' if n == 5 => out.push_str(&english.months_letter[month - 1]),
++            'm' => out.push_str(&english.months[month - 1]),
++            'r' if n < 3 => out.push_str(&two(year as i64 % 100, 2)),
++            'r' | 'e' => out.push_str(&year.to_string()),
++            ',' if fraction.is_some_and(|f| f.0 == i) => {
++                end = i + 1 + run(i + 1);
++                out.push_str(&format!(",{:0>1$}", moment.fraction, end - i - 1));
++            }
++            'a' => match half_day_mark(&code[i..]) {
++                Some((marks, length)) => {
++                    out.push_str(marks[usize::from(time >= 43200)]);
++                    end = i + length;
++                }
++                None => out.push(code[i]),
++            },
++            '[' => {
++                let body: String = code[i + 1..end].iter().filter(|x| **x != ']').collect();
++                let body = body.to_lowercase();
++                let count = body.len();
++                match body.chars().next() {
++                    Some('g') => out.push_str(&format!("{:0>count$}", moment.seconds / 3600)),
++                    Some('m') => out.push_str(&format!("{:0>count$}", moment.seconds / 60)),
++                    Some('s') => out.push_str(&format!("{:0>count$}", moment.seconds)),
++                    Some('$') => match body.split_once('-').map_or("", |l| l.1) {
++                        // the date and time of the system settings, whatever the rest of the code says
++                        "f800" | "x-sysdate" => {
++                            return render_date(&"dddd, d mmmm rrrr".chars().collect::<Vec<_>>(), value)
++                        }
++                        "f400" | "x-systime" => {
++                            return render_date(&"gg:mm:ss".chars().collect::<Vec<_>>(), value)
++                        }
++                        language => {
++                            polish = u32::from_str_radix(language, 16)
++                                .map_or(language.starts_with("pl"), |id| id & 0x3ff == 0x15);
++                        }
++                    },
++                    _ => {}
++                }
++            }
++            '"' => out.extend(code[i + 1..end].iter().filter(|x| **x != '"')),
++            '\\' => out.extend(&code[i + 1..end]),
++            '_' => out.push(' '),
++            '*' => {}
++            _ => out.push(code[i]),
++        }
++        i = end;
++    }
++    Some(out)
++}
++
++/// "AM/PM" or "a/p" at the start of `code`, and its length.
++fn half_day_mark(code: &[char]) -> Option<([&'static str; 2], usize)> {
++    let starts = |text: &str| {
++        let start: String = code.iter().take(text.len()).collect();
++        start.eq_ignore_ascii_case(text)
++    };
++    if starts("am/pm") {
++        return Some((["AM", "PM"], 5));
++    }
++    starts("a/p").then_some((["a", "p"], 3))
++}
++
++/// What Polish Excel refuses in any code: a bare "n" ("General", "0 PLN") and English colours or hours in brackets.
++fn is_refused(code: &[char]) -> bool {
++    let mut i = 0;
++    while i < code.len() {
++        let end = piece_end(code, i);
++        match code[i] {
++            'n' | 'N' | 'ń' | 'Ń' => return true,
++            '[' => {
++                let body: String = code[i + 1..end].iter().filter(|x| **x != ']').collect();
++                let body = body.to_ascii_lowercase();
++                let english = ["black", "blue", "cyan", "green", "magenta", "red", "white", "yellow"];
++                if english.contains(&body.as_str()) || body.starts_with("color") || body.starts_with('h') {
++                    return true;
++                }
++            }
++            _ => {}
++        }
++        i = end;
++    }
++    false
++}
++
++/// `None` is a code Excel refuses (#VALUE!), such as "0.00": the point is not the Polish decimal separator.
++fn read_section(code: &[char]) -> Option<Section> {
++    let is_digit = |c: Option<&char>| matches!(c, Some('0' | '#' | '?'));
++    let general: Vec<char> = "standardowy".chars().collect();
++    let is_general = |i: usize| {
++        let word = code[i..].iter().take(general.len());
++        word.map(char::to_ascii_lowercase).eq(general.iter().copied())
++    };
++    let mut s = Section::default();
++    let has_general = (0..code.len()).any(is_general);
++    if !has_general && is_refused(code) {
++        return None;
++    }
++    if !has_general && is_date_code(code) {
++        s.date = Some(code.to_vec());
++        return Some(s);
++    }
++    let mut commas = 0; // spaces that Polish codes write where English ones have commas
++    let mut point = false;
++    let mut i = 0;
++    while i < code.len() {
++        let mut end = piece_end(code, i);
++        match code[i] {
++            '"' => {
++                let closed = usize::from(end > i + 1 && code[end - 1] == '"');
++                s.tokens.push(Token::Text(code[i + 1..end - closed].iter().collect()));
++            }
++            '\\' => s.tokens.push(Token::Text(code[i + 1..end].iter().collect())),
++            '_' => s.tokens.push(Token::Text(" ".to_string())),
++            '*' => {}
++            '[' => {
++                let body: String = code[i + 1..end].iter().filter(|c| **c != ']').collect();
++                if let Some(symbol) = body.strip_prefix('$') {
++                    let symbol = symbol.split('-').next().unwrap_or("");
++                    s.tokens.push(Token::Text(symbol.to_string()));
++                } else if body.starts_with(['<', '>', '=']) {
++                    let split = body.find(|c| !"<>=".contains(c)).unwrap_or(body.len());
++                    let limit = body[split..].replace(',', ".").parse().ok()?;
++                    s.condition = Some((body[..split].to_string(), limit));
++                }
++            }
++            _ if is_general(i) => {
++                end = i + general.len();
++                s.tokens.push(Token::General);
++            }
++            '@' => s.is_text = true,
++            c @ ('0' | '#' | '?') => {
++                if s.scientific {
++                    s.tokens.push(Token::Exponent(c));
++                } else if point {
++                    s.tokens.push(Token::Fraction(c));
++                    s.places += 1;
++                } else {
++                    s.tokens.push(Token::Whole(c));
++                    s.whole += 1;
++                    s.thousands |= commas > 0;
++                }
++                commas = 0;
++            }
++            ',' if !point && !s.scientific => {
++                point = true;
++                s.tokens.push(Token::Point);
++                s.power -= 3 * commas;
++                commas = 0;
++            }
++            '.' => return None,
++            '/' if s.whole + s.places > 0 => return None, // fractions: Excel PL refuses them in TEXT too
++            'E' | 'e' if s.whole + s.places > 0 && matches!(code.get(i + 1), Some('+' | '-')) => {
++                s.scientific = true;
++                s.tokens.push(Token::Scientific(code[i + 1] == '+'));
++                end = i + 2;
++            }
++            '%' => {
++                s.power += 2;
++                s.tokens.push(Token::Text("%".to_string()));
++            }
++            ' ' => {
++                // Between digits: thousands. After the last digit: divides by 1000, except before "zł".
++                let before = code[..i].iter().rev().find(|c| **c != ' ');
++                let next = i + code[i..].iter().take_while(|c| **c == ' ').count();
++                let after = code.get(next);
++                let quoted: String = match after {
++                    Some('"') => code[next..piece_end(code, next)].iter().collect(),
++                    _ => "zł".to_string(),
++                };
++                if is_digit(before)
++                    && (is_digit(after)
++                        || after.is_none()
++                        || quoted.trim_matches(['"', ' ']).to_lowercase() != "zł")
++                {
++                    commas += 1;
++                } else {
++                    s.tokens.push(Token::Text(" ".to_string()));
++                }
++            }
++            c => s.tokens.push(Token::Text(c.to_string())),
++        }
++        i = end;
++    }
++    s.power -= 3 * commas;
++    Some(s)
++}
++
++fn split_sections(code: &str) -> Vec<Vec<char>> {
++    let code: Vec<char> = code.replace('\u{a0}', " ").chars().collect();
++    let mut sections = vec![vec![]];
++    let mut i = 0;
++    while i < code.len() {
++        let end = piece_end(&code, i);
++        if code[i] == ';' {
++            sections.push(vec![]);
++        } else if let Some(last) = sections.last_mut() {
++            last.extend(&code[i..end]);
++        }
++        i = end;
++    }
++    sections
++}
++
++/// The digits of the whole part for the placeholder with `left` more of them (itself included) to its right.
++fn push_whole(out: &mut String, whole: &str, kind: char, from: usize, left: usize, s: &Section) {
++    for i in (left - 1..from).rev() {
++        let digit = whole.len().checked_sub(i + 1).map(|p| &whole[p..=p]);
++        match (digit, kind) {
++            (Some(d), _) => out.push_str(d),
++            (None, '0') => out.push('0'),
++            (None, '?') => out.push(' '),
++            _ => continue,
++        }
++        if s.thousands && i > 0 && i % 3 == 0 {
++            out.push(if digit.is_some() || kind == '0' { '\u{a0}' } else { ' ' });
++        }
++    }
++}
++
++fn render(s: &Section, value: f64, minus: bool) -> String {
++    let (digits, exponent) = decimal15(value);
++    let places = s.places as i32;
++    let mut shown_exponent = 0;
++    let rounded = if s.scientific {
++        let step = s.whole.max(1) as i32;
++        if value != 0.0 {
++            shown_exponent = exponent.div_euclid(step) * step;
++        }
++        let mut r = round_digits(&digits, exponent - shown_exponent, places);
++        if r.len() as i32 > step + places {
++            shown_exponent += step;
++            r = round_digits(&digits, exponent - shown_exponent, places);
++        }
++        r
++    } else {
++        round_digits(&digits, exponent + s.power, places)
++    };
++    let zero = rounded.is_empty();
++    let padded = format!("{rounded:0>width$}", width = s.places);
++    let (whole, fraction) = padded.split_at(padded.len() - s.places);
++    let shown_fraction = fraction.trim_end_matches('0').len();
++    let shown = shown_exponent.abs().to_string();
++    let has_digits = s.whole + s.places > 0;
++    let mut out = String::new();
++    if minus && !(zero && has_digits) {
++        out.push('-');
++    }
++    let is_exponent = |t: &&Token| matches!(t, Token::Exponent(_));
++    let exponent_width = s.tokens.iter().filter(is_exponent).count();
++    let mut exponent_left = exponent_width;
++    let mut left = s.whole;
++    let mut decimal = 0;
++    for token in &s.tokens {
++        match token {
++            Token::Text(t) => out.push_str(t),
++            Token::General => out.push_str(&number_text(value.abs())),
++            Token::Point => {
++                if s.whole == 0 {
++                    out.push_str(whole);
++                }
++                out.push(',');
++            }
++            Token::Whole(kind) => {
++                // the first placeholder takes the digits that do not fit
++                let from = if left == s.whole { whole.len().max(left) } else { left };
++                push_whole(&mut out, whole, *kind, from, left, s);
++                left -= 1;
++            }
++            Token::Fraction(kind) => {
++                if decimal < shown_fraction || *kind == '0' {
++                    out.push_str(&fraction[decimal..=decimal]);
++                } else if *kind == '?' {
++                    out.push(' ');
++                }
++                decimal += 1;
++            }
++            Token::Scientific(plus) => {
++                out.push('E');
++                if shown_exponent < 0 {
++                    out.push('-');
++                } else if *plus {
++                    out.push('+');
++                }
++            }
++            Token::Exponent(kind) => {
++                if exponent_left == exponent_width && shown.len() > exponent_width {
++                    out.push_str(&shown[..shown.len() - exponent_width]);
++                }
++                if let Some(p) = shown.len().checked_sub(exponent_left) {
++                    out.push_str(&shown[p..=p]);
++                } else if *kind == '0' {
++                    out.push('0');
++                }
++                exponent_left -= 1;
++            }
++        }
++    }
++    out
++}
++
++fn holds(value: f64, condition: &(String, f64)) -> bool {
++    let limit = condition.1;
++    match condition.0.as_str() {
++        "=" => value == limit,
++        ">" => value > limit,
++        "<" => value < limit,
++        "<>" => value != limit,
++        ">=" => value >= limit,
++        _ => value <= limit,
++    }
++}
++
++/// A condition only negative numbers meet says it is negative by itself: no minus, like the second section.
++fn only_negative(condition: &(String, f64)) -> bool {
++    match condition.0.as_str() {
++        "<" => condition.1 <= 0.0,
++        "<=" | "=" => condition.1 < 0.0,
++        _ => false,
++    }
++}
++
++fn polish_text(value: f64, code: &str) -> Option<String> {
++    let sections = split_sections(code);
++    let sections = sections.iter().map(|s| read_section(s));
++    let sections = sections.collect::<Option<Vec<_>>>()?;
++    let count = sections.len();
++    if count > 4 {
++        return None;
++    }
++    // The fourth section is for text; "0;-0;@" has no section for zero
++    let numeric = match count {
++        4 => 3,
++        3 if sections[2].is_text => 2,
++        n => n,
++    };
++    let (first, second) = (
++        sections[0].condition.as_ref(),
++        sections.get(1).filter(|_| numeric > 1).and_then(|s| s.condition.as_ref()),
++    );
++    let (mut index, mut minus) = match value {
++        _ if numeric == 1 => (0, true),
++        v if v > 0.0 => (0, false),
++        v if v < 0.0 => (1, false),
++        _ => (if numeric > 2 { 2 } else { 0 }, false),
++    };
++    if first.is_some() || second.is_some() {
++        (index, minus) = match (first, second) {
++            (Some(c), _) if holds(value, c) => (0, !only_negative(c)),
++            (None, _) if value > 0.0 => (0, true),
++            (Some(_), _) if numeric == 1 => return Some(number_text(value)),
++            (Some(c), None) if numeric == 2 => (1, c.0 == "=" || c.1 > 0.0),
++            (_, Some(c)) if holds(value, c) => (1, !only_negative(c)),
++            (_, None) if value < 0.0 => (1, false),
++            _ if numeric > 2 => (2, true),
++            _ => return None,
++        };
++    }
++    let section = &sections[index];
++    match &section.date {
++        Some(date) => render_date(date, value),
++        None if section.is_text => (section.whole + section.places == 0).then(|| number_text(value)),
++        None => Some(render(section, value, value < 0.0 && minus)),
++    }
++}
++
++/// TEXT: Polish codes ("# ##0,00", "rrrr-mm-dd") when on, upstream otherwise.
++pub(crate) fn format_number(value: f64, code: &str, locale: &Locale) -> Formatted {
++    if !on() {
++        return format::format_number(value, code, locale);
++    }
++    match polish_text(value, code) {
++        Some(text) => Formatted { color: None, text, error: None },
++        None => Formatted {
++            color: None,
++            text: "#VALUE!".to_owned(),
++            error: Some("Invalid format code".to_owned()),
++        },
++    }
++}
