@@ -6,7 +6,8 @@
 //   2. wpis w „Szukaj osoby” (B2, nad nagłówkiem) → liczba przydziałów obok i podświetlony wiersz osoby,
 //   3. nowa osoba z nowym działem w tabeli → kolumny obliczeniowe w nowym wierszu, lista „Działy”
 //      (SORTUJ(UNIKATOWE)) i „Bez przydziałów” (FILTRUJ) same się wydłużają,
-//   4. plik przykładu przechodzi walidator Office (gdy jest .NET).
+//   4. plik przykładu przechodzi walidator Office (gdy jest .NET),
+//   5. „Podsumowanie” ma wykres, który panel „Wykresy” czyta.
 
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
@@ -48,6 +49,14 @@ async function run() {
     ok("4. przykład bez błędów schematu Office", res && !res.error && !(res.errors || []).length, (res.errors || []).slice(0, 3).map(ooxml.short));
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+
+  // 5. wykres w „Podsumowaniu”: aplikacja umie go przeczytać (rodzaj kolumnowy, wartości jak w arkuszu)
+  const chart = await page.evaluate(async () => {
+    const list = await swbChartsFile.read(await getSharedWorkbookZip(originalFileBytes), "Podsumowanie");
+    const ws = workbook.Sheets["Podsumowanie"];
+    return { n: list.length, kind: list[0]?.kind, pts: list[0]?.series?.[0]?.val.pts, cells: [2, 3, 4, 5, 6, 7, 8, 9].map((r) => ws["C" + r].v) };
+  });
+  ok("5. wykres „zamknięte cykle według osoby” zgodny z arkuszem", chart.n === 1 && chart.kind === "col" && JSON.stringify(chart.pts) === JSON.stringify(chart.cells), chart);
 
   await page.evaluate(() => { sheetSelect.value = "Zespół"; loadBtn.click(); });
   await page.waitForFunction(() => currentSheetName === "Zespół" && !!document.querySelector("#dataTable tbody tr[data-row-key]"), null, { timeout: 30000 });
