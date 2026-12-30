@@ -1,11 +1,12 @@
 // @ts-check
-// charts-file.js — wykresy w pliku .xlsx: odczyt, dodanie i usunięcie.
+// charts-file.js — wykresy w pliku .xlsx: odczyt, dodanie, edycja i usunięcie.
 //
 // Działa na paczce ZIP tekstowo, jak cf-rules.js (JSZip albo WasmZipProxy; test w Node: scripts/charts-file-test.js).
 // Rysowanie: charts-draw.js, panel: charts-ui.js. Zasady zapisu:
 //   • arkusz ma najwyżej jeden <drawing>: nowy wykres dopisujemy do rysunku, który już jest, a reszty XML nie ruszamy;
-//   • istniejących wykresów nigdy nie przepisujemy. Rodzaje spoza szóstki (3D, kombo, przestawne, chartEx…) tylko wymieniamy
-//     z nazwy ({ other }) i nie dajemy ich usunąć, więc zostają w pliku co do bajtu;
+//   • edycja rusza tylko to, co człowiek zmienił (editChart): kolory, osie, czcionki, linie trendu i części nieznane aplikacji zostają,
+//     a pozostałe wykresy są w pliku co do bajtu. Rodzaje spoza szóstki (3D, kombo, przestawne, chartEx…) tylko wymieniamy
+//     z nazwy ({ other }) i nie dajemy ich zmienić ani usunąć;
 //   • wykres wskazuje ścieżka jego części w paczce (`path`).
 
 const swbChartsFile = (() => {
@@ -156,18 +157,33 @@ const swbChartsFile = (() => {
     const off = Number(val(c, "lumOff") || 0) / 100000, mod = Number(val(c, "lumMod") || 100000) / 100000;
     return { scheme: v, tint: off || mod - 1 };
   }
+  /** Czy etykiety danych pokazują wartości. @param {Node | undefined} box */
+  const showsValues = (box) => !!box && !flag(box, "delete", false) && flag(box, "showVal", false);
   /** @type {Record<string, string>} */
   const OTHER = { areaChart: "area", doughnutChart: "doughnut", radarChart: "radar", stockChart: "stock", bubbleChart: "bubble", ofPieChart: "ofPie", surfaceChart: "surface" };
-  /** @param {string} xml @returns {{ other: string } | Omit<SwbChart, "path">} */
-  function describe(xml) {
+  /** Treść <c:title>; null = nie ma albo Excel ustala ją sam. @param {string} xml @param {Node | undefined} title @returns {SwbChart["title"]} */
+  function titleOf(xml, title) {
+    const tx = kid(title, "tx"), rich = kid(tx, "rich");
+    if (!tx) return null;
+    const linked = rich ? null : sourceOf(xml, tx);
+    const text = rich ? rich.kids.filter((n) => n.local === "p").map((p) => all(p.kids, "t").map((/** @type {Node} */ t) => textOf(xml, t)).join("")).join(" ").trim() : String(linked?.pts[0] ?? "");
+    return { text, ...(linked?.f ? { f: linked.f } : {}) };
+  }
+  /** Części wykresu, które zmienia edycja. @param {string} xml */
+  function locate(xml) {
     /** @type {Node | undefined} */
     const space = parse(xml).find((/** @type {Node} */ n) => n.local === "chartSpace");
     const chart = kid(space, "chart"), plot = kid(chart, "plotArea");
+    const groups = (plot?.kids || []).filter((n) => /Chart$/.test(n.local)), g = groups[0];
+    const axisOf = (/** @type {number} */ i) => { const id = g?.kids.filter((n) => n.local === "axId")[i]; return id && plot?.kids.find((n) => /Ax$/.test(n.local) && val(n, "axId") === attr(id.tag, "val")); };
+    return { space, chart, plot, groups, g, catAx: axisOf(0), valAx: axisOf(1) };
+  }
+  /** @param {string} xml @returns {{ other: string } | Omit<SwbChart, "path">} */
+  function describe(xml) {
+    const { space, chart, plot, groups, g, catAx, valAx } = locate(xml);
     if (kid(space, "pivotSource")) return { other: "pivot" };
-    const groups = (plot?.kids || []).filter((n) => /Chart$/.test(n.local));
     if (groups.some((n) => /3DChart$/.test(n.local)) || kid(chart, "view3D")) return { other: "3d" };
     if (groups.length > 1) return { other: "combo" };
-    const g = groups[0];
     if (!g || !plot) return { other: "unknown" };
     const grouping = val(g, "grouping") || "";
     /** @type {SwbChart["stack"]} */
@@ -176,8 +192,6 @@ const swbChartsFile = (() => {
     const kind = g.local === "barChart" ? (val(g, "barDir") === "bar" ? "bar" : "col")
       : g.local === "lineChart" && (!grouping || grouping === "standard") ? "line" : g.local === "pieChart" ? "pie" : g.local === "scatterChart" ? "scatter" : null;
     if (!kind) return { other: OTHER[g.local] || (g.local === "lineChart" ? "stackedLine" : "unknown") };
-    const axisOf = (/** @type {number} */ i) => { const id = g.kids.filter((n) => n.local === "axId")[i]; return id && plot.kids.find((n) => /Ax$/.test(n.local) && val(n, "axId") === attr(id.tag, "val")); };
-    const catAx = axisOf(0), valAx = axisOf(1);
     const scale = kid(valAx, "scaling"), catScale = kid(catAx, "scaling");
     if (kid(scale, "logBase") || kid(catScale, "logBase")) return { other: "log" };
     const fmt = kid(valAx, "numFmt");
@@ -194,17 +208,17 @@ const swbChartsFile = (() => {
         name: sourceOf(xml, kid(s, "tx")), cat: sourceOf(xml, kid(s, kind === "scatter" ? "xVal" : "cat")), val: src,
         // <c:scatterStyle> pomijamy celowo: Excel też (wyrocznia w charts-file-test.js), o linii i punktach decyduje wygląd serii
         line: stroke && !kid(lineOf(sp), "noFill"), marker: stroke && val(mark, "symbol") !== "none" && (kind === "scatter" || !!mark || flag(g, "marker", false)),
+        labels: showsValues(kid(s, "dLbls") || kid(g, "dLbls")),
         color: stroke ? colorOf(lineOf(sp)) || colorOf(kid(mark, "spPr")) : colorOf(sp), points,
       };
     }).sort((a, b) => a.order - b.order);
-    const title = kid(chart, "title"), tx = kid(title, "tx"), rich = kid(tx, "rich");
-    const linked = rich ? null : sourceOf(xml, tx);
-    const text = rich ? rich.kids.filter((n) => n.local === "p").map((p) => all(p.kids, "t").map((/** @type {Node} */ t) => textOf(xml, t)).join("")).join(" ").trim() : String(linked?.pts[0] ?? "");
+    const title = titleOf(xml, kid(chart, "title"));
     // tytuł bez treści to w Excelu nazwa jedynej serii
-    const auto = !tx && series.length === 1 && !flag(chart, "autoTitleDeleted", false) ? series[0].name : null;
+    const auto = !title && series.length === 1 && !flag(chart, "autoTitleDeleted", false) ? series[0].name : null;
     return {
       kind, stack, series, legend: !!kid(chart, "legend"), vary: flag(g, "varyColors", kind === "pie"),
-      title: auto ? { text: String(auto.pts[0] ?? ""), ...(auto.f ? { f: auto.f } : {}) } : tx ? { text, ...(linked?.f ? { f: linked.f } : {}) } : null,
+      title: auto ? { text: String(auto.pts[0] ?? ""), ...(auto.f ? { f: auto.f } : {}) } : title,
+      catTitle: titleOf(xml, kid(catAx, "title")), valTitle: titleOf(xml, kid(valAx, "title")),
       min: numOrNull(val(scale, "min")), max: numOrNull(val(scale, "max")), xMin: numOrNull(val(catScale, "min")), xMax: numOrNull(val(catScale, "max")),
       flipCat: val(catScale, "orientation") === "maxMin", flipVal: val(scale, "orientation") === "maxMin",
       ...(fmt && !/^(?:1|true)$/.test(attr(fmt.tag, "sourceLinked") || "") ? { axisFmt: attr(fmt.tag, "formatCode") || "" } : {}),
@@ -254,37 +268,222 @@ const swbChartsFile = (() => {
   const cleanText = (/** @type {string} */ s) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
   /** @param {number} i */
   const accent = (i) => `<a:schemeClr val="accent${(i % 6) + 1}">${i < 6 ? "" : `<a:lumMod val="60000"/>${i < 12 ? "" : '<a:lumOff val="40000"/>'}`}</a:schemeClr>`;
-  /** @param {SwbChart & { lang?: string }} chart @param {boolean} date1904 */
-  function chartXml(chart, date1904) {
-    const { kind, stack, series, lang } = chart;
+  const LABELS = '<c:dLbls><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>';
+  /** Seria z gotowych kawałków XML. fill: wypełnienie, cat i v: środek <c:cat> i <c:val>. @param {SwbChart["kind"]} kind @param {{ idx: number, order: number, tx: string, cat: string, v: string, fill: string, labels?: boolean }} s */
+  function serXml(kind, { idx, order, tx, cat, v, fill, labels }) {
     const xy = kind === "scatter", lines = kind === "line";
-    const ser = series.map((s, i) => {
-      const fill = `<a:solidFill>${accent(i)}</a:solidFill>`;
-      const marker = (/** @type {number} */ size) => `<c:marker><c:symbol val="circle"/><c:size val="${size}"/><c:spPr>${fill}<a:ln w="9525">${fill}</a:ln></c:spPr></c:marker>`;
-      const look = lines ? `<c:spPr><a:ln w="28575" cap="rnd">${fill}<a:round/></a:ln></c:spPr>${marker(5)}`
-        : xy ? `<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>${marker(6)}`
-        : kind === "pie" ? "" : `<c:spPr>${fill}</c:spPr><c:invertIfNegative val="0"/>`;
-      const cat = s.cat ? `<c:${xy ? "xVal" : "cat"}>${sourceXml(s.cat)}</c:${xy ? "xVal" : "cat"}>` : "";
-      const v = xy ? "yVal" : "val";
-      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${s.name ? `<c:tx>${sourceXml(s.name, "str")}</c:tx>` : ""}${look}${cat}<c:${v}>${sourceXml(s.val, "num")}</c:${v}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
-    }).join("");
-    const ids = '<c:axId val="111111111"/><c:axId val="222222222"/>';
-    const group = kind === "pie" ? `<c:pieChart><c:varyColors val="1"/>${ser}<c:firstSliceAng val="0"/></c:pieChart>`
-      : lines ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${ser}<c:marker val="1"/>${ids}</c:lineChart>`
-      : xy ? `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${ser}${ids}</c:scatterChart>`
-      : `<c:barChart><c:barDir val="${kind}"/><c:grouping val="${stack === "percent" ? "percentStacked" : stack || "clustered"}"/><c:varyColors val="0"/>${ser}<c:gapWidth val="${stack ? 60 : 80}"/>${stack ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`;
+    const marker = (/** @type {number} */ size) => `<c:marker><c:symbol val="circle"/><c:size val="${size}"/><c:spPr>${fill}<a:ln w="9525">${fill}</a:ln></c:spPr></c:marker>`;
+    const look = lines ? `<c:spPr><a:ln w="28575" cap="rnd">${fill}<a:round/></a:ln></c:spPr>${marker(5)}`
+      : xy ? `<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>${marker(6)}`
+      : kind === "pie" ? "" : `<c:spPr>${fill}</c:spPr><c:invertIfNegative val="0"/>`;
+    const [c, n] = xy ? ["xVal", "yVal"] : ["cat", "val"];
+    return `<c:ser><c:idx val="${idx}"/><c:order val="${order}"/>${tx ? `<c:tx>${tx}</c:tx>` : ""}${look}${labels ? LABELS : ""}${cat ? `<c:${c}>${cat}</c:${c}>` : ""}<c:${n}>${v}</c:${n}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
+  }
+  /** @param {number} i */
+  const accentFill = (i) => `<a:solidFill>${accent(i)}</a:solidFill>`;
+  /** @param {SwbChartSeries} s @param {number} i @param {number} [idx] @param {number} [order] */
+  const serParts = (s, i, idx = i, order = i) => ({ idx, order, tx: s.name ? sourceXml(s.name, "str") : "", cat: s.cat ? sourceXml(s.cat) : "", v: sourceXml(s.val, "num"), fill: accentFill(idx), labels: s.labels });
+  /** Grupa wykresu (<c:barChart>…) z gotowych serii. @param {SwbChart["kind"]} kind @param {SwbChart["stack"]} stack @param {string} ser @param {string[]} [axes] numery osi */
+  function groupXml(kind, stack, ser, axes = ["111111111", "222222222"]) {
+    const ids = axes.map((id) => `<c:axId val="${id}"/>`).join("");
+    return kind === "pie" ? `<c:pieChart><c:varyColors val="1"/>${ser}<c:firstSliceAng val="0"/></c:pieChart>`
+      : kind === "line" ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${ser}<c:marker val="1"/>${ids}</c:lineChart>`
+      : kind === "scatter" ? `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${ser}${ids}</c:scatterChart>`
+      : `<c:barChart><c:barDir val="${kind}"/><c:grouping val="${groupingOf(stack)}"/><c:varyColors val="0"/>${ser}<c:gapWidth val="${stack ? 60 : 80}"/>${stack ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`;
+  }
+  /** @param {SwbChart["stack"]} stack */
+  const groupingOf = (stack) => (stack === "percent" ? "percentStacked" : stack || "clustered");
+  /** @param {string} text @param {string | undefined} lang @param {number} size setne części punktu */
+  const richXml = (text, lang, size) => `<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr><a:r><a:rPr lang="${lang === "en" ? "en-US" : "pl-PL"}" sz="${size}" b="0"/><a:t>${escText(text)}</a:t></a:r></a:p></c:rich></c:tx>`;
+  /** @param {string | null | undefined} raw @param {string | undefined} lang @param {number} size */
+  const titleXml = (raw, lang, size) => { const text = cleanText(raw || "").trim(); return text ? `<c:title>${richXml(text, lang, size)}<c:overlay val="0"/></c:title>` : ""; };
+  /** Osie: etykiet i wartości, w tej kolejności. @param {SwbChart["kind"]} kind @param {string[]} titles */
+  function axesXml(kind, titles) {
+    if (kind === "pie") return "";
+    const xy = kind === "scatter", flat = kind === "bar";
     const soft = '<c:spPr><a:ln w="9525"><a:solidFill><a:schemeClr val="tx1"><a:lumMod val="15000"/><a:lumOff val="85000"/></a:schemeClr></a:solidFill></a:ln></c:spPr>';
-    const axis = (/** @type {"cat" | "val"} */ type, /** @type {number} */ id, /** @type {number} */ other, /** @type {string} */ pos) =>
-      `<c:${type}Ax><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${pos}"/>${type === "val" && id === 222222222 ? `<c:majorGridlines>${soft}</c:majorGridlines>` : ""}`
+    const axis = (/** @type {"cat" | "val"} */ type, /** @type {number} */ id, /** @type {number} */ other, /** @type {string} */ pos, /** @type {string} */ title) =>
+      `<c:${type}Ax><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${pos}"/>${type === "val" && id === 222222222 ? `<c:majorGridlines>${soft}</c:majorGridlines>` : ""}${title}`
       + `<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>${soft}<c:crossAx val="${other}"/><c:crosses val="autoZero"/>`
       // auto=0: daty jako zwykłe etykiety, w kolejności z arkusza, tak samo jak w podglądzie
       + `${type === "cat" ? '<c:auto val="0"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="1"/>' : `<c:crossBetween val="${xy ? "midCat" : "between"}"/>`}</c:${type}Ax>`;
-    const flat = kind === "bar";
-    const axes = kind === "pie" ? "" : axis(xy ? "val" : "cat", 111111111, 222222222, flat ? "l" : "b") + axis("val", 222222222, 111111111, flat ? "b" : "l");
-    const text = chart.title && cleanText(chart.title.text).trim();
-    const title = text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="${lang === "en" ? "en-US" : "pl-PL"}" sz="1400" b="0"/><a:t>${escText(text)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>` : "";
+    return axis(xy ? "val" : "cat", 111111111, 222222222, flat ? "l" : "b", titles[0]) + axis("val", 222222222, 111111111, flat ? "b" : "l", titles[1]);
+  }
+  /** @param {SwbChart & { lang?: string }} chart @param {boolean} date1904 */
+  function chartXml(chart, date1904) {
+    const { kind, stack, series, lang } = chart;
+    const group = groupXml(kind, stack, series.map((s, i) => serXml(kind, serParts(s, i))).join(""));
+    const axes = axesXml(kind, [chart.catTitle, chart.valTitle].map((x) => titleXml(x?.text, lang, 1000)));
+    const title = titleXml(chart.title?.text, lang, 1400);
     return `${HEAD}<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${OD}"><c:date1904 val="${date1904 ? 1 : 0}"/><c:roundedCorners val="0"/><c:chart>${title}<c:autoTitleDeleted val="${title ? 0 : 1}"/><c:plotArea><c:layout/>${group}${axes}</c:plotArea>`
-      + `${chart.legend ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : ""}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+      + `${chart.legend ? LEGEND : ""}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+  }
+  const LEGEND = '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>';
+
+  // ── edycja istniejącego wykresu ──────────────────────────────────────────────
+  /** @typedef {{ start: number, end: number, text: string }} Edit */
+  // co w schemacie stoi ZA wstawianym elementem
+  const AFTER = {
+    title: ["autoTitleDeleted", "pivotFmts", "view3D", "floor", "sideWall", "backWall", "plotArea"],
+    autoTitle: ["pivotFmts", "view3D", "floor", "sideWall", "backWall", "plotArea"],
+    legend: ["plotVisOnly", "dispBlanksAs", "showDLblsOverMax", "extLst"],
+    axisTitle: ["numFmt", "majorTickMark", "minorTickMark", "tickLblPos", "spPr", "txPr", "crossAx"],
+    series: ["dLbls", "gapWidth", "overlap", "serLines", "dropLines", "hiLowLines", "upDownBars", "marker", "smooth", "firstSliceAng", "axId", "extLst"],
+    grouping: ["varyColors", "ser", "dLbls", "gapWidth", "overlap", "serLines", "axId", "extLst"],
+    overlap: ["serLines", "axId", "extLst"],
+    tx: ["spPr", "invertIfNegative", "pictureOptions", "marker", "explosion", "dPt", "dLbls", "trendline", "errBars", "cat", "val", "xVal", "yVal", "smooth", "shape", "extLst"],
+    labels: ["trendline", "errBars", "cat", "val", "xVal", "yVal", "smooth", "shape", "extLst"],
+    val: ["smooth", "shape", "extLst"],
+    showVal: ["showCatName", "showSerName", "showPercent", "showBubbleSize", "separator", "showLeaderLines", "leaderLines", "extLst"],
+  };
+  /** Miejsce wstawienia: przed pierwszym z `names` albo na końcu. @param {Node} parent @param {string[]} names */
+  const spotIn = (parent, names) => parent.kids.find((n) => names.includes(n.local))?.start ?? parent.closeStart;
+  /** Wstaw, zamień albo (text = "") usuń element. @param {Node} parent @param {string} local @param {string[]} names @param {string} text @returns {Edit[]} */
+  function put(parent, local, names, text) {
+    const old = kid(parent, local), at = spotIn(parent, names);
+    return old ? [{ start: old.start, end: old.end, text }] : text ? [{ start: at, end: at, text }] : [];
+  }
+  /**
+   * Nasze znaczniki mają przedrostki c: i a:, a plik mógł ich nie zadeklarować albo nazwać inaczej: brakującą deklarację dostaje sam wstawiany element.
+   * Tak samo przeniesiony kawałek, którego przedrostek był zadeklarowany głębiej niż w korzeniu.
+   * @param {string} xml @param {string} text jeden element
+   */
+  function fit(xml, text) {
+    const root = locate(xml).space, own = /^<[^>]*>/.exec(text)?.[0] || "";
+    /** @type {Record<string, string>} */
+    const known = { c: NS_C, a: NS_A, r: OD };
+    const used = new Set([...text.matchAll(/<([\w.-]+):|\s([\w.-]+):[\w.-]+\s*=/g)].map((m) => m[1] || m[2]).filter((p) => !/^xml(?:ns)?$/.test(p)));
+    const missing = [...used].filter((p) => !new RegExp(`\\sxmlns:${p}\\s*=`).test(own)).map((p) => {
+      const uri = known[p] || new RegExp(`\\sxmlns:${p}\\s*=\\s*["']([^"']*)`).exec(xml)?.[1];
+      return !uri || attr(root?.tag || "", `xmlns:${p}`) === uri ? "" : ` xmlns:${p}="${uri}"`;
+    }).join("");
+    return missing ? text.replace(/^<[^\s/>]+/, (m) => m + missing) : text;
+  }
+  /** @param {string} xml @param {Node | undefined} n */
+  const inner = (xml, n) => (n ? xml.slice(n.openEnd, n.closeStart) : "");
+  /** Serie w kolejności z wykresu. @param {Node} g */
+  const seriesIn = (g) => g.kids.filter((n) => n.local === "ser").map((n, i) => ({ n, i, order: Number(val(n, "order") ?? i) })).sort((a, b) => a.order - b.order).map((x) => x.n);
+  /** @param {string} kind */
+  const hasBars = (kind) => kind === "col" || kind === "bar";
+  /** @param {string} xml @param {SwbChart["kind"]} kind @param {SwbChart["stack"]} stack */
+  function setKind(xml, kind, stack) {
+    const { plot, g, catAx, valAx } = locate(xml);
+    const was = describe(xml);
+    if (!plot || !g || "other" in was) throw new Error("chartGone");
+    if (kind === was.kind && stack === was.stack) return xml;
+    const same = hasBars(was.kind) && hasBars(kind); // ten sam element wykresu: serie zostają nietknięte
+    const kept = same || (!/pie|scatter/.test(was.kind + kind) && !!catAx && !!valAx); // te same osie: etykiety i wartości
+    /** @type {Edit[]} */
+    const edits = [];
+    if (same) {
+      edits.push(...put(g, "barDir", ["grouping", ...AFTER.grouping], fit(xml, `<c:barDir val="${kind}"/>`)));
+      if (stack !== was.stack) edits.push(...put(g, "grouping", AFTER.grouping, fit(xml, `<c:grouping val="${groupingOf(stack)}"/>`)), ...put(g, "overlap", AFTER.overlap, stack ? fit(xml, '<c:overlap val="100"/>') : ""));
+    } else {
+      const ser = seriesIn(g).map((n, i) => {
+        const sp = kid(n, "spPr"), fill = [kid(sp, "solidFill"), kid(kid(sp, "ln"), "solidFill"), kid(kid(kid(n, "marker"), "spPr"), "solidFill")].find((x) => x?.prefix);
+        const idx = Number(val(n, "idx") ?? i);
+        return serXml(kind, {
+          idx, order: Number(val(n, "order") ?? i), tx: inner(xml, kid(n, "tx")), cat: inner(xml, kid(n, "cat") || kid(n, "xVal")), v: inner(xml, kid(n, "val") || kid(n, "yVal")),
+          fill: fill ? xml.slice(fill.start, fill.end) : accentFill(idx), labels: was.series[i]?.labels,
+        });
+      }).join("");
+      const ids = kept ? g.kids.filter((n) => n.local === "axId").map((n) => attr(n.tag, "val") || "") : undefined;
+      edits.push({ start: g.start, end: g.end, text: fit(xml, groupXml(kind, stack, ser, ids)) });
+    }
+    if (kept && (kind === "bar") !== (was.kind === "bar")) { // osie zamieniają się bokami, a ich tytuły tracą stały obrót
+      /** @type {Record<string, string>} */
+      const turn = { b: "l", l: "b", t: "r", r: "t" };
+      for (const ax of [catAx, valAx]) {
+        const pos = kid(ax, "axPos"), side = val(ax, "axPos");
+        if (pos && side) edits.push({ start: pos.start, end: pos.openEnd, text: pos.tag.replace(/(\sval\s*=\s*["'])[^"']*/, (m, a) => a + (turn[side] || side)) });
+        for (const b of all(kid(ax, "title") ? [/** @type {Node} */ (kid(ax, "title"))] : [], "bodyPr")) edits.push({ start: b.start, end: b.openEnd, text: b.tag.replace(/\s(?:rot|vert)\s*=\s*(?:"[^"]*"|'[^']*')/g, "") });
+      }
+    }
+    if (!kept) {
+      const titles = [catAx, valAx].map((ax) => { const n = kid(ax, "title"); return n ? xml.slice(n.start, n.end) : ""; });
+      const axes = axesXml(kind, titles).split(/(?<=<\/c:(?:cat|val)Ax>)/).filter(Boolean).map((x) => fit(xml, x)).join("");
+      edits[0].text += axes;
+      for (const n of plot.kids) if (/Ax$/.test(n.local) || (n.local === "dTable" && /pie|scatter/.test(kind))) edits.push({ start: n.start, end: n.end, text: "" });
+    }
+    return splice(xml, edits);
+  }
+  /** Nowe dane w istniejących seriach: wygląd serii zostaje, zbędne znikają, brakujące dochodzą. @param {string} xml @param {SwbChartSeries[]} list */
+  function setSeries(xml, list) {
+    const { g } = locate(xml), was = describe(xml);
+    if (!g || "other" in was) throw new Error("chartGone");
+    const old = seriesIn(g), xy = was.kind === "scatter";
+    const [c, v] = xy ? ["xVal", "yVal"] : ["cat", "val"];
+    const top = (/** @type {string} */ what) => Math.max(-1, ...old.map((n, i) => Number(val(n, what) ?? i)));
+    /** @type {Edit[]} */
+    const edits = old.slice(list.length).map((n) => ({ start: n.start, end: n.end, text: "" }));
+    let more = "";
+    list.forEach((s, i) => {
+      const n = old[i];
+      if (!n) { more += fit(xml, serXml(was.kind, { ...serParts(s, i, top("idx") + 1 + i - old.length, top("order") + 1 + i - old.length), labels: was.series.some((x) => x.labels) })); return; }
+      const box = (/** @type {string} */ tag, /** @type {string} */ text) => (text ? fit(xml, `<c:${tag}>${text}</c:${tag}>`) : "");
+      const p = serParts(s, i);
+      // dopiski Excela z odwołaniami do dawnych danych (ukryte serie, etykiety z zakresu) nie mogą zostać przy nowych
+      const ext = kid(n, "extLst");
+      // od końca serii: dwa wstawienia w tym samym miejscu splice układa odwrotnie
+      edits.push(...put(n, v, AFTER.val, box(v, p.v)), ...put(n, c, [v, ...AFTER.val], box(c, p.cat)), ...put(n, "tx", AFTER.tx, box("tx", p.tx)), ...(ext && /formulaRef|filtered|datalabelsRange/.test(xml.slice(ext.start, ext.end)) ? [{ start: ext.start, end: ext.end, text: "" }] : []));
+    });
+    const last = old.length ? Math.max(...old.map((n) => n.end)) : spotIn(g, AFTER.series);
+    // dopisek po ostatniej serii osobno, żeby nie zderzył się z jej zmianami
+    return splice(more ? splice(xml, [{ start: last, end: last, text: more }]) : xml, edits);
+  }
+  /** @param {string} xml @param {boolean} on */
+  function setLabels(xml, on) {
+    const { g } = locate(xml);
+    if (!g) return xml;
+    /** @type {Edit[]} */
+    const edits = on ? [] : put(g, "dLbls", [], "");
+    for (const n of seriesIn(g)) {
+      const box = kid(n, "dLbls");
+      if (on && box && !flag(box, "delete", false)) edits.push(...put(box, "showVal", AFTER.showVal, fit(xml, '<c:showVal val="1"/>')));
+      else edits.push(...put(n, "dLbls", AFTER.labels, on ? fit(xml, LABELS) : ""));
+    }
+    return splice(xml, edits);
+  }
+  /** Tytuł wykresu albo osi; zostaje jego dotychczasowa czcionka i miejsce. @param {string} xml @param {Node | undefined} parent @param {string[]} names @param {string} raw @param {string | undefined} lang @param {number} size @returns {Edit[]} */
+  function titleEdits(xml, parent, names, raw, lang, size) {
+    if (!parent) return [];
+    const text = cleanText(raw).trim(), old = kid(parent, "title");
+    if (!old || !text) return put(parent, "title", names, text ? fit(xml, titleXml(text, lang, size)) : "");
+    const tx = kid(old, "tx"), ps = (kid(tx, "rich")?.kids || []).filter((n) => n.local === "p");
+    if (!ps.length) return put(old, "tx", ["layout", "overlay", "spPr", "txPr", "extLst"], fit(xml, richXml(text, lang, size)));
+    const look = (/** @type {Node | undefined} */ n) => (n ? xml.slice(n.start, n.end) : "");
+    const a = ps[0].prefix, run = all(ps, "r")[0];
+    return [{ start: ps[0].start, end: ps[0].end, text: `${ps[0].tag.replace(/\s*\/>$/, ">")}${look(kid(ps[0], "pPr"))}<${a}r>${look(kid(run, "rPr"))}<${a}t>${escText(text)}</${a}t></${a}r></${a}p>` },
+      ...ps.slice(1).map((n) => ({ start: n.start, end: n.end, text: "" }))];
+  }
+  /**
+   * Zmiana wykresu; pól, których nie ma w `ch`, nie ruszamy.
+   * @param {string} xml @param {SwbChartChange} ch
+   */
+  function editChart(xml, ch) {
+    if (ch.kind) xml = setKind(xml, ch.kind, ch.stack || "");
+    if (ch.series) xml = setSeries(xml, ch.series);
+    if (ch.labels != null) xml = setLabels(xml, ch.labels);
+    for (const [key, axis] of /** @type {["catTitle" | "valTitle", "catAx" | "valAx"][]} */ ([["catTitle", "catAx"], ["valTitle", "valAx"]])) {
+      const text = ch[key];
+      if (text != null) xml = splice(xml, titleEdits(xml, locate(xml)[axis], AFTER.axisTitle, text, ch.lang, 1000));
+    }
+    if (ch.title != null) {
+      xml = splice(xml, titleEdits(xml, locate(xml).chart, AFTER.title, ch.title, ch.lang, 1400));
+      const { chart } = locate(xml);
+      if (chart) xml = splice(xml, put(chart, "autoTitleDeleted", AFTER.autoTitle, fit(xml, `<c:autoTitleDeleted val="${kid(chart, "title") ? 0 : 1}"/>`)));
+    }
+    const { chart } = locate(xml);
+    if (ch.legend != null && chart && !!kid(chart, "legend") !== ch.legend) xml = splice(xml, put(chart, "legend", AFTER.legend, ch.legend ? fit(xml, LEGEND) : ""));
+    return xml;
+  }
+  /** @param {any} zip @param {any} at @param {SwbChartChange & { path: string }} change */
+  async function changeChart(zip, at, change) {
+    const { xml } = await chartAt(zip, at, change.path);
+    if (/purl\.oclc\.org/.test(xml)) throw new Error("chartStrict");
+    const next = editChart(xml, change);
+    if ("other" in describe(next)) throw new Error("chartGone"); // wynik, którego sami nie umiemy przeczytać, nie trafia do pliku
+    write(zip, change.path, next);
   }
   const SIZE = { cols: 8, rows: 18 };
   /** @param {any} zip @param {any} at rysunek arkusza (sheetDrawing) @param {any} add */
@@ -333,14 +532,20 @@ const swbChartsFile = (() => {
     }
     return out;
   }
-  /** @param {any} zip @param {any} at @param {string} path */
-  async function removeChart(zip, at, path) {
+  /** Wykres z rysunku tego arkusza, który umiemy zmieniać. @param {any} zip @param {any} at @param {string} path @returns {Promise<{ rel: Rel, xml: string }>} */
+  async function chartAt(zip, at, path) {
     /** @type {Rel[]} */
     const list = at.part ? (await relsFor(zip, at.part)).list : [];
     const rel = list.find((r) => !r.external && /\/chart$/.test(r.type) && resolveTarget(dirOf(at.part), r.target) === path);
-    const anchor = rel && anchorsOf(at.drawing).find((/** @type {Node} */ n) => kid(n, "graphicFrame") && all([n], "chart").some((/** @type {Node} */ c) => relId(c.tag) === rel.id));
     const xml = rel && await readPart(zip, path);
-    if (!rel || !anchor || !xml || "other" in describe(xml)) throw new Error("chartGone");
+    if (!rel || !xml || "other" in describe(xml)) throw new Error("chartGone");
+    return { rel, xml };
+  }
+  /** @param {any} zip @param {any} at @param {string} path */
+  async function removeChart(zip, at, path) {
+    const { rel } = await chartAt(zip, at, path);
+    const anchor = anchorsOf(at.drawing).find((/** @type {Node} */ n) => kid(n, "graphicFrame") && all([n], "chart").some((/** @type {Node} */ c) => relId(c.tag) === rel.id));
+    if (!anchor) throw new Error("chartGone");
     const left = splice(at.drawing, [{ start: anchor.start, end: anchor.end, text: "" }]);
     if (anchorsOf(left).length) {
       write(zip, at.part, left);
@@ -360,12 +565,13 @@ const swbChartsFile = (() => {
 
   /**
    * Jedna zmiana w paczce ZIP. Zwraca nazwę arkusza.
-   * add: opis wykresu (SwbChart) + { lang, fromCol, fromRow }: lewy górny róg, od zera; remove: { path }
-   * @param {any} zip @param {{ sheet: string, add?: any, remove?: { path: string } }} change
+   * add: opis wykresu (SwbChart) + { lang, fromCol, fromRow }: lewy górny róg, od zera; edit: { path } + to, co się zmienia; remove: { path }
+   * @param {any} zip @param {{ sheet: string, add?: any, edit?: SwbChartChange & { path: string }, remove?: { path: string } }} change
    */
-  async function apply(zip, { sheet, add, remove }) {
+  async function apply(zip, { sheet, add, edit, remove }) {
     const at = await sheetDrawing(zip, sheet);
     if (add) await addChart(zip, at, add);
+    if (edit) await changeChart(zip, at, edit);
     if (remove) await removeChart(zip, at, remove.path);
     return sheet;
   }

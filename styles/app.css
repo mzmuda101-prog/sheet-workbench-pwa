@@ -10370,8 +10370,13 @@ body.en-active .cell-suggest { z-index: 210; } /* podpowiedzi nad nakładką (20
 .ch-head { display: flex; align-items: flex-start; gap: 2px; margin-bottom: 8px; }
 .ch-other { display: flex; align-items: center; gap: 4px; padding: 6px 0; }
 .ch-plot { position: relative; min-height: 120px; border-radius: 4px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.ch-axes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ch-plot svg { display: block; font-variant-numeric: tabular-nums; }
 .ch-plot:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+/* Edycja: wykres zostaje na oczach przy przewijaniu ustawień; przy pisaniu klawiatura zabiera pół telefonu, więc wtedy się przewija. */
+#chForm.is-edit { scroll-margin-top: 10px; }
+#chForm.is-edit .ch-card { position: sticky; top: 0; z-index: 2; }
+#chForm.is-edit:has(input[type="text"]:focus) .ch-card { position: static; }
 .ch-mark { position: absolute; transform: translate(-50%, -50%); border-radius: 3px; background: color-mix(in srgb, var(--ink) 9%, transparent); pointer-events: none; }
 .ch-mark[hidden] { display: none; }
 .ch-mark.is-dot { width: 14px; height: 14px; border-radius: 50%; background: none; box-shadow: 0 0 0 2px var(--ink); }

@@ -122,4 +122,4 @@ async function withImage(background, target = "../media/image1.png") {
 }
 const ownImage = () => withImage(false);
 const sharedImage = async () => ({ "obrazek jest też tłem arkusza": await withImage(true), "obrazek jest też tłem arkusza (inne litery w ścieżce)": await withImage(true, "../Media/Image1.png") });
-module.exports = { ownImage, sharedImage, books, book, chart, ODD, COLUMN, COMPLEX, DATA, drawing, frame, picture, space, plot, bars, axes, ser };
+module.exports = { NOTE, NOTE_TAIL, frameEx, ownImage, sharedImage, books, book, chart, ODD, COLUMN, COMPLEX, DATA, drawing, frame, picture, space, plot, bars, axes, ser };

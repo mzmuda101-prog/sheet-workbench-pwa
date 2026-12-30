@@ -9,6 +9,8 @@
 // 7. oś dat pokazuje „46 tys.”, a oś procentów „0,5” zamiast „50%”,
 // 8. zakres z kawałków bierze wiersze spomiędzy nich albo jest dłuższy, niż Excel umie odczytać,
 // 9. punktowy z odwróconą osią X rysuje się od lewej, a jego podpisy albo trafienie palcem idą w drugą stronę niż punkty.
+// 10. tytuł osi, wartość na wykresie albo kolor z pliku wstrzykuje kod do SVG (trafia też do Raportu i PDF),
+// 11. wykres po usunięciu arkusza rysuje stare liczby; styl „Oszczędny” Raportu zostawia kolory; napisy wartości nachodzą na siebie.
 // Wyrocznia Excela (Mac 16, 2026-12-28; pamięć wykresu zapisana przez Excela): 10, „tekst”, pusta, =1/0, =NA(), -8, „12,5” (tekst), PRAWDA, 12
 //   → 10, 0, brak punktu, 0, #N/A, -8, 0, 1, 12.
 // Wyrocznia Excela (2026-12-29): zakres z kawałków do 7281 znaków czyta cały; przy 8321 po cichu zostawia jeden punkt ={"="}.
@@ -202,6 +204,31 @@ for (const [z, vals, want] of [["0.000000%", [0.1, 0.5, 0.95], "50%"], ["0.00000
   const pct = T([["K", "W"], ...vals.map((n, i) => [`k${i}`, { n, z }])]);
   seen = ticks(draw(chartOf(make("col", rect(0, 0, vals.length, 1), pct), "col", { legend: false }), pct, { num, width: 240 }).svg);
   check(`szerokie procenty na osi: zostaje znak % (${want})`, seen.some((x) => x.replace(/,0+%$/, "%") === want || x === want) && seen.filter((x) => /^[\d,]+$/.test(x)).length === 0, seen);
+}
+
+{
+// ── 8. tytuły osi, wartości, szarość, zepsute dane ──
+const EVIL = '"><script>alert(1)</script><x y="&';
+const odd = T([["Miesiąc", EVIL], ["Sty", 10], [EVIL, -20.5], ["Mar", 30]]);
+for (const kind of ["col", "bar", "line", "pie", "scatter"]) for (const stack of kind === "col" || kind === "bar" ? ["", "stacked", "percent"] : [""]) {
+  const got = make(kind, rect(0, 0, 3, 1), odd);
+  const c = { ...chartOf(got, kind, { stack, catTitle: { text: EVIL }, valTitle: { text: "Złote" } }), series: got.series.map((q) => ({ ...q, labels: true, color: { hex: '000"/><script>' }, points: { 0: { hex: "</svg>" } } })) };
+  const { svg } = draw(c, odd, { font: 'Arial" onload="x' });
+  check(`${kind} ${stack}: napisy i kolory nie wstrzykują kodu`, clean(svg) && !/<script|<x |onload="|<\/svg>./.test(svg.slice(0, -1)) && (svg.match(/<svg/g) || []).length === 1, svg);
+  check(`${kind} ${stack}: tytuły osi ${kind === "pie" ? "nie przy kole" : "są"}`, svg.includes(">Złote<") === (kind !== "pie"), svg);
+  check(`${kind} ${stack}: wartości na wykresie`, /-20,5|30</.test(svg), ticks(svg));
+}
+const year = T([["M", "A", "B"], ...Array.from({ length: 60 }, (_, i) => [`m${i}`, 1000 + i, 1010 + i])]);
+const line60 = make("line", rect(0, 0, 60, 2), year);
+const crowd = draw({ ...chartOf(line60, "line"), series: line60.series.map((q) => ({ ...q, labels: true })) }, year).svg;
+const spots = [...crowd.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>(1[\d ]*\d{3})</g)].map((q) => [+q[1], +q[2], q[3].length * 6.4]);
+check("gęsta linia: wartości nie leżą na sobie", clean(crowd) && spots.length > 3 && !spots.some((a, i) => spots.some((c, k) => k > i && a[1] === c[1] && Math.abs(a[0] - c[0]) < Math.min(a[2], c[2]) * 0.5)), spots.slice(0, 20));
+const plain = make("col", rect(0, 0, 9, 2), b);
+const gray = draw({ ...chartOf(plain, "col"), series: plain.series.map((q) => ({ ...q, color: { hex: "#FF0000" } })) }, b, { gray: true }).svg;
+check("styl oszczędny: same szarości", [...gray.matchAll(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/gi)].every((q) => q[1] === q[2] && q[2] === q[3]), gray);
+const lost = { ...chartOf(plain, "col"), series: [{ name: { f: "#REF!", pts: ["#REF!"] }, cat: { f: "#REF!", pts: ["x"] }, val: { f: "#REF!", pts: [1] } }] };
+check("dane z usuniętego arkusza: pusto, bez starych liczb", D.resolve(lost, b).lost && draw(lost, b).empty, D.resolve(lost, b));
+check("część serii usunięta: reszta się rysuje", !draw({ ...lost, series: [...lost.series, plain.series[0]] }, b).empty);
 }
 
 console.log(fails.length ? `\n✗ ${fails.length} z listy nie przeszło` : "\nok dane i rysunek wykresu");
