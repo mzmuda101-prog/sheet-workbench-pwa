@@ -1,9 +1,9 @@
 // formula-pl-text-test.mjs — polski przecinek w tekście liczonym w tle (IronCalc z rust/sheet-formula/ironcalc-pl.patch).
 // Wzorzec: scripts/fixtures/formula-text-excel.json = [formuła, wynik po angielsku, Excel PL (16, 2026-12-30), wynik aplikacji,
-// gdy świadomie jest inny]. Świadome różnice: kropka dziesiętna w tekście („2.5”) i dopiski jak „zł 5” czytamy jako liczbę, tak
-// samo jak w zwykłych plikach (Excel widzi datę albo błąd), a „0,00 €” nie dzieli przez 1000.
+// gdy świadomie jest inny]. Świadome różnice: „2.5” to w Excelu 2 maja bieżącego roku, u nas #ARG!, a „0,00 €” nie dzieli przez 1000.
 // Kilka to rzadkie braki silnika (np. „1 1/2”, „15 mar 2025”, tekst z kodem „@@”), takie same jak przed poprawką.
-// Angielskie wyniki to IronCalc sprzed poprawki: tryb en ma dawać dokładnie to samo.
+// Angielskie wyniki to IronCalc sprzed poprawki: tryb en ma dawać dokładnie to samo. Wyjątki: lista w ZŁĄCZ.TEKST i POŁĄCZ.TEKSTY
+// (było #N/IMPL) oraz ZAOKR.DO.TEKST i KWOTA z ponad 127 miejscami (jak w Excelu błąd, a nie zatrzymany silnik).
 import fs from "node:fs";
 import vm from "node:vm";
 

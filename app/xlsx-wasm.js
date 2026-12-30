@@ -314,8 +314,11 @@
   }
 
   function assetVersionQuery() {
-    const ver = /** @type {any} */ (global).APP_BUILD_VERSION;
-    if (ver) return `?v=${encodeURIComponent(String(ver))}`;
+    const g = /** @type {any} */ (global);
+    // `const` z core.js nie trafia na window, więc najpierw czytamy samą zmienną; w Workerze nie ma żadnej z nich
+    const ver = typeof APP_BUILD_VERSION === "string" && APP_BUILD_VERSION ? APP_BUILD_VERSION
+      : (typeof g.APP_BUILD_VERSION === "string" && g.APP_BUILD_VERSION ? g.APP_BUILD_VERSION : "");
+    if (ver) return `?v=${encodeURIComponent(ver)}`;
     if (typeof self !== "undefined" && self.location && self.location.search) {
       return self.location.search;
     }

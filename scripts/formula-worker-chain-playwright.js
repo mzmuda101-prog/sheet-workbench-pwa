@@ -40,6 +40,8 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   const page = await ctx.newPage();
   const fails = [];
   page.on("pageerror", (e) => fails.push(`błąd strony: ${e.message}`));
+  /** @type {Set<string>} */ const engineUrls = new Set();
+  ctx.on("request", (r) => { const u = new URL(r.url()); if (/formula-wasm-worker\.js$|sheet-formula\.wasm$/.test(u.pathname)) engineUrls.add(u.pathname.split("/").pop() + u.search); });
   await page.goto(APP_URL);
   await page.waitForFunction(() => typeof handleFile === "function" && typeof SwbFormulaBackend !== "undefined");
   await page.evaluate(() => document.getElementById("heroSplash")?.remove());
@@ -210,6 +212,28 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   await edit("A2", 2.25);
   check("zmiana języka w otwartym pliku", await read(["C2", "C3", "C4"]), { C2: "Kwota: 2,25", C3: "2,25|2,5", C4: "2,25;;2,5" });
 
+  // TEKST() z listą w JEŻELI.BŁĄD i CZY.BŁĄD: błąd silnika nie może udawać braku danych. Kody, których Excel nie przyjmuje, zostają
+  // błędem (wyrocznia: Excel PL). Ten sam plik kolejno pl, en i pl: nic, co policzono w jednym języku, nie może zostać w drugim.
+  const list = 'TEXT(A2:A4,"0,00")', listEn = 'TEXT(A2:A4,"0.00")';
+  await open2("listy.xlsx", { A1: "Kwota", B1: "Data", C1: "Wynik", A2: 1, A3: 0.5, A4: 2.5, B2: 45731, B3: 45732, B4: 45733,
+    C2: [`IFERROR(TEXTJOIN(", ",TRUE,${list}),"brak")`, "x"], C3: [`IFERROR(CONCAT(${list}&" "),"brak")`, "x"],
+    C4: ['IFERROR(TEXTJOIN(", ",TRUE,IF(A2:A4>1,TEXT(B2:B4,"dd.mm"),"")),"brak")', "x"], C5: [`IF(ISERROR(TEXTJOIN(", ",TRUE,${list})),"brak",A2)`, 0],
+    C6: ['TEXT(A2,"General")', "x"], C7: ['TEXT(A2,"0 PLN")', "x"], C8: ['TEXT(-A2,"rrrr-mm-dd")', "x"], C9: [`TEXTJOIN(", ",TRUE,${listEn})`, "x"], C10: ['CONCAT(A2>1,TEXT(TRUE,"0"))', "x"], D2: ["LET(x,A2,x)", 0] }, "A1:D10"); // LET uruchamia Workera
+  const listsPl = (/** @type {string} */ a, /** @type {number} */ v) => ({ C2: `${a}, 0,50, 2,50`, C3: `${a} 0,50 2,50 `, C4: "15.03, 17.03", C5: v, C6: "#VALUE!", C7: "#VALUE!", C8: "#VALUE!", C9: "#VALUE!", C10: "PRAWDAPRAWDA" });
+  await edit("A2", 1.25);
+  const pl1 = listsPl("1,25", 1.25);
+  if (!(await page.evaluate(() => swbFormulaBackendStats().active))) fails.push("listy i błędne kody: Worker nie działa");
+  check("listy i błędne kody (pl)", await read(Object.keys(pl1)), pl1);
+  check("listy i błędne kody (pl): w pliku", await saved(Object.keys(pl1)), pl1);
+  await page.evaluate(() => applyLanguage("en"));
+  await edit("A2", 3.25);
+  const en1 = { C5: 3.25, C6: "3.25", C7: "#VALUE!", C8: "#VALUE!", C9: "3.25, 0.50, 2.50", C10: "TRUETRUE" };
+  check("listy i błędne kody po zmianie pl na en", await read(Object.keys(en1)), en1);
+  await page.evaluate(() => applyLanguage("pl"));
+  await edit("A2", 4.75);
+  const pl2 = listsPl("4,75", 4.75);
+  check("listy i błędne kody z powrotem po polsku", await read(Object.keys(pl2)), pl2);
+
   // saldo =B2+A3, =B3+A4… na 15 tys. wierszy: każda edycja zatrzymywała ekran na kilka sekund (kwadratowe szukanie zależnych)
   const N = 15000;
   const saldo = await page.evaluate(async (N) => {
@@ -229,6 +253,10 @@ setTimeout(() => { console.error(`❌ formula-worker-chain (${ENGINE}): przekroc
   check(`saldo na ${N} wierszy`, saldo, { last: 104 + N - 1 });
   console.log(`  edycja: ${saldo.ms} ms`);
   if (saldo.ms > 3000) fails.push(`saldo na ${N} wierszy: edycja trwa ${saldo.ms} ms (limit 3000)`); // zwykle poniżej 0,5 s, przed poprawką 8 s
+
+  // Bez wersji w adresie po aktualizacji aplikacji przeglądarka oddawałaby stary silnik z pamięci
+  const version = await page.evaluate(() => APP_BUILD_VERSION);
+  check("wersja w adresach silnika", { adresy: [...engineUrls].sort().join(" ") }, { adresy: `formula-wasm-worker.js?v=${version} sheet-formula.wasm?v=${version}` });
 
   await browser.close();
   if (fails.length) { console.error(`❌ formula-worker-chain (${ENGINE}): ${fails.join(", ")}`); process.exit(1); }

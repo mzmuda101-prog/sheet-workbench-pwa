@@ -93,7 +93,9 @@
 
   function workerUrl() {
     const g = /** @type {any} */ (global);
-    const v = typeof g.APP_BUILD_VERSION === "string" && g.APP_BUILD_VERSION ? g.APP_BUILD_VERSION : "";
+    // `const` z core.js nie trafia na window, więc najpierw czytamy samą zmienną
+    const v = typeof APP_BUILD_VERSION === "string" && APP_BUILD_VERSION ? APP_BUILD_VERSION
+      : (typeof g.APP_BUILD_VERSION === "string" && g.APP_BUILD_VERSION ? g.APP_BUILD_VERSION : "");
     return v ? `app/formula-wasm-worker.js?v=${encodeURIComponent(v)}` : "app/formula-wasm-worker.js";
   }
 

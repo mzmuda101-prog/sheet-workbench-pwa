@@ -20,11 +20,14 @@ const OUT_WASM = path.join(OUT_DIR, "sheet-formula.wasm");
 const IRONCALC = "ironcalc_base-0.9.1";
 const IRONCALC_SHA256 = "ecf55ea346dcda5e0f0034d8300dc2d40ffbcb64e7c4db23bfa1d8a0cf11c738"; // z rejestru crates.io
 
-const cargoBin = path.join(process.env.HOME || "", ".cargo", "bin");
+const CARGO_HOME = process.env.CARGO_HOME || path.join(process.env.HOME || "", ".cargo");
+const cargoBin = path.join(CARGO_HOME, "bin");
 const baseEnv = {
   ...process.env,
   PATH: `${cargoBin}:/opt/homebrew/bin:${process.env.PATH || ""}`,
   CARGO_HTTP_MULTIPLEXING: "false",
+  // Komunikaty paniki niosą ścieżki źródeł: bez tego w pliku .wasm zostaje katalog domowy budującego
+  RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${CARGO_HOME}=/cargo`, `--remap-path-prefix=${ROOT}=/src`].filter(Boolean).join(" "),
 };
 
 function readUleb(buf, pos) {
@@ -118,13 +121,16 @@ function runCargo(args) {
 /** Oryginalne źródła IronCalc (z pamięci cargo albo z crates.io) z nałożoną poprawką. */
 async function preparePatchedIronCalc() {
   const targetDir = path.join(CRATE_DIR, "target");
-  const cache = path.join(process.env.CARGO_HOME || path.join(process.env.HOME || "", ".cargo"), "registry", "cache");
+  const cache = path.join(CARGO_HOME, "registry", "cache");
   const cached = (fs.existsSync(cache) ? fs.readdirSync(cache) : [])
     .map((registry) => path.join(cache, registry, `${IRONCALC}.crate`))
     .find((file) => fs.existsSync(file));
-  const crate = cached
-    ? fs.readFileSync(cached)
-    : Buffer.from(await (await fetch(`https://static.crates.io/crates/ironcalc_base/${IRONCALC}.crate`)).arrayBuffer());
+  const download = async () => {
+    const resp = await fetch(`https://static.crates.io/crates/ironcalc_base/${IRONCALC}.crate`);
+    if (!resp.ok) throw new Error(`${IRONCALC}: crates.io odpowiada ${resp.status}`);
+    return Buffer.from(await resp.arrayBuffer());
+  };
+  const crate = cached ? fs.readFileSync(cached) : await download();
   if (crypto.createHash("sha256").update(crate).digest("hex") !== IRONCALC_SHA256) {
     throw new Error(`${IRONCALC}: suma kontrolna źródeł się nie zgadza`);
   }

@@ -1572,20 +1572,20 @@ function fcApplyWasmResults(wb, idx, results, t0) {
   return js.again;
 }
 
-// AGREGUJ (nie ma go w ironcalc_base 0.9.1) i TEKST() z listą, na której Worker się zatrzymał (np. POŁĄCZ.TEKSTY z TEKST(A1:A4;…)
-// daje w nim #N/IMPL), liczymy sami, już na świeżych wynikach Workera. Worker miał
+// AGREGUJ (nie ma go w ironcalc_base 0.9.1) i TEKST(), którego Worker nie umie (#N/IMPL, #ROZLANIE!), liczymy sami, już na świeżych wynikach Workera. Worker miał
 // w ich miejscu poprzedni wynik, więc wszystko, co z nich korzysta, liczymy tu jeszcze raz, w kolejności zależności.
 // again = komórki z nowym wynikiem, z którego korzysta formuła znana tylko Workerowi: trzeba policzyć ponownie.
 function fcFinishInJs(idx) {
-  const isPl = fcTextLocale() === "pl";
   const seeds = [];
   const loose = [];
   const textBefore = new Map();
   idx.entries.forEach((e, key) => {
     if (e.inexact) loose.push(key);
-    if (!e.ok || !e.ast || !((isPl && e.hasTextFn) || e.hasAggregate || e.viaJs)) return;
+    if (!e.ok || !e.ast || !(e.hasTextFn || e.hasAggregate || e.viaJs)) return;
     const cell = workbook?.Sheets[e.sheet] && workbook?.Sheets[e.sheet][e.ref];
-    if (!e.hasAggregate && !e.viaJs && !e.frozen && cell?.t !== "e") return;
+    // Inny błąd to prawdziwy wynik, np. #ARG! z TEKST(A1;"General")
+    const unable = cell?.t === "e" && (cell.v === "#N/IMPL" || cell.v === "#SPILL!");
+    if (!e.hasAggregate && !e.viaJs && !e.frozen && !unable) return;
     seeds.push(key);
     const mine = pendingEdits[e.sheet] && pendingEdits[e.sheet][e.ref];
     if (cell && !cell.F && mine && mine.f && FC.isSpillFormula(e.ast)) { // wpisana lista, np. FILTRUJ z progiem z AGREGUJ
@@ -1662,6 +1662,8 @@ function fcRunWasmEvalNow(wb, idx, run) {
 
   let job;
   if (needFullLoad) {
+    // Czego Worker nie umiał w jednym języku, może umieć w drugim: zaczynamy od nowa
+    if (fcWasmLocale !== fcTextLocale()) idx.entries.forEach((e) => { delete e.viaJs; });
     const built = fcBuildWasmSnapshot(wb, idx);
     fcWasmWb = wb;
     fcWasmLoadedCols = built.loadedCols;
