@@ -528,8 +528,13 @@ async function runOffline() {
   ok("offline-prep: sheet-formula.wasm pobrany i zapisany przez SW", cachedOnline, cachedOnline);
   await sleep(500);
 
-  // Pełny tryb offline!
+  // Pełny tryb offline! setOffline nie obejmuje zapytań samego Service Workera, więc gasimy też serwer.
   await context.setOffline(true);
+  server.close();
+  server.closeAllConnections();
+  /** @type {{ url: string, ok: boolean, sw: boolean }[]} */
+  const engine = [];
+  context.on("response", (r) => { const u = new URL(r.url()); if (/formula-wasm-worker\.js$|sheet-formula\.wasm$/.test(u.pathname)) engine.push({ url: u.pathname + u.search, ok: r.ok(), sw: r.fromServiceWorker() }); });
   await page.reload({ waitUntil: "load" });
   await page.evaluate(() => { document.getElementById("heroSplash")?.remove(); return ensureXlsxLibs(false); });
 
@@ -552,10 +557,14 @@ async function runOffline() {
   ok("offline: IronCalc WASM w Workerze liczy LAMBDA=42 i REGEXEXTRACT=\"987\" bez sieci",
     byCol[1] === 42 && byCol[2] === "987" && offlineRes.activeBefore && !offlineRes.activeAfter,
     offlineRes);
+  const version = await page.evaluate(() => APP_BUILD_VERSION);
+  for (const file of ["/app/formula-wasm-worker.js", "/app/wasm/sheet-formula.wasm"]) {
+    const got = engine.filter((r) => r.url.startsWith(file));
+    ok(`offline: ${file} z pamięci Service Workera, z wersją w adresie`, got.length > 0 && got.every((r) => r.url === `${file}?v=${version}` && r.ok && r.sw), engine);
+  }
 
   await context.setOffline(false);
   await browser.close();
-  server.close();
   if (errors.length) failures.push("błędy strony/CSP: " + errors.join(" | "));
   if (failures.length) {
     console.error("❌ formula-1b-offline:\n  ✗ " + failures.join("\n  ✗ "));

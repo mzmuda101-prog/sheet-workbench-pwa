@@ -2,8 +2,11 @@
 // Buduje produkcyjny moduł rust/sheet-formula -> app/wasm/sheet-formula.wasm.
 // Usuwa zbędne metadane wasm-bindgen (__wasm_bindgen_unstable, __wbindgen_describe_*)
 // i uruchamia wasm-opt -Oz (jeśli dostępny) -> ~1 262 KB surowy / ~335 KB brotli.
+// IronCalc ma naszą małą poprawkę (polski przecinek w tekście): rust/sheet-formula/ironcalc-pl.patch nakładany na
+// oryginalne źródła 0.9.1. Skrypt rozpakowuje je za każdym razem od nowa, więc zmiany wprowadzaj w pliku .patch.
 // Uruchom: npm run build:wasm:formula
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +17,17 @@ const CRATE_DIR = path.join(ROOT, "rust", "sheet-formula");
 const OUT_DIR = path.join(ROOT, "app", "wasm");
 const OUT_WASM = path.join(OUT_DIR, "sheet-formula.wasm");
 
-const cargoBin = path.join(process.env.HOME || "", ".cargo", "bin");
+const IRONCALC = "ironcalc_base-0.9.1";
+const IRONCALC_SHA256 = "ecf55ea346dcda5e0f0034d8300dc2d40ffbcb64e7c4db23bfa1d8a0cf11c738"; // z rejestru crates.io
+
+const CARGO_HOME = process.env.CARGO_HOME || path.join(process.env.HOME || "", ".cargo");
+const cargoBin = path.join(CARGO_HOME, "bin");
 const baseEnv = {
   ...process.env,
   PATH: `${cargoBin}:/opt/homebrew/bin:${process.env.PATH || ""}`,
   CARGO_HTTP_MULTIPLEXING: "false",
+  // Komunikaty paniki niosą ścieżki źródeł: bez tego w pliku .wasm zostaje katalog domowy budującego
+  RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${CARGO_HOME}=/cargo`, `--remap-path-prefix=${ROOT}=/src`].filter(Boolean).join(" "),
 };
 
 function readUleb(buf, pos) {
@@ -108,6 +117,34 @@ function runCargo(args) {
     execFileSync("cargo", args, { stdio: "inherit", env: baseEnv });
   }
 }
+
+/** Oryginalne źródła IronCalc (z pamięci cargo albo z crates.io) z nałożoną poprawką. */
+async function preparePatchedIronCalc() {
+  const targetDir = path.join(CRATE_DIR, "target");
+  const cache = path.join(CARGO_HOME, "registry", "cache");
+  const cached = (fs.existsSync(cache) ? fs.readdirSync(cache) : [])
+    .map((registry) => path.join(cache, registry, `${IRONCALC}.crate`))
+    .find((file) => fs.existsSync(file));
+  const download = async () => {
+    const resp = await fetch(`https://static.crates.io/crates/ironcalc_base/${IRONCALC}.crate`);
+    if (!resp.ok) throw new Error(`${IRONCALC}: crates.io odpowiada ${resp.status}`);
+    return Buffer.from(await resp.arrayBuffer());
+  };
+  const crate = cached ? fs.readFileSync(cached) : await download();
+  if (crypto.createHash("sha256").update(crate).digest("hex") !== IRONCALC_SHA256) {
+    throw new Error(`${IRONCALC}: suma kontrolna źródeł się nie zgadza`);
+  }
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.rmSync(path.join(targetDir, IRONCALC), { recursive: true, force: true });
+  execFileSync("tar", ["-xzf", "-", "-C", targetDir], { input: crate, stdio: ["pipe", "inherit", "inherit"] });
+  execFileSync("patch", ["-p1", "-s", "-i", path.join(CRATE_DIR, "ironcalc-pl.patch")], {
+    cwd: path.join(targetDir, IRONCALC),
+    stdio: "inherit",
+  });
+}
+
+console.log("0) źródła IronCalc + ironcalc-pl.patch...");
+await preparePatchedIronCalc();
 
 console.log("1) cargo test (natywne testy rust/sheet-formula)...");
 runCargo(["test", "--manifest-path", path.join(CRATE_DIR, "Cargo.toml")]);

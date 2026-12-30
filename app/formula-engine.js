@@ -1941,59 +1941,6 @@
     if (!isDate) r = r.replace(/(\d),(?=\d{3})/g, "$1\u00a0").replace(/\./g, ","); // 1,234.5 → 1 234,5; „5.” z 0,## → „5,” (kropki z tekstu formatu to DOT)
     return r.replace(new RegExp(DOT, "g"), ".").replace(new RegExp(COMMA, "g"), ",");
   }
-  // Tłumaczy polski kod formatu TEKST() (rrrr, gg, przecinek dziesiętny, spacja tysięcy, polskie kolory)
-  // na równoważny kod angielski dla backendu bez locale PL (np. IronCalc w locale „en”).
-  function plTextFormatToEn(fmt) {
-    const s = String(fmt || "");
-    const bare = s.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "");
-    const dateFmt = /[dmrgs]|(^|[^0#?,])e(?![+-])|am\/pm|a\/p/i.test(bare.replace(/e[+-]/gi, ""));
-    const isPh = (ch) => ch === "0" || ch === "#" || ch === "?";
-    let out = "";
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === '"') {
-        const j = s.indexOf('"', i + 1);
-        const end = j < 0 ? s.length - 1 : j;
-        out += s.slice(i, end + 1);
-        i = end;
-        continue;
-      }
-      if (ch === "\\") { out += s.slice(i, i + 2); i++; continue; }
-      if (ch === "[") {
-        const j = s.indexOf("]", i);
-        const end = j < 0 ? s.length - 1 : j;
-        const body = s.slice(i + 1, end);
-        const lcid = /^\$[^-]*-([0-9a-f]+)$/i.exec(body);
-        if (lcid) {
-          const sym = body.slice(1, body.lastIndexOf("-"));
-          if (sym) out += `"${sym}"`;
-        } else {
-          const col = PL_COLORS[body.toLowerCase()];
-          out += col ? `[${col}]` : /^kolor\d+$/i.test(body) ? `[Color${body.slice(5)}]` : `[${body}]`;
-        }
-        i = end;
-        continue;
-      }
-      if (dateFmt) {
-        const lower = ch.toLowerCase();
-        if (lower === "r") { out += ch === "R" ? "Y" : "y"; continue; }
-        if (lower === "e" && s[i + 1] !== "+" && s[i + 1] !== "-") { out += "yyyy"; continue; }
-        if (lower === "g") { out += ch === "G" ? "H" : "h"; continue; }
-        out += ch;
-        continue;
-      }
-      if (ch === ",") { out += "."; continue; }
-      if (ch === " ") {
-        let k = i; while (k > 0 && s[k - 1] === " ") k--;
-        const prev = k > 0 ? s[k - 1] : "";
-        let n = i; while (n < s.length && s[n] === " ") n++;
-        const next = s[n] || "";
-        if (isPh(prev) && isPh(next)) { out += ","; continue; }
-      }
-      out += ch;
-    }
-    return out;
-  }
 
   FN.TEXT = (args, ctx) => {
     const v = scalar(args[0], ctx);
@@ -2909,7 +2856,7 @@
   }
 
   const api = {
-    makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow, plTextFormatToEn,
+    makeStructuredResolver, makeNameResolver, makeMatrixCache, setLocale, roundExcel, excelPow,
     parse, serialize, localize, shift, moveRefs, syntaxLang, evaluate, evaluateArray, isSpillFormula, refsOf, functionsOf, unboundFunctionsOf, isSupported, isKnownFunction, isEngineSupported, resultLooksLikeDate,
     tokenize, colToIndex, indexToCol, quoteSheet, Range, isRange, isErr, ERR, ERR_PL, UNSUPPORTED,
     jsDateToSerial, dateSerial, generalText, parseNumberText, PL_NAMES, EXCEL_ONLY_NAMES, isExcelFunction, isLikelyTypo, EN_FROM_PL, XLFN, JS_SUPPORTED_FUNCTIONS, IRONCALC_UNIMPL_FNS, CATALOG, ALL_FUNCTIONS, UI_FUNCTIONS, catalogEntry, functionCategory, makeCriterion, compare,

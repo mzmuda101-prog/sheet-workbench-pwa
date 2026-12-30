@@ -93,7 +93,9 @@
 
   function workerUrl() {
     const g = /** @type {any} */ (global);
-    const v = typeof g.APP_BUILD_VERSION === "string" && g.APP_BUILD_VERSION ? g.APP_BUILD_VERSION : "";
+    // `const` z core.js nie trafia na window, więc najpierw czytamy samą zmienną
+    const v = typeof APP_BUILD_VERSION === "string" && APP_BUILD_VERSION ? APP_BUILD_VERSION
+      : (typeof g.APP_BUILD_VERSION === "string" && g.APP_BUILD_VERSION ? g.APP_BUILD_VERSION : "");
     return v ? `app/formula-wasm-worker.js?v=${encodeURIComponent(v)}` : "app/formula-wasm-worker.js";
   }
 
@@ -180,7 +182,7 @@
 
     /**
      * Ładuje migawkę skoroszytu do Workera (tylko wartości z wybranych kolumn + formuły + nazwy + ukryte wiersze).
-     * @param {{ sheets: string[], names?: Array<{ name: string, formula: string, scope: number }>, cells?: Array<{ sheet: number, row: number, col: number, kind: string, value?: any }>, denseNumericRows?: Array<{ sheet: number, row: number, colStart: number, values: number[] }>, hiddenRows?: Array<{ sheet: number, row: number, hidden: boolean }>, tz?: string }} snapshot
+     * @param {{ sheets: string[], names?: Array<{ name: string, formula: string, scope: number }>, cells?: Array<{ sheet: number, row: number, col: number, kind: string, value?: any }>, denseNumericRows?: Array<{ sheet: number, row: number, colStart: number, values: number[] }>, hiddenRows?: Array<{ sheet: number, row: number, hidden: boolean }>, tz?: string, locale?: string }} snapshot
      */
     function loadWorkbook(snapshot) {
       const enc = new BatchEncoder(65536);
@@ -202,7 +204,7 @@
       const batch = enc.finish();
       const tz = snapshot.tz || (typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC") || "UTC";
       return post(
-        { op: "loadWorkbook", sheets: snapshot.sheets || ["Sheet1"], names: snapshot.names || [], batch, tz },
+        { op: "loadWorkbook", sheets: snapshot.sheets || ["Sheet1"], names: snapshot.names || [], batch, tz, locale: snapshot.locale },
         batch.byteLength ? [batch.buffer] : undefined,
       );
     }
