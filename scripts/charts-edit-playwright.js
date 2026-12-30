@@ -3,7 +3,7 @@
 // Co nie może się stać: edycja rusza inny wykres albo komórki; podgląd pokazuje co innego niż zapisany wykres; „Zapisz” bez zmian dokłada krok Cofnij;
 // Cofnij albo Ponów gubi wykres lub wcześniejszy wpis; formularz zostaje przy wykresie, którego już nie ma; po zmianie nazwy arkusza wykres czyta stary;
 // po usunięciu arkusza widać stare liczby, a Cofnij go nie przywraca; Raport bez wybranych wykresów różni się od dawnego; wykres w Raporcie
-// ma kolory ciemnego motywu, jest przecięty między stronami, wystaje poza kartkę albo wykonuje kod z komórki; coś nie mieści się na 390 px.
+// ma kolory ciemnego motywu, pokazuje wiersze spoza zakresu Raportu, sam się zaznacza w innym pliku o tej samej nazwie albo po usuniętym wykresie, jest przecięty między stronami, wystaje poza kartkę albo wykonuje kod z komórki; coś nie mieści się na 390 px.
 const pw = require("playwright");
 require("./evaluate-reply.cjs");
 const { autoAnswerAppDialogs } = require("./app-dialog-auto");
@@ -187,6 +187,14 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   ok("zaznaczanie komórek w trakcie edycji nie zmienia danych wykresu", (await page.inputValue("#chRange")) === "A3:B10", await page.inputValue("#chRange"));
   await tap("#chFollow");
   ok("„Użyj zaznaczenia” bierze zaznaczenie", (await page.inputValue("#chRange")) === "C4:C10", await page.inputValue("#chRange"));
+  await fill("#chRange", "A3:B10");
+  await page.evaluate(() => { window.__sel = swbRowOpsUi.target; swbRowOpsUi.target = () => ({ rows: [2, 9], c0: 0, c1: 1 }); });
+  await tap("#chFollow");
+  await page.evaluate(() => { swbRowOpsUi.target = window.__sel; });
+  await tap("#chAdd");
+  await cancel();
+  ok("„Użyj zaznaczenia” z tym samym zakresem: zapis nie rusza pliku", !diff(after, await parts()).length, diff(after, await parts()));
+  await edit(2);
   await fill("#chRange", "ala ma kota");
   ok("zły zakres: zdanie i nie da się zapisać", (await page.textContent("#chWhy")).startsWith("Nie rozumiem") && (await page.isDisabled("#chAdd")), await page.textContent("#chWhy"));
   await tap("#chCancel");
@@ -203,6 +211,17 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   const rich = await parts();
   ok("obok obrazka, notatki i tabeli: rusza się tylko wykres", Object.keys(raw).filter((k) => /drawings|media|comments|tables|charts/.test(k) && rich[k] !== raw[k]).join() === "xl/charts/chart1.xml" && rich["xl/charts/chart1.xml"].includes("Z Excela"), Object.keys(raw).filter((k) => rich[k] !== raw[k]));
   keep("wykresy-edycja-obok-obrazka", await save());
+  // wartości tylko na jednej z dwóch serii: podgląd zmiany tytułu ich nie dokłada
+  const LAB = '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>';
+  await load("jedna-seria.xlsx", await F.book({ tail: '<drawing r:id="rId1"/>', charts: [F.space(F.plot(F.bars("col", F.ser(0, "B", LAB) + F.ser(1, "C"), 1, 2) + F.axes(1, 2)))], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1)) }));
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card svg");
+  const onlyOne = await card(1);
+  await edit(1);
+  await fill("#chTitle", "Tytuł");
+  const draft = await plotOf();
+  await submit();
+  ok("wartości na jednej serii: podgląd i zapis zostawiają je tylko tam", [draft, await card(1)].every((x) => x.match(/<text/g).length === onlyOne.match(/<text/g).length), [draft, onlyOne]);
   await load("zlozone.xlsx", fixtures["złożone wykresy"]);
   await openPanel();
   await page.waitForSelector("#chList .ch-other");
@@ -257,11 +276,27 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await submit();
   ok("wykres bez danych da się naprawić zakresem", /<path|<circle/.test(await card(1)) && !Object.entries(await parts()).some(([k, v]) => /charts\/chart/.test(k) && v.includes("#REF!")), await cards());
 
+  // wykres na nazwie zdefiniowanej: po usunięciu arkusza też mówi o utracie danych
+  const named = await JSZip.loadAsync(await F.book({ tail: '<drawing r:id="rId1"/>', charts: [F.COLUMN.replace(/<c:val><c:numRef><c:f>[^<]*<\/c:f>/, '<c:val><c:numRef><c:f>plik.xlsx!Kwoty</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>111</c:v></c:pt><c:pt idx="1"><c:v>222</c:v></c:pt></c:numCache>')], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1)) }));
+  named.file("xl/workbook.xml", (await named.file("xl/workbook.xml").async("string")).replace("</sheets>", '</sheets><definedNames><definedName name="Kwoty">Drugi!$B$2:$B$5</definedName></definedNames>'));
+  await load("nazwa.xlsx", await named.generateAsync({ type: "nodebuffer" }));
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card svg");
+  const byName = await card(1);
+  await page.evaluate(() => swbSheetOpsUi.deleteSheet("Drugi"));
+  await page.waitForFunction(() => !workbook.SheetNames.includes("Drugi"));
+  await settle();
+  await toSheet("Dane");
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card");
+  await frames();
+  ok("nazwa zdefiniowana z usuniętego arkusza: zdanie zamiast dawnych liczb", !!byName && !(await card(1)) && (await page.textContent("#chList > li:nth-child(1)")).includes("zostały usunięte"), await page.textContent("#chList > li:nth-child(1)"));
+
   // ── 5. Raport ──
   await load("bez.xlsx", buffer);
   const report = async () => { await page.evaluate(() => { setSidebarOpen(false); return window.__report.open(); }); await page.waitForFunction(() => document.querySelector("#rpPage > *")); await page.waitForTimeout(300); };
   const closeReport = () => page.evaluate(() => window.__report.close());
-  const sheetText = () => page.evaluate(() => [...document.querySelectorAll("#rpPage > *")].map((x) => x.outerHTML).join("").replace(/\d{1,2}:\d\d(:\d\d)?/g, ""));
+  const sheetText = () => page.evaluate(() => [...document.querySelectorAll("#rpPage > *")].map((x) => x.outerHTML).join("").replace(/\d{1,2}:\d\d(:\d\d)?/g, "").replace(/ tabindex="0"/g, "")); // godzina oraz tabindex, który aplikacja dopisuje przyciskom chwilę później
   const content = async (open) => { if ((await page.isVisible("#rpSectionList")) !== open) await tap("#rpContentBtn"); };
   await report();
   const plain = await sheetText();
@@ -274,7 +309,7 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await add("pie", "A3:B10", "");
   await add("bar", "A3:D10", "Trzeci");
   await report();
-  ok("wykresy w arkuszu, ale niewybrane: ten sam Raport co bez nich", (await sheetText()).length === plain.length && !(await page.$(".rp-sheet-chart")), [(await sheetText()).length, plain.length]);
+  ok("wykresy w arkuszu, ale niewybrane: ten sam Raport co bez nich", (await sheetText()) === plain && !(await page.$(".rp-sheet-chart")), await sheetText().then((x) => { let i = 0; while (i < x.length && x[i] === plain[i]) i++; return [x.slice(i - 60, i + 80), plain.slice(i - 60, i + 80)]; }));
   await content(true);
   const picks = await page.$$eval("#rpChartPick label", (l) => l.map((x) => [x.textContent, Math.round(x.getBoundingClientRect().height)]));
   ok("„Zawartość”: lista wykresów z nazwami", picks.length === 3 && picks[0][0] === "Koszty <b> & „ł”" && picks.every((p) => p[1] >= (TOUCH ? 44 : 36)), picks);
@@ -310,6 +345,23 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
     return [before, document.querySelectorAll(".rp-sheet-chart").length, !!out];
   });
   ok("PDF tuż po otwarciu ma wybrane wykresy", early[0] === 0 && early[1] === 3 && early[2], early);
+  // skrót druku w tym samym czasie też czeka, a zamknięty w międzyczasie Raport się nie drukuje
+  const printed0 = await page.evaluate(async () => {
+    const real = window.print, seen = [];
+    window.print = () => { seen.push(document.querySelectorAll(".rp-sheet-chart").length); };
+    const press = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: !SWB_APPLE_KB, metaKey: SWB_APPLE_KB, bubbles: true, cancelable: true }));
+    const wait = () => new Promise((r) => setTimeout(r, 600));
+    window.__report.close(); window.__report.open();
+    const held = !press();
+    await wait();
+    window.__report.close(); window.__report.open();
+    window.__report.print();
+    window.__report.close(); window.__report.open();
+    await wait();
+    window.print = real;
+    return [held, seen];
+  });
+  ok("skrót druku tuż po otwarciu czeka na wykresy, a po zamknięciu nic się nie drukuje", printed0[0] && printed0[1].join() === "3", printed0);
   // PDF z przycisku i wydruk
   const pdf = await page.evaluate(async () => { const out = await window.__report.downloadPdf({ deliver: false }); const b = out?.bytes || out?.blob || out; const a = b instanceof Blob ? new Uint8Array(await b.arrayBuffer()) : b && new Uint8Array(b); window.__pdf = a && [...a]; return a ? [a.length, String.fromCharCode(...a.slice(0, 5)), window.__report.pageCount()] : [String(out), JSON.stringify(out)?.slice(0, 200)]; });
   if (process.env.SHOTS) require("fs").writeFileSync(`${process.env.SHOTS}/${ENGINE}-pobrany.pdf`, Buffer.from(await page.evaluate(() => window.__pdf || [])));
@@ -335,6 +387,50 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   ok("inny arkusz: bez cudzych wykresów", !(await page.$(".rp-sheet-chart")) && !(await page.textContent("#rpChartPick")), null);
   await closeReport();
   ok("Raport nie zmienia pliku", Object.keys(await parts()).filter((k) => /charts\/chart\d/.test(k)).length === 3, null);
+
+  // ── 6. wybór wykresów nie przechodzi na inny wykres ani inny plik; „pokaż ukryte” nie omija zakresu Raportu ──
+  const shown = () => page.evaluate(() => [document.querySelectorAll(".rp-sheet-chart").length, document.querySelectorAll("#rpChartPick input:checked").length]);
+  const single = (xml) => F.book({ tail: '<drawing r:id="rId1"/>', charts: [xml], draw: F.drawing("xdr:", F.frame("xdr:", 2, "rId1", 1)) });
+  await load("ten-sam.xlsx", await single(F.COLUMN.replace('plotVisOnly val="1"', 'plotVisOnly val="0"')));
+  await report();
+  await content(true);
+  await tap("#rpChartPick label:nth-child(1)");
+  await content(false);
+  const whole = await page.textContent(".rp-sheet-chart");
+  ok("wykres „pokaż ukryte” w całym Raporcie: wszystkie wiersze", /Sty.*Lut.*Mar.*Kwi/.test(whole), whole);
+  await closeReport();
+  await page.evaluate(() => { quickSearchEl.value = "Lut"; commitQuickSearch(); });
+  await settle();
+  await report();
+  await page.waitForSelector(".rp-sheet-chart");
+  const some = await page.textContent(".rp-sheet-chart");
+  ok("wykres „pokaż ukryte” w przefiltrowanym Raporcie: tylko jego wiersze", some.includes("Lut") && !/Sty|Mar|Kwi/.test(some), some);
+  await closeReport();
+  await page.evaluate(() => resetFiltersBtn.click());
+  await settle();
+  const fileNo = await page.evaluate(() => { setSidebarOpen(false); setDirtyState(false); return swbFileId; });
+  await page.setInputFiles("#fileInput", { name: "ten-sam.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await single(F.COLUMN) });
+  await page.waitForFunction((n) => swbFileId > n && !!document.querySelector('#dataTable tbody tr[data-row-key^="wide:"]'), fileNo);
+  await settled(page);
+  await page.evaluate(() => sheetEditUi.setMode("edit"));
+  await report();
+  await content(true);
+  ok("inny plik o tej samej nazwie: nic nie jest wybrane", (await shown()).join() === "0,0" && (await page.$$("#rpChartPick input")).length === 1, await shown());
+  await tap("#rpChartPick label:nth-child(1)");
+  ok("po zaznaczeniu wykres jest", (await shown()).join() === "1,1", await shown());
+  await content(false);
+  await closeReport();
+  await openPanel();
+  await page.waitForSelector("#chList .ch-card");
+  await tap("#chList > li:nth-child(1) .cf-trash");
+  await settle();
+  await add("col", "A1:C5", "Całkiem nowy");
+  const spot = await page.evaluate(() => document.querySelector("#chList > li").dataset.chart);
+  await report();
+  await content(true);
+  ok("nowy wykres po usuniętym (ta sama ścieżka): nie jest wybrany", spot === "xl/charts/chart1.xml" && (await shown()).join() === "0,0" && (await page.$$("#rpChartPick input")).length === 1, [spot, await shown()]);
+  await content(false);
+  await closeReport();
 
   errors.push(...await page.evaluate(() => window.__bledy));
   ok("bez błędów na stronie i czerwonych dymków", !errors.length, errors);

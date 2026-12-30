@@ -2177,9 +2177,15 @@ function rpRender() {
 }
 
 // ── Wykresy z arkusza ──
-// Te same, które pokazuje panel „Wykresy”, do wyboru w „Zawartości”. Wybór pamiętany dla arkusza na tę sesję, bez wpływu na długość raportu.
-/** @type {Map<string, Set<string>>} */
-const rpChartPicks = new Map();
+// Te same, które pokazuje panel „Wykresy”, do wyboru w „Zawartości”. Wybór pamiętany do zamknięcia pliku (swbFileId, bo nazwy plików się powtarzają), bez wpływu na długość raportu.
+/** @type {{ file: number, paths: Set<string> }} */
+let rpChartPicks = { file: -1, paths: new Set() };
+function rpPickedPaths() {
+  if (rpChartPicks.file !== swbFileId) rpChartPicks = { file: swbFileId, paths: new Set() };
+  return rpChartPicks.paths;
+}
+/** Nowy wykres dostaje pierwszą wolną ścieżkę, czasem po usuniętym: nie dziedziczy jego zaznaczenia. @param {string} path */
+function rpForgetChart(path) { rpPickedPaths().delete(path); }
 /** @type {(SwbChart | SwbChartOther)[]} */
 let rpCharts = [];
 let rpChartsFailed = false;
@@ -2201,10 +2207,16 @@ function rpLoadCharts() {
     else rpRenderChartPick();
   });
 }
+/** Wybrane wcześniej wykresy mogą się jeszcze czytać z pliku; false = Raport w tym czasie zamknięto albo otwarto na nowo. */
+async function rpWaitForCharts() {
+  const no = rpChartsNo;
+  await rpChartsReady;
+  return no === rpChartsNo;
+}
 /** @returns {SwbChart[]} */
 function rpPickedCharts() {
-  const picked = rpChartPicks.get(rpSheetId());
-  return picked ? /** @type {SwbChart[]} */ (rpCharts.filter((c) => !("other" in c) && picked.has(c.path || ""))) : [];
+  const picked = rpPickedPaths();
+  return /** @type {SwbChart[]} */ (rpCharts.filter((c) => !("other" in c) && picked.has(c.path || "")));
 }
 function rpChartBlock(c, d) {
   const name = swbChartsUi.nameOf(c);
@@ -2225,7 +2237,7 @@ function rpRenderChartPick() {
   box.classList.toggle("rp-chart-pick", rpCharts.length > 0 || rpChartsFailed);
   if (rpChartsFailed) { box.replaceChildren(rpEl("p", "rp-angle-info", t("chReadFail"))); return; }
   if (!rpCharts.length) { box.replaceChildren(); return; }
-  const picked = rpChartPicks.get(rpSheetId()) || new Set();
+  const picked = rpPickedPaths();
   const list = rpEl("div", "rp-section-list");
   list.setAttribute("role", "group");
   list.setAttribute("aria-label", t("rpSheetCharts"));
@@ -2239,7 +2251,6 @@ function rpRenderChartPick() {
     cb.checked = drawn && picked.has(path);
     cb.addEventListener("change", () => {
       if (cb.checked) picked.add(path); else picked.delete(path);
-      rpChartPicks.set(rpSheetId(), picked);
       rpRender();
       /** @type {HTMLElement | undefined} */ ([...box.querySelectorAll("input")].find((x) => x.value === path))?.focus({ preventScroll: true }); // lista powstała od nowa
     });
@@ -3787,8 +3798,11 @@ let rpOpenedForPrint = false;
 let rpPlainAgreed = false;
 const rpFromSecret = () => (rpIsOpen && rpSecret) || swbFilePassword !== null;
 window.addEventListener("keydown", async (e) => {
-  if (!swbMod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "p" || !rpFromSecret()) return;
+  if (!swbMod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "p") return;
+  const wait = rpIsOpen && !!rpChartsReady;
+  if (!wait && !rpFromSecret()) return;
   e.preventDefault();
+  if (wait) { if (!document.querySelector(".app-dialog")) printReport(); return; }
   if (document.querySelector(".app-dialog") || !(await swbConfirmPlainCopy(true))) return;
   rpPlainAgreed = true;
   window.print();
@@ -3807,7 +3821,7 @@ window.addEventListener("beforeprint", () => {
 });
 
 async function printReport() {
-  if (rpChartsReady) await rpChartsReady; // wybrane wcześniej wykresy mogą się jeszcze czytać z pliku
+  if (rpChartsReady && !(await rpWaitForCharts())) return;
   if (!rpIsOpen || !(await swbConfirmPlainCopy(rpSecret)) || !rpIsOpen) return; // z okna druku też zapisuje się PDF
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
@@ -3996,7 +4010,7 @@ async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})
 }
 
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
-  if (rpChartsReady) await rpChartsReady;
+  if (rpChartsReady && !(await rpWaitForCharts())) return null;
   if (!rpIsOpen || rpBusy) return null;
   if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
     const how = await appDialog({
