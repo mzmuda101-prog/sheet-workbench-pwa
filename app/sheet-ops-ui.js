@@ -8,9 +8,9 @@
 //
 // Jak: bieżące poprawki trafiają najpierw do pliku w pamięci (ten sam ZIP-patch co przy zapisie),
 // potem operacja na pliku i ponowne wczytanie skoroszytu — bez okna „porzucić zmiany?” i bez
-// wpisu w „Ostatnio otwierane”. Plik zostaje niezapisany (Zapisz jak zawsze). Jak w Excelu
-// operacji na arkuszach nie da się cofnąć — historia Cofnij zaczyna się od nowa. Wstawianie i usuwanie
-// wierszy i kolumn (row-ops-ui.js) historię zachowuje: patrz fileState.
+// wpisu w „Ostatnio otwierane”. Plik zostaje niezapisany (Zapisz jak zawsze). Dodania i zmiany nazwy
+// arkusza, jak w Excelu, nie da się cofnąć — historia Cofnij zaczyna się od nowa. Usunięcie arkusza oraz wstawianie
+// i usuwanie wierszy i kolumn (row-ops-ui.js) historię zachowuje: patrz fileState.
 
 // Zapamiętane PRZED owinięciem przez drafts/recent-files/session-resume (DOMContentLoaded):
 // ponowne wczytanie po operacji na arkuszu to ten sam plik, nie „otwarcie innego”.
@@ -270,6 +270,7 @@ const swbSheetOpsUi = (() => {
       const target = await op(zip);
       const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
       const view = swbViews.get(opts.renamed || target);
+      const goneView = opts.gone ? swbViews.get(opts.gone) : null;
       const ops = opts.shift || [];
       undoCloseStep();
       const anon = swbAnonPendingCleanup?.file === swbFileId || undoStack.some((s) => s.workbook === workbook && "anonCleanup" in s);
@@ -280,7 +281,8 @@ const swbSheetOpsUi = (() => {
       redoStack = [];
       for (const s of undoStack) s.workbook = workbook; // nowy obiekt skoroszytu po wczytaniu
       if (opts.undo) undoStack.push({ file: true, workbook, sheet: target, changes: [], label: opts.undo, state, undoKey: opts.undoKey, redoKey: opts.redoKey,
-        shift: swbShiftInverse(ops), sel: opts.sel, stay: opts.stay, view, seen: view && swbViews.get(target) });
+        shift: swbShiftInverse(ops), sel: opts.sel, stay: opts.stay, view, seen: view && swbViews.get(target),
+        ...(opts.gone ? { gone: opts.gone, sheet: opts.gone, leave: target, view: goneView } : {}) });
       trimFileSteps();
       if (typeof updateUndoButtons === "function") updateUndoButtons();
       toastDone(okMessage(target), "success", opts.toast ? opts.toast(target) : null);
@@ -303,14 +305,16 @@ const swbSheetOpsUi = (() => {
   function fileStep(step) {
     // Widok nieruszony od operacji → wraca dokładnie ten sprzed niej (także filtr usuniętej kolumny);
     // zmieniony w międzyczasie → zostaje bieżący, przesunięty razem z wierszami i kolumnami.
-    const now = swbViews.get(step.sheet);
-    const keep = !now ? null : swbViewSame(now, step.seen) ? { view: step.view, ops: [] } : { view: now, ops: step.shift };
+    // Usunięty arkusz (gone): Cofnij otwiera go z jego widokiem, Ponów wraca na sąsiada, z którego widokiem nic się nie działo.
+    const now = swbViews.get(step.gone ? step.leave : step.sheet);
+    const keep = step.gone ? step.view && { view: step.view, ops: [] } : !now ? null : swbViewSame(now, step.seen) ? { view: step.view, ops: [] } : { view: now, ops: step.shift };
     // „Zmienione wiersze” wracają z Cofnij także po wyłączeniu (ustalone w recenzji PR #59)
     const changed = step.view && step.view.vs.filter && step.view.vs.filter.changed;
     if (keep && changed && !(keep.view.vs.filter && keep.view.vs.filter.changed)) {
       keep.view = { ...keep.view, vs: { ...keep.view.vs, filter: { ...keep.view.vs.filter, changed } } };
     }
-    const inverse = { ...step, state: fileState(), shift: swbShiftInverse(step.shift), view: now, seen: null };
+    const inverse = { ...step, state: fileState(), shift: swbShiftInverse(step.shift), view: now, seen: null,
+      ...(step.gone ? { sheet: step.leave, leave: step.sheet, view: step.leave === step.gone ? now : null } : {}) };
     const saved = [swbStructureDirty, hasUnsavedChanges]; // undoRedo zaraz po nas ustawi „niezapisane”
     busy = true;
     setLoading(true, t("loadingFile"), { mode: "file" });
@@ -385,7 +389,8 @@ const swbSheetOpsUi = (() => {
     const hasData = ws && Object.keys(ws).some((k) => k[0] !== "!" && (typeof isMeaningfulSheetCell !== "function" || isMeaningfulSheetCell(ws[k])));
     if (hasData && !(await appConfirm(t("sheetDeleteMsg"), { title: t("sheetDeleteTitle", { name }), okLabel: t("sheetDeleteOk"), danger: true }))) return false;
     if (file !== swbFileId) return false;
-    return apply((zip) => swbSheetOps.deleteSheet(zip, { name }), () => t("sheetDeleted", { name }));
+    return apply((zip) => swbSheetOps.deleteSheet(zip, { name }), () => t("sheetDeleted", { name }),
+      { undo: name, gone: name, undoKey: "sheetDeleteUndone", redoKey: "sheetDeleteRedone", toast: () => swbRowOpsUi.undoToast() });
   }
 
   // „Ustaw jako arkusz startowy” (Mateusz 2026-11-20): Excel otworzy plik na tym arkuszu (po zapisaniu).
