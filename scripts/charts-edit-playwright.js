@@ -302,6 +302,14 @@ const second = `<sheetData><row r="1">${txt("A1", "Kod")}${txt("B1", "Ile")}</ro
   await shot("raport-ciemny");
   await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 
+  // „Pobierz PDF” zaraz po otwarciu Raportu, gdy wykresy jeszcze się czytają: czeka na nie; później rusza od razu
+  const early = await page.evaluate(async () => {
+    window.__report.close(); window.__report.open();
+    const before = document.querySelectorAll(".rp-sheet-chart").length;
+    const out = await window.__report.downloadPdf({ deliver: false });
+    return [before, document.querySelectorAll(".rp-sheet-chart").length, !!out];
+  });
+  ok("PDF tuż po otwarciu ma wybrane wykresy", early[0] === 0 && early[1] === 3 && early[2], early);
   // PDF z przycisku i wydruk
   const pdf = await page.evaluate(async () => { const out = await window.__report.downloadPdf({ deliver: false }); const b = out?.bytes || out?.blob || out; const a = b instanceof Blob ? new Uint8Array(await b.arrayBuffer()) : b && new Uint8Array(b); window.__pdf = a && [...a]; return a ? [a.length, String.fromCharCode(...a.slice(0, 5)), window.__report.pageCount()] : [String(out), JSON.stringify(out)?.slice(0, 200)]; });
   if (process.env.SHOTS) require("fs").writeFileSync(`${process.env.SHOTS}/${ENGINE}-pobrany.pdf`, Buffer.from(await page.evaluate(() => window.__pdf || [])));

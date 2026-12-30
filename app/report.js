@@ -2184,14 +2184,17 @@ const rpChartPicks = new Map();
 let rpCharts = [];
 let rpChartsFailed = false;
 let rpChartsNo = 0;
-let rpChartsReady = Promise.resolve();
+/** @type {Promise<void> | null} */
+let rpChartsReady = null; // null = nic się nie czyta: druk i PDF ruszają od razu, w tym samym stuknięciu
 function rpLoadCharts() {
   const no = ++rpChartsNo;
   rpCharts = [];
   rpChartsFailed = false;
+  rpChartsReady = null;
   if (rpMode === "table") return;
   rpChartsReady = swbChartsUi.list().then((list) => list, (err) => { log(`Raport: nie udało się odczytać wykresów (${err?.message || err})`, "error"); return null; }).then((list) => {
     if (no !== rpChartsNo || !rpIsOpen) return;
+    rpChartsReady = null;
     rpChartsFailed = !list;
     rpCharts = list || [];
     if (rpPickedCharts().length) rpRender();
@@ -3804,7 +3807,7 @@ window.addEventListener("beforeprint", () => {
 });
 
 async function printReport() {
-  await rpChartsReady; // wybrane wcześniej wykresy mogą się jeszcze czytać z pliku
+  if (rpChartsReady) await rpChartsReady; // wybrane wcześniej wykresy mogą się jeszcze czytać z pliku
   if (!rpIsOpen || !(await swbConfirmPlainCopy(rpSecret)) || !rpIsOpen) return; // z okna druku też zapisuje się PDF
   // Klasa zostaje aż do „afterprint” albo zamknięcia raportu. NIE zdejmujemy jej zaraz po
   // print(): na iPadzie print() wraca natychmiast, a stronę do druku bierze CHWILĘ później —
@@ -3993,7 +3996,7 @@ async function rpDeliverFile(blob, fileName, { label } = /** @type {any} */ ({})
 }
 
 async function rpDownloadPdf({ deliver = true, intent = "save" } = {}) {
-  await rpChartsReady;
+  if (rpChartsReady) await rpChartsReady;
   if (!rpIsOpen || rpBusy) return null;
   if (deliver && rpPageCount > (rpIsIos() ? RP_PDF_ASK_PAGES_IOS : RP_PDF_ASK_PAGES)) {
     const how = await appDialog({
