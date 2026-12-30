@@ -8,6 +8,11 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.21", pl: [
+    "Przykładowy plik pokazuje też wykres: w arkuszu „Podsumowanie” są zamknięte cykle według osoby. Zobaczysz go w panelu „Wykresy” (karta „Wstaw” → „Wykres”).",
+  ], en: [
+    "The sample file now has a chart: closed cycles per person on the “Podsumowanie” sheet. Open it in the “Charts” panel (“Insert” tab → “Chart”).",
+  ] },
   { v: "v1.17.20", pl: [
     "Wykresy da się edytować: ołówek przy wykresie w panelu „Wykresy” zmienia zakres danych, rodzaj, tytuł, tytuły osi, legendę i wartości na wykresie. Widać to od razu, a Cofnij wraca do poprzedniego.",
     "Raport i PDF mogą mieć wykresy z arkusza: zaznacz je w „Zawartości” Raportu.",

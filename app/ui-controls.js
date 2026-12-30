@@ -1594,7 +1594,7 @@ async function buildSampleWorkbookArrayBuffer() {
   // Notatki (Excel: Recenzja → Notatki) — trójkącik w rogu komórki, dymek, @notatka w szukaniu.
   const lenRange = (c) => `${colName(blockCol(c, 3))}${FIRST}:${colName(blockCol(c, 3))}${LAST}`;
   note(`${colName(blockCol(0, 3))}${HEADER_ROW}`, "Liczone formułą: „do” minus „od” (w dniach). Puste, dopóki cykl nie ma obu dat.");
-  note(`C${HEADER_ROW}`, "Wybór z listy: Zamknięte / W trakcie / Nie zaczęte. Kolor nadaje formatowanie warunkowe.");
+  note(`C${HEADER_ROW}`, "Wybór z listy: Zamknięte / W trakcie / Nie zaczęte. Kolory nadają reguły: zobaczysz je i zmienisz w „Narzędzia główne” → „Reguły kolorów”.");
   if (longestOpen.row) note(`${colName(longestOpen.col)}${longestOpen.row}`, `Rozpoczęte ${longestOpen.days} dni temu i dalej w toku — przypomnieć.`);
   if (firstOrphanRow) note(`C${firstOrphanRow}`, "Jest data zakończenia, brakuje daty rozpoczęcia — uzupełnić.");
 
@@ -1648,7 +1648,10 @@ async function buildSampleWorkbookArrayBuffer() {
   summaryRows.push([]);
   summaryRows.push([{ s: "Stan na", st: ST.bold }, { f: "TODAY()", n: serial(today), st: ST.dateBold }]);
   summaryRows.push([{ s: "Zadań w toku", st: ST.bold }, { f: `COUNTIF('${SHEET}'!$C$${FIRST}:$C$${LAST},"W trakcie")`, n: openTotal, st: ST.int }]);
-  const summaryNotes = { [`F1`]: { text: "Ile zamkniętych cykli z całego obiegu przypada na tę osobę.", author: NOTE_AUTHOR } };
+  const summaryNotes = {
+    F1: { text: "Ile zamkniętych cykli z całego obiegu przypada na tę osobę.", author: NOTE_AUTHOR },
+    C1: { text: "Te liczby pokazuje wykres obok. Karta „Wstaw” → „Wykres” otwiera panel „Wykresy”, gdzie ołówek zmienia zakres danych, rodzaj i tytuł, a Raport potrafi dołączyć wykres do PDF.", author: NOTE_AUTHOR },
+  };
 
   // Arkusz „Zespół” (2026-11-13): to, co aplikacja liczy jak Excel 365 — tabela Excela z kolumnami
   // obliczeniowymi (TEKST po polsku, DZIŚ, LICZ.JEŻELI do „Obiegu zadań”), komórka „Szukaj” z
@@ -1851,6 +1854,12 @@ async function buildSampleWorkbookArrayBuffer() {
     zip.file(`xl/comments${n}.xml`, patchCommentsXml(null, list).xml);
     zip.file(`xl/drawings/vmlDrawing${n}.vml`, patchVmlXml(null, list, null, n).xml);
   });
+  // Wykres w „Podsumowaniu” tym samym kodem, którym aplikacja wstawia wykresy (charts-file.js).
+  const chartCol = (/** @type {string} */ col, /** @type {(string | number)[]} */ pts) => ({ f: `${SUMMARY}!$${col}$2:$${col}$${TOTAL - 1}`, pts });
+  await swbChartsFile.apply(zip, { sheet: SUMMARY, add: {
+    kind: "col", stack: "", title: { text: "Zamknięte cykle według osoby" }, legend: false, lang: "pl", fromCol: 7, fromRow: 0,
+    series: [{ name: { f: `${SUMMARY}!$C$1`, pts: ["Zamknięte"] }, cat: chartCol("A", people), val: chartCol("C", people.map((p) => personSum(p).closed)), line: false }],
+  } });
   return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
 }
 
