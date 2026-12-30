@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.17.18";
+const CACHE_VERSION = "v1.17.19";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -10,6 +10,8 @@ const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
 const ASSET_V = CACHE_VERSION;
 // plik z menu „Udostępnij” (Android) czeka tu, aż strona go odbierze (app/launch-files.js)
 const SHARE_CACHE = "excel-wb-share";
+// Pobrany asystent AI (~1,5 GB) = CACHE_KEY w app/local-ai.js; usuwa go tylko użytkownik („Usuń pobrany model”).
+const LOCAL_AI_MODEL_CACHE = "local-ai-models-v1";
 // Po tylu ms bez odpowiedzi sieci start idzie z cache (patrz handler nawigacji).
 const NAVIGATION_TIMEOUT_MS = 3000;
 
@@ -210,7 +212,7 @@ self.addEventListener("activate", (/** @type {any} */ event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== APP_CACHE && key !== HEAVY_CACHE && key !== RUNTIME_CACHE && key !== SHARE_CACHE)
+          .filter((key) => key !== APP_CACHE && key !== HEAVY_CACHE && key !== RUNTIME_CACHE && key !== SHARE_CACHE && key !== LOCAL_AI_MODEL_CACHE)
           .map((key) => caches.delete(key))
       )
     )

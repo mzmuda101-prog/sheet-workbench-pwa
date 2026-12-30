@@ -12,7 +12,7 @@
 const TRANSFORMERS_URL = new URL("../lib/transformers/transformers.min.mjs?v=4.3.1", import.meta.url).href;
 const ORT_WASM_PATHS = {
   mjs: new URL("../lib/transformers/ort-wasm-simd-threaded.asyncify.mjs?v=4.3.1", import.meta.url).href,
-  wasm: new URL("../lib/transformers/ort-wasm-simd-threaded.asyncify.wasm", import.meta.url).href,
+  wasm: new URL("../lib/transformers/ort-wasm-simd-threaded.asyncify.wasm?v=4.3.1", import.meta.url).href,
 };
 
 let lib = null;
@@ -30,13 +30,14 @@ async function loadLib(cacheKey) {
   return lib;
 }
 
+// cached = komplet plików modelu; stored = cokolwiek w cache, także po przerwanym pobraniu (to też da się usunąć)
 async function cacheStatus({ cacheKey, id, files }) {
   try {
-    if (!self.caches) return false;
+    if (!self.caches) return { cached: false, stored: false };
     const urls = (await (await caches.open(cacheKey)).keys()).map((r) => r.url);
-    return files.every((f) => urls.some((u) => u.includes(id) && u.endsWith("/" + f)));
+    return { cached: files.every((f) => urls.some((u) => u.includes(id) && u.endsWith("/" + f))), stored: urls.length > 0 };
   } catch {
-    return false;
+    return { cached: false, stored: false };
   }
 }
 
@@ -136,7 +137,7 @@ self.addEventListener("unhandledrejection", (e) => {
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === "cache-status") {
-      post("cache-status", { model: data.model, cached: await cacheStatus(data) });
+      post("cache-status", { model: data.model, ...(await cacheStatus(data)) });
     } else if (data.type === "load") {
       await load(data);
     } else if (data.type === "generate") {

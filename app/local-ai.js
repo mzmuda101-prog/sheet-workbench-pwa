@@ -98,6 +98,7 @@ const LocalAI = (() => {
     gpu: null, // { ok, f16 }
     chrome: null, // "available" | "downloadable" | "downloading" | "unavailable" | null
     cached: {},
+    stored: false, // w cache jest cokolwiek, także niedokończone pobranie: „Usuń pobrany model” ma działać
   };
   let prefs = { choice: "" };
   try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PREF_KEY) || "{}") }; } catch {}
@@ -164,6 +165,7 @@ const LocalAI = (() => {
   function onWorker(data) {
     if (data.type === "progress") {
       state.progress = { loaded: data.loaded, total: data.total };
+      state.stored = true;
       state.phase = "download";
       emit();
     } else if (data.type === "phase") {
@@ -175,11 +177,13 @@ const LocalAI = (() => {
       state.phase = "";
       state.progress = null;
       state.cached[currentChoice()] = true;
+      state.stored = true;
       loadWaiters.forEach((w) => w.resolve(true));
       loadWaiters = [];
       emit();
     } else if (data.type === "cache-status") {
       state.cached[data.model] = !!data.cached;
+      state.stored = !!data.stored;
       emit();
     } else if (data.type === "partial") {
       pending.get(data.id)?.onPartial?.(data.text);
@@ -195,6 +199,7 @@ const LocalAI = (() => {
       state.status = "off";
       state.backend = null;
       state.cached = {};
+      state.stored = false;
       asleep = false;
       asleepChoice = "";
       worker?.terminate();
@@ -220,8 +225,8 @@ const LocalAI = (() => {
     emit();
   }
 
+  // także bez WebGPU: pobrany wcześniej model ma się dać usunąć
   function refreshCache() {
-    if (!state.gpu?.ok) return;
     for (const [key, m] of Object.entries(MODELS)) {
       ensureWorker().postMessage({ type: "cache-status", model: key, cacheKey: CACHE_KEY, id: m.id, files: m.files[dtype()] });
     }
@@ -513,7 +518,7 @@ const LocalAI = (() => {
     releaseBtn.addEventListener("click", release);
     const removeBtn = el("button", "lai-btn", tx("remove"));
     removeBtn.type = "button";
-    removeBtn.disabled = busy || !Object.values(state.cached).some(Boolean);
+    removeBtn.disabled = busy || (!state.stored && !Object.values(state.cached).some(Boolean));
     removeBtn.addEventListener("click", () => {
       release();
       removeModel();

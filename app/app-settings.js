@@ -8,6 +8,13 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.19", pl: [
+    "Pobrany model Asystenta AI zostaje na urządzeniu po aktualizacji aplikacji, więc nie trzeba pobierać go od nowa.",
+    "„Usuń pobrany model” działa też po przerwanym pobieraniu i w przeglądarce, która nie uruchomi modelu.",
+  ], en: [
+    "The downloaded AI assistant model now stays on your device after an app update, so you don't have to download it again.",
+    "“Delete downloaded model” now also works after an interrupted download and in a browser that can't run the model.",
+  ] },
   { v: "v1.17.18", pl: [
     "W plikach z rzadszymi funkcjami, np. LET albo XIRR, liczby połączone z tekstem mają polski przecinek („Kwota: 1,125”), a tekst „1,125” liczy się jako 1,125, a nie 1125.",
     "TEKST() w takich plikach zaokrągla i pokazuje kwoty, daty i godziny jak polski Excel, także wewnątrz LET.",
