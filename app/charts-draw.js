@@ -8,7 +8,8 @@
 const swbChartsDraw = (() => {
   /** @typedef {{ kind: string, num: number, text: string, z?: string }} Cell kind: n liczba, d data, s tekst, b PRAWDA/FAŁSZ, e błąd */
   /** @typedef {{ sheet: string, r1: number, c1: number, r2: number, c2: number, runs?: [number, number][] }} Area runs: tylko te kawałki wierszy, gdy wybrane nie stoją w pliku obok siebie */
-  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string, sheet: string) => string | null }} Book */
+  /** @typedef {{ cell: (sheet: string, r: number, c: number) => Cell | null, size: (sheet: string) => { rows: number, cols: number } | null, hidden: (sheet: string, r: number, c: number) => boolean, name: (name: string, sheet: string) => string | null, dropped?: (sheet: string, r: number) => boolean }} Book dropped: wiersz spoza zakresu Raportu, pomijany także w wykresie „pokaż ukryte” */
+  /** @typedef {(sheet: string, r: number, c: number) => boolean} Skip */
   /** @typedef {{ name: string, vals: (number | string | null)[], texts: (string | null)[], xs: (number | null)[], src: SwbChartSeries }} Line */
   /** @typedef {{ chart: SwbChart, cats: string[], ordinal: boolean, series: Line[], fmt: string, xFmt: string, catTitle: string, valTitle: string, lost: number }} Model lost: ile serii wskazywało usunięty arkusz */
   /** @typedef {{ width: number, height: number, theme: Record<string, string>, surface: string, ink: string, muted: string, grid: string, dark: boolean, num?: (v: number, fmt: string) => string, measure?: (text: string) => number, seriesName?: (i: number) => string, units?: string[], gray?: boolean, font?: string }} Opts */
@@ -73,14 +74,19 @@ const swbChartsDraw = (() => {
   // ── wartości ─────────────────────────────────────────────────────────────────
   /** @param {Cell | null} x @returns {number | string | null} */
   const plotted = (x) => (!x ? null : x.kind === "e" ? (x.text === "#N/A" || x.text === "#N/D" ? "#N/A" : 0) : x.num);
-  /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @returns {(Cell | null)[] | null} */
-  function cellsOf(src, book, visibleOnly) {
-    if (src.f && /#REF!/.test(src.f)) return []; // arkusz albo komórki usunięte: dawne liczby z pliku byłyby nieprawdą
-    let areas = parseRef(src.f);
-    if (!areas && src.f) { // nazwa: ta sama może w innym arkuszu znaczyć inny zakres
-      const m = /^=?(?:(?:'((?:[^']|'')+)'|([^!]*))!)?(.+)$/.exec(src.f);
-      areas = m && parseRef(book.name(m[3], m[1]?.replace(/''/g, "'") ?? m[2] ?? ""));
-    }
+  /** Na co wskazuje nazwa z formuły; ta sama może w innym arkuszu znaczyć inny zakres. @param {string} f @param {Book} book */
+  function named(f, book) {
+    const m = parseRef(f) ? null : /^=?(?:(?:'((?:[^']|'')+)'|([^!]*))!)?(.+)$/.exec(f);
+    return m && book.name(m[3], m[1]?.replace(/''/g, "'") ?? m[2] ?? "");
+  }
+  /** #REF! poza apostrofami, bo w nich może to być nazwa arkusza. @param {string} f */
+  const hasRef = (f) => f.replace(/'(?:[^']|'')*'/g, "").includes("#REF!");
+  /** Czy arkusz albo komórki źródła usunięto, wprost albo pod nazwą. @param {string | null | undefined} f @param {Book} book */
+  const isLost = (f, book) => !!f && (hasRef(f) || hasRef(named(f, book) || ""));
+  /** Komórki źródła, po kolei. @param {SwbChartSource} src @param {Book} book @param {Skip} [skip] @returns {(Cell | null)[] | null} */
+  function cellsOf(src, book, skip) {
+    if (isLost(src.f, book)) return []; // dawne liczby z pliku byłyby nieprawdą
+    const areas = parseRef(src.f) || (src.f ? parseRef(named(src.f, book)) : null);
     if (!areas) return null;
     /** @type {(Cell | null)[]} */
     const out = [];
@@ -88,12 +94,12 @@ const swbChartsDraw = (() => {
       const size = book.size(a.sheet);
       if (!size) return null;
       const r2 = Math.min(a.r2, size.rows - 1), c2 = Math.min(a.c2, size.cols - 1); // zakres bywa zapisany „z zapasem”, prawie do końca arkusza
-      for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) if (!visibleOnly || !book.hidden(a.sheet, r, c)) out.push(book.cell(a.sheet, r, c));
+      for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) if (!skip?.(a.sheet, r, c)) out.push(book.cell(a.sheet, r, c));
     }
     return out;
   }
-  /** Etykiety kilkupoziomowe (kilka kolumn albo wierszy): „2026 · Sty”. @param {SwbChartSource} src @param {Book} book @param {boolean} visibleOnly @param {number} count */
-  function labelsOf(src, book, visibleOnly, count) {
+  /** Etykiety kilkupoziomowe (kilka kolumn albo wierszy): „2026 · Sty”. @param {SwbChartSource} src @param {Book} book @param {Skip} skip @param {number} count */
+  function labelsOf(src, book, skip, count) {
     const areas = parseRef(src.f);
     const a = areas && areas.length === 1 ? areas[0] : null, size = a && book.size(a.sheet);
     if (!a || !size) return null;
@@ -104,7 +110,7 @@ const swbChartsDraw = (() => {
     const out = [];
     const last = new Array(down ? wide : tall).fill("");
     for (let i = 0; i < (down ? tall : wide); i++) {
-      if (visibleOnly && book.hidden(a.sheet, down ? a.r1 + i : a.r1, down ? a.c1 : a.c1 + i)) continue;
+      if (skip(a.sheet, down ? a.r1 + i : a.r1, down ? a.c1 : a.c1 + i)) continue;
       const text = last.map((prev, k) => (last[k] = book.cell(a.sheet, a.r1 + (down ? i : k), a.c1 + (down ? k : i))?.text || prev)).filter(Boolean).join(" · ");
       out.push({ kind: "s", num: 0, text });
     }
@@ -113,13 +119,15 @@ const swbChartsDraw = (() => {
   /** Bieżące wartości wykresu. Czego nie da się odczytać z komórek (inny plik), to z zapisanych w wykresie. @param {SwbChart} chart @param {Book} book @returns {Model} */
   function resolve(chart, book) {
     const only = chart.visibleOnly !== false;
+    /** @type {Skip} */
+    const skip = (sheet, r, c) => (only && book.hidden(sheet, r, c)) || !!book.dropped?.(sheet, r);
     let fmt = "", xFmt = "";
     const cache = new Map(); // wszystkie serie mają zwykle te same etykiety
     /** @param {SwbChartSource | null} src @param {number} [count] */
     const read = (src, count = 0) => {
       if (!src) return null;
       const key = `${src.f}|${count}`;
-      if (!src.f || !cache.has(key)) cache.set(key, (count && labelsOf(src, book, only, count)) || cellsOf(src, book, only) || src.pts.map((p) => (p == null ? null : typeof p === "number" ? { kind: "n", num: p, text: "", z: src.fmt } : p[0] === "#" ? { kind: "e", num: 0, text: p } : { kind: "s", num: 0, text: p })));
+      if (!src.f || !cache.has(key)) cache.set(key, (count && labelsOf(src, book, skip, count)) || cellsOf(src, book, skip) || src.pts.map((p) => (p == null ? null : typeof p === "number" ? { kind: "n", num: p, text: "", z: src.fmt } : p[0] === "#" ? { kind: "e", num: 0, text: p } : { kind: "s", num: 0, text: p })));
       return /** @type {(Cell | null)[]} */ (cache.get(key));
     };
     /** @type {(Cell | null)[]} */
@@ -138,9 +146,9 @@ const swbChartsDraw = (() => {
       };
     }).filter((s) => s.vals.length); // cała seria w ukrytej kolumnie znika, jak w Excelu
     const count = Math.max(0, ...series.map((s) => s.vals.length));
-    const axisTitle = (/** @type {SwbChart["title"] | undefined} */ x) => (x?.f && cellsOf({ f: x.f, pts: [] }, book, false)?.[0]?.text) || x?.text || "";
+    const axisTitle = (/** @type {SwbChart["title"] | undefined} */ x) => (x?.f && cellsOf({ f: x.f, pts: [] }, book)?.[0]?.text) || x?.text || "";
     return {
-      catTitle: axisTitle(chart.catTitle), valTitle: axisTitle(chart.valTitle), lost: chart.series.filter((x) => /#REF!/.test(x.val.f || "")).length,
+      catTitle: axisTitle(chart.catTitle), valTitle: axisTitle(chart.valTitle), lost: chart.series.filter((x) => isLost(x.val.f, book)).length,
       chart, series, fmt: chart.axisFmt && chart.axisFmt !== "General" ? chart.axisFmt : fmt, xFmt,
       cats: Array.from({ length: count }, (_, i) => labels[i]?.text || (labels[i]?.kind === "n" ? String(labels[i]?.num) : labels.length ? "" : String(i + 1))),
       ordinal: !labels.length || labels.every((x) => !x || x.kind === "n" || x.kind === "d"),
@@ -412,7 +420,7 @@ const swbChartsDraw = (() => {
           const mid = a - (v / sum) * Math.PI, fill = colorAt(0, i);
           const pct = labelled ? cut(valueText(0, i), R * 0.8) : `${Math.round(shares[i] * 100)}%`;
           const at = shares[i] > 0.99 ? [cx, cy] : [cx + R * 0.68 * Math.sin(mid), cy - R * 0.68 * Math.cos(mid)];
-          out.push(`<text x="${px(at[0])}" y="${px(at[1] + 4)}" text-anchor="middle" fill="${onFill(fill)}" font-size="${FONT}" font-weight="600">${pct}</text>`);
+          out.push(`<text x="${px(at[0])}" y="${px(at[1] + 4)}" text-anchor="middle" fill="${onFill(fill)}" font-size="${FONT}" font-weight="600">${esc(pct)}</text>`);
         }
         from = a;
       });
@@ -632,7 +640,7 @@ const swbChartsDraw = (() => {
     }
   }
 
-  return { parseRef, parseArea, areaText, areaOf, suggest, resolve, draw, scale };
+  return { parseRef, parseArea, areaText, areaOf, suggest, isLost, resolve, draw, scale };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = swbChartsDraw;

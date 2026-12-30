@@ -156,7 +156,8 @@ const swbSheetOps = (() => {
       const at = /^((?:'?)\[[^\]]*\])([\s\S]*?)('?![^!]*)$/.exec(decodeXml(body));
       const act = at && map(at[2].replace(/''/g, "'"));
       return act && act.name != null ? `${a}${escText(at[1] + (at[1][0] === "'" ? act.name.replace(/'/g, "''") : act.name) + at[3])}${b}` : m;
-    }).replace(/(<((?:[\w-]+:)?)(num|str|multiLvlStr)Ref\b[^>]*>\s*<\2f>[^<]*#REF![^<]*<\/\2f>\s*)<\2\3Cache\b[^>]*>[\s\S]*?<\/\2\3Cache>/g, (m, head, p, kind) => {
+    }).replace(/(<((?:[\w-]+:)?)(num|str|multiLvlStr)Ref\b[^>]*>\s*<\2f>([^<]*#REF![^<]*)<\/\2f>\s*)<\2\3Cache\b[^>]*>[\s\S]*?<\/\2\3Cache>/g, (m, head, p, kind, f) => {
+      if (!decodeXml(f).replace(/'(?:[^']|'')*'/g, "").includes("#REF!")) return m; // arkusz może się tak nazywać
       const pt = `<${p}pt idx="0"><${p}v>${kind === "num" ? "1" : "#REF!"}</${p}v></${p}pt>`;
       return `${head}<${p}${kind}Cache>${kind === "num" ? `<${p}formatCode>General</${p}formatCode>` : ""}<${p}ptCount val="1"/>${kind === "multiLvlStr" ? `<${p}lvl>${pt}</${p}lvl>` : pt}</${p}${kind}Cache>`;
     });

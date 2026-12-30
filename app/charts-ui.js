@@ -60,7 +60,7 @@ const swbChartsUi = (() => {
     const letters = (/** @type {number} */ c) => (cols[c] ||= enc.encode_col(c));
     const filter = typeof fcFilter !== "undefined" && fcFilter.wb === workbook ? fcFilter.rows : null;
     const listed = only ? new Set(baseRows.map((/** @type {any} */ r) => r?.rowIndex0)) : null; // wiersze nad tabelą nie podlegają filtrowi
-    const cut = (/** @type {string} */ sheet, /** @type {number} */ r) => (only === undefined || sheet !== currentSheetName ? filter?.get(sheet)?.has(r) : !!only && !!listed?.has(r) && !only.has(r));
+    const cut = (/** @type {string} */ sheet, /** @type {number} */ r) => (only === undefined || sheet !== currentSheetName) && filter?.get(sheet)?.has(r);
     const shift = fcIs1904() ? 1462 : 0;
     /** Nazwa z formuły jak w pliku: Excel nie rozróżnia w niej wielkości liter. @type {Map<string, string>} */
     const real = new Map((workbook?.SheetNames || []).map((/** @type {string} */ s) => [s.toLowerCase(), s]));
@@ -89,6 +89,7 @@ const swbChartsUi = (() => {
         const ws = workbook?.Sheets[sheetOf(sheet)];
         return !!(ws?.["!rows"]?.[r]?.hidden || ws?.["!cols"]?.[c]?.hidden || cut(sheetOf(sheet), r));
       },
+      dropped: (/** @type {string} */ sheet, /** @type {number} */ r) => !!only && sheetOf(sheet) === currentSheetName && !!listed?.has(r) && !only.has(r),
       name: (/** @type {string} */ name, /** @type {string} */ sheet) => {
         const same = (workbook?.Workbook?.Names || []).filter((/** @type {any} */ n) => String(n.Name).toLowerCase() === name.toLowerCase());
         const at = workbook?.SheetNames.findIndex((/** @type {string} */ s) => s.toLowerCase() === sheet.toLowerCase()); // -1: przed „!” stoi nazwa pliku
@@ -147,11 +148,14 @@ const swbChartsUi = (() => {
   /** Wykres na kartkę Raportu: zawsze jasny. rows: wiersze z zakresu Raportu (null = wszystkie); gray: styl „Oszczędny”. @param {SwbChart} chart @param {{ width: number, gray: boolean, rows: Set<number> | null }} o */
   function paper(chart, { width, gray, rows }) {
     const model = swbChartsDraw.resolve(chart, book(rows));
-    const out = swbChartsDraw.draw(model, { ...colors(false), ...words(), gray, font: PAPER_FONT, measure: measurePaper, width, height: Math.round(Math.min(340, width * 0.52)) + namesHeight(model) });
+    const out = swbChartsDraw.draw(model, { ...colors(false), ...(gray ? { ink: "#111111", muted: "#555555", grid: "#d8d8d8" } : {}), ...words(), gray, font: PAPER_FONT, measure: measurePaper, width, height: Math.round(Math.min(340, width * 0.52)) + namesHeight(model) });
     return { svg: out.svg, problem: out.empty ? t(model.lost ? "chLost" : "chNoNumbers") : "" };
   }
   /** Wykresy bieżącego arkusza, prosto z pliku. */
-  const list = async () => (workbook && isXlsx() ? swbChartsFile.read(await getSharedWorkbookZip(originalFileBytes), currentSheetName) : []);
+  async function list() {
+    const sheet = currentSheetName; // zanim plik się rozpakuje, można już być w innym arkuszu
+    return workbook && isXlsx() ? swbChartsFile.read(await getSharedWorkbookZip(originalFileBytes), sheet) : [];
+  }
   /** @param {View} v */
   function draw(v) {
     const width = Math.floor(v.plot.clientWidth);
@@ -248,6 +252,7 @@ const swbChartsUi = (() => {
     if (!(await run({ add: chart }, "Add"))) return;
     form = fresh();
     await load();
+    rpForgetChart(charts?.[charts.length - 1]?.path || "");
     byId("chList")?.lastElementChild?.scrollIntoView({ block: "nearest" });
   }
   /** Do pliku idzie tylko to, co się zmieniło: reszta wyglądu wykresu zostaje taka, jaką ustawił Excel. @param {SwbChart} c */
@@ -271,6 +276,7 @@ const swbChartsUi = (() => {
   const focusEdit = (path) => /** @type {HTMLElement | undefined} */ ([...(body?.querySelectorAll("[data-chart]") || [])].find((x) => /** @type {HTMLElement} */ (x).dataset.chart === path)?.querySelector(".cf-edit"))?.focus({ preventScroll: true });
   async function remove(/** @type {SwbChart} */ c) {
     if (!(await run({ remove: { path: c.path } }, "Del"))) return;
+    rpForgetChart(c.path || "");
     sync();
     if (document.activeElement === document.body) (byId("chNew") || byId("chRange"))?.focus({ preventScroll: true });
   }
@@ -307,7 +313,7 @@ const swbChartsUi = (() => {
     return {
       ...c, ...(same ? {} : { vary: kind === "pie" }), ...(same || (axes(kind) && axes(c.kind)) ? {} : { min: null, max: null, xMin: null, xMax: null, flipCat: false, flipVal: false, axisFmt: "" }),
       kind, stack, title: null, legend: hasLegend(), ...axisTitles(),
-      series: list.map((s, i) => { const o = c.series[i]; return { ...s, ...(same ? { line: o?.line ?? look.line, marker: o?.marker ?? look.marker } : look), color: o?.color, points: same ? o?.points : undefined, idx: o?.idx ?? i, labels: form.labels }; }),
+      series: list.map((s, i) => { const o = c.series[i]; return { ...s, ...(same ? { line: o?.line ?? look.line, marker: o?.marker ?? look.marker } : look), color: o?.color, points: same ? o?.points : undefined, idx: o?.idx ?? i, labels: o && form.labels === form.from.labels ? o.labels : form.labels }; }),
     };
   }
   /** @returns {{ kind: SwbChart["kind"], stack: SwbChart["stack"] }} */
@@ -336,9 +342,9 @@ const swbChartsUi = (() => {
     const card = el("div", { className: "ch-card" }, plot.plot, plot.read);
     const close = () => setTimeout(() => { const path = form.edit; form = fresh(); build(); if (path) focusEdit(path); else byId("chNew")?.focus({ preventScroll: true }); });
     const follow = () => {
-      const area = c && selected();
-      form.range = area ? rangeText(area) : null;
-      if (area) range.value = form.range;
+      const area = c && selected(), text = area ? rangeText(area) : "";
+      form.range = text && text !== form.from.range ? text : null; // bez zaznaczenia albo z tym samym: dane bez zmian
+      if (c) range.value = text || form.from.range;
       shownArea = "";
       sync();
     };
@@ -406,7 +412,7 @@ const swbChartsUi = (() => {
     return b;
   }
   /** Dane serii były w usuniętym arkuszu albo usuniętych komórkach. @param {SwbChartSeries} s */
-  const isLost = (s) => /#REF!/.test(s.val.f || "");
+  const isLost = (s) => swbChartsDraw.isLost(s.val.f, book());
   /** @param {SwbChart | SwbChartOther} c */
   function card(c) {
     if (form.edit && c.path === form.edit) return el("li", {}, buildForm());

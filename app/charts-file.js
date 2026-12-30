@@ -269,15 +269,15 @@ const swbChartsFile = (() => {
   /** @param {number} i */
   const accent = (i) => `<a:schemeClr val="accent${(i % 6) + 1}">${i < 6 ? "" : `<a:lumMod val="60000"/>${i < 12 ? "" : '<a:lumOff val="40000"/>'}`}</a:schemeClr>`;
   const LABELS = '<c:dLbls><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>';
-  /** Seria z gotowych kawałków XML. fill: wypełnienie, cat i v: środek <c:cat> i <c:val>. @param {SwbChart["kind"]} kind @param {{ idx: number, order: number, tx: string, cat: string, v: string, fill: string, labels?: boolean }} s */
-  function serXml(kind, { idx, order, tx, cat, v, fill, labels }) {
+  /** Seria z gotowych kawałków XML. fill: wypełnienie, cat i v: środek <c:cat> i <c:val>. @param {SwbChart["kind"]} kind @param {{ idx: number, order: number, tx: string, cat: string, v: string, fill: string, labels?: boolean, trend?: string }} s trend: gotowe <c:trendline> */
+  function serXml(kind, { idx, order, tx, cat, v, fill, labels, trend = "" }) {
     const xy = kind === "scatter", lines = kind === "line";
     const marker = (/** @type {number} */ size) => `<c:marker><c:symbol val="circle"/><c:size val="${size}"/><c:spPr>${fill}<a:ln w="9525">${fill}</a:ln></c:spPr></c:marker>`;
     const look = lines ? `<c:spPr><a:ln w="28575" cap="rnd">${fill}<a:round/></a:ln></c:spPr>${marker(5)}`
       : xy ? `<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>${marker(6)}`
       : kind === "pie" ? "" : `<c:spPr>${fill}</c:spPr><c:invertIfNegative val="0"/>`;
     const [c, n] = xy ? ["xVal", "yVal"] : ["cat", "val"];
-    return `<c:ser><c:idx val="${idx}"/><c:order val="${order}"/>${tx ? `<c:tx>${tx}</c:tx>` : ""}${look}${labels ? LABELS : ""}${cat ? `<c:${c}>${cat}</c:${c}>` : ""}<c:${n}>${v}</c:${n}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
+    return `<c:ser><c:idx val="${idx}"/><c:order val="${order}"/>${tx ? `<c:tx>${tx}</c:tx>` : ""}${look}${labels ? LABELS : ""}${trend}${cat ? `<c:${c}>${cat}</c:${c}>` : ""}<c:${n}>${v}</c:${n}>${lines || xy ? '<c:smooth val="0"/>' : ""}</c:ser>`;
   }
   /** @param {number} i */
   const accentFill = (i) => `<a:solidFill>${accent(i)}</a:solidFill>`;
@@ -341,6 +341,7 @@ const swbChartsFile = (() => {
   /** Wstaw, zamień albo (text = "") usuń element. @param {Node} parent @param {string} local @param {string[]} names @param {string} text @returns {Edit[]} */
   function put(parent, local, names, text) {
     const old = kid(parent, local), at = spotIn(parent, names);
+    if (!old && text && /\/>$/.test(parent.tag)) return [{ start: parent.start, end: parent.end, text: `${parent.tag.replace(/\s*\/>$/, ">")}${text}</${parent.prefix}${parent.local}>` }]; // <c:title/> nie ma środka
     return old ? [{ start: old.start, end: old.end, text }] : text ? [{ start: at, end: at, text }] : [];
   }
   /**
@@ -365,6 +366,8 @@ const swbChartsFile = (() => {
   const seriesIn = (g) => g.kids.filter((n) => n.local === "ser").map((n, i) => ({ n, i, order: Number(val(n, "order") ?? i) })).sort((a, b) => a.order - b.order).map((x) => x.n);
   /** @param {string} kind */
   const hasBars = (kind) => kind === "col" || kind === "bar";
+  /** Element bez stałego obrotu tekstu: tytuł osi, która zmieniła bok. @param {string} xml @param {Node} n */
+  const unturned = (xml, n) => xml.slice(n.start, n.end).replace(/<(?:[\w.-]+:)?bodyPr\b[^>]*>/g, (tag) => tag.replace(/\s(?:rot|vert)\s*=\s*(?:"[^"]*"|'[^']*')/g, ""));
   /** @param {string} xml @param {SwbChart["kind"]} kind @param {SwbChart["stack"]} stack */
   function setKind(xml, kind, stack) {
     const { plot, g, catAx, valAx } = locate(xml);
@@ -378,6 +381,8 @@ const swbChartsFile = (() => {
     if (same) {
       edits.push(...put(g, "barDir", ["grouping", ...AFTER.grouping], fit(xml, `<c:barDir val="${kind}"/>`)));
       if (stack !== was.stack) edits.push(...put(g, "grouping", AFTER.grouping, fit(xml, `<c:grouping val="${groupingOf(stack)}"/>`)), ...put(g, "overlap", AFTER.overlap, stack ? fit(xml, '<c:overlap val="100"/>') : ""));
+      // wartość „za słupkiem” jest tylko w grupowanych; ze skumulowanymi Excel nie otwiera pliku (2026-12-30), a walidator tego nie widzi
+      if (stack) edits.push(...all([g], "dLblPos").filter((/** @type {Node} */ n) => attr(n.tag, "val") === "outEnd").map((/** @type {Node} */ n) => ({ start: n.start, end: n.end, text: "" })));
     } else {
       const ser = seriesIn(g).map((n, i) => {
         const sp = kid(n, "spPr"), fill = [kid(sp, "solidFill"), kid(kid(sp, "ln"), "solidFill"), kid(kid(kid(n, "marker"), "spPr"), "solidFill")].find((x) => x?.prefix);
@@ -385,22 +390,26 @@ const swbChartsFile = (() => {
         return serXml(kind, {
           idx, order: Number(val(n, "order") ?? i), tx: inner(xml, kid(n, "tx")), cat: inner(xml, kid(n, "cat") || kid(n, "xVal")), v: inner(xml, kid(n, "val") || kid(n, "yVal")),
           fill: fill ? xml.slice(fill.start, fill.end) : accentFill(idx), labels: was.series[i]?.labels,
+          // dPt i extLst opisują słupek, linię albo wycinek dawnego rodzaju, więc zostają tylko linie trendu
+          trend: kind === "pie" || stack ? "" : n.kids.filter((x) => x.local === "trendline").map((x) => xml.slice(x.start, x.end)).join(""),
         });
       }).join("");
       const ids = kept ? g.kids.filter((n) => n.local === "axId").map((n) => attr(n.tag, "val") || "") : undefined;
       edits.push({ start: g.start, end: g.end, text: fit(xml, groupXml(kind, stack, ser, ids)) });
     }
-    if (kept && (kind === "bar") !== (was.kind === "bar")) { // osie zamieniają się bokami, a ich tytuły tracą stały obrót
+    const turned = (kind === "bar") !== (was.kind === "bar");
+    if (kept && turned) { // osie zamieniają się bokami, a ich tytuły tracą stały obrót
       /** @type {Record<string, string>} */
       const turn = { b: "l", l: "b", t: "r", r: "t" };
       for (const ax of [catAx, valAx]) {
         const pos = kid(ax, "axPos"), side = val(ax, "axPos");
         if (pos && side) edits.push({ start: pos.start, end: pos.openEnd, text: pos.tag.replace(/(\sval\s*=\s*["'])[^"']*/, (m, a) => a + (turn[side] || side)) });
-        for (const b of all(kid(ax, "title") ? [/** @type {Node} */ (kid(ax, "title"))] : [], "bodyPr")) edits.push({ start: b.start, end: b.openEnd, text: b.tag.replace(/\s(?:rot|vert)\s*=\s*(?:"[^"]*"|'[^']*')/g, "") });
+        const title = kid(ax, "title");
+        if (title) edits.push({ start: title.start, end: title.end, text: unturned(xml, title) });
       }
     }
     if (!kept) {
-      const titles = [catAx, valAx].map((ax) => { const n = kid(ax, "title"); return n ? xml.slice(n.start, n.end) : ""; });
+      const titles = [catAx, valAx].map((ax) => { const n = kid(ax, "title"); return !n ? "" : turned ? unturned(xml, n) : xml.slice(n.start, n.end); });
       const axes = axesXml(kind, titles).split(/(?<=<\/c:(?:cat|val)Ax>)/).filter(Boolean).map((x) => fit(xml, x)).join("");
       edits[0].text += axes;
       for (const n of plot.kids) if (/Ax$/.test(n.local) || (n.local === "dTable" && /pie|scatter/.test(kind))) edits.push({ start: n.start, end: n.end, text: "" });
@@ -436,11 +445,15 @@ const swbChartsFile = (() => {
     const { g } = locate(xml);
     if (!g) return xml;
     /** @type {Edit[]} */
-    const edits = on ? [] : put(g, "dLbls", [], "");
+    const edits = [];
+    const show = (/** @type {Node[]} */ boxes, /** @type {number} */ v) => boxes.flatMap((box) => all(box.kids, "showVal")).map((/** @type {Node} */ x) => ({ start: x.start, end: x.end, text: fit(xml, `<c:showVal val="${v}"/>`) }));
+    // wyłączone: gasną same wartości, a kategorie, nazwy i wygląd etykiet zostają
+    if (!on) return splice(xml, show(all([g], "dLbls"), 0));
     for (const n of seriesIn(g)) {
       const box = kid(n, "dLbls");
-      if (on && box && !flag(box, "delete", false)) edits.push(...put(box, "showVal", AFTER.showVal, fit(xml, '<c:showVal val="1"/>')));
-      else edits.push(...put(n, "dLbls", AFTER.labels, on ? fit(xml, LABELS) : ""));
+      // <c:delete> wyklucza showVal nawet z val="0", a pusty element nie ma nic do zachowania: oba zamieniamy w całości
+      if (box?.kids.length && !kid(box, "delete")) edits.push(...show([box], 1), ...(kid(box, "showVal") ? [] : put(box, "showVal", AFTER.showVal, fit(xml, '<c:showVal val="1"/>'))));
+      else edits.push(...put(n, "dLbls", AFTER.labels, fit(xml, LABELS)));
     }
     return splice(xml, edits);
   }

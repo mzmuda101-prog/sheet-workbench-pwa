@@ -6,6 +6,10 @@
 // 4. zmiana „na to samo” zmienia bajty,
 // 5. nowa nazwa arkusza ze spacją, apostrofem, &, <, $ psuje XML albo zostawia wykres przy starej nazwie (także na innym arkuszu),
 // 6. po usunięciu arkusza wykres pokazuje stare liczby, wskazuje cudze komórki albo plik jest uszkodzony.
+// 7. po zmianie na skumulowany zostaje dLblPos="outEnd" (Excel nie otwiera takiego pliku, walidator Office tego nie widzi),
+// 8. pusty <c:title/> albo <c:dLbls/>, albo <c:delete val="0"/> w etykietach daje niepoprawny XML,
+// 9. wykres na nazwie zdefiniowanej po usunięciu jej arkusza rysuje dawne liczby; tytuł osi po zmianie słupkowy → punktowy stoi pionowo.
+// 10. wyłączenie wartości zabiera etykietom kategorie i wygląd; zmiana rodzaju gubi linię trendu; arkusz o nazwie „#REF!” liczy się jako usunięty.
 // Wyrocznia Excela (2026-12-30): po usunięciu arkusza z danymi <c:f>#REF!</c:f>, w pamięci jeden punkt: 1 (liczby) i #REF! (nazwa);
 // po zmianie nazwy na Zł $& 'moje' d'Arc: 'Zł $&amp; ''moje'' d''Arc'!$B$1, pamięć bez zmian.
 const fs = require("fs");
@@ -82,6 +86,59 @@ const KINDS = [["col"], ["bar"], ["col", "stacked"], ["bar", "percent"], ["line"
       files.push([`${name} - opisy`, src, off]);
     }
   }
+  // ── 7 i 8: etykiety „za słupkiem”, puste i wyłączone elementy ──
+  const PATH = "xl/charts/chart1.xml";
+  const xmlOf = async (bytes) => (await partsOf(bytes))[PATH];
+  const FLAGS = '<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>';
+  const OUT = `<c:dLblPos val="outEnd"/>${FLAGS}`;
+  for (const dir of ["col", "bar"]) {
+    const point = `<c:dLbls><c:dLbl><c:idx val="1"/>${OUT}</c:dLbl><c:dLbl><c:idx val="2"/>${OUT.replace("outEnd", "ctr")}</c:dLbl>${OUT}</c:dLbls>`;
+    const src = await one(F.space(F.plot(F.bars(dir, F.ser(0, "B", point) + F.ser(1, "C") + `<c:dLbls>${OUT}</c:dLbls>`, 1, 2) + F.axes(1, 2))));
+    for (const kind of ["col", "bar"]) for (const stack of ["stacked", "percent"]) {
+      const out = await change(src, { edit: { path: PATH, kind, stack } }), xml = await xmlOf(out);
+      check(`outEnd, ${dir} → ${kind} ${stack}: znika z serii, grupy i punktu, reszta etykiet zostaje`, !xml.includes("outEnd") && xml.includes('<c:dLblPos val="ctr"/>') && xml.match(/<c:showVal val="1"/g).length === 4, xml);
+      files.push([`outEnd ${dir} → ${kind} ${stack}`, src, out]);
+      if (process.env.SAVE) fs.writeFileSync(`${process.env.SAVE}/outend-${dir}-${kind}-${stack}.xlsx`, out);
+    }
+    const flat = await change(src, { edit: { path: PATH, kind: dir === "col" ? "bar" : "col", stack: "" } });
+    check(`outEnd, ${dir} obrócony bez skumulowania: zostaje`, (await xmlOf(flat)).match(/outEnd/g).length === 3);
+  }
+  const holed = (label) => F.space(F.plot(F.bars("col", F.ser(0, "B", label), 1, 2) + F.axes(1, 2).replace(/(<c:axPos[^>]*>)/g, "$1<c:title/>"))).replace("<c:chart>", "<c:chart><c:title/>");
+  for (const [name, label] of [["pusty <c:dLbls/>", "<c:dLbls/>"], ["delete=0", '<c:dLbls><c:delete val="0"/></c:dLbls>'], ["delete=1", '<c:dLbls><c:delete val="1"/></c:dLbls>']]) for (const plain of [false, true]) {
+    const src = await one(plain ? bare(holed(label)) : holed(label));
+    const out = await change(src, { edit: { path: PATH, lang: "pl", title: "Tytuł", catTitle: "X", valTitle: "Y", labels: true } });
+    const g = slim((await read(out))[0]);
+    check(`${name}${plain ? " (bez przedrostków)" : ""} i puste <c:title/>: wszystko w środku elementów`, g.title === "Tytuł" && g.cat === "X" && g.val === "Y" && g.series[0][3] && !/<(?:c:)?title\/>|delete/.test((await xmlOf(out)).replace(/<c:delete val="0"\/>(?=<c:axPos)/g, "").replace(/<delete val="0"\/>(?=<axPos)/g, "")), await xmlOf(out));
+    files.push([`${name}${plain ? " (bez przedrostków)" : ""}`, src, out]);
+  }
+  const turned = await one(F.space(F.plot(F.bars("bar", F.ser(0, "B"), 1, 2) + F.axes(1, 2).replace(/(<c:axPos[^>]*>)/g, '$1<c:title><c:tx><c:rich><a:bodyPr rot="-5400000" vert="horz"/><a:p><a:r><a:t>Oś</a:t></a:r></a:p></c:rich></c:tx></c:title>'))));
+  for (const kind of ["scatter", "col", "line"]) {
+    const xml = await xmlOf(await change(turned, { edit: { path: PATH, kind } }));
+    check(`bar → ${kind}: tytuły osi bez stałego obrotu`, xml.match(/>Oś</g).length === 2 && !/rot=|vert=/.test(xml), xml);
+  }
+
+  // ── 10: wyłączone wartości, linia trendu, arkusz „#REF!” ──
+  const TREND = '<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>';
+  const both1 = FLAGS.replace('showCatName val="0"', 'showCatName val="1"');
+  const rows1 = await one(F.space(F.plot(F.bars("col", F.ser(0, "B", `<c:dLbls><c:dLbl><c:idx val="1"/>${both1}</c:dLbl><c:numFmt formatCode="0.0" sourceLinked="0"/>${both1}</c:dLbls>${TREND}`) + `<c:dLbls>${both1}</c:dLbls>`, 1, 2) + F.axes(1, 2))));
+  const quiet = await change(rows1, { edit: { path: PATH, labels: false } }), loud = await change(quiet, { edit: { path: PATH, labels: true } });
+  const qx = await xmlOf(quiet), was1 = await xmlOf(rows1);
+  check("wartości wyłączone: zmienia się tylko showVal, kategorie i format zostają", qx === was1.replace(/showVal val="1"/g, 'showVal val="0"') && !slim((await read(quiet))[0]).series[0][3], qx);
+  check("wartości włączone z powrotem: seria i jej punkty", slim((await read(loud))[0]).series[0][3] && (await xmlOf(loud)).match(/showVal val="1"/g).length === 2, await xmlOf(loud));
+  files.push(["wartości wyłączone", rows1, quiet], ["wartości włączone", rows1, loud]);
+  for (const [kind, stack = "", stays] of [["line", "", true], ["scatter", "", true], ["bar", "", true], ["pie", "", false]]) {
+    const out = await change(rows1, { edit: { path: PATH, kind, stack } });
+    check(`linia trendu, col → ${kind}: ${stays ? "zostaje" : "znika, bo koło jej nie ma"}`, (await xmlOf(out)).includes("<c:trendline>") === stays, await xmlOf(out));
+    files.push([`linia trendu col → ${kind}`, rows1, out]);
+    if (process.env.SAVE) fs.writeFileSync(`${process.env.SAVE}/trend-${kind}.xlsx`, out);
+  }
+  if (process.env.SAVE) fs.writeFileSync(`${process.env.SAVE}/trend-stacked.xlsx`, await change(rows1, { edit: { path: PATH, kind: "col", stack: "stacked" } }));
+  const refZip = await JSZip.loadAsync(await change(await F.book(), { add: F.chart("col") }));
+  await S.renameSheet(refZip, { from: "Dane", to: "#REF!" });
+  await S.renameSheet(refZip, { from: "Drugi", to: "Inny" });
+  const refSer = (await C.read(refZip, "#REF!"))[0].series[0];
+  check("arkusz o nazwie „#REF!”: dane i pamięć wykresu zostają", refSer.val.f === "'#REF!'!$B$2:$B$5" && same(refSer.val.pts, [10, 20.5, -8, 12]) && !D.isLost(refSer.val.f, { name: () => null }), refSer);
+
   // więcej i mniej serii
   const [b2, c2] = F.chart("col").series;
   const third = { ...c2, val: { ...c2.val, f: "Drugi!$C$2:$C$5" } };
@@ -117,6 +174,17 @@ const KINDS = [["col"], ["bar"], ["col", "stacked"], ["bar", "percent"], ["line"
   const model = D.resolve(lost, { cell: () => { throw new Error("czyta komórki"); }, hidden: () => false, sheets: ["Drugi"] });
   check("wykres bez arkusza nie rysuje starych liczb", model.lost && !/NaN|undefined/.test(JSON.stringify(model.lost)), model);
   files.push(["usunięty arkusz", both, left]);
+  // wykres na nazwie zdefiniowanej: w pliku wykresu nie ma nazwy arkusza, tylko nazwa → #REF! w skoroszycie
+  const namedZip = await JSZip.loadAsync(await change(await F.book(), { sheet: "Drugi", add: F.chart("col") }));
+  const cp = "xl/charts/chart1.xml", cx = await namedZip.file(cp).async("string"), wx = await namedZip.file("xl/workbook.xml").async("string");
+  namedZip.file(cp, cx.replace(/Dane!\$B\$2:\$B\$5/g, "plik.xlsx!Kwoty"));
+  namedZip.file("xl/workbook.xml", wx.replace("</sheets>", '</sheets><definedNames><definedName name="Kwoty">Dane!$B$2:$B$5</definedName></definedNames>'));
+  await S.deleteSheet(namedZip, { name: "Dane" });
+  const ref = /<definedName name="Kwoty">([^<]*)</.exec(await namedZip.file("xl/workbook.xml").async("string"))?.[1];
+  const byName = (await C.read(namedZip, "Drugi"))[0];
+  const nm = D.resolve({ ...byName, series: byName.series.slice(0, 1) }, { cell: () => null, size: () => null, hidden: () => false, name: (n) => (n === "Kwoty" ? ref : null) });
+  check("nazwa zdefiniowana po usunięciu arkusza: „lost”, bez dawnych liczb", /#REF!/.test(ref) && byName.series[0].val.f === "plik.xlsx!Kwoty" && nm.lost === 1 && !nm.series.length, [ref, byName.series[0].val, nm]);
+
   const revived = await JSZip.loadAsync(left);
   await C.apply(revived, { sheet: "Drugi", edit: { path: (await C.read(revived, "Drugi"))[0].path, series: [third] } });
   const again = (await read(await pack(revived), "Drugi"))[0];

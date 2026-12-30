@@ -11,6 +11,8 @@
 // 9. punktowy z odwróconą osią X rysuje się od lewej, a jego podpisy albo trafienie palcem idą w drugą stronę niż punkty.
 // 10. tytuł osi, wartość na wykresie albo kolor z pliku wstrzykuje kod do SVG (trafia też do Raportu i PDF),
 // 11. wykres po usunięciu arkusza rysuje stare liczby; styl „Oszczędny” Raportu zostawia kolory; napisy wartości nachodzą na siebie.
+// 12. format liczby z pliku (0"<img>") wstrzykuje kod przez wartość na wykresie; nazwa wskazująca #REF! rysuje dawne liczby;
+// 13. wykres „pokaż ukryte” w przefiltrowanym Raporcie rysuje wiersze spoza jego zakresu.
 // Wyrocznia Excela (Mac 16, 2026-12-28; pamięć wykresu zapisana przez Excela): 10, „tekst”, pusta, =1/0, =NA(), -8, „12,5” (tekst), PRAWDA, 12
 //   → 10, 0, brak punktu, 0, #N/A, -8, 0, 1, 12.
 // Wyrocznia Excela (2026-12-29): zakres z kawałków do 7281 znaków czyta cały; przy 8321 po cichu zostawia jeden punkt ={"="}.
@@ -223,11 +225,31 @@ const line60 = make("line", rect(0, 0, 60, 2), year);
 const crowd = draw({ ...chartOf(line60, "line"), series: line60.series.map((q) => ({ ...q, labels: true })) }, year).svg;
 const spots = [...crowd.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>(1[\d ]*\d{3})</g)].map((q) => [+q[1], +q[2], q[3].length * 6.4]);
 check("gęsta linia: wartości nie leżą na sobie", clean(crowd) && spots.length > 3 && !spots.some((a, i) => spots.some((c, k) => k > i && a[1] === c[1] && Math.abs(a[0] - c[0]) < Math.min(a[2], c[2]) * 0.5)), spots.slice(0, 20));
+// tekst komórki z formatem liczby: wartości, osie i legenda
+const worded = { ...book({ Dane: [["M", "A"], ["x", 1], ["y", 2], ["z", 3]] }) }, cellOf = worded.cell;
+const FORMAT = '0"<img src=x onerror=alert(1)>&"';
+worded.cell = (sh, r, c) => { const x = cellOf(sh, r, c); return x?.kind === "n" ? { ...x, z: FORMAT, text: `${x.num}<img src=x>&` } : x; };
+for (const kind of ["col", "bar", "line", "pie", "scatter"]) {
+  const got = make(kind, rect(0, 0, 3, 1), worded);
+  const { svg } = draw({ ...chartOf(got, kind), series: got.series.map((q) => ({ ...q, labels: true })) }, worded, { num: (v) => `${v}<img src=x>&`, width: 700, height: 400 });
+  check(`${kind}: format liczby z HTML zostaje tekstem`, !/<img|&(?!amp;|lt;|gt;|quot;|#)/.test(svg) && svg.includes("&lt;img"), svg);
+}
 const plain = make("col", rect(0, 0, 9, 2), b);
 const gray = draw({ ...chartOf(plain, "col"), series: plain.series.map((q) => ({ ...q, color: { hex: "#FF0000" } })) }, b, { gray: true }).svg;
 check("styl oszczędny: same szarości", [...gray.matchAll(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/gi)].every((q) => q[1] === q[2] && q[2] === q[3]), gray);
 const lost = { ...chartOf(plain, "col"), series: [{ name: { f: "#REF!", pts: ["#REF!"] }, cat: { f: "#REF!", pts: ["x"] }, val: { f: "#REF!", pts: [1] } }] };
 check("dane z usuniętego arkusza: pusto, bez starych liczb", D.resolve(lost, b).lost && draw(lost, b).empty, D.resolve(lost, b));
+for (const [f, ref] of [["plik.xlsx!Kwoty", "#REF!"], ["Kwoty", "#REF!$B$2:$B$5"], ["'Mój plik.xlsx'!Kwoty", "OFFSET(#REF!,0,0,3,1)"]]) {
+  const broken = book({ Dane: ORACLE }, new Set(), { Kwoty: ref });
+  const c = { ...lost, series: [{ ...lost.series[0], val: { f, pts: [111, 222] } }] };
+  check(`nazwa ${f} → ${ref}: pusto i „lost”`, D.isLost(f, broken) && D.resolve(c, broken).lost === 1 && draw(c, broken).empty, D.resolve(c, broken));
+}
+check("nazwa nieznana albo cała: nie „lost”", !D.isLost("plik.xlsx!Kwoty", b) && !D.isLost("Kwoty", book({ Dane: ORACLE }, new Set(), { Kwoty: "Dane!$B$2:$B$5" })) && !D.isLost("Dane!$B$2", b));
+for (const visibleOnly of [true, false]) {
+  const scoped2 = { ...book({ Dane: ORACLE }, new Set([1])), dropped: (sh, r) => r >= 4 };
+  const got = D.resolve(chartOf(plain, "col", { visibleOnly }), scoped2);
+  check(`zakres Raportu przy „pokaż ukryte: ${!visibleOnly}”`, same(got.cats, visibleOnly ? ["Lut", "Mar"] : ["Sty", "Lut", "Mar"]) && got.series.every((q) => q.vals.length === got.cats.length), got.cats);
+}
 check("część serii usunięta: reszta się rysuje", !draw({ ...lost, series: [...lost.series, plain.series[0]] }, b).empty);
 }
 
