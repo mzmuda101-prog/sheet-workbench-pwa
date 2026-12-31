@@ -10,7 +10,7 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DIST = path.join(ROOT, "dist");
+const DIST = path.resolve(ROOT, process.env.DIST_DIR || "dist"); // test z scripts/ci/ buduje obok, bo dist/ przebudowuje w tym samym czasie build-release-test
 
 const COPY_DIRS = ["assets", "lib", "docs/images", "app/wasm"];
 const COPY_FILES = ["manifest.json", "index.html", "sw.js", "README.md", "LICENSE"];

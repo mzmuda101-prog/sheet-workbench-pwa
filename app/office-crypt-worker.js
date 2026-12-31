@@ -9,7 +9,7 @@ const ready = (async () => {
   if (!wasm.ok) throw new Error(`office-crypt.wasm: ${wasm.status}`);
   return loadOfficeCrypt(await wasm.arrayBuffer());
 })();
-ready.catch(() => {}); // błąd wraca w odpowiedzi na pierwsze zlecenie
+ready.then(() => self.postMessage({ ready: true }), () => {}); // błąd wraca w odpowiedzi na pierwsze zlecenie
 
 self.onmessage = async ({ data }) => {
   const { id, op, bytes, password } = data;

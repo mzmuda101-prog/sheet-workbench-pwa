@@ -1,5 +1,5 @@
 // @ts-check
-const CACHE_VERSION = "v1.17.21";
+const CACHE_VERSION = "v1.17.22";
 const APP_CACHE = `excel-wb-shell-${CACHE_VERSION}`;
 const HEAVY_CACHE = `excel-wb-heavy-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `excel-wb-runtime-${CACHE_VERSION}`;
@@ -131,6 +131,10 @@ const SHELL_ASSETS = [
   `./app/cell-spill.js?v=${ASSET_V}`,
   `./app/launch-files.js?v=${ASSET_V}`,
   `./app/bootstrap.js?v=${ASSET_V}`,
+  // Bez nich nie otworzy się żaden plik, więc wersja bez nich nie jest gotowa (~0,36 MB po kompresji). Dawniej dochodziły dopiero
+  // po „Aktualizuj”, gdy stare były już skasowane: przy milczącej sieci „Wczytywanie pliku...” kręciło się bez końca.
+  `./lib/xlsx.full.min.js?v=${ASSET_V}`,
+  `./lib/jszip.min.js?v=${ASSET_V}`,
   "./assets/images/favicon.png?v=20261114-logo",
   "./assets/images/apple-touch-icon.png?v=20261114-logo",
   "./assets/images/icon-192.png?v=20261114-logo",
@@ -144,19 +148,18 @@ const SHELL_ASSETS = [
 
 // [EN] Large libs + media — separate bucket; still precached so offline stays intact after install
 const HEAVY_ASSETS = [
-  "./lib/xlsx.full.min.js",
-  "./lib/jszip.min.js",
   "./lib/html2canvas.min.js", // „Pobierz PDF” w raporcie — ma działać offline
   `./app/wasm/sheet-formula.wasm?v=${ASSET_V}`, // silnik ~498 funkcji Excela (leniwy Worker, dociągany w tle pod offline)
   "./assets/media/mateusz-intro.mp4",
 ];
 
+// manifest.json też z pamięci: Safari wstrzymuje na nim „load”, a z nim zejście ekranu powitalnego
 function isStaticAsset(url) {
-  return /\.(?:css|js|wasm|png|svg|jpg|jpeg|gif|webp|ico|woff2?|mp4)$/i.test(url.pathname);
+  return /(?:\.(?:css|js|wasm|png|svg|jpg|jpeg|gif|webp|ico|woff2?|mp4)|\/manifest\.json)$/i.test(url.pathname);
 }
 
 function isHeavyAsset(url) {
-  return /\/lib\/(?:xlsx\.full\.min|jszip\.min|html2canvas\.min)\.js$/i.test(url.pathname)
+  return /\/lib\/html2canvas\.min\.js$/i.test(url.pathname)
     || /\/assets\/media\/mateusz-intro\.mp4$/i.test(url.pathname)
     || /\/app\/wasm\/sheet-formula\.wasm$/i.test(url.pathname);
 }
@@ -173,12 +176,10 @@ function cacheNameForUrl(url) {
   return RUNTIME_CACHE;
 }
 
-// Instalacja pobiera TYLKO lekką powłokę. Ciężkie zasoby (xlsx ~900 KB, jszip, film
-// z intro) szły wcześniej w tej samej paczce — czyli zaraz po każdej aktualizacji
-// telefon ściągał i zapisywał kilka megabajtów dokładnie wtedy, gdy użytkownik
-// wczytuje arkusz i zaczyna nim przewijać. Teraz dogrywamy je po aktywacji, z opóźnieniem,
-// a gdyby service worker został w międzyczasie uśpiony — i tak trafią do cache przy
-// pierwszym użyciu, bo handler fetch zapisuje je do HEAVY_CACHE.
+// Instalacja pobiera wszystko, bez czego nie da się otworzyć pliku. Dzieje się to w tle, pod starą
+// wersją, a nowa włącza się dopiero po „Aktualizuj”. Film z intro, silnik formuł i PDF raportu
+// dogrywamy po aktywacji, z opóźnieniem, a gdyby service worker został w międzyczasie uśpiony —
+// i tak trafią do cache przy pierwszym użyciu, bo handler fetch zapisuje je do HEAVY_CACHE.
 self.addEventListener("install", (/** @type {any} */ event) => {
   event.waitUntil(
     // Bez .catch: addAll jest „wszystko albo nic” — połknięty błąd (chwila bez sieci)
@@ -296,16 +297,24 @@ self.addEventListener("fetch", (/** @type {any} */ event) => {
     return;
   }
 
+  // &r=… znaczy tylko „zapytaj sieć jeszcze raz” (app/workbook.js): w pamięci plik leży pod zwykłym adresem
+  let key = /** @type {Request | string} */ (request);
+  if (reqUrl.searchParams.has("r")) {
+    const plain = new URL(reqUrl);
+    plain.searchParams.delete("r");
+    key = plain.href;
+  }
+
   if (sameOrigin && isStaticAsset(reqUrl) && isImmutableAsset(reqUrl)) {
     // Plik z numerem wersji w adresie (?v=…) nigdy się nie zmienia — nowa wersja apki
     // to nowy adres. Dawniej każdy start i tak dopytywał sieć o ~25 takich plików
     // (stale-while-revalidate), czyli komplet zapytań na telefonie przy KAŻDYM otwarciu,
     // w samym środku startu. Teraz: z cache, a sieć tylko gdy pliku w cache brak.
     event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request).then((response) => {
+      caches.match(key).then((cached) => cached || fetch(request).then((response) => {
         if (response && response.ok) {
           const copy = response.clone();
-          caches.open(cacheNameForUrl(reqUrl)).then((cache) => cache.put(request, copy)).catch(() => {});
+          caches.open(cacheNameForUrl(reqUrl)).then((cache) => cache.put(key, copy)).catch(() => {});
         }
         return response;
       }))
@@ -315,13 +324,13 @@ self.addEventListener("fetch", (/** @type {any} */ event) => {
 
   if (sameOrigin && isStaticAsset(reqUrl)) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(key).then((cached) => {
         const network = fetch(request)
           .then((response) => {
             if (response && response.ok) {
               const copy = response.clone();
               const bucket = isHeavyAsset(reqUrl) ? HEAVY_CACHE : cacheNameForUrl(reqUrl);
-              caches.open(bucket).then((cache) => cache.put(request, copy)).catch(() => {});
+              caches.open(bucket).then((cache) => cache.put(key, copy)).catch(() => {});
             }
             return response;
           })

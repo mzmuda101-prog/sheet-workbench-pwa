@@ -19,6 +19,10 @@ self.onmessage = async (event) => {
   try {
     const ok = await readyPromise;
     if (!ok) throw new Error("WASM niedostępny");
+    if (op === "ping") { // wątek i moduł są gotowe
+      self.postMessage({ id, op, ok: true, result: true });
+      return;
+    }
     if (op === "patch") {
       const result = api.patchXlsxBytes(msg.bytes, msg.reqBytes);
       /** @type {any} */ (self).postMessage({ id, op: "patch", ok: true, result }, [result.buffer]);

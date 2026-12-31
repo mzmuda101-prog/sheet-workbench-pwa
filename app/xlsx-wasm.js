@@ -369,7 +369,8 @@
           return true;
         }
         const target = url || defaultWasmUrl();
-        const resp = await fetch(target);
+        // milcząca sieć: czytamy bez WASM (SheetJS), zamiast czekać bez końca
+        const resp = await fetch(target, typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(8000) } : undefined);
         if (!resp.ok) return false;
         let inst;
         if (typeof WebAssembly.instantiateStreaming === "function") {
@@ -909,14 +910,18 @@
         if (msg.ok) p.resolve(msg.op === "parse" || !msg.op ? msg.buffers : msg.result);
         else p.reject(new Error(msg.error || "Błąd workera XLSX"));
       };
-      w.onerror = () => {
-        for (const p of readPending.values()) p.reject(new Error("Worker XLSX przestał działać"));
+      const fail = (/** @type {Error} */ e) => {
+        if (readWorker !== w) return;
+        for (const p of readPending.values()) p.reject(e);
         readPending.clear();
         openZipSessions = 0;
         try { w.terminate(); } catch { /* noop */ }
         readWorker = null;
       };
+      w.onerror = () => fail(new Error("Worker XLSX przestał działać"));
       readWorker = w;
+      // Limit tylko na start (skrypt i moduł z sieci), nie na czytanie dużego pliku; następna próba dostaje nowy wątek.
+      swbWithin(callWorker(w, { op: "ping" }), SWB_OPEN_LIMITS.wasm).catch(fail);
       return w;
     } catch {
       return null;
@@ -954,6 +959,7 @@
         return materializeWorkbook(buffers, XLSXRef, opts);
       } catch (e) {
         if (isDamagedError(e)) throw e;
+        if (e?.name === "TimeoutError") return null; // moduł WASM nie przyszedł: nie czekamy na niego drugi raz
         // Fallback na lokalny WASM w tym samym wątku
       }
     }

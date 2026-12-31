@@ -43,7 +43,12 @@ const swbOfficeCrypt = (() => {
   }
   function start() {
     const w = new Worker(`app/office-crypt-worker.js?v=${encodeURIComponent(APP_BUILD_VERSION)}`, { type: "module", name: "office-crypt" });
+    /** @type {(v?: any) => void} */
+    let loaded = () => {};
+    // Sam moduł (z sieci albo z pamięci offline) ma krótszy limit niż szyfrowanie dużego pliku.
+    swbWithin(new Promise((resolve) => { loaded = resolve; }), SWB_OPEN_LIMITS.libs).catch((e) => { if (worker === w) drop(e.message); });
     w.onmessage = ({ data }) => {
+      loaded();
       silent = 0;
       const job = waiting.get(data.id);
       if (!job) return;

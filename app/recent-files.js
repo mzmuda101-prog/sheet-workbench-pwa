@@ -4,8 +4,9 @@
 // Safari (także aplikacja w Docku i iPhone) nie daje stronie trwałego dostępu do pliku na
 // dysku, więc trzymamy LOKALNĄ KOPIĘ ostatnich plików w IndexedDB (tylko na tym urządzeniu,
 // nic nie wychodzi z komputera). W Chrome/Edge zapamiętujemy też uchwyt pliku: klik otwiera
-// wtedy aktualną wersję z dysku i „Zapisz” dalej nadpisuje oryginał; bez zgody albo gdy
-// pliku już tam nie ma — otwiera się kopia.
+// wtedy aktualną wersję z dysku i „Zapisz” dalej nadpisuje oryginał. Bez zgody albo gdy plik nie
+// odpowiada, otwiera się kopia: z datą i ostrzeżeniem, bez powiązania z plikiem („Zapisz” go nie
+// nadpisze), a wpis na liście dalej prowadzi do prawdziwego pliku. Plik z hasłem leży tu zaszyfrowany.
 //
 // Po zapisie (w miejscu albo pobraniem) kopia na liście dostaje zapisaną wersję — inaczej
 // w Safari „ostatni” plik otwierałby się sprzed zmian. Przykładowego pliku nie zapamiętujemy.
@@ -25,14 +26,8 @@ const swbRecent = (() => {
   let currentId = ""; // gotowy wpis otwartego pliku
   let currentFileId = 0; // swbFileId, do którego należy currentId
   let skipNext = false;
-
-  const withTimeout = (p, ms) => new Promise((resolve, reject) => {
-    const tId = setTimeout(() => reject(new Error("timeout")), ms);
-    Promise.resolve(p).then(
-      (v) => { clearTimeout(tId); resolve(v); },
-      (e) => { clearTimeout(tId); reject(e); }
-    );
-  });
+  /** Otwarte kopie (swbFileId) plików, których wpis dalej prowadzi do oryginału. @type {Set<number>} */
+  const borrowed = new Set();
 
   // ── IndexedDB ──────────────────────────────────────────────────────────────
   /** @type {Promise<any> | null} */
@@ -64,10 +59,10 @@ const swbRecent = (() => {
     });
   }
   const reqP = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-  const list = () => tx("readonly", (s) => reqP(s.getAll()))
-    .then((recs) => (recs || []).sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0)))
-    .catch(() => []);
-  const getBytes = (id) => tx("readonly", (s, b) => reqP(b.get(id))).catch(() => null);
+  const readList = () => tx("readonly", (s) => reqP(s.getAll()))
+    .then((recs) => (recs || []).sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0)));
+  const list = () => readList().catch(() => []);
+  const getBytes = (id) => tx("readonly", (s, b) => reqP(b.get(id)));
   const remove = (id) => tx("readwrite", (s, b) => { s.delete(id); b.delete(id); }).catch(() => {});
 
   const keyOf = (name, size, lastModified) => `${name}|${size}|${lastModified}`;
@@ -91,13 +86,29 @@ const swbRecent = (() => {
     return entry.id;
   }
 
+  /** Wpis pliku `id` jest gotowy. */
+  function ready(id, fileId) {
+    if (fileId !== swbFileId) return; // w tym czasie mógł się otworzyć inny plik
+    currentId = id;
+    currentFileId = fileId;
+    if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.onRecentReady === "function") {
+      swbSessionResume.onRecentReady(id, fileId);
+    }
+  }
+
   async function record(file, handle, fileId, opts = {}) {
+    // Otwarto kopię zamiast pliku: wpis zostaje nietknięty, z uchwytem i datą tej kopii.
+    if (!handle && opts.keepRecentId && (opts.stale || opts.keepHandle)) {
+      borrowed.add(fileId);
+      ready(opts.keepRecentId, fileId);
+      return opts.keepRecentId;
+    }
     const keepHandle = handle || (opts && opts.keepHandle) || null;
     const size = file.size || 0;
     const copy = size <= RECENT_MAX_BYTES;
     if (!copy && !keepHandle) return ""; // nie będzie czym otworzyć
     const openedAt = Date.now(); // przed odczytem: duży plik czyta się dłużej niż mały otwarty zaraz po nim
-    const bytes = copy ? new Uint8Array(await file.arrayBuffer()) : null;
+    const bytes = copy ? new Uint8Array(await swbWithin(file.arrayBuffer(), SWB_OPEN_LIMITS.read)) : null;
     const entry = {
       id: (opts && opts.keepRecentId) || newId(),
       key: keyOf(file.name, size, file.lastModified),
@@ -109,13 +120,7 @@ const swbRecent = (() => {
       hasCopy: copy,
     };
     const id = await put(entry, bytes, false);
-    if (fileId === swbFileId) {
-      currentId = id; // w tym czasie mógł się otworzyć inny plik
-      currentFileId = fileId;
-      if (typeof swbSessionResume !== "undefined" && typeof swbSessionResume.onRecentReady === "function") {
-        swbSessionResume.onRecentReady(id, fileId);
-      }
-    }
+    ready(id, fileId);
     return id;
   }
 
@@ -132,8 +137,11 @@ const swbRecent = (() => {
       if (!prev) return;
       const now = Date.now();
       const copy = bytes.length <= RECENT_MAX_BYTES;
-      await put({
+      // Zapisana kopia to osobny plik i osobny wpis, chyba że zapis poszedł jednak do oryginału.
+      const apart = borrowed.has(fileId) && !(handle && prev.handle && await handle.isSameEntry(prev.handle));
+      const saved = await put({
         ...prev,
+        id: apart ? newId() : id,
         key: keyOf(name || prev.name, bytes.length, now),
         name: name || prev.name,
         size: bytes.length,
@@ -142,59 +150,79 @@ const swbRecent = (() => {
         handle: handle || null,
         hasCopy: copy,
       }, copy ? bytes : null, true);
+      borrowed.delete(fileId);
+      if (apart) {
+        entries.set(fileId, Promise.resolve(saved));
+        ready(saved, fileId);
+      }
     } catch (_) { /* lista to wygoda, nie warunek zapisu */ }
   }
 
   // ── otwieranie z listy ─────────────────────────────────────────────────────
   async function open(rec) {
-    if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
+    const signal = swbOpenStart();
+    ensureXlsxLibs(false); // w tle: pytanie o zgodę musi paść od razu, bo stuknięcie wygasa po kilku sekundach
+    const { handle } = rec;
     /** @type {File | null} */
     let file = null;
-    let handle = null;
-    if (rec.handle && typeof rec.handle.requestPermission === "function") {
+    let why = "recentCopy";
+    if (handle) {
       try {
-        if ((await rec.handle.requestPermission({ mode: "readwrite" })) === "granted") {
-          file = await rec.handle.getFile();
-          handle = rec.handle;
+        if ((await handle.requestPermission({ mode: "readwrite" })) !== "granted") why = "recentCopyDenied";
+        else if (!signal.aborted) {
+          const busy = setLoading(true, t("loadingFile"), { mode: "file" });
+          try { file = await swbReadHandle(handle, SWB_OPEN_LIMITS.recent, signal); } finally { endLoading(busy); }
         }
-      } catch (_) { file = null; handle = null; }
-      if (!file && rec.hasCopy) toast(t("recentFromCopy", { name: rec.name }), "info");
+      } catch (e) { log(`Ostatnio otwierane: ${e?.message || e}`, "warning"); }
+      if (signal.aborted) return false;
     }
+    let stale = "";
     if (!file) {
-      const bytes = rec.hasCopy ? await getBytes(rec.id) : null;
+      let bytes = null;
+      try {
+        if (rec.hasCopy) bytes = await swbWithin(getBytes(rec.id), SWB_OPEN_LIMITS.store, signal);
+      } catch (e) {
+        if (!signal.aborted) swbFileNoAnswer(rec.name, e);
+        return false;
+      }
+      if (!bytes && handle) { swbFileNoAnswer(rec.name, "bez kopii w aplikacji"); return false; } // wpis zostaje: plik może wrócić
       if (!bytes) {
         toast(t("recentGone", { name: rec.name }), "warning");
         await remove(rec.id);
         render();
         return false;
       }
+      if (handle) stale = t(why, { name: rec.name, time: when(rec.openedAt) });
       file = new File([bytes], rec.name, { type: typeof XLSX_MIME !== "undefined" ? XLSX_MIME : "", lastModified: rec.lastModified });
     }
-    const ok = await handleFile(file, handle);
+    const ok = await handleFile(file, stale ? null : handle, stale ? { signal, stale, keepRecentId: rec.id } : { signal });
     if (ok && typeof openDefaultSheet === "function") openDefaultSheet();
     return ok;
   }
 
   // Ciche wznowienie ostatniego pliku (bez gestu użytkownika — nie wywołuje requestPermission).
-  // Nie otwiera plików zaszyfrowanych hasłem i nie przekracza limitu kopii.
+  // Nie otwiera plików zaszyfrowanych hasłem i nie przekracza limitu kopii. Gdy pamięć przeglądarki milczy, rzuca TimeoutError.
   async function openForResume(id, fallbackKey = "", opts = {}) {
     const cancelled = () => !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
-    const recs = await list();
+    /** @type {AbortSignal | undefined} */
+    const signal = opts.signal;
+    /** @type {any[]} */
+    const recs = await swbWithin(readList(), SWB_OPEN_LIMITS.store, signal);
     if (cancelled()) return { ok: false, reason: "cancelled" };
     const rec = (id ? recs.find((r) => r.id === id) : null) || (fallbackKey ? recs.find((r) => r.key === fallbackKey) : null);
     if (!rec) return { ok: false, reason: "missing" };
     if (rec.size > RECENT_MAX_BYTES && !rec.handle) return { ok: false, reason: "too-large" };
-    if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return { ok: false, reason: "libs" };
+    if (!(await ensureXlsxLibs(false, signal))) return { ok: false, reason: "libs" };
     if (cancelled()) return { ok: false, reason: "cancelled" };
     /** @type {File | null} */
     let file = null;
     let handle = null;
     if (rec.handle && typeof rec.handle.queryPermission === "function") {
       try {
-        const perm = await withTimeout(rec.handle.queryPermission({ mode: "readwrite" }), 3000);
+        const perm = await swbWithin(rec.handle.queryPermission({ mode: "readwrite" }), 3000, signal);
         if (cancelled()) return { ok: false, reason: "cancelled" };
         if (perm === "granted") {
-          file = await withTimeout(rec.handle.getFile(), 3000);
+          file = await swbReadHandle(rec.handle, SWB_OPEN_LIMITS.recent, signal, RECENT_MAX_BYTES);
           handle = rec.handle;
         }
       } catch (_) { file = null; handle = null; }
@@ -202,18 +230,9 @@ const swbRecent = (() => {
     }
     if (file) {
       if (file.size > RECENT_MAX_BYTES) return { ok: false, reason: "too-large" };
-      if (typeof swbIsEncryptedOffice === "function") {
-        const sig = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-        if (cancelled()) return { ok: false, reason: "cancelled" };
-        if (sig[0] === 0xd0 && sig[1] === 0xcf) {
-          const allBytes = new Uint8Array(await file.arrayBuffer());
-          if (cancelled()) return { ok: false, reason: "cancelled" };
-          if (swbIsEncryptedOffice(allBytes)) return { ok: false, reason: "encrypted" };
-          file = new File([allBytes], file.name, { type: file.type || (typeof XLSX_MIME !== "undefined" ? XLSX_MIME : ""), lastModified: file.lastModified });
-        }
-      }
+      if (typeof swbIsEncryptedOffice === "function" && swbIsEncryptedOffice(new Uint8Array(await file.arrayBuffer()))) return { ok: false, reason: "encrypted" };
     } else {
-      const rawBytes = rec.hasCopy ? await getBytes(rec.id) : null;
+      const rawBytes = rec.hasCopy ? await swbWithin(getBytes(rec.id), SWB_OPEN_LIMITS.store, signal) : null;
       if (cancelled()) return { ok: false, reason: "cancelled" };
       if (!rawBytes) return { ok: false, reason: "no-bytes" };
       const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
@@ -224,7 +243,7 @@ const swbRecent = (() => {
     if (cancelled()) return { ok: false, reason: "cancelled" };
     const keepHandle = !handle && rec.handle ? rec.handle : null;
     const keepStamp = keepHandle ? { size: rec.size, lastModified: rec.lastModified } : null;
-    const ok = await handleFile(file, handle, { fromAutoResume: true, keepHandle, keepStamp, keepRecentId: rec.id });
+    const ok = await handleFile(file, handle, { signal, fromAutoResume: true, keepHandle, keepStamp, keepRecentId: rec.id });
     if (!ok) return { ok: false, reason: "open-failed" };
     return { ok: true, fromCopy: !handle, name: rec.name };
   }

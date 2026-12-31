@@ -274,30 +274,25 @@ const swbDrafts = (() => {
     if (typeof swbFormulaReindex === "function") swbFormulaReindex();
   }
 
-  const withTimeout = (p, ms) => new Promise((resolve, reject) => {
-    const tId = setTimeout(() => reject(new Error("timeout")), ms);
-    Promise.resolve(p).then(
-      (v) => { clearTimeout(tId); resolve(v); },
-      (e) => { clearTimeout(tId); reject(e); }
-    );
-  });
-
   async function restore(id, opts = {}) {
     const autoResume = !!opts.autoResume;
     const silent = !!opts.silent;
-    const cancelled = () => !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
-    const rec = await getRec(id);
+    /** @type {AbortSignal} */
+    let signal = opts.signal || swbOpenStart();
+    const cancelled = () => signal.aborted || !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
+    const rec = await swbWithin(getRec(id), SWB_OPEN_LIMITS.store);
     if (cancelled()) return false;
     if (!rec?.bytes) { if (!silent) toast(t("draftGone"), "info"); renderRecovery(); return false; }
     if (rec.locked && autoResume) return false; // plik z hasłem nigdy nie wznawia się bez podania hasła
     const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     if (autoResume && bytes.byteLength > 30 * 1024 * 1024) return false; // duży szkic zostaje na karcie „Przywróć”
-    if (typeof ensureXlsxLibs === "function" && !(await ensureXlsxLibs(true))) return false;
+    if (!(await ensureXlsxLibs(!autoResume, signal))) { renderRecovery(); return false; }
     if (cancelled()) return false;
     let password;
     if (rec.locked) {
       const opened = await swbAskPassword(t("draftPasswordAsk", { name: rec.fileName }), (pw) => swbOfficeCrypt.run("decrypt", rec.locked, pw));
       if (!opened) { renderRecovery(); return false; } // szkic zostaje na liście
+      signal = swbOpenStart(); // hasło podane teraz: ostatnia decyzja, nawet gdy pod oknem otworzył się inny plik (o niezapisane zmiany pytamy niżej)
       password = opened.password;
       rec.data = swbUnpackData(opened.value);
     }
@@ -307,10 +302,10 @@ const swbDrafts = (() => {
         const permPromise = autoResume
           ? (typeof rec.handle.queryPermission === "function" ? rec.handle.queryPermission({ mode: "readwrite" }) : Promise.resolve("prompt"))
           : (typeof rec.handle.requestPermission === "function" ? rec.handle.requestPermission({ mode: "readwrite" }) : Promise.resolve("prompt"));
-        const perm = autoResume ? await withTimeout(permPromise, 3000) : await permPromise;
+        const perm = autoResume ? await swbWithin(permPromise, 3000, signal) : await permPromise;
         if (cancelled()) return false;
         if (perm === "granted") {
-          const f = autoResume ? await withTimeout(rec.handle.getFile(), 3000) : await rec.handle.getFile();
+          const f = await swbWithin(rec.handle.getFile(), autoResume ? 3000 : SWB_OPEN_LIMITS.recent, signal);
           if (cancelled()) return false;
           if (rec.stamp && (f.size !== rec.stamp.size || f.lastModified !== rec.stamp.lastModified)) toast(t("draftOriginalChanged", { name: rec.fileName }), "warning");
           else handle = rec.handle;
@@ -326,7 +321,7 @@ const swbDrafts = (() => {
     const fileOpts = rec.stamp?.lastModified ? { type: XLSX_MIME, lastModified: rec.stamp.lastModified } : { type: XLSX_MIME };
     suspended++;
     try {
-      if (!(await handleFile(new File([bytes], rec.fileName, fileOpts), handle, { isNew: !!rec.data?.isNew, password, fromAutoResume: autoResume, keepHandle, keepStamp }))) return false;
+      if (!(await handleFile(new File([bytes], rec.fileName, fileOpts), handle, { signal, isNew: !!rec.data?.isNew, password, fromAutoResume: autoResume, keepHandle, keepStamp }))) return false;
       applyEdits(rec.data?.edits);
       if (rec.data?.layout && typeof swbLayoutEdit !== "undefined") swbLayoutEdit.restoreAll(rec.data.layout);
       if (rec.data?.anon && typeof swbAnon !== "undefined") swbAnon.restoreDraftState(rec.data.anon);

@@ -510,8 +510,7 @@ if (canOpenFSA) {
 dropZone.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    if (canOpenFSA) openWorkbookViaFsa();
-    else fileInput.click();
+    swbPickFile();
   }
 });
 
@@ -520,8 +519,7 @@ dropZone.addEventListener("keydown", (e) => {
 const emptyOpenBtn = document.getElementById("emptyOpenBtn");
 if (emptyOpenBtn) {
   emptyOpenBtn.addEventListener("click", () => {
-    if (canOpenFSA) openWorkbookViaFsa();
-    else fileInput.click();
+    swbPickFile();
   });
 }
 

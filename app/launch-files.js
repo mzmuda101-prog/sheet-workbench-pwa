@@ -20,8 +20,9 @@ const SWB_SHARE_CACHE = "excel-wb-share";
 const SWB_SHARE_KEY = "./__shared-file";
 
 // window.handleFile = wersja z drafts.js: sama pyta o porzucenie niezapisanych zmian
-async function swbOpenExternal(file, handle = null) {
-  if (await window.handleFile(file, handle)) openDefaultSheet();
+/** @param {File} file @param {FileSystemFileHandle | null} [handle] @param {AbortSignal} [signal] */
+async function swbOpenExternal(file, handle = null, signal = undefined) {
+  if (await window.handleFile(file, handle, { signal })) openDefaultSheet();
 }
 
 function swbInitFileLaunch() {
@@ -51,9 +52,14 @@ function swbInitFileLaunch() {
         }
         gotFile = true;
         /** @type {any} */ (window).__swbExternalLaunchPending = true;
+        const signal = swbOpenStart();
         try {
-          await swbOpenExternal(await handle.getFile(), handle);
+          const busy = setLoading(true, t("loadingFile"), { mode: "file" });
+          const file = await swbReadHandle(handle, SWB_OPEN_LIMITS.read, signal).finally(() => endLoading(busy));
+          await swbOpenExternal(file, handle, signal);
         } catch (e) {
+          if (e?.name === "AbortError") return; // w międzyczasie otwarto coś innego
+          if (e?.name === "TimeoutError") { swbFileNoAnswer(handle.name, e); return; }
           log(String(e?.message || e), "error");
           toast(t("openExternalFailed"), "error", { details: e?.message });
         } finally {
@@ -76,12 +82,11 @@ async function swbOpenSharedFile() {
   if (!("caches" in window)) return;
   /** @type {any} */ (window).__swbExternalLaunchPending = true;
   try {
-    const cache = await caches.open(SWB_SHARE_CACHE);
-    const res = await cache.match(SWB_SHARE_KEY);
+    const res = await swbWithin(caches.open(SWB_SHARE_CACHE).then((cache) => cache.match(SWB_SHARE_KEY)), SWB_OPEN_LIMITS.store);
     if (!res) return;
     const name = decodeURIComponent(res.headers.get("X-File-Name") || "") || "arkusz.xlsx";
-    const blob = await res.blob();
-    await caches.delete(SWB_SHARE_CACHE);
+    const blob = await swbWithin(res.blob(), SWB_OPEN_LIMITS.store);
+    await swbWithin(caches.delete(SWB_SHARE_CACHE), SWB_OPEN_LIMITS.store);
     // Udostępnienie przychodzi POST-em, który może wysłać też dowolna strona (formularz z plikiem),
     // a service worker nie odróżni go od systemowego „Udostępnij” — bez pytania obca strona
     // otwierała w aplikacji swój plik pod dowolną nazwą (audyt bezpieczeństwa 6.11).

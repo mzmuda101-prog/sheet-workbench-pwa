@@ -17,39 +17,58 @@ function isXlsxAvailable(showFeedback = false) {
 // NIE są ładowane przy starcie (zob. index.html) — apka bootuje bez ~512K JS.
 // Dogrywamy je dopiero przy pierwszym wczytaniu/zapisie pliku. Po dograniu
 // (i zacache'owaniu przez SW) kolejne wywołania zwracają od razu true.
-// Idempotentne: równoległe wywołania współdzielą jedną obietnicę.
-/** @type {Promise<any> | null} */
-let _xlsxLibsPromise = null;
-function _loadScriptOnce(src) {
-  return new Promise((/** @type {(v?: any) => void} */ resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.async = false; // zachowaj kolejność wykonania (xlsx przed kodem, który go używa)
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Nie udało się wczytać: " + src));
-    document.head.appendChild(s);
-  });
-}
-async function ensureXlsxLibs(showFeedback = false) {
-  if (window.XLSX && window.JSZip) return true;
-  if (!_xlsxLibsPromise) {
-    _xlsxLibsPromise = Promise.all([
-      window.XLSX ? null : _loadScriptOnce("lib/xlsx.full.min.js"),
-      window.JSZip ? null : _loadScriptOnce("lib/jszip.min.js"),
-    ]).catch((e) => {
-      _xlsxLibsPromise = null; // pozwól spróbować ponownie przy następnej akcji
+// Idempotentne: równoległe wywołania współdzielą jedną próbę.
+const _inertDoc = document.implementation.createHTMLDocument("");
+/**
+ * Biblioteka pobierana przy użyciu: jedna próba naraz, z limitem czasu. Po porażce następna próba ma w adresie &r=…, bo pod tym
+ * samym przeglądarka doczepia pytanie do zawieszonego (w pamięci offline sw.js go pomija). Kto dołączył do cudzej próby, po jej
+ * porażce robi jeszcze własną. Spóźniony skrypt sprzed ponowienia już się nie wykona, a jego błąd nie rusza nowej próby.
+ * @param {string} src @param {() => boolean} ready @returns {() => Promise<void>}
+ */
+function _lazyLib(src, ready) {
+  /** @type {Promise<void> | null} */
+  let job = null;
+  /** @type {HTMLScriptElement | null} */
+  let el = null;
+  let tag = "";
+  const start = () => {
+    if (el) _inertDoc.adoptNode(el); // skrypt przeniesiony do innego dokumentu się nie wykona
+    const got = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+      const s = el = document.createElement("script");
+      s.src = `${src}?v=${APP_BUILD_VERSION}${tag}`;
+      s.onload = () => (ready() ? resolve() : reject(new Error("Pusta biblioteka: " + src)));
+      s.onerror = () => reject(new Error("Nie udało się wczytać: " + src));
+      document.head.appendChild(s);
+    }));
+    const mine = swbWithin(got, SWB_OPEN_LIMITS.libs).catch((e) => {
+      if (job === mine) { job = null; tag = `&r=${Date.now()}`; }
       throw e;
     });
-  }
+    job = mine;
+    return mine;
+  };
+  return () => {
+    if (ready()) return Promise.resolve();
+    return job ? job.catch(() => (ready() ? undefined : job || start())) : start();
+  };
+}
+const _loadXlsxLib = _lazyLib("lib/xlsx.full.min.js", () => !!window.XLSX);
+const _loadZipLib = _lazyLib("lib/jszip.min.js", () => !!window.JSZip);
+/** @param {boolean} [showFeedback] zasłona i komunikat (false = po cichu) @param {AbortSignal} [signal] */
+async function ensureXlsxLibs(showFeedback = false, signal = undefined) {
+  if (window.XLSX && window.JSZip) return true;
+  const busy = showFeedback ? setLoading(true, t("loadingFile"), { mode: "file" }) : -1;
   try {
-    await _xlsxLibsPromise;
+    await swbWithin(Promise.all([_loadXlsxLib(), _loadZipLib()]), SWB_OPEN_LIMITS.libs, signal);
   } catch (e) {
-    // np. offline i biblioteki nie ma jeszcze w cache SW
+    // offline bez pamięci albo milcząca sieć
+  } finally {
+    endLoading(busy);
   }
   const ok = !!(window.XLSX && window.JSZip);
-  if (!ok && showFeedback) {
+  if (!ok && showFeedback && !signal?.aborted) {
     setStatus(t("xlsxMissingStatus"));
-    toast(t("xlsxMissingToast"), "error");
+    toast(t("xlsxMissingToast"), "error", { action: t("openFileBtn"), onAction: swbPickFile });
     log("Nie udało się doładować bibliotek XLSX/JSZip.", "error");
   }
   return ok;
