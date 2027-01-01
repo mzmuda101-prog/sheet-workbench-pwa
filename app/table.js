@@ -4153,12 +4153,16 @@ function getBuildRowsWorker() {
   if (typeof Worker === "undefined") return null;
   try {
     const v = typeof APP_BUILD_VERSION !== "undefined" ? APP_BUILD_VERSION : "1";
-    buildRowsWorker = new Worker(`app/build-rows-worker.js?v=${encodeURIComponent(v)}`);
-    buildRowsWorker.addEventListener("error", () => {
-      try { buildRowsWorker.terminate(); } catch (_) { /* noop */ }
-      buildRowsWorker = null;
+    const w = buildRowsWorker = new Worker(`app/build-rows-worker.js?v=${encodeURIComponent(v)}`);
+    w.addEventListener("error", () => {
+      try { w.terminate(); } catch (_) { /* noop */ }
+      if (buildRowsWorker === w) buildRowsWorker = null;
     });
-    return buildRowsWorker;
+    // Skrypty wątku mogą nie przyjść (milcząca sieć): po limicie to błąd i wiersze liczą się w głównym wątku.
+    const alive = new Promise((resolve) => { ["message", "error"].forEach((type) => w.addEventListener(type, resolve, { once: true })); });
+    swbWithin(alive, SWB_OPEN_LIMITS.wasm).catch(() => w.dispatchEvent(new Event("error")));
+    w.postMessage({ type: "ping" });
+    return w;
   } catch {
     return null;
   }

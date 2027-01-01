@@ -952,7 +952,7 @@ let aggregationWorkbenchState = {
   resultSearch: "",
   resultSearchOperators: false, // operatory (&&, ||, !, {}, >>, <<) w szukajce wyników
 };
-const APP_BUILD_VERSION = "v1.17.21";
+const APP_BUILD_VERSION = "v1.17.22";
 
 // Coalesced view refresh — jedna klatka zamiast kaskady render*() w handlerze.
 let _viewRefreshRaf = 0;
@@ -1270,6 +1270,54 @@ function setLoading(isLoading, text, options = {}) {
     _loadingShowTimer = 0;
     hideLoadingUI();
   }
+  return _loadingToken;
+}
+/** Koniec wczytywania zaczętego przez setLoading(true), chyba że zaczęło się już następne: jego zasłona zostaje. @param {number} token */
+function endLoading(token) {
+  if (token === _loadingToken) setLoading(false);
+}
+
+// ── Otwieranie plików: limity czekania i „ostatnie otwieranie wygrywa” ──────
+// Ile ms czekamy na coś, co może nie odpowiedzieć nigdy (sieć „z kreską”, plik w chmurze, pamięć przeglądarki): potem komunikat,
+// a nie wieczne „Wczytywanie…”. recent krócej niż read: jest jeszcze własna kopia. wasm: tylko start wątku, czyta się też bez niego.
+const SWB_OPEN_LIMITS = { libs: 20000, read: 45000, recent: 15000, store: 10000, wasm: 8000 };
+
+/** Wynik `p` albo odrzucenie: TimeoutError po `ms`, AbortError, gdy zaczęto otwierać coś innego (`signal`).
+ * @template T @param {Promise<T>} p @param {number} ms @param {AbortSignal} [signal] @returns {Promise<T>} */
+async function swbWithin(p, ms, signal) {
+  let timer = 0;
+  let stop = () => {};
+  try {
+    return await Promise.race([p, new Promise((/** @type {(v: never) => void} */ _, reject) => {
+      timer = window.setTimeout(() => reject(new DOMException("brak odpowiedzi", "TimeoutError")), ms);
+      stop = () => reject(new DOMException("zaczęto otwierać inny plik", "AbortError"));
+      if (signal?.aborted) stop();
+      else signal?.addEventListener("abort", stop);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+let swbOpening = new AbortController();
+/** Człowiek zaczyna otwierać plik: poprzednie otwieranie (także ciche wznowienie) przestaje czekać i niczego już nie podmieni.
+ * Sygnał idzie dalej w opts.signal do handleFile. */
+function swbOpenStart() {
+  swbOpening.abort();
+  swbOpening = new AbortController();
+  return swbOpening.signal;
+}
+
+/** Plik spod uchwytu od razu z treścią: getFile() oddaje sam opis, a plik przeniesiony albo w chmurze zawodzi (lub milczy) dopiero
+ * przy czytaniu. Większy niż `max` wraca nieprzeczytany.
+ * @param {FileSystemFileHandle} handle @param {number} ms @param {AbortSignal} [signal] @param {number} [max] @returns {Promise<File>} */
+function swbReadHandle(handle, ms, signal, max = Infinity) {
+  const read = async () => {
+    const f = await handle.getFile();
+    return f.size > max || signal?.aborted ? f : new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified });
+  };
+  return swbWithin(read(), ms, signal);
 }
 
 let _statusAnimRaf = 0;

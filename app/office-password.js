@@ -43,7 +43,12 @@ const swbOfficeCrypt = (() => {
   }
   function start() {
     const w = new Worker(`app/office-crypt-worker.js?v=${encodeURIComponent(APP_BUILD_VERSION)}`, { type: "module", name: "office-crypt" });
+    /** @type {(v?: any) => void} */
+    let loaded = () => {};
+    // Sam moduł (z sieci albo z pamięci offline) ma krótszy limit niż szyfrowanie dużego pliku.
+    swbWithin(new Promise((resolve) => { loaded = resolve; }), SWB_OPEN_LIMITS.libs).catch((e) => { if (worker === w) drop(e.message); });
     w.onmessage = ({ data }) => {
+      loaded();
       silent = 0;
       const job = waiting.get(data.id);
       if (!job) return;
@@ -51,7 +56,7 @@ const swbOfficeCrypt = (() => {
       waiting.delete(data.id);
       if (data.result) job.resolve(data.result); else job.reject(failure(data.code, data.error));
     };
-    w.onerror = (e) => { if (worker === w) drop(e.message); };
+    w.onerror = (e) => { loaded(); if (worker === w) drop(e.message); };
     return w;
   }
   /** @param {"decrypt" | "encrypt"} op @param {Uint8Array} bytes @param {string} password @returns {Promise<Uint8Array>} */
@@ -115,10 +120,10 @@ async function swbUnseal(sealed, password) {
 }
 
 /** Okno hasła. `open` próbuje otworzyć treść; złe hasło zostawia okno otwarte do kolejnej próby.
- * null = Anuluj; inny błąd (np. uszkodzony plik) zamyka okno i leci dalej.
- * @template T @param {string} message @param {(password: string) => Promise<T>} open
+ * null = Anuluj albo przerwany `signal` (otwiera się już inny plik); inny błąd (np. uszkodzony plik) zamyka okno i leci dalej.
+ * @template T @param {string} message @param {(password: string) => Promise<T>} open @param {AbortSignal} [signal]
  * @returns {Promise<{ password: string, value: T } | null>} */
-async function swbAskPassword(message, open) {
+async function swbAskPassword(message, open, signal) {
   /** @type {{ password: string, value: T } | null} */
   let opened = null;
   /** @type {any} */
@@ -127,6 +132,7 @@ async function swbAskPassword(message, open) {
     title: t("passwordTitle"),
     message,
     className: "app-dialog-password",
+    signal,
     input: {
       type: "password",
       label: t("passwordLabel"),

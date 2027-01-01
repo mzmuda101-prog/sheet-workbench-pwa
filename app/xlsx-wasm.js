@@ -369,7 +369,7 @@
           return true;
         }
         const target = url || defaultWasmUrl();
-        const resp = await fetch(target);
+        const resp = await fetch(target); // limit czekania ma wątek (getReadWorker)
         if (!resp.ok) return false;
         let inst;
         if (typeof WebAssembly.instantiateStreaming === "function") {
@@ -909,14 +909,18 @@
         if (msg.ok) p.resolve(msg.op === "parse" || !msg.op ? msg.buffers : msg.result);
         else p.reject(new Error(msg.error || "Błąd workera XLSX"));
       };
-      w.onerror = () => {
-        for (const p of readPending.values()) p.reject(new Error("Worker XLSX przestał działać"));
+      const fail = (/** @type {Error} */ e) => {
+        if (readWorker !== w) return;
+        for (const p of readPending.values()) p.reject(e);
         readPending.clear();
         openZipSessions = 0;
         try { w.terminate(); } catch { /* noop */ }
         readWorker = null;
       };
+      w.onerror = () => fail(new Error("Worker XLSX przestał działać"));
       readWorker = w;
+      // Limit tylko na start (skrypt i moduł z sieci), nie na czytanie dużego pliku; następna próba dostaje nowy wątek.
+      swbWithin(callWorker(w, { op: "ping" }), SWB_OPEN_LIMITS.wasm).catch(fail);
       return w;
     } catch {
       return null;
@@ -954,7 +958,7 @@
         return materializeWorkbook(buffers, XLSXRef, opts);
       } catch (e) {
         if (isDamagedError(e)) throw e;
-        // Fallback na lokalny WASM w tym samym wątku
+        return null; // wątek zawiódł. Na stronie WASM blokuje CSP, więc drugie podejście tylko by czekało na ten sam moduł
       }
     }
     const ok = await initWasm();
@@ -964,7 +968,7 @@
 
   /**
    * Asynchroniczny zapis `.xlsx` (raw-copy ZIP + bajtowy patch + StyleWriter + layout)
-   * w tym samym Web Workerze, z cichym fallbackiem na lokalny WASM w głównym wątku.
+   * w tym samym Web Workerze; null = wątek zawiódł i zapis idzie torem JS (xlsx-patch.js).
    * @param {Uint8Array} bytes
    * @param {Record<string, Record<string, any>>} edits
    * @param {Record<string, Record<string, string>>} [formulaMaps]
@@ -992,7 +996,7 @@
         });
         return result;
       } catch {
-        // Fallback na lokalny WASM w tym samym wątku
+        return null; // jak w parseXlsxAsync
       }
     }
     const ok = await initWasm();
@@ -1027,7 +1031,7 @@
         });
         return result;
       } catch {
-        // Fallback na lokalny WASM
+        return null; // jak w parseXlsxAsync
       }
     }
     const ok = await initWasm();
@@ -1066,9 +1070,9 @@
     }
 
     const w = getReadWorker();
+    const useWorker = !!w;
     /** @type {number} */ let sid = 0;
     /** @type {string[]} */ let names = [];
-    let useWorker = false;
 
     if (w) {
       try {
@@ -1077,13 +1081,10 @@
         copy.set(bytes);
         names = await callWorker(w, { op: "zipOpen", sid, bytes: copy }, [copy.buffer]);
         openZipSessions++;
-        useWorker = true;
       } catch {
-        useWorker = false;
+        return null; // jak w parseXlsxAsync
       }
-    }
-
-    if (!useWorker) {
+    } else {
       const ok = await initWasm();
       if (!ok || typeof wasm.wasm_zip_list !== "function") return null;
       names = zipList(bytes);

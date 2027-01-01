@@ -30,7 +30,7 @@ const swbSessionResume = (() => {
   let timer = 0;
   let suppressSave = false;
   let autoResuming = false;
-  let userOpenGen = 0; // rośnie przy każdym ręcznym otwarciu pliku (anuluje spóźnione auto-wznowienie)
+  let armGuard = () => {};
 
   /** @type {(() => void) | null} */
   let releaseDraftLock = null;
@@ -270,8 +270,9 @@ const swbSessionResume = (() => {
     return { snap: null, fromOwn: false };
   }
 
-  async function runAutoResumeLocked(myGen) {
-    const isCancelled = () => userOpenGen !== myGen || !!(/** @type {any} */ (window).__swbExternalLaunchPending);
+  /** @param {AbortSignal} signal przerwany, gdy człowiek sam zaczął otwierać plik (anuluje spóźnione auto-wznowienie) */
+  async function runAutoResumeLocked(signal) {
+    const isCancelled = () => signal.aborted || !!(/** @type {any} */ (window).__swbExternalLaunchPending);
     if (workbook || isCancelled()) return false;
 
     const { snap, fromOwn } = readCandidateSnapshot();
@@ -314,11 +315,19 @@ const swbSessionResume = (() => {
     }
 
     const token = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    writeLS(SWB_RESUME_GUARD_KEY, JSON.stringify({ at: Date.now(), token, winId: WINDOW_ID, source: snap.source, fileName: snap.fileName || "" }));
+    // Uzbraja go dopiero samo wczytywanie pliku (handleFileResume): ma chronić przed plikiem, który wywala aplikację,
+    // a zamknięcie jej w trakcie czekania na sieć, pamięć albo plik nie może kasować sesji.
+    armGuard = () => writeLS(SWB_RESUME_GUARD_KEY, JSON.stringify({ at: Date.now(), token, winId: WINDOW_ID, source: snap.source, fileName: snap.fileName || "" }));
     autoResuming = true;
     try {
+      // Bez bibliotek nic się nie otworzy, ale sesja zostaje na następny start (tak samo przy milczącej pamięci, niżej).
+      if (!(await ensureXlsxLibs(false, signal))) {
+        clearOwnGuard(token);
+        return false;
+      }
+      /** @type {any[]} */
       const drafts = typeof swbDrafts !== "undefined" && typeof swbDrafts.recoverable === "function"
-        ? await swbDrafts.recoverable(alive)
+        ? await swbWithin(swbDrafts.recoverable(alive), SWB_OPEN_LIMITS.store, signal)
         : [];
       if (isCancelled() || workbook) {
         clearOwnGuard(token);
@@ -339,7 +348,7 @@ const swbSessionResume = (() => {
             clearOwnGuard(token);
             return false;
           }
-          resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled });
+          resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled, signal });
           if (resumed && !currentFileHandle && !currentFileIsNew) resumedFromCopy = true;
         }
       } else if (snap.source === "recent") {
@@ -349,10 +358,10 @@ const swbSessionResume = (() => {
             clearOwnGuard(token);
             return false;
           }
-          resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled });
+          resumed = await swbDrafts.restore(matchingDraft.id, { autoResume: true, silent: true, isCancelled, signal });
           if (resumed && !currentFileHandle && !currentFileIsNew) resumedFromCopy = true;
         } else if (typeof swbRecent !== "undefined" && typeof swbRecent.openForResume === "function") {
-          const res = await swbRecent.openForResume(snap.recentId, snap.fileKey || "", { isCancelled });
+          const res = await swbRecent.openForResume(snap.recentId, snap.fileKey || "", { isCancelled, signal });
           if (res?.reason === "cancelled") {
             clearOwnGuard(token);
             return false;
@@ -451,7 +460,8 @@ const swbSessionResume = (() => {
       return true;
     } catch (e) {
       clearOwnGuard(token);
-      clearCandidate();
+      // Pamięć przeglądarki nie odpowiedziała na czas: to nie znaczy, że sesji nie ma.
+      if (e?.name !== "TimeoutError" && !isCancelled()) clearCandidate();
       if (typeof log === "function") log(`Automatyczne wznowienie nie powiodło się: ${e?.message || e}`, "warning");
       if (typeof swbDrafts !== "undefined") swbDrafts.renderRecovery();
       if (typeof swbRecent !== "undefined") swbRecent.render();
@@ -465,18 +475,18 @@ const swbSessionResume = (() => {
     if (workbook) return false;
     if (SWB_INITIAL_OPEN_PARAM === "file" || SWB_INITIAL_OPEN_PARAM === "shared") return false;
     if (/** @type {any} */ (window).__swbExternalLaunchPending) return false;
-    const myGen = userOpenGen;
+    const { signal } = swbOpening;
     if (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function") {
       try {
         return await navigator.locks.request("swb-auto-resume-inflight", { ifAvailable: true }, async (lock) => {
           if (!lock) return false; // inne okno właśnie wznawia — nie ruszamy jego bezpiecznika ani znacznika
-          return await runAutoResumeLocked(myGen);
+          return await runAutoResumeLocked(signal);
         });
       } catch {
-        return await runAutoResumeLocked(myGen);
+        return await runAutoResumeLocked(signal);
       }
     }
-    return await runAutoResumeLocked(myGen);
+    return await runAutoResumeLocked(signal);
   }
 
   function init() {
@@ -484,10 +494,11 @@ const swbSessionResume = (() => {
     const orig = window.handleFile;
     window.handleFile = async function handleFileResume(file, handle, opts, ...rest) {
       const fromAutoResume = !!(opts && typeof opts === "object" && opts.fromAutoResume);
-      if (!fromAutoResume) userOpenGen++;
+      const signal = opts?.signal || (fromAutoResume ? swbOpening.signal : file ? swbOpenStart() : undefined);
       saveNow(false); // pozycja w poprzednim pliku, zanim go podmienimy
       suppressSave = false;
-      const r = await orig.call(this, file, handle, opts, ...rest);
+      if (fromAutoResume) armGuard();
+      const r = await orig.call(this, file, handle, { ...opts, signal }, ...rest);
       if (r && workbook && currentFileName === (file && file.name)) {
         const key = keyOf(file);
         fileKey = key;
@@ -505,8 +516,10 @@ const swbSessionResume = (() => {
     if (typeof sheetSelect !== "undefined" && sheetSelect) {
       sheetSelect.addEventListener("change", saveSoon);
     }
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveNow(true); });
-    window.addEventListener("pagehide", () => saveNow(true));
+    // Aplikacja, która zdążyła zauważyć zamykanie, nie wisiała ani się nie wywaliła: bezpiecznik nie jest potrzebny.
+    const leave = () => { saveNow(true); clearOwnGuard(); };
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leave(); });
+    window.addEventListener("pagehide", leave);
     pruneStaleWindowSessions();
 
     // Po zarejestrowaniu wszystkich owijek handleFile (drafts, session-resume, recent) spróbuj cicho wznowić sesję.

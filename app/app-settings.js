@@ -8,6 +8,15 @@
 // poprzednio widziana wersja; z menu ⋯ — wszystkie.
 /** @type {{ v: string, pl: string[], en: string[] }[]} */
 const SWB_WHATS_NEW = [
+  { v: "v1.17.22", pl: [
+    "Pliki otwierają się także zaraz po „Aktualizuj” i przy słabej sieci: aplikacja ma już wszystko, czego do tego potrzebuje, więc nie zatrzymuje się na „Wczytywanie pliku...”.",
+    "Gdy plik nie odpowiada, po chwili widać komunikat z przyciskiem „Otwórz plik…”, a następny plik można otworzyć od razu.",
+    "Plik z „Ostatnio otwierane” zostaje na liście także wtedy, gdy nie ma do niego zgody. Jeśli otworzy się zapamiętana kopia, aplikacja pokaże jej datę, a „Zapisz” nie nadpisze oryginału.",
+  ], en: [
+    "Files now open right after “Update” and on a weak connection too: the app already has everything it needs, so it no longer gets stuck on “Loading file...”.",
+    "When a file does not respond, you soon see a message with an “Open file…” button, and you can open another file right away.",
+    "A file in “Recently opened” stays on the list even when access to it is denied. If a remembered copy opens instead, the app shows its date, and “Save” will not overwrite the original.",
+  ] },
   { v: "v1.17.21", pl: [
     "Przykładowy plik pokazuje też wykres: w arkuszu „Podsumowanie” są zamknięte cykle według osoby. Zobaczysz go w panelu „Wykresy” (karta „Wstaw” → „Wykres”).",
   ], en: [

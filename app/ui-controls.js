@@ -200,18 +200,17 @@ let currentSheetViewBySheet = new Map(); // nazwa arkusza → { topLeft: "H5", d
 let currentSheetDefaultRowPt = 0;
 /** @type {Map<string, boolean>} arkusz → czy miał w pliku własne wysokości wierszy */
 const sheetOwnRowHeights = new Map();
+/** Zablokowane wiersze i kolumny oraz widok arkuszy, w tych samych polach co z czytnika WASM. @param {Uint8Array} bytes @param {any} wb */
 async function readFrozenRows(bytes, wb) {
-  const map = new Map();
-  currentFrozenColsBySheet = new Map();
-  currentSheetViewBySheet = new Map();
-  excelStartViewDone.clear();
-  if (typeof JSZip === "undefined" || !bytes || !wb) return map;
+  /** @type {{ frozenRows: Map<string, number>, frozenCols: Map<string, number>, sheetViews: Map<string, any> }} */
+  const out = { frozenRows: new Map(), frozenCols: new Map(), sheetViews: new Map() };
+  if (typeof JSZip === "undefined" || !bytes || !wb) return out;
   try {
     const zip = await getSharedWorkbookZip(bytes);
-    if (!zip) return map;
+    if (!zip) return out;
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
     const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
-    if (!wbXml || !relsXml || typeof cfSheetPathsFromRels !== "function") return map;
+    if (!wbXml || !relsXml || typeof cfSheetPathsFromRels !== "function") return out;
     const ridToPath = cfSheetPathsFromRels(relsXml);
     const sheetRe = /<(?:[\w-]+:)?sheet\b[^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"[^>]*?\/?>/g;
     let sm;
@@ -236,19 +235,19 @@ async function readFrozenRows(bytes, wb) {
       const topLeft = viewTL.length || paneTL.length ? `${tlCol}${tlRow}` : "";
       const defPt = Number((head.match(/<(?:[\w-]+:)?sheetFormatPr\b[^>]*\bdefaultRowHeight="([\d.]+)"/) || [])[1]);
       const zoomPct = Number((view.match(/\bzoomScale="(\d+)"/) || [])[1]);
-      currentSheetViewBySheet.set(decodeXmlEntities(sm[1]), { topLeft, defaultRowPt: defPt > 0 ? defPt : 0, frozen: !!(pane && /state="frozen/.test(pane[1])), zoom: zoomPct > 0 ? zoomPct / 100 : 1 });
+      out.sheetViews.set(decodeXmlEntities(sm[1]), { topLeft, defaultRowPt: defPt > 0 ? defPt : 0, frozen: !!(pane && /state="frozen/.test(pane[1])), zoom: zoomPct > 0 ? zoomPct / 100 : 1 });
       if (!pane) continue;
       const attrs = pane[1];
       const state = (attrs.match(/\bstate="([^"]+)"/) || [])[1] || "";
       if (!/^frozen/.test(state)) continue;
       const xSplit = Number((attrs.match(/\bxSplit="([\d.]+)"/) || [])[1]);
-      if (Number.isInteger(xSplit) && xSplit >= 1) currentFrozenColsBySheet.set(decodeXmlEntities(sm[1]), xSplit);
+      if (Number.isInteger(xSplit) && xSplit >= 1) out.frozenCols.set(decodeXmlEntities(sm[1]), xSplit);
       const ySplit = Number((attrs.match(/\bySplit="([\d.]+)"/) || [])[1]);
       if (!Number.isInteger(ySplit) || ySplit < 1 || ySplit > 100) continue;
-      map.set(decodeXmlEntities(sm[1]), ySplit);
+      out.frozenRows.set(decodeXmlEntities(sm[1]), ySplit);
     }
   } catch { /* uszkodzony XML — zwykłe wykrywanie */ }
-  return map;
+  return out;
 }
 
 // Pierwsze otwarcie arkusza = ten sam widok co w Excelu: przewinięty tak, by komórka
@@ -1149,14 +1148,18 @@ async function hardRefreshApp() {
   // cache i registration.update() — a to na telefonie potrafi trwać sekundę i dłużej,
   // więc klik wyglądał, jakby przycisk go nie złapał.
   toast(t("cacheRefresh"), "info");
+  let safe = false; // sieć odpowiada, więc jest skąd wziąć to, co skasujemy
   try {
     if ("serviceWorker" in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map((registration) => registration.update().catch(() => {})));
+      const online = await swbWithin(Promise.all(registrations.map((registration) => registration.update())), 5000).then(() => true, () => false);
       // Czekająca nowa wersja NIE włącza się sama przy przeładowaniu (stara dalej trzyma
       // stronę) — bez tego po przeładowaniu znów było „Aktualizuj”. Każemy jej przejąć
       // i chwilę czekamy, aż przejmie.
       const waiting = registrations.map((r) => r.waiting).filter((w) => w !== null);
+      // Nowa wersja czeka albo się pobiera: nie kasujemy nic. Zaraz po wdrożeniu strona jest już nowa, a worker jeszcze stary,
+      // więc pamięć z numerem tej strony to właśnie pamięć czekającej wersji (starą usunie sw.js).
+      safe = online && !waiting.length && !registrations.some((r) => r.installing);
       if (waiting.length) {
         const took = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
         waiting.forEach((w) => w.postMessage({ type: "SKIP_WAITING" }));
@@ -1166,7 +1169,8 @@ async function hardRefreshApp() {
 
     if ("caches" in window) {
       const keys = await caches.keys();
-      const appKeys = keys.filter((key) => key.startsWith("excel-wb-"));
+      // Tylko pamięć TEJ wersji: nowsza (włączyła ją inna karta) to jedyne, z czego aplikacja wstanie bez sieci. Starsze sprząta sw.js.
+      const appKeys = keys.filter((key) => safe && key.startsWith("excel-wb-") && key.endsWith(`-${APP_BUILD_VERSION}`));
       await Promise.all(appKeys.map((key) => caches.delete(key).catch(() => false)));
     }
 
@@ -1261,11 +1265,21 @@ async function readWorkbookFile(bytes, name, isCsv) {
 /** @param {any} file @param {FileSystemFileHandle | null} [fileHandle] @param {Record<string, any>} [opts] */
 async function handleFile(file, fileHandle = null, opts = {}) {
   if (!file) return;
-  if (!(await ensureXlsxLibs(true))) return; // dogrywa xlsx/jszip przy pierwszym użyciu
+  /** @type {AbortSignal | undefined} */
+  const signal = opts.signal; // przerwany = człowiek otwiera już coś innego: nic nie podmieniamy i o nic nie pytamy
+  if (!(await ensureXlsxLibs(true, signal)) || signal?.aborted) return false; // dogrywa xlsx/jszip przy pierwszym użyciu
+  let busy = 0;
   try {
     const sizeHint = file.size > 0 ? ` (${formatFileSize(file.size)})` : "";
-    setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
-    let bytes = new Uint8Array(await file.arrayBuffer());
+    busy = setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+    /** @type {Uint8Array} */
+    let bytes;
+    try {
+      bytes = new Uint8Array(await swbWithin(file.arrayBuffer(), SWB_OPEN_LIMITS.read, signal));
+    } catch (e) {
+      if (!signal?.aborted) swbFileNoAnswer(file.name, e);
+      return false;
+    }
     /** @type {string | null} */
     let password = null;
     if (swbIsEncryptedOffice(bytes)) {
@@ -1274,11 +1288,12 @@ async function handleFile(file, fileHandle = null, opts = {}) {
       if (typeof opts.password === "string") { // szkic: hasło podano już przy „Przywróć”
         password = opts.password;
         bytes = await swbUnseal(sealed, opts.password);
+        if (signal?.aborted) return false;
       } else {
-        setLoading(false); // zasłona wczytywania przykryłaby okno
-        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw));
-        if (!opened) return false; // Anuluj: nic się nie zmieniło, więc i bez dymka
-        setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
+        endLoading(busy); // zasłona wczytywania przykryłaby okno
+        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw), signal);
+        if (!opened || signal?.aborted) return false; // Anuluj: nic się nie zmieniło, więc i bez dymka
+        busy = setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
         password = opened.password;
         bytes = opened.value;
       }
@@ -1286,6 +1301,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
     const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(bytes[0] === 0x50 && bytes[1] === 0x4b);
     const { wb, wasmParsed } = await readWorkbookFile(bytes, file.name, isCsv);
+    if (signal?.aborted) return false;
     // Od tego miejsca plik jest dobry (wyżej nic z poprzedniego nie wolno ruszyć). Bajty, skoroszyt i zmiany podmieniamy
     // dopiero po ostatnim `await`, razem: aplikacja zepchnięta w tło w połowie zapisałaby pod szkicem pracy dane nowego pliku.
     // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
@@ -1303,13 +1319,16 @@ async function handleFile(file, fileHandle = null, opts = {}) {
       : await buildStyleIndexMap(bytes, wb);
     const wasmCfDvMeta = wasmParsed && wasmParsed.cfDvMeta ? wasmParsed.cfDvMeta : null;
     // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
-    await buildConditionalFormatting(bytes, wb, wasmCfDvMeta);
+    const applyFormatting = await buildConditionalFormatting(bytes, wb, wasmCfDvMeta);
     // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
     // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
-    if (typeof buildDataValidations === "function") await buildDataValidations(bytes, wb, wasmCfDvMeta);
+    const applyValidations = await buildDataValidations(bytes, wb, wasmCfDvMeta);
     const activeSheet = (wasmParsed && wasmParsed.activeSheet) || await readActiveSheetName(bytes, wb);
-    const frozenRows = wasmParsed ? null : await readFrozenRows(bytes, wb);
+    const sheetViews = wasmParsed || await readFrozenRows(bytes, wb);
+    if (signal?.aborted) return false;
     // Podmiana: stąd do setDirtyState(false) bez `await`.
+    applyFormatting();
+    applyValidations();
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
@@ -1327,13 +1346,9 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     currentVolatileDateSheets = wasmParsed && wasmParsed.volatileDateSheets instanceof Set ? wasmParsed.volatileDateSheets : null;
     currentStyleIndexMap = styleIndexMap;
     currentWorkbookActiveSheet = activeSheet;
-    if (wasmParsed) {
-      currentFrozenRowsBySheet = wasmParsed.frozenRows || new Map();
-      currentFrozenColsBySheet = wasmParsed.frozenCols || new Map();
-      currentSheetViewBySheet = wasmParsed.sheetViews || new Map();
-    } else {
-      currentFrozenRowsBySheet = frozenRows || new Map();
-    }
+    currentFrozenRowsBySheet = sheetViews.frozenRows || new Map();
+    currentFrozenColsBySheet = sheetViews.frozenCols || new Map();
+    currentSheetViewBySheet = sheetViews.sheetViews || new Map();
     excelStartViewDone.clear();
     if (autoHeaderRowEl) autoHeaderRowEl.checked = autoHeaderPreferred(); // nowy plik = preferencja
     releaseSharedZipTextCache(); // rozpakowany XML nie jest już potrzebny
@@ -1394,16 +1409,18 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     populateEditColumnSelect();
     renderSortPresets();
     if (!opts.reopen) { // ponowne wczytanie po operacji na arkuszu (sheet-ops-ui.js) — bez „Wczytano plik”
-      toast(t("fileLoaded"), "success");
+      if (opts.stale) toast(opts.stale, "warning", { action: t("openFileBtn"), onAction: swbPickFile }); // kopia zamiast pliku (recent-files.js)
+      else toast(t("fileLoaded"), "success");
       log(`Wczytano plik: ${file.name}`, "success");
     }
     return true;
   } catch (err) {
+    if (signal?.aborted) return false; // otwiera się już inny plik: błąd porzuconego tylko by mylił
     toast(describeFileLoadError(err, file), "error", { details: err?.message });
     log(`Blad przy wczytywaniu pliku "${file.name}": ${(err && err.message) || err}`, "error");
     return false;
   } finally {
-    setLoading(false);
+    endLoading(busy);
   }
 }
 
@@ -3204,6 +3221,19 @@ function confirmXlsmSave() {
   return appConfirm(t("xlsmConfirm"), { title: t("xlsmConfirmTitle"), okLabel: t("dlgSave") });
 }
 
+// „Otwórz plik…”: okno z uchwytem, a gdzie go nie ma, zwykłe pole pliku.
+function swbPickFile() {
+  if (canOpenFSA) openWorkbookViaFsa();
+  else fileInput.click();
+}
+
+// Plik nie oddał treści: zniknął, zmienił się albo czeka na pobranie z chmury.
+/** @param {string} name @param {any} e */
+function swbFileNoAnswer(name, e) {
+  log(`Odczyt pliku: ${e?.message || e}`, "error");
+  toast(t("fileNoAnswer", { name }), "error", { action: t("openFileBtn"), onAction: swbPickFile });
+}
+
 // Otwarcie pliku przez File System Access API — daje uchwyt do zapisu w miejscu.
 // Arkusz otwiera się od razu (openDefaultSheet) — dawny „przewodnik” do wyboru arkusza
 // i przycisku „Wczytaj” (guideToSheetConfig) nie jest już potrzebny.
@@ -3213,15 +3243,20 @@ async function openWorkbookViaFsa() {
   let handle = null;
   /** @type {File | null} */
   let file = null;
+  /** @type {AbortSignal | undefined} */
+  let signal;
   try {
     [handle] = await window.showOpenFilePicker({
       types: FSA_FILE_TYPES,
       multiple: false,
     });
     if (!handle) return;
-    file = await handle.getFile();
+    signal = swbOpenStart();
+    const busy = setLoading(true, t("loadingFile"), { mode: "file" });
+    try { file = await swbReadHandle(handle, SWB_OPEN_LIMITS.read, signal); } finally { endLoading(busy); }
   } catch (err) {
     if (err && err.name === "AbortError") return;
+    if (handle && (err?.name === "TimeoutError" || err?.name === "NotReadableError")) { swbFileNoAnswer(handle.name, err); return; }
     // Picker FSA mimo wszystko zawiódł (np. podgląd w aplikacji / webview: okno wyboru
     // otwiera się, ale po wyborze zwraca błąd) — cofnij się do natywnego <input>.
     log(`FSA picker niedostępny (${(err && err.name) || "błąd"}) — fallback do natywnego wyboru pliku.`, "warning");
@@ -3230,7 +3265,7 @@ async function openWorkbookViaFsa() {
   }
   // Wczytanie POZA try wyboru: błąd przy otwieraniu pliku nie może wyglądać jak awaria
   // okna wyboru (dawniej taki błąd otwierał drugi wybór pliku — w kółko).
-  if (await handleFile(file, handle)) openDefaultSheet();
+  if (await handleFile(file, handle, { signal })) openDefaultSheet();
 }
 
 // Pole pliku NIE może mieszkać w panelu bocznym: schowany panel jest `inert`, a wtedy

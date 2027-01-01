@@ -6,8 +6,8 @@
 // a prompt() na iOS wyskakiwał nad klawiaturą bez opisu. Tu jedno okno z tytułem,
 // opisem i KONKRETNYMI przyciskami („Zapisz / Nie zapisuj / Anuluj”).
 //
-//   appDialog({ title, message, actions: [{ label, value, kind }], input?, content? })
-//     → Promise<value | null>   (Esc, ✕, klik w tło = null)
+//   appDialog({ title, message, actions: [{ label, value, kind }], input?, content?, signal? })
+//     → Promise<value | null>   (Esc, ✕, klik w tło i przerwany signal = null)
 //     kind: "primary" | "danger" | "secondary"; z `input` akcja primary zwraca wpisany tekst
 //     input.type "password": tekst zostaje co do znaku (spacja na końcu też jest hasłem);
 //     input.validate może zwrócić Promise: okno czeka na wynik i przy błędzie zostaje otwarte
@@ -41,6 +41,7 @@ function appDialog(opts = {}) {
     input = null,
     content = null,
     className = "",
+    signal = /** @type {AbortSignal | undefined} */ (undefined),
   } = opts;
 
   return new Promise((resolve) => {
@@ -232,6 +233,8 @@ function appDialog(opts = {}) {
     appDialogStack.push(entry);
     window.addEventListener("keydown", onKey, true);
     document.body.appendChild(overlay);
+    signal?.addEventListener("abort", () => finish(null), { once: true });
+    if (signal?.aborted) finish(null);
 
     if (appDialogWantsFocus()) {
       requestAnimationFrame(() => {
@@ -253,6 +256,7 @@ function appDialog(opts = {}) {
 
 async function appConfirm(message, opts = {}) {
   const v = await appDialog({
+    signal: opts.signal,
     title: opts.title || "",
     message,
     actions: [
@@ -276,9 +280,10 @@ function appPrompt(message, defaultValue = "", opts = {}) {
 }
 
 // Niezapisana praca: zawsze „Zapisz / Nie zapisuj / Anuluj” (w tej kolejności, Zapisz = główna).
-/** @param {{title?: string, message?: string}} [opts] */
-function appAskUnsaved({ title, message } = {}) {
+/** @param {{title?: string, message?: string, signal?: AbortSignal}} [opts] */
+function appAskUnsaved({ title, message, signal } = {}) {
   return appDialog({
+    signal,
     title: title || t("dlgUnsavedTitle"),
     message: message || t("dlgUnsavedMsg"),
     className: "app-dialog-unsaved",
