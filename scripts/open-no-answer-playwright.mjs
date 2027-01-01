@@ -22,6 +22,7 @@ if (!process.env.APP_DIR) {
   process.on("exit", () => rmSync(BUILT, { recursive: true, force: true }));
 }
 
+const VERSION = /CACHE_VERSION = "([^"]+)"/.exec(readFileSync(path.join(ROOT, "sw.js"), "utf8"))?.[1] || "";
 const MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 /** @type {Record<string, string>} */
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2" };
@@ -36,16 +37,18 @@ const OLD = book("STARE"), FRESH = book("ŚWIEŻE Z DYSKU"), OTHER = book("INNY 
 const { loadOfficeCrypt } = await import("../rust/office-crypt/office-crypt.mjs");
 const LOCKED = Buffer.from(await (await loadOfficeCrypt(readFileSync(path.join(REPO, "rust/office-crypt/office-crypt.wasm")))).encrypt(new Uint8Array(book("TAJNE")), "haslo"));
 
-/** Serwer jednego przypadku: limits = limity czekania, offline = zrywa połączenia, silent = na te adresy nie odpowiada (odpowiedzi czekają w held), broken = błąd 503, newSw = nowe wydanie, log = o co pytano. */
+/** Serwer jednego przypadku: limits = limity czekania, offline = zrywa połączenia, silent = na te adresy nie odpowiada (odpowiedzi czekają w held), broken = błąd 503, old = cała aplikacja ze starym numerem wersji, newSw = nowe wydanie, log = o co pytano. */
 async function serve() {
-  const state = { limits: LIMITS, offline: false, silent: /** @type {RegExp | null} */ (null), broken: /** @type {RegExp | null} */ (null), newSw: "", url: "", log: /** @type {string[]} */ ([]), held: /** @type {{ url: string, answer: () => void, drop: () => void }[]} */ ([]) };
+  const state = { limits: LIMITS, offline: false, silent: /** @type {RegExp | null} */ (null), broken: /** @type {RegExp | null} */ (null), old: false, newSw: "", url: "", log: /** @type {string[]} */ ([]), held: /** @type {{ url: string, answer: () => void, drop: () => void }[]} */ ([]) };
   const send = (/** @type {string} */ pathname, /** @type {http.ServerResponse} */ res) => {
     const file = path.join(ROOT, pathname === "/" ? "index.html" : decodeURIComponent(pathname));
     if (!file.startsWith(ROOT) || !existsSync(file)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
     // na 127.0.0.1 service worker inaczej obsługuje pliki z ?v=, a tu ma działać jak na produkcji
-    if (pathname === "/sw.js") res.end((state.newSw || readFileSync(file, "utf8")).replace(/if \(.*\.test\(self\.location\.hostname\)\) return false;/, ""));
-    else if (pathname === "/app/core.js") res.end(readFileSync(file, "utf8").replace(/(SWB_OPEN_LIMITS\s*=\s*)\{[^}]*\}/, `$1${JSON.stringify(state.limits)}`));
+    const text = () => { const s = readFileSync(file, "utf8"); return state.old ? s.replaceAll(VERSION, "v1.0.0") : s; };
+    if (pathname === "/sw.js") res.end((state.newSw || text()).replace(/if \(.*\.test\(self\.location\.hostname\)\) return false;/, ""));
+    else if (pathname === "/app/core.js") res.end(text().replace(/(SWB_OPEN_LIMITS\s*=\s*)\{[^}]*\}/, `$1${JSON.stringify(state.limits)}`));
+    else if (state.old && /\.(html|js)$/.test(file)) res.end(text());
     else createReadStream(file).pipe(res);
   };
   const server = http.createServer((req, res) => {
@@ -177,8 +180,8 @@ const test = (name, fn, { sw = false } = {}) => cases.push(async () => {
 
 // ── aktualizacja i pamięć offline (prawdziwy service worker) ────────────────
 const newSw = () => {
-  const sw = readFileSync(path.join(ROOT, "sw.js"), "utf8"), version = /CACHE_VERSION = "([^"]+)"/.exec(sw)?.[1] || "";
-  return sw.replace("ASSET_V = CACHE_VERSION", `ASSET_V = "${version}"`).replace(`CACHE_VERSION = "${version}"`, 'CACHE_VERSION = "v9.99.99"');
+  const sw = readFileSync(path.join(ROOT, "sw.js"), "utf8");
+  return sw.replace("ASSET_V = CACHE_VERSION", `ASSET_V = "${VERSION}"`).replace(`CACHE_VERSION = "${VERSION}"`, 'CACHE_VERSION = "v9.99.99"');
 };
 /** Nowe wydanie czeka na „Aktualizuj”. @param {any} x */
 const release = async ({ page, net, js }) => {
@@ -263,6 +266,17 @@ test("„Aktualizuj”, gdy nową wersję włączyła już inna karta, a sieć m
   await js(`(hasUnsavedChanges = false, document.getElementById("appUpdateBtn").click(), 0)`); const reloaded = await again;
   const keys = await js(stored), up = await startsAgain(x); return [on && reloaded && keys.includes("excel-wb-shell-v9.99.99") && up === "tak", { on, reloaded, keys, up }];
 }, { sw: true });
+for (const how of ["„Odśwież”", "„Aktualizuj”, którego nowy worker nie przejmuje,"])
+  test(`zaraz po wdrożeniu (nowa strona, stary worker) ${how} przy milczącej sieci nie kasuje pamięci nowej wersji`, async (x) => {
+    const { page, net, js } = x; net.old = true; await controlled(x);
+    net.old = false; await page.reload({ waitUntil: "domcontentloaded" }); const ready = await worker(js, "r.waiting");
+    await page.waitForFunction(() => !document.getElementById("appUpdateBtn")?.classList.contains("hidden"));
+    const pair = await js(`[APP_BUILD_VERSION, navigator.serviceWorker.controller.scriptURL.split("v=")[1]].join()`);
+    net.silent = /./; const again = page.waitForEvent("load", { timeout: 20000 }).then(() => true, () => false);
+    await js(how === "„Odśwież”" ? `(hardRefreshApp(), 0)` : `(ServiceWorker.prototype.postMessage = () => {}, document.getElementById("appUpdateBtn").click(), 0)`);
+    const reloaded = await again, up = await startsAgain(x), keys = reloaded ? await js(stored) : [];
+    return [ready && pair === `${VERSION},v1.0.0` && reloaded && up === "tak" && keys.includes(`excel-wb-shell-${VERSION}`), { ready, pair, reloaded, up, keys }];
+  }, { sw: true });
 test("aktualizacja włączona w innej karcie zaraz po pierwszym uruchomieniu: ta karta też się przeładowuje", async (x) => {
   const { page, js, load } = x; await load(); await page.waitForFunction(() => !!navigator.serviceWorker.controller); await release(x);
   const again = page.waitForEvent("load", { timeout: 6000 }).then(() => true, () => false);

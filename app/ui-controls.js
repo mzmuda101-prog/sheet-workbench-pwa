@@ -1148,7 +1148,7 @@ async function hardRefreshApp() {
   // cache i registration.update() — a to na telefonie potrafi trwać sekundę i dłużej,
   // więc klik wyglądał, jakby przycisk go nie złapał.
   toast(t("cacheRefresh"), "info");
-  let safe = false; // nowa wersja czeka w całości albo sieć odpowiada, więc jest skąd wziąć to, co skasujemy
+  let safe = false; // sieć odpowiada, więc jest skąd wziąć to, co skasujemy
   try {
     if ("serviceWorker" in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
@@ -1157,7 +1157,9 @@ async function hardRefreshApp() {
       // stronę) — bez tego po przeładowaniu znów było „Aktualizuj”. Każemy jej przejąć
       // i chwilę czekamy, aż przejmie.
       const waiting = registrations.map((r) => r.waiting).filter((w) => w !== null);
-      safe = waiting.length > 0 || (online && !registrations.some((r) => r.installing));
+      // Nowa wersja czeka albo się pobiera: nie kasujemy nic. Zaraz po wdrożeniu strona jest już nowa, a worker jeszcze stary,
+      // więc pamięć z numerem tej strony to właśnie pamięć czekającej wersji (starą usunie sw.js).
+      safe = online && !waiting.length && !registrations.some((r) => r.installing);
       if (waiting.length) {
         const took = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
         waiting.forEach((w) => w.postMessage({ type: "SKIP_WAITING" }));
@@ -1167,8 +1169,7 @@ async function hardRefreshApp() {
 
     if ("caches" in window) {
       const keys = await caches.keys();
-      // Tylko pamięć TEJ wersji. Nowsza (czeka, właśnie się pobiera albo włączyła ją inna karta) to jedyne, z czego
-      // aplikacja wstanie bez sieci. Starsze sprząta sw.js.
+      // Tylko pamięć TEJ wersji: nowsza (włączyła ją inna karta) to jedyne, z czego aplikacja wstanie bez sieci. Starsze sprząta sw.js.
       const appKeys = keys.filter((key) => safe && key.startsWith("excel-wb-") && key.endsWith(`-${APP_BUILD_VERSION}`));
       await Promise.all(appKeys.map((key) => caches.delete(key).catch(() => false)));
     }
