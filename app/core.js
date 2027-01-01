@@ -1315,7 +1315,7 @@ function swbOpenStart() {
 function swbReadHandle(handle, ms, signal, max = Infinity) {
   const read = async () => {
     const f = await handle.getFile();
-    return f.size > max ? f : new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified });
+    return f.size > max || signal?.aborted ? f : new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified });
   };
   return swbWithin(read(), ms, signal);
 }

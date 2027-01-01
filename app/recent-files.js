@@ -69,14 +69,15 @@ const swbRecent = (() => {
   const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
   // Wpis na górę listy; ten sam plik (nazwa + rozmiar + data) nie dubluje się. Nadmiar precz.
-  async function put(entry, bytes, allowClearHandle = false) {
+  // `keep`: wpis, którego nie wolno wyrzucić jako nadmiaru (oryginał zapisywanej kopii).
+  async function put(entry, bytes, allowClearHandle = false, keep = "") {
     const recs = await list();
     const same = recs.find((r) => r.id === entry.id || r.key === entry.key);
     if (same) {
       entry.id = same.id;
       if (!allowClearHandle && !entry.handle && same.handle) entry.handle = same.handle;
     }
-    const drop = recs.filter((r) => r.id !== entry.id).slice(RECENT_MAX - 1).map((r) => r.id);
+    const drop = recs.filter((r) => r.id !== entry.id && r.id !== keep).slice(RECENT_MAX - (keep ? 2 : 1)).map((r) => r.id);
     await tx("readwrite", (s, b) => {
       s.put(entry);
       if (bytes) b.put(bytes, entry.id);
@@ -120,6 +121,7 @@ const swbRecent = (() => {
       hasCopy: copy,
     };
     const id = await put(entry, bytes, false);
+    if (!handle && entry.handle) borrowed.add(fileId); // szkic albo przeciągnięty plik: wpis prowadzi do oryginału, a otwarty jest bez uchwytu
     ready(id, fileId);
     return id;
   }
@@ -149,7 +151,7 @@ const swbRecent = (() => {
         openedAt: fileId === swbFileId ? now : prev.openedAt, // otwarty jest już inny plik: to on zostaje u góry
         handle: handle || null,
         hasCopy: copy,
-      }, copy ? bytes : null, true);
+      }, copy ? bytes : null, true, apart ? id : "");
       borrowed.delete(fileId);
       if (apart) {
         entries.set(fileId, Promise.resolve(saved));

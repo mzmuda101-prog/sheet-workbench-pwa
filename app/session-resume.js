@@ -30,6 +30,7 @@ const swbSessionResume = (() => {
   let timer = 0;
   let suppressSave = false;
   let autoResuming = false;
+  let armGuard = () => {};
 
   /** @type {(() => void) | null} */
   let releaseDraftLock = null;
@@ -314,7 +315,9 @@ const swbSessionResume = (() => {
     }
 
     const token = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    writeLS(SWB_RESUME_GUARD_KEY, JSON.stringify({ at: Date.now(), token, winId: WINDOW_ID, source: snap.source, fileName: snap.fileName || "" }));
+    // Uzbraja go dopiero samo wczytywanie pliku (handleFileResume): ma chronić przed plikiem, który wywala aplikację,
+    // a zamknięcie jej w trakcie czekania na sieć, pamięć albo plik nie może kasować sesji.
+    armGuard = () => writeLS(SWB_RESUME_GUARD_KEY, JSON.stringify({ at: Date.now(), token, winId: WINDOW_ID, source: snap.source, fileName: snap.fileName || "" }));
     autoResuming = true;
     try {
       // Bez bibliotek nic się nie otworzy, ale sesja zostaje na następny start (tak samo przy milczącej pamięci, niżej).
@@ -494,6 +497,7 @@ const swbSessionResume = (() => {
       const signal = opts?.signal || (fromAutoResume ? swbOpening.signal : file ? swbOpenStart() : undefined);
       saveNow(false); // pozycja w poprzednim pliku, zanim go podmienimy
       suppressSave = false;
+      if (fromAutoResume) armGuard();
       const r = await orig.call(this, file, handle, { ...opts, signal }, ...rest);
       if (r && workbook && currentFileName === (file && file.name)) {
         const key = keyOf(file);
@@ -512,8 +516,10 @@ const swbSessionResume = (() => {
     if (typeof sheetSelect !== "undefined" && sheetSelect) {
       sheetSelect.addEventListener("change", saveSoon);
     }
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveNow(true); });
-    window.addEventListener("pagehide", () => saveNow(true));
+    // Aplikacja, która zdążyła zauważyć zamykanie, nie wisiała ani się nie wywaliła: bezpiecznik nie jest potrzebny.
+    const leave = () => { saveNow(true); clearOwnGuard(); };
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leave(); });
+    window.addEventListener("pagehide", leave);
     pruneStaleWindowSessions();
 
     // Po zarejestrowaniu wszystkich owijek handleFile (drafts, session-resume, recent) spróbuj cicho wznowić sesję.

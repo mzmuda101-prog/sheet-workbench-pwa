@@ -36,21 +36,22 @@ const OLD = book("STARE"), FRESH = book("ŚWIEŻE Z DYSKU"), OTHER = book("INNY 
 const { loadOfficeCrypt } = await import("../rust/office-crypt/office-crypt.mjs");
 const LOCKED = Buffer.from(await (await loadOfficeCrypt(readFileSync(path.join(REPO, "rust/office-crypt/office-crypt.wasm")))).encrypt(new Uint8Array(book("TAJNE")), "haslo"));
 
-/** Serwer jednego przypadku: silent = na te adresy nie odpowiada (odpowiedzi czekają w held), broken = błąd 503, newSw = nowe wydanie, log = o co pytano. */
+/** Serwer jednego przypadku: limits = limity czekania, offline = zrywa połączenia, silent = na te adresy nie odpowiada (odpowiedzi czekają w held), broken = błąd 503, newSw = nowe wydanie, log = o co pytano. */
 async function serve() {
-  const state = { silent: /** @type {RegExp | null} */ (null), broken: /** @type {RegExp | null} */ (null), newSw: "", url: "", log: /** @type {string[]} */ ([]), held: /** @type {{ url: string, answer: () => void, drop: () => void }[]} */ ([]) };
+  const state = { limits: LIMITS, offline: false, silent: /** @type {RegExp | null} */ (null), broken: /** @type {RegExp | null} */ (null), newSw: "", url: "", log: /** @type {string[]} */ ([]), held: /** @type {{ url: string, answer: () => void, drop: () => void }[]} */ ([]) };
   const send = (/** @type {string} */ pathname, /** @type {http.ServerResponse} */ res) => {
     const file = path.join(ROOT, pathname === "/" ? "index.html" : decodeURIComponent(pathname));
     if (!file.startsWith(ROOT) || !existsSync(file)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
     // na 127.0.0.1 service worker inaczej obsługuje pliki z ?v=, a tu ma działać jak na produkcji
     if (pathname === "/sw.js") res.end((state.newSw || readFileSync(file, "utf8")).replace(/if \(.*\.test\(self\.location\.hostname\)\) return false;/, ""));
-    else if (pathname === "/app/core.js") res.end(readFileSync(file, "utf8").replace(/(SWB_OPEN_LIMITS\s*=\s*)\{[^}]*\}/, `$1${JSON.stringify(LIMITS)}`));
+    else if (pathname === "/app/core.js") res.end(readFileSync(file, "utf8").replace(/(SWB_OPEN_LIMITS\s*=\s*)\{[^}]*\}/, `$1${JSON.stringify(state.limits)}`));
     else createReadStream(file).pipe(res);
   };
   const server = http.createServer((req, res) => {
     const url = req.url || "/", { pathname } = new URL(url, "http://x");
     state.log.push(url);
+    if (state.offline) { req.socket.destroy(); return; }
     if (state.broken?.test(url)) { res.writeHead(503).end(); return; }
     if (state.silent?.test(url)) { state.held.push({ url, answer: () => send(pathname, res), drop: () => { res.writeHead(503).end(); } }); return; }
     send(pathname, res);
@@ -112,6 +113,16 @@ const init = () => {
       return tr;
     };
   }
+  if (localStorage.getItem("test-szkic")) { // milczy samo odczytanie szkicu (lista szkiców działa)
+    const { get } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.get = function (/** @type {any} */ key) {
+      const q = get.call(this, key);
+      if (this.transaction.db.name === "swb-drafts") { w.__czeka = true; Object.defineProperty(q, "onsuccess", { set() {} }); this.transaction.oncomplete = null; Object.defineProperty(this.transaction, "oncomplete", { set() {} }); }
+      return q;
+    };
+  }
+  const setConsumer = (/** @type {any} */ fn) => { w.__launch = fn; }; // „Otwórz za pomocą”
+  if (w.LaunchQueue) w.LaunchQueue.prototype.setConsumer = setConsumer; else w.launchQueue = { setConsumer };
   const disk = localStorage.getItem("test-dysk");
   if (disk) w.__disk = JSON.parse(disk);
 };
@@ -131,7 +142,8 @@ const test = (name, fn, { sw = false } = {}) => cases.push(async () => {
   const page = await context.newPage();
   /** @type {string[]} */ const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const js = (/** @type {string} */ code) => page.evaluate(code);
+  /** Kod w stronie; page.evaluate samo nie ma limitu, a strona bez sieci może nigdy nie wstać. */
+  const js = (/** @type {string} */ code) => { let timer; return Promise.race([page.evaluate(code), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`strona nie odpowiada: ${code.slice(0, 60)}`)), 20000); })]).finally(() => clearTimeout(timer)); };
   const load = async () => { await page.goto(net.url, { waitUntil: "domcontentloaded" }); await page.waitForFunction(() => typeof swbRecent !== "undefined" && document.readyState !== "loading"); };
   const pick = (/** @type {string} */ name, /** @type {Buffer} */ buffer) => page.setInputFiles("#fileInput", { name, mimeType: MIME, buffer });
   /** Otwarty plik o tej nazwie, z tą wartością w tabeli i bez zasłony. */
@@ -144,7 +156,7 @@ const test = (name, fn, { sw = false } = {}) => cases.push(async () => {
   const look = () => js(`({ name: currentFileName, handle: !!(currentFileHandle || swbPendingFileHandle), busy: document.body.getAttribute("aria-busy") === "true",
     toast: [...document.querySelectorAll(".toast.error, .toast.warning")].map((el) => el.innerText.replace(/\\s+/g, " ")).join(" | "), dialog: !!document.querySelector(".app-dialog-password") })`);
   const bytes = (/** @type {Buffer} */ b) => JSON.stringify([...b]);
-  const noted = (/** @type {string} */ name) => js(`(async () => { for (let i = 0; i < 100 && !(await swbRecent._list()).some((r) => r.name === ${JSON.stringify(name)}); i++) await new Promise((r) => setTimeout(r, 50)); })()`);
+  const noted = (/** @type {string} */ name) => js(`(async () => { for (let i = 0; i < 100 && !(await swbRecent._list()).some((r) => r.name === ${JSON.stringify(name)}); i++) await new Promise((r) => setTimeout(r, 50)); return (await swbRecent._list()).some((r) => r.name === ${JSON.stringify(name)}); })()`);
   /** Plik „plan.xlsx” już raz otwarty, aplikacja uruchomiona od nowa, na dysku to, co mówi disk. */
   const recent = async (disk = "{}", buffer = OLD, stay = false) => {
     if (!stay) await load();
@@ -160,14 +172,17 @@ const test = (name, fn, { sw = false } = {}) => cases.push(async () => {
   if (errors.length) { ok = false; got = { got, errors }; }
   if (!ok) failed++;
   console.log(`${ok ? "ok " : "✗  "} ${ENGINE}: ${name}${ok ? "" : ` ${JSON.stringify(got)}`}`);
-  await context.close(); stop();
+  stop(); await context.close(); // najpierw serwer: z wiszącą stroną Chromium się nie zamyka
 });
 
 // ── aktualizacja i pamięć offline (prawdziwy service worker) ────────────────
+const newSw = () => {
+  const sw = readFileSync(path.join(ROOT, "sw.js"), "utf8"), version = /CACHE_VERSION = "([^"]+)"/.exec(sw)?.[1] || "";
+  return sw.replace("ASSET_V = CACHE_VERSION", `ASSET_V = "${version}"`).replace(`CACHE_VERSION = "${version}"`, 'CACHE_VERSION = "v9.99.99"');
+};
 /** Nowe wydanie czeka na „Aktualizuj”. @param {any} x */
 const release = async ({ page, net, js }) => {
-  const sw = readFileSync(path.join(ROOT, "sw.js"), "utf8"), version = /CACHE_VERSION = "([^"]+)"/.exec(sw)?.[1] || "";
-  net.newSw = sw.replace("ASSET_V = CACHE_VERSION", `ASSET_V = "${version}"`).replace(`CACHE_VERSION = "${version}"`, 'CACHE_VERSION = "v9.99.99"');
+  net.newSw = newSw();
   await js(`navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => 0)`);
   await page.waitForFunction(() => !document.getElementById("appUpdateBtn")?.classList.contains("hidden"));
 };
@@ -211,6 +226,49 @@ test("ponowna próba zapisuje biblioteki w pamięci pod zwykłym adresem i tylko
   return [first && a && asked && keys.length === 2 && keys.every((/** @type {string} */ k) => k.endsWith("?v")), { first, a, asked, keys }];
 }, { sw: true });
 
+/** Aplikacja uruchomiona od nowa z ikony (nowa karta) bez działającej sieci: wstaje i otwiera plik. @param {any} x */
+const startsAgain = async ({ page, net }) => {
+  const other = await page.context().newPage();
+  other.goto(net.url).catch(() => {});
+  if (!await other.waitForFunction(() => typeof swbRecent !== "undefined" && document.readyState === "complete", null, { timeout: 9000 }).then(() => true, () => false)) return "nie wstaje";
+  await other.setInputFiles("#fileInput", { name: "plan.xlsx", mimeType: MIME, buffer: OLD });
+  return other.waitForFunction(() => currentFileName === "plan.xlsx" && !!document.querySelector("#dataTable tbody")?.textContent?.includes("STARE"), null, { timeout: 9000 }).then(() => "tak", () => "nie otwiera pliku");
+};
+/** Czeka, aż service worker dojdzie do tego stanu (warunek z „r” = rejestracja). @param {any} js @param {string} when */
+const worker = (js, when) => js(`(async () => { for (let i = 0; i < 160; i++) { const r = await navigator.serviceWorker.getRegistration(); if (r && (${when})) return true; await new Promise((ok) => setTimeout(ok, 50)); } return false; })()`);
+const stored = `caches.keys().then((all) => Promise.all(all.map(async (k) => [k, (await (await caches.open(k)).keys()).length]))).then((l) => l.filter(([, n]) => n).map(([k]) => k).sort())`;
+for (const mode of ["sieć milczy", "bez internetu"])
+  test(`„Odśwież”, gdy ${mode}: pamięć offline zostaje, więc aplikacja dalej się uruchamia`, async (x) => {
+    const { page, net, js } = x; await controlled(x);
+    if (mode === "sieć milczy") net.silent = /./; else net.offline = true;
+    const again = page.waitForEvent("load", { timeout: 15000 }).then(() => true, () => false);
+    await js(`(hardRefreshApp(), 0)`); const reloaded = await again, up = await startsAgain(x); return [reloaded && up === "tak", { reloaded, up }];
+  }, { sw: true });
+test("„Odśwież”, gdy nowa wersja dopiero się pobiera: jej pamięć i pamięć obecnej zostają", async (x) => {
+  const { page, net, js } = x; await controlled(x);
+  net.newSw = newSw(); net.silent = /apple-touch-icon/; // jeden plik nowej wersji idzie wolno
+  const again = page.waitForEvent("load", { timeout: 20000 }).then(() => true, () => false);
+  await js(`(hardRefreshApp(), 0)`); const reloaded = await again, half = await js(stored);
+  net.silent = null; for (const h of net.held) h.answer();
+  const ready = await worker(js, "r.waiting");
+  const keys = await js(stored); net.silent = /./; const up = await startsAgain(x);
+  return [reloaded && ready && half.some((/** @type {string} */ k) => /shell-v1\./.test(k)) && keys.includes("excel-wb-shell-v9.99.99") && up === "tak", { reloaded, ready, half, keys, up }];
+}, { sw: true });
+test("„Aktualizuj”, gdy nową wersję włączyła już inna karta, a sieć milczy: pamięć nowej wersji zostaje", async (x) => {
+  const { page, net, js } = x; await controlled(x); await release(x);
+  // niezapisane zmiany: ta karta się nie przeładowuje, tylko zostawia „Aktualizuj”
+  await js(`(hasUnsavedChanges = true, navigator.serviceWorker.getRegistration().then((r) => { r.waiting.postMessage({ type: "SKIP_WAITING" }); }).then(() => 0))`);
+  const on = await worker(js, `!r.waiting && r.active?.state === "activated"`); await page.waitForTimeout(300);
+  net.silent = /./; const again = page.waitForEvent("load", { timeout: 15000 }).then(() => true, () => false);
+  await js(`(hasUnsavedChanges = false, document.getElementById("appUpdateBtn").click(), 0)`); const reloaded = await again;
+  const keys = await js(stored), up = await startsAgain(x); return [on && reloaded && keys.includes("excel-wb-shell-v9.99.99") && up === "tak", { on, reloaded, keys, up }];
+}, { sw: true });
+test("aktualizacja włączona w innej karcie zaraz po pierwszym uruchomieniu: ta karta też się przeładowuje", async (x) => {
+  const { page, js, load } = x; await load(); await page.waitForFunction(() => !!navigator.serviceWorker.controller); await release(x);
+  const again = page.waitForEvent("load", { timeout: 6000 }).then(() => true, () => false);
+  await js(`navigator.serviceWorker.getRegistration().then((r) => { r.waiting.postMessage({ type: "SKIP_WAITING" }); }).then(() => 0)`).catch(() => {}); return [await again, {}];
+}, { sw: true });
+
 // ── milczą części aplikacji ─────────────────────────────────────────────────
 test("biblioteki nie przychodzą: komunikat z „Otwórz plik…”, a gdy sieć wróci, ten sam plik się otwiera", async ({ net, load, pick, toasted, shown, look }) => {
   net.silent = /xlsx\.full|jszip/; await load(); await pick("plan.xlsx", OLD); const a = await toasted("Sprawdź internet"), s = await look();
@@ -227,6 +285,19 @@ test("spóźniony błąd pierwszej próby nie przerywa drugiej", async ({ page, 
   const old = [...net.held]; await pick("plan.xlsx", OLD); for (let i = 0; i < 200 && net.held.length === old.length; i++) await page.waitForTimeout(20);
   for (const h of old) h.drop(); await page.waitForTimeout(300); net.silent = null; for (const h of net.held.slice(old.length)) h.answer();
   const a = await shown("plan.xlsx", "STARE"), asked = net.log.filter((/** @type {string} */ u) => u.includes("lib/jszip")).length; return [first && a && asked === 2, { first, a, asked }];
+});
+test("próba zaczęta tuż przed końcem czekania nie zatrzymuje następnego otwierania, gdy sieć wróci", async ({ page, net, js, load, pick, shown }) => {
+  net.limits = { ...LIMITS, libs: 5000 }; net.silent = /xlsx\.full|jszip/; await load();
+  await js(`(ensureXlsxLibs(false), 0)`); await page.waitForTimeout(3000); // jak stuknięcie w listę, a potem samo otwieranie
+  const second = await js(`ensureXlsxLibs(false)`), tries = net.log.filter((/** @type {string} */ u) => u.includes("lib/xlsx")).length;
+  net.silent = null; const t0 = Date.now(); await pick("plan.xlsx", OLD); const a = await shown("plan.xlsx", "STARE", 1700); return [!second && tries === 2 && a, { second, tries, a, ms: Date.now() - t0 }];
+});
+test("moduł WASM z błędem: otwieranie i zapis idą bez niego, a strona nie pobiera go drugi raz sama", async ({ page, net, js, load, pick, shown }) => {
+  net.broken = /sheet-core\.wasm/; await load(); await js(`(window.__own = [], window.__fetch = window.fetch, window.fetch = (...a) => { __own.push(String(a[0]?.url || a[0])); return __fetch(...a); }, 0)`);
+  await pick("plan.xlsx", OLD); const a = await shown("plan.xlsx", "STARE");
+  await js(`(updateSheetCell(1, 0, parseCellInput("PO ZMIANIE", 1, 0)), setDirtyState(true), 0)`);
+  const [file] = await Promise.all([page.waitForEvent("download"), js(`downloadWorkbook("zapis.xlsx", "xlsx")`)]), saved = XLSX.read(readFileSync(await file.path())).Sheets.Dane.A2.v;
+  const own = (await js(`__own`)).filter((/** @type {string} */ u) => u.includes(".wasm")); return [a && saved === "PO ZMIANIE" && !own.length, { a, saved, own }];
 });
 for (const [file, what] of [["sheet-core\\.wasm", "moduł WASM"], ["xlsx-read-worker", "wątek czytania pliku"]])
   test(`milczy ${what}: plik otwiera się bez niego`, async ({ net, load, pick, shown, look }) => {
@@ -256,8 +327,30 @@ test("bez zgody i bez kopii: komunikat, a wpis zostaje na liście", async ({ rec
 });
 test("zapis otwartej kopii robi osobny wpis, a wpis oryginału zostaje", async ({ page, js, recent, tap, shown, noted, entry }) => {
   await recent(`{ answer: "denied" }`); const was = await entry(); await tap(); const a = await shown("plan.xlsx", "STARE");
-  await Promise.all([page.waitForEvent("download"), js(`downloadWorkbook("plan_kopia.xlsx", "xlsx")`)]); await noted("plan_kopia.xlsx"); const now = await entry();
-  return [a && was && was === now, { a, was, now }];
+  await Promise.all([page.waitForEvent("download"), js(`downloadWorkbook("plan_kopia.xlsx", "xlsx")`)]); const copy = await noted("plan_kopia.xlsx"), now = await entry();
+  return [a && copy && was && was === now, { a, copy, was, now }];
+});
+test("zapis otwartej kopii przy pełnej liście: ubywa innego pliku, a nie oryginału", async ({ page, js, recent, pick, shown, noted, entry }) => {
+  await recent(`{ answer: "denied" }`); const was = await entry();
+  for (const n of [1, 2, 3, 4]) { await pick(`nowszy${n}.xlsx`, book(`NOWSZY ${n}`)); await shown(`nowszy${n}.xlsx`, `NOWSZY ${n}`); await noted(`nowszy${n}.xlsx`); }
+  await js(`swbRecent.render(document.body.appendChild(Object.assign(document.createElement("div"), { id: "lista" })))`);
+  await js(`[...document.querySelectorAll("#lista .recent-open")].find((el) => el.textContent.includes("plan.xlsx")).click()`); const a = await shown("plan.xlsx", "STARE");
+  await Promise.all([page.waitForEvent("download"), js(`downloadWorkbook("plan_kopia.xlsx", "xlsx")`)]); const copy = await noted("plan_kopia.xlsx"), now = await entry(), names = await js(`swbRecent._list().then((l) => l.map((r) => r.name))`);
+  return [a && copy && was === now && names.length === 5 && !names.includes("nowszy1.xlsx"), { a, copy, was, now, names }];
+});
+test("szkic przywrócony bez zgody na plik, zapisany jako kopia: wpis oryginału zostaje", async ({ page, js, load, shown, noted, bytes }) => {
+  await page.addInitScript(() => {
+    const w = /** @type {any} */ (window); w.showOpenFilePicker = async () => [w.__handle];
+    const d = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(IDBRequest.prototype, "result")); // uchwyt w szkicu, jak w init na liście
+    Object.defineProperty(IDBRequest.prototype, "result", { ...d, get() { const r = d.get?.call(this); if (w.__disk && r?.savedAt && r.fileName === "plan.xlsx") r.handle = w.__handle; return r; } });
+  });
+  await load(); await js(`(window.__disk = { bytes: ${bytes(OLD)} }, openWorkbookViaFsa(), 0)`); await shown("plan.xlsx", "STARE"); await noted("plan.xlsx");
+  const id = await js(`(async () => { updateSheetCell(1, 0, parseCellInput("SZKIC", 1, 0)); setDirtyState(true); swbDrafts.saveImmediately(); await swbDrafts._flush(); return swbDrafts._id(); })()`);
+  page.on("dialog", (/** @type {any} */ d) => d.accept()); await load(); await js(`(window.__disk = { bytes: ${bytes(OLD)}, answer: "denied" }, 0)`);
+  const ids = `swbRecent._list().then((l) => l.filter((r) => r.name === "plan.xlsx").map((r) => r.id).join())`, was = await js(ids);
+  await js(`swbDrafts.restore(${JSON.stringify(id)}).then(String)`); const a = await shown("plan.xlsx", "SZKIC"); await page.waitForFunction(() => !!swbRecent._current()); await page.waitForTimeout(300);
+  await Promise.all([page.waitForEvent("download"), js(`downloadWorkbook("plan_kopia.xlsx", "xlsx")`)]); const copy = await noted("plan_kopia.xlsx"), now = await js(ids);
+  return [a && copy && was && was === now, { a, copy, was, now }];
 });
 test("plik z hasłem: na liście leży tylko zaszyfrowany, a kopia pyta o hasło", async ({ page, js, recent, tap }) => {
   await recent(`{ answer: "denied" }`, LOCKED); await tap(); const asked = await page.locator(".app-dialog-password input").waitFor({ timeout: 6000 }).then(() => true, () => false);
@@ -284,13 +377,55 @@ test("spóźniony plik z listy nie podmienia tego, co człowiek otworzył w mię
   await recent(`{ read: "później" }`); await tap(); await page.waitForFunction(() => !!(/** @type {any} */ (window).__answer)); await pick("inny.xlsx", OTHER); const a = await shown("inny.xlsx", "INNY PLIK");
   await js(`__answer()`); await page.waitForTimeout(1500); const s = await look(); return [a && s.name === "inny.xlsx" && !s.toast && !s.busy, { a, s }];
 });
-test("„Otwórz za pomocą”: milczący plik daje komunikat, a następny z kolejki się otwiera", async ({ page, js, load, toasted, shown, bytes }) => {
-  await page.addInitScript(() => {
-    const w = /** @type {any} */ (window), setConsumer = (/** @type {any} */ fn) => { w.__launch = fn; };
-    if (w.LaunchQueue) w.LaunchQueue.prototype.setConsumer = setConsumer; else w.launchQueue = { setConsumer };
+for (const [what, disk] of [["milczący", `{ getFile: "milczy" }`], ["zmieniony w trakcie czytania", `{ read: "zmieniony" }`]])
+  test(`„Otwórz za pomocą”: plik ${what} daje komunikat z przyciskiem`, async ({ js, load, toasted, look }) => {
+    await load(); await js(`(window.__disk = ${disk}, __launch({ files: [__handle] }), 0)`); const a = await toasted("Nie udało się odczytać pliku „plan.xlsx”"), s = await look(); return [a && s.toast.includes("Otwórz plik"), { a, s }];
   });
-  await load(); await js(`(window.__disk = { getFile: "milczy" }, __launch({ files: [__handle] }), __launch({ files: [{ kind: "file", name: "inny.xlsx", getFile: async () => __file(${bytes(OTHER)}, "inny.xlsx") }] }), 0)`);
-  const a = await toasted("Nie udało się odczytać pliku „plan.xlsx”"), b = await shown("inny.xlsx", "INNY PLIK"); return [a && b, { a, b }];
+/** Drugi plik z „Otwórz za pomocą”. @param {string} name @param {string} data @param {number} [wait] */
+const launch = (name, data, wait = 0) => `__launch({ files: [{ kind: "file", name: "${name}", getFile: async () => { await new Promise((r) => setTimeout(r, ${wait})); return __file(${data}, "${name}"); } }] })`;
+test("„Otwórz za pomocą”: następny plik nie czeka na milczący, a plik z kolejki nie przerywa późniejszego", async ({ page, net, js, load, shown, look, bytes }) => {
+  net.limits = { ...LIMITS, read: 8000 }; await load(); await js(`ensureXlsxLibs(false)`); await js(`(window.__disk = { getFile: "milczy" }, __launch({ files: [__handle] }), 0)`); await page.waitForTimeout(200);
+  const t0 = Date.now(); await js(`(${launch("środkowy.xlsx", bytes(OLD), 300)}, ${launch("inny.xlsx", bytes(OTHER))}, 0)`);
+  const a = await shown("inny.xlsx", "INNY PLIK", 4000), ms = Date.now() - t0; await page.waitForTimeout(800); const s = await look(); return [a && s.name === "inny.xlsx" && !s.toast && !s.busy, { a, ms, s }];
+});
+const share = `caches.open("excel-wb-share").then((c) => c.put("./__shared-file", new Response(new Uint8Array(__shared), { headers: { "X-File-Name": "wspolny.xlsx" } })))`;
+const OK_BTN = ".app-dialog-actions .btn:not(.ghost)";
+test("udostępniony plik: zawieszone sprzątanie pamięci nie przerywa otwierania", async ({ page, js, load, shown, look, bytes }) => {
+  await load(); await js(`(window.__shared = ${bytes(OTHER)}, ${share})`).catch(() => {}); await js(`(CacheStorage.prototype.delete = () => new Promise(() => {}), __launch({ targetURL: location.origin + "/?open=shared" }), 0)`);
+  await page.locator(OK_BTN).click(); const a = await shown("wspolny.xlsx", "INNY PLIK"), s = await look(); return [a && !s.toast, { a, s }];
+});
+test("pytanie o udostępniony plik znika, gdy przychodzi nowszy plik", async ({ page, js, load, shown, bytes }) => {
+  await load(); await js(`ensureXlsxLibs(false)`); await js(`(window.__shared = ${bytes(OLD)}, ${share})`).catch(() => {}); await js(`(__launch({ targetURL: location.origin + "/?open=shared" }), 0)`); await page.locator(OK_BTN).waitFor();
+  await js(`(${launch("inny.xlsx", bytes(OTHER))}, 0)`); const a = await shown("inny.xlsx", "INNY PLIK", 4000), left = await page.locator(".app-dialog").count(); return [a && !left, { a, left }];
+});
+test("okno hasła porzuconego pliku znika, gdy człowiek otwiera inny", async ({ page, js, load, pick, shown, look, bytes }) => {
+  await load(); await pick("tajne.xlsx", LOCKED); await page.locator(".app-dialog-password input").waitFor(); await js(`(${launch("inny.xlsx", bytes(OTHER))}, 0)`);
+  const a = await shown("inny.xlsx", "INNY PLIK", 4000), s = await look(); return [a && !s.dialog && !s.toast, { a, s }];
+});
+test("dwa pliki przy niezapisanych zmianach: jedno pytanie, o ten nowszy", async ({ page, js, load, pick, shown, bytes }) => {
+  await load(); await pick("plan.xlsx", OLD); await shown("plan.xlsx", "STARE"); await js(`(updateSheetCell(1, 0, parseCellInput("PRACA", 1, 0)), setDirtyState(true), 0)`);
+  const ask = page.locator(".app-dialog-unsaved"); await js(`(${launch("pierwszy.xlsx", bytes(OLD))}, 0)`); await ask.waitFor(); await js(`(document.querySelector(".app-dialog-unsaved").dataset.stare = "1", ${launch("inny.xlsx", bytes(OTHER))}, 0)`);
+  const swapped = await page.waitForFunction(() => { const all = document.querySelectorAll(".app-dialog-unsaved"); return all.length === 1 && !(/** @type {HTMLElement} */ (all[0]).dataset.stare); }, null, { timeout: 4000 }).then(() => true, () => false);
+  const kept = await js(`workbook.Sheets.Dane.A2.v`); await page.locator(".app-dialog-unsaved .app-dialog-actions .btn").nth(1).click(); const a = await shown("inny.xlsx", "INNY PLIK"); await page.waitForTimeout(400); const left = await ask.count();
+  return [swapped && kept === "PRACA" && a && !left, { swapped, kept, a, left }];
+});
+test("błąd porzuconego pliku nie wyskakuje nad nowym", async ({ page, js, load, pick, shown, look }) => {
+  await load(); await js(`ensureXlsxLibs(false)`);
+  await js(`(window.__read = readWorkbookFile, window.readWorkbookFile = async (b, n, c) => { if (n === "zly.xlsx") { await new Promise((r) => { window.__answer = r; }); throw new Error("uszkodzony"); } return __read(b, n, c); }, 0)`);
+  await pick("zly.xlsx", OLD); await page.waitForFunction(() => !!(/** @type {any} */ (window).__answer)); await pick("inny.xlsx", OTHER); await js(`(setTimeout(__answer, 300), 0)`);
+  const a = await shown("inny.xlsx", "INNY PLIK"); await page.waitForTimeout(400); const s = await look(); return [a && !s.toast && !s.busy, { a, s }];
+});
+test("plik porzucony w trakcie czytania reguł niczego nie zmienia w otwartym", async ({ page, net, js, load, pick, shown, look }) => {
+  net.broken = /sheet-core\.wasm/; await load(); await pick("plan.xlsx", OLD); await shown("plan.xlsx", "STARE");
+  const state = `[currentDxfs, currentCFRules, cfEvalCache, currentTables, dvNameRefs, dvRulesBySheet, currentFrozenRowsBySheet, currentFrozenColsBySheet, currentSheetViewBySheet, workbook, originalFileBytes]`;
+  await js(`(window.__was = ${state}, window.__last = readFrozenRows, window.readFrozenRows = async (...a) => { const r = await __last(...a); await new Promise((ok) => { window.__answer = ok; }); return r; }, 0)`);
+  await pick("inny.xlsx", OTHER); await page.waitForFunction(() => !!(/** @type {any} */ (window).__answer)); const same = `${state}.map((v, i) => v === __was[i] ? "" : i).filter((i) => i !== "").join()`, half = await js(same);
+  await js(`(swbOpenStart(), __answer(), 0)`); await page.waitForTimeout(500); const after = await js(same), s = await look(); return [half === "" && after === "" && s.name === "plan.xlsx" && !s.busy && !s.toast, { half, after, s }];
+});
+test("porzucony plik nie jest już czytany", async ({ js, load }) => {
+  await load(); const reads = await js(`(async () => { let n = 0; const c = new AbortController();
+    const f = { size: 1, name: "a.xlsx", arrayBuffer: async () => { n++; return new ArrayBuffer(1); } };
+    await swbReadHandle({ getFile: async () => { c.abort(); return f; } }, 1000, c.signal).catch(() => {}); await new Promise((r) => setTimeout(r, 50)); return n; })()`); return [reads === 0, { reads }];
 });
 
 // ── ciche wznowienie ────────────────────────────────────────────────────────
@@ -321,6 +456,26 @@ test("ciche wznowienie: plik nie oddaje treści, więc wraca kopia, a wpis zosta
 test("człowiek otwiera inny plik w trakcie cichego wznowienia: wygrywa jego plik", async (x) => {
   const { page, load, pick, shown, look } = x; await session(x, { set: `localStorage.setItem("test-dysk", '{"read":"milczy","bytes":[]}')` });
   await load(); await page.waitForTimeout(400); await pick("inny.xlsx", OTHER); const a = await shown("inny.xlsx", "INNY PLIK"); await page.waitForTimeout(1500); const s = await look(); return [a && s.name === "inny.xlsx" && !s.busy, { a, s }];
+});
+for (const [what, set] of [["biblioteki", ""], ["pamięć", `localStorage.setItem("test-pamiec", "1")`], ["plik", `localStorage.setItem("test-dysk", '{"read":"milczy","bytes":[]}')`]])
+  test(`aplikacja zamknięta w trakcie czekania przy starcie (${what}): sesja wraca następnym razem`, async (x) => {
+    const { page, net, js, load, shown } = x; await session(x, set ? { set } : {}); if (!set) net.silent = /xlsx\.full|jszip/;
+    await load(); await page.waitForFunction(() => swbSessionResume._isAutoResuming()); await page.waitForTimeout(300);
+    net.silent = null; await js(`(localStorage.removeItem("test-pamiec"), localStorage.removeItem("test-dysk"), 0)`); await load(); const back = await shown("plan.xlsx", "STARE"); return [back, { back }];
+  });
+test("start, który wywalił aplikację przy samym wczytywaniu pliku, nie powtarza się", async (x) => {
+  const { page, js, load, look } = x; await session(x); await page.addInitScript(() => { addEventListener("DOMContentLoaded", () => { /** @type {any} */ (window).readWorkbookFile = () => new Promise(() => {}); }); });
+  await load(); const armed = await page.waitForFunction(() => !!localStorage.getItem("swb-resume-guard-v1"), null, { timeout: 5000 }).then(() => true, () => false);
+  await js(`(window.addEventListener("pagehide", (e) => e.stopImmediatePropagation(), true), 0)`); const guard = await js(`localStorage.getItem("swb-resume-guard-v1")`); // wywalona strona nie zdąży nic posprzątać
+  await page.addInitScript((g) => { if (!sessionStorage.getItem("raz")) { sessionStorage.setItem("raz", "1"); localStorage.setItem("swb-resume-guard-v1", g); } }, guard);
+  await load(); await page.waitForTimeout(1200); const s = await look(), sess = await js(`Object.keys(localStorage).some((k) => k.startsWith("swb-active-session"))`); return [armed && !s.busy && !s.name && !sess, { armed, s, sess }];
+});
+test("milczy odczyt szkicu przy starcie, a człowiek otwiera inny plik: wznowienie od razu ustępuje i zapamiętuje się nowy plik", async (x) => {
+  const { page, net, js, load, pick, shown, look } = x; net.limits = { ...LIMITS, store: 8000 }; await session(x, { draft: true, set: `localStorage.setItem("test-szkic", "1")` });
+  await load(); await page.waitForFunction(() => !!(/** @type {any} */ (window).__czeka)); await pick("inny.xlsx", OTHER); const a = await shown("inny.xlsx", "INNY PLIK", 4000);
+  const ended = await page.waitForFunction(() => !swbSessionResume._isAutoResuming(), null, { timeout: 1500 }).then(() => true, () => false); await js(`(swbSessionResume.saveNow(true), 0)`);
+  const saved = await js(`Object.entries(localStorage).filter(([k]) => k.startsWith("swb-active-session")).every(([, v]) => v.includes("inny.xlsx")) && !localStorage.getItem("swb-resume-guard-v1")`), s = await look();
+  return [a && ended && saved && !s.toast, { a, ended, saved, s }];
 });
 
 const next = async () => { for (let c = cases.shift(); c; c = cases.shift()) await c(); };

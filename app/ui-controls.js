@@ -200,18 +200,17 @@ let currentSheetViewBySheet = new Map(); // nazwa arkusza → { topLeft: "H5", d
 let currentSheetDefaultRowPt = 0;
 /** @type {Map<string, boolean>} arkusz → czy miał w pliku własne wysokości wierszy */
 const sheetOwnRowHeights = new Map();
+/** Zablokowane wiersze i kolumny oraz widok arkuszy, w tych samych polach co z czytnika WASM. @param {Uint8Array} bytes @param {any} wb */
 async function readFrozenRows(bytes, wb) {
-  const map = new Map();
-  currentFrozenColsBySheet = new Map();
-  currentSheetViewBySheet = new Map();
-  excelStartViewDone.clear();
-  if (typeof JSZip === "undefined" || !bytes || !wb) return map;
+  /** @type {{ frozenRows: Map<string, number>, frozenCols: Map<string, number>, sheetViews: Map<string, any> }} */
+  const out = { frozenRows: new Map(), frozenCols: new Map(), sheetViews: new Map() };
+  if (typeof JSZip === "undefined" || !bytes || !wb) return out;
   try {
     const zip = await getSharedWorkbookZip(bytes);
-    if (!zip) return map;
+    if (!zip) return out;
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
     const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
-    if (!wbXml || !relsXml || typeof cfSheetPathsFromRels !== "function") return map;
+    if (!wbXml || !relsXml || typeof cfSheetPathsFromRels !== "function") return out;
     const ridToPath = cfSheetPathsFromRels(relsXml);
     const sheetRe = /<(?:[\w-]+:)?sheet\b[^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"[^>]*?\/?>/g;
     let sm;
@@ -236,19 +235,19 @@ async function readFrozenRows(bytes, wb) {
       const topLeft = viewTL.length || paneTL.length ? `${tlCol}${tlRow}` : "";
       const defPt = Number((head.match(/<(?:[\w-]+:)?sheetFormatPr\b[^>]*\bdefaultRowHeight="([\d.]+)"/) || [])[1]);
       const zoomPct = Number((view.match(/\bzoomScale="(\d+)"/) || [])[1]);
-      currentSheetViewBySheet.set(decodeXmlEntities(sm[1]), { topLeft, defaultRowPt: defPt > 0 ? defPt : 0, frozen: !!(pane && /state="frozen/.test(pane[1])), zoom: zoomPct > 0 ? zoomPct / 100 : 1 });
+      out.sheetViews.set(decodeXmlEntities(sm[1]), { topLeft, defaultRowPt: defPt > 0 ? defPt : 0, frozen: !!(pane && /state="frozen/.test(pane[1])), zoom: zoomPct > 0 ? zoomPct / 100 : 1 });
       if (!pane) continue;
       const attrs = pane[1];
       const state = (attrs.match(/\bstate="([^"]+)"/) || [])[1] || "";
       if (!/^frozen/.test(state)) continue;
       const xSplit = Number((attrs.match(/\bxSplit="([\d.]+)"/) || [])[1]);
-      if (Number.isInteger(xSplit) && xSplit >= 1) currentFrozenColsBySheet.set(decodeXmlEntities(sm[1]), xSplit);
+      if (Number.isInteger(xSplit) && xSplit >= 1) out.frozenCols.set(decodeXmlEntities(sm[1]), xSplit);
       const ySplit = Number((attrs.match(/\bySplit="([\d.]+)"/) || [])[1]);
       if (!Number.isInteger(ySplit) || ySplit < 1 || ySplit > 100) continue;
-      map.set(decodeXmlEntities(sm[1]), ySplit);
+      out.frozenRows.set(decodeXmlEntities(sm[1]), ySplit);
     }
   } catch { /* uszkodzony XML — zwykłe wykrywanie */ }
-  return map;
+  return out;
 }
 
 // Pierwsze otwarcie arkusza = ten sam widok co w Excelu: przewinięty tak, by komórka
@@ -1149,17 +1148,17 @@ async function hardRefreshApp() {
   // cache i registration.update() — a to na telefonie potrafi trwać sekundę i dłużej,
   // więc klik wyglądał, jakby przycisk go nie złapał.
   toast(t("cacheRefresh"), "info");
-  let newReady = false; // nowa wersja jest już pobrana w całości
+  let safe = false; // nowa wersja czeka w całości albo sieć odpowiada, więc jest skąd wziąć to, co skasujemy
   try {
     if ("serviceWorker" in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
-      await swbWithin(Promise.all(registrations.map((registration) => registration.update())), 5000).catch(() => {}); // milcząca sieć
+      const online = await swbWithin(Promise.all(registrations.map((registration) => registration.update())), 5000).then(() => true, () => false);
       // Czekająca nowa wersja NIE włącza się sama przy przeładowaniu (stara dalej trzyma
       // stronę) — bez tego po przeładowaniu znów było „Aktualizuj”. Każemy jej przejąć
       // i chwilę czekamy, aż przejmie.
       const waiting = registrations.map((r) => r.waiting).filter((w) => w !== null);
-      newReady = waiting.length > 0;
-      if (newReady) {
+      safe = waiting.length > 0 || (online && !registrations.some((r) => r.installing));
+      if (waiting.length) {
         const took = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
         waiting.forEach((w) => w.postMessage({ type: "SKIP_WAITING" }));
         await Promise.race([took, new Promise((r) => setTimeout(r, 3000))]);
@@ -1168,8 +1167,9 @@ async function hardRefreshApp() {
 
     if ("caches" in window) {
       const keys = await caches.keys();
-      // Pamięć nowej wersji zostaje: bez niej przy słabej sieci aplikacja nie miałaby z czego wstać ani czym otworzyć pliku.
-      const appKeys = keys.filter((key) => key.startsWith("excel-wb-") && (!newReady || key.endsWith(APP_BUILD_VERSION)));
+      // Tylko pamięć TEJ wersji. Nowsza (czeka, właśnie się pobiera albo włączyła ją inna karta) to jedyne, z czego
+      // aplikacja wstanie bez sieci. Starsze sprząta sw.js.
+      const appKeys = keys.filter((key) => safe && key.startsWith("excel-wb-") && key.endsWith(`-${APP_BUILD_VERSION}`));
       await Promise.all(appKeys.map((key) => caches.delete(key).catch(() => false)));
     }
 
@@ -1287,9 +1287,10 @@ async function handleFile(file, fileHandle = null, opts = {}) {
       if (typeof opts.password === "string") { // szkic: hasło podano już przy „Przywróć”
         password = opts.password;
         bytes = await swbUnseal(sealed, opts.password);
+        if (signal?.aborted) return false;
       } else {
         endLoading(busy); // zasłona wczytywania przykryłaby okno
-        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw));
+        const opened = await swbAskPassword(t("passwordAsk", { name: file.name }), (pw) => swbUnseal(sealed, pw), signal);
         if (!opened || signal?.aborted) return false; // Anuluj: nic się nie zmieniło, więc i bez dymka
         busy = setLoading(true, t("loadingFile") + sizeHint, { mode: "file" });
         password = opened.password;
@@ -1299,6 +1300,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     // CSV/TSV ma własny import (csv-import.js); „PK” = to jednak xlsx pod złą nazwą.
     const isCsv = /\.(csv|tsv)$/i.test(file.name) && !(bytes[0] === 0x50 && bytes[1] === 0x4b);
     const { wb, wasmParsed } = await readWorkbookFile(bytes, file.name, isCsv);
+    if (signal?.aborted) return false;
     // Od tego miejsca plik jest dobry (wyżej nic z poprzedniego nie wolno ruszyć). Bajty, skoroszyt i zmiany podmieniamy
     // dopiero po ostatnim `await`, razem: aplikacja zepchnięta w tło w połowie zapisałaby pod szkicem pracy dane nowego pliku.
     // arkusz bez <dimension> (SheetJS, część generatorów) nie ma „!ref” — decode_range w wielu miejscach
@@ -1314,16 +1316,18 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     const styleIndexMap = wasmParsed && wasmParsed.styleIndexMap instanceof Map
       ? (wasmParsed.styleIndexMap.size ? wasmParsed.styleIndexMap : null)
       : await buildStyleIndexMap(bytes, wb);
-    if (signal?.aborted) return false; // ostatnia chwila: od następnej linii zmienia się stan otwartego pliku
     const wasmCfDvMeta = wasmParsed && wasmParsed.cfDvMeta ? wasmParsed.cfDvMeta : null;
     // Wczytaj reguły formatowania warunkowego + dxf (ewaluowane leniwie przy renderze).
-    await buildConditionalFormatting(bytes, wb, wasmCfDvMeta);
+    const applyFormatting = await buildConditionalFormatting(bytes, wb, wasmCfDvMeta);
     // Wczytaj reguły Data Validation (listy/słowniki jak w Excelu) — type="list".
     // Konsumowane przez openCellEditor: dropdown + tryb (blokuj/ostrzegaj/podpowiadaj).
-    if (typeof buildDataValidations === "function") await buildDataValidations(bytes, wb, wasmCfDvMeta);
+    const applyValidations = await buildDataValidations(bytes, wb, wasmCfDvMeta);
     const activeSheet = (wasmParsed && wasmParsed.activeSheet) || await readActiveSheetName(bytes, wb);
-    const frozenRows = wasmParsed ? null : await readFrozenRows(bytes, wb);
+    const sheetViews = wasmParsed || await readFrozenRows(bytes, wb);
+    if (signal?.aborted) return false;
     // Podmiana: stąd do setDirtyState(false) bez `await`.
+    applyFormatting();
+    applyValidations();
     // Bezwarunkowe ubicie poprzedniego Workera formuł WASM (pamięć liniowa WASM na Safari/iPadzie nie maleje bez terminate()).
     if (typeof swbFormulaDispose === "function") swbFormulaDispose();
     originalFileBytes = bytes; // do zapisu metodą ZIP-patch (zachowanie pliku)
@@ -1341,13 +1345,9 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     currentVolatileDateSheets = wasmParsed && wasmParsed.volatileDateSheets instanceof Set ? wasmParsed.volatileDateSheets : null;
     currentStyleIndexMap = styleIndexMap;
     currentWorkbookActiveSheet = activeSheet;
-    if (wasmParsed) {
-      currentFrozenRowsBySheet = wasmParsed.frozenRows || new Map();
-      currentFrozenColsBySheet = wasmParsed.frozenCols || new Map();
-      currentSheetViewBySheet = wasmParsed.sheetViews || new Map();
-    } else {
-      currentFrozenRowsBySheet = frozenRows || new Map();
-    }
+    currentFrozenRowsBySheet = sheetViews.frozenRows || new Map();
+    currentFrozenColsBySheet = sheetViews.frozenCols || new Map();
+    currentSheetViewBySheet = sheetViews.sheetViews || new Map();
     excelStartViewDone.clear();
     if (autoHeaderRowEl) autoHeaderRowEl.checked = autoHeaderPreferred(); // nowy plik = preferencja
     releaseSharedZipTextCache(); // rozpakowany XML nie jest już potrzebny
@@ -1414,6 +1414,7 @@ async function handleFile(file, fileHandle = null, opts = {}) {
     }
     return true;
   } catch (err) {
+    if (signal?.aborted) return false; // otwiera się już inny plik: błąd porzuconego tylko by mylił
     toast(describeFileLoadError(err, file), "error", { details: err?.message });
     log(`Blad przy wczytywaniu pliku "${file.name}": ${(err && err.message) || err}`, "error");
     return false;

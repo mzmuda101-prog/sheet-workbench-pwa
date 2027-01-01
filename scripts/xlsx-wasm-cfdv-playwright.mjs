@@ -202,8 +202,8 @@ async function run() {
 
       // 2. Porównaj z legacy torem JSZip (wywołanym jawnie bez wasmMeta)
       jszipCalls = 0;
-      await buildConditionalFormatting(featBytes, workbook);
-      await buildDataValidations(featBytes, workbook);
+      (await buildConditionalFormatting(featBytes, workbook))();
+      (await buildDataValidations(featBytes, workbook))();
       const legacyZipCalls = jszipCalls;
       const legacySnap = {
         dxfs: strip(currentDxfs),

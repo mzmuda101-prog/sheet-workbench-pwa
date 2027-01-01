@@ -21,48 +21,65 @@ function isXlsxAvailable(showFeedback = false) {
 const _inertDoc = document.implementation.createHTMLDocument("");
 /**
  * Biblioteka pobierana przy użyciu: jedna próba naraz, z limitem czasu. Po porażce następna próba ma w adresie &r=…, bo pod tym
- * samym przeglądarka doczepia pytanie do zawieszonego (w pamięci offline sw.js go pomija). Kto dołączył do cudzej próby, po jej
- * porażce robi jeszcze własną. Spóźniony skrypt sprzed ponowienia już się nie wykona, a jego błąd nie rusza nowej próby.
- * @param {string} src @param {() => boolean} ready @returns {() => Promise<void>}
+ * samym przeglądarka doczepia pytanie do zawieszonego (w pamięci offline sw.js go pomija). Spóźniony skrypt sprzed ponowienia już się
+ * nie wykona, a jego błąd nie rusza nowej próby.
+ * @param {string} src @param {() => boolean} ready
  */
 function _lazyLib(src, ready) {
   /** @type {Promise<void> | null} */
   let job = null;
   /** @type {HTMLScriptElement | null} */
   let el = null;
-  let tag = "";
+  let failures = 0;
+  let quit = () => {};
   const start = () => {
     if (el) _inertDoc.adoptNode(el); // skrypt przeniesiony do innego dokumentu się nie wykona
     const got = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       const s = el = document.createElement("script");
-      s.src = `${src}?v=${APP_BUILD_VERSION}${tag}`;
+      s.src = `${src}?v=${APP_BUILD_VERSION}${failures ? `&r=${Date.now()}-${failures}` : ""}`;
       s.onload = () => (ready() ? resolve() : reject(new Error("Pusta biblioteka: " + src)));
       s.onerror = () => reject(new Error("Nie udało się wczytać: " + src));
+      quit = () => reject(new DOMException("brak odpowiedzi", "TimeoutError"));
       document.head.appendChild(s);
     }));
     const mine = swbWithin(got, SWB_OPEN_LIMITS.libs).catch((e) => {
-      if (job === mine) { job = null; tag = `&r=${Date.now()}`; }
+      if (job === mine) { job = null; failures++; }
       throw e;
     });
     job = mine;
     return mine;
   };
-  return () => {
-    if (ready()) return Promise.resolve();
-    return job ? job.catch(() => (ready() ? undefined : job || start())) : start();
+  return {
+    /** Kto dołączył do cudzej próby, a jej limit minął dużo przed jego własnym, robi jeszcze jedną. */
+    load() {
+      if (ready()) return Promise.resolve();
+      if (!job) return start();
+      const since = performance.now();
+      return job.catch((e) => {
+        if (ready()) return undefined;
+        if (e?.name !== "TimeoutError" || performance.now() - since > SWB_OPEN_LIMITS.libs / 2) throw e;
+        return job || start();
+      });
+    },
+    /** Ostatni czekający się poddał: próba bez odpowiedzi nie może zatrzymać następnego otwierania, gdy sieć wróci. */
+    giveUp: () => quit(),
   };
 }
-const _loadXlsxLib = _lazyLib("lib/xlsx.full.min.js", () => !!window.XLSX);
-const _loadZipLib = _lazyLib("lib/jszip.min.js", () => !!window.JSZip);
+const _xlsxLib = _lazyLib("lib/xlsx.full.min.js", () => !!window.XLSX);
+const _zipLib = _lazyLib("lib/jszip.min.js", () => !!window.JSZip);
+let _libWaiters = 0; // ilu teraz czeka na biblioteki
 /** @param {boolean} [showFeedback] zasłona i komunikat (false = po cichu) @param {AbortSignal} [signal] */
 async function ensureXlsxLibs(showFeedback = false, signal = undefined) {
   if (window.XLSX && window.JSZip) return true;
   const busy = showFeedback ? setLoading(true, t("loadingFile"), { mode: "file" }) : -1;
+  _libWaiters++;
   try {
-    await swbWithin(Promise.all([_loadXlsxLib(), _loadZipLib()]), SWB_OPEN_LIMITS.libs, signal);
+    await swbWithin(Promise.all([_xlsxLib.load(), _zipLib.load()]), SWB_OPEN_LIMITS.libs, signal);
   } catch (e) {
     // offline bez pamięci albo milcząca sieć
+    if (e?.name === "TimeoutError" && _libWaiters === 1) { _xlsxLib.giveUp(); _zipLib.giveUp(); }
   } finally {
+    _libWaiters--;
     endLoading(busy);
   }
   const ok = !!(window.XLSX && window.JSZip);

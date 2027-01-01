@@ -4159,7 +4159,7 @@ function getBuildRowsWorker() {
       if (buildRowsWorker === w) buildRowsWorker = null;
     });
     // Skrypty wątku mogą nie przyjść (milcząca sieć): po limicie to błąd i wiersze liczą się w głównym wątku.
-    const alive = new Promise((resolve) => { w.addEventListener("message", resolve, { once: true }); });
+    const alive = new Promise((resolve) => { ["message", "error"].forEach((type) => w.addEventListener(type, resolve, { once: true })); });
     swbWithin(alive, SWB_OPEN_LIMITS.wasm).catch(() => w.dispatchEvent(new Event("error")));
     w.postMessage({ type: "ping" });
     return w;

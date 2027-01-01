@@ -35,31 +35,34 @@ function swbInitFileLaunch() {
   };
   if ("launchQueue" in window && window.launchQueue && typeof window.launchQueue.setConsumer === "function") {
     window.launchQueue.setConsumer((params) => {
+      const targetUrl = params && typeof params.targetURL === "string" ? params.targetURL : "";
+      let targetOpen = "";
+      if (targetUrl) {
+        try { targetOpen = new URL(targetUrl, location.href).searchParams.get("open") || ""; } catch { /* ignore */ }
+      }
+      const handle = targetOpen === "shared" ? null : (params?.files || []).find((h) => h && h.kind === "file");
+      if (!handle && targetOpen !== "shared") {
+        if (targetOpen === "file" && !workbook) toast(t("openExternalNoFile"), "warning");
+        return;
+      }
+      if (!handle) {
+        if (gotFile) swbOpenStart(); // milczący plik z „Otwórz za pomocą” nie trzyma kolejki
+        enqueue(() => swbOpenSharedFile());
+        return;
+      }
+      gotFile = true;
+      // Od razu, nie dopiero w kolejce: poprzedni plik przestaje ją trzymać, a plik czekający w kolejce nie przerwie później wybranego.
+      const signal = swbOpenStart();
       enqueue(async () => {
-        const targetUrl = params && typeof params.targetURL === "string" ? params.targetURL : "";
-        let targetOpen = "";
-        if (targetUrl) {
-          try { targetOpen = new URL(targetUrl, location.href).searchParams.get("open") || ""; } catch { /* ignore */ }
-        }
-        if (targetOpen === "shared") {
-          await swbOpenSharedFile();
-          return;
-        }
-        const handle = (params?.files || []).find((h) => h && h.kind === "file");
-        if (!handle) {
-          if (targetOpen === "file" && !workbook) toast(t("openExternalNoFile"), "warning");
-          return;
-        }
-        gotFile = true;
+        if (signal.aborted) return;
         /** @type {any} */ (window).__swbExternalLaunchPending = true;
-        const signal = swbOpenStart();
         try {
           const busy = setLoading(true, t("loadingFile"), { mode: "file" });
           const file = await swbReadHandle(handle, SWB_OPEN_LIMITS.read, signal).finally(() => endLoading(busy));
           await swbOpenExternal(file, handle, signal);
         } catch (e) {
           if (e?.name === "AbortError") return; // w międzyczasie otwarto coś innego
-          if (e?.name === "TimeoutError") { swbFileNoAnswer(handle.name, e); return; }
+          if (e?.name === "TimeoutError" || e?.name === "NotReadableError") { swbFileNoAnswer(handle.name, e); return; }
           log(String(e?.message || e), "error");
           toast(t("openExternalFailed"), "error", { details: e?.message });
         } finally {
@@ -86,12 +89,13 @@ async function swbOpenSharedFile() {
     if (!res) return;
     const name = decodeURIComponent(res.headers.get("X-File-Name") || "") || "arkusz.xlsx";
     const blob = await swbWithin(res.blob(), SWB_OPEN_LIMITS.store);
-    await swbWithin(caches.delete(SWB_SHARE_CACHE), SWB_OPEN_LIMITS.store);
+    caches.delete(SWB_SHARE_CACHE).catch(() => {}); // sprzątanie: plik już mamy, nie czekamy
+    const signal = swbOpenStart(); // nowszy plik zamyka też pytanie o ten
     // Udostępnienie przychodzi POST-em, który może wysłać też dowolna strona (formularz z plikiem),
     // a service worker nie odróżni go od systemowego „Udostępnij” — bez pytania obca strona
     // otwierała w aplikacji swój plik pod dowolną nazwą (audyt bezpieczeństwa 6.11).
-    if (!(await appConfirm(t("openSharedConfirm", { name }), { title: t("openSharedTitle"), okLabel: t("openSharedOk") }))) return;
-    await swbOpenExternal(new File([blob], name, { type: blob.type || XLSX_MIME }));
+    if (!(await appConfirm(t("openSharedConfirm", { name }), { title: t("openSharedTitle"), okLabel: t("openSharedOk"), signal }))) return;
+    await swbOpenExternal(new File([blob], name, { type: blob.type || XLSX_MIME }), null, signal);
   } catch (e) {
     log(String(e?.message || e), "error");
     toast(t("openExternalFailed"), "error", { details: e?.message });

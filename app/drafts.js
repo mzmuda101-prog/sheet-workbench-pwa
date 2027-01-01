@@ -280,7 +280,7 @@ const swbDrafts = (() => {
     /** @type {AbortSignal} */
     let signal = opts.signal || swbOpenStart();
     const cancelled = () => signal.aborted || !!(opts && typeof opts.isCancelled === "function" && opts.isCancelled());
-    const rec = await swbWithin(getRec(id), SWB_OPEN_LIMITS.store);
+    const rec = await swbWithin(getRec(id), SWB_OPEN_LIMITS.store, signal).catch((e) => { if (signal.aborted) return null; throw e; });
     if (cancelled()) return false;
     if (!rec?.bytes) { if (!silent) toast(t("draftGone"), "info"); renderRecovery(); return false; }
     if (rec.locked && autoResume) return false; // plik z hasłem nigdy nie wznawia się bez podania hasła
@@ -429,7 +429,8 @@ const swbDrafts = (() => {
     };
     const origHandleFile = window.handleFile;
     window.handleFile = async function handleFileDrafts(...args) {
-      const r = await swbSheetOpsUi.openFile(async () => !!suspended || await confirmDiscardChanges(), () => origHandleFile.apply(this, args));
+      const signal = args[2]?.signal; // przerwany: człowiek otwiera już inny plik, więc o ten nie pytamy
+      const r = await swbSheetOpsUi.openFile(async () => !signal?.aborted && (!!suspended || await confirmDiscardChanges(signal)), () => origHandleFile.apply(this, args));
       // Stary szkic kasuje setDirtyState(false) z udanego otwarcia; uszkodzony plik nie może go zabrać.
       if (r && !suspended) sessionId = newDraftId();
       renderRecovery();
@@ -449,9 +450,10 @@ const swbDrafts = (() => {
 // Inny plik przy niezapisanych zmianach: pytamy (dawniej Sheet podmieniał plik bez słowa —
 // zmienione komórki przepadały; Documents Workbench pytał od zawsze). Od 2026-11-07 własne
 // okno „Zapisz / Nie zapisuj / Anuluj” zamiast systemowego OK/Anuluj.
-async function confirmDiscardChanges() {
+/** @param {AbortSignal} [signal] przerwany zamyka okno jak „Anuluj” */
+async function confirmDiscardChanges(signal) {
   if (!workbook || !hasUnsavedChanges) return true;
-  return appResolveUnsaved({ title: t("openDiscardTitle"), message: t("openDiscardWarn") });
+  return appResolveUnsaved({ title: t("openDiscardTitle"), message: t("openDiscardWarn"), signal });
 }
 
 document.addEventListener("DOMContentLoaded", () => swbDrafts.init());

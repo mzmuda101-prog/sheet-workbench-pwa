@@ -500,24 +500,29 @@ function cfSheetPathsFromRels(relsXml) {
   });
   return map;
 }
-/** @param {any} bytes @param {any} wb @param {Record<string, any> | null} [wasmMeta] */
+/** Czyta reguły i niczego nie zmienia: oddaje funkcję, która podmienia je w aplikacji (razem ze skoroszytem, gdy otwieranie jest nadal aktualne).
+ * @param {any} bytes @param {any} wb @param {Record<string, any> | null} [wasmMeta] @returns {Promise<() => void>} */
 async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
-  currentDxfs = [];
-  currentCFRules = null;
-  cfEvalCache = new Map();
-  currentTables = {};
-  cfClearFormulaAstCache();
-  if (!wb) return;
+  let dxfs = /** @type {any[]} */ ([]);
+  let sheets = /** @type {Map<string, any[]> | null} */ (null);
+  let tables = {};
+  const apply = () => {
+    currentDxfs = dxfs;
+    currentCFRules = sheets;
+    cfEvalCache = new Map();
+    currentTables = tables;
+    cfClearFormulaAstCache();
+  };
+  if (!wb) return apply;
   // Szybki tor z jednego przebiegu Rust/WASM (bez ponownego JSZip.loadAsync na głównym wątku).
   if (wasmMeta && typeof wasmMeta === "object") {
     try {
       if (Array.isArray(wasmMeta.tables) && wasmMeta.tables.length) {
-        currentTables = parseTablesFromEntries(
+        tables = parseTablesFromEntries(
           wasmMeta.tables.map((t) => ({ path: t.p, sheetName: t.s || null, xml: t.x }))
         );
-        cfClearFormulaAstCache();
       }
-      if (wasmMeta.dxfsXml) currentDxfs = parseDxfs(wasmMeta.dxfsXml, wb);
+      if (wasmMeta.dxfsXml) dxfs = parseDxfs(wasmMeta.dxfsXml, wb);
       const rules = new Map();
       const tails = wasmMeta.sheetTailXml;
       if (tails && typeof tails.forEach === "function") {
@@ -527,25 +532,23 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
           if (blocks.length) rules.set(name, blocks);
         });
       }
-      currentCFRules = rules.size ? rules : null;
-      return;
+      sheets = rules.size ? rules : null;
+      return apply;
     } catch {
-      currentDxfs = [];
-      currentCFRules = null;
-      currentTables = {};
+      dxfs = [];
+      tables = {};
     }
   }
-  if (typeof JSZip === "undefined" || !bytes) return;
+  if (typeof JSZip === "undefined" || !bytes) return apply;
   try {
     const zip = await getSharedWorkbookZip(bytes);
-    if (!zip) return;
-    currentTables = await parseTables(zip);
-    cfClearFormulaAstCache();
+    if (!zip) return apply;
+    tables = await parseTables(zip);
     const stylesXml = await readSharedZipText(zip, "xl/styles.xml");
-    if (stylesXml) currentDxfs = parseDxfs(stylesXml, wb);
+    if (stylesXml) dxfs = parseDxfs(stylesXml, wb);
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
     const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
-    if (!wbXml || !relsXml) return;
+    if (!wbXml || !relsXml) return apply;
     const ridToPath = cfSheetPathsFromRels(relsXml);
     const rules = new Map();
     const sheetRe = /<sheet\b[^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"[^>]*?\/?>/g;
@@ -559,10 +562,9 @@ async function buildConditionalFormatting(bytes, wb, wasmMeta = null) {
       const blocks = parseSheetCF(sheetXmlWithoutData(xml), wb);
       if (blocks.length) rules.set(name, blocks);
     }
-    currentCFRules = rules.size ? rules : null;
-  } catch {
-    currentCFRules = null;
-  }
+    sheets = rules.size ? rules : null;
+  } catch { /* uszkodzony ZIP albo XML: bez kolorów z reguł */ }
+  return apply;
 }
 
 // ---- ewaluacja CF per arkusz (z cache) ----

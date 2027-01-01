@@ -369,8 +369,7 @@
           return true;
         }
         const target = url || defaultWasmUrl();
-        // milcząca sieć: czytamy bez WASM (SheetJS), zamiast czekać bez końca
-        const resp = await fetch(target, typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(8000) } : undefined);
+        const resp = await fetch(target); // limit czekania ma wątek (getReadWorker)
         if (!resp.ok) return false;
         let inst;
         if (typeof WebAssembly.instantiateStreaming === "function") {
@@ -959,8 +958,7 @@
         return materializeWorkbook(buffers, XLSXRef, opts);
       } catch (e) {
         if (isDamagedError(e)) throw e;
-        if (e?.name === "TimeoutError") return null; // moduł WASM nie przyszedł: nie czekamy na niego drugi raz
-        // Fallback na lokalny WASM w tym samym wątku
+        return null; // wątek zawiódł. Na stronie WASM blokuje CSP, więc drugie podejście tylko by czekało na ten sam moduł
       }
     }
     const ok = await initWasm();
@@ -970,7 +968,7 @@
 
   /**
    * Asynchroniczny zapis `.xlsx` (raw-copy ZIP + bajtowy patch + StyleWriter + layout)
-   * w tym samym Web Workerze, z cichym fallbackiem na lokalny WASM w głównym wątku.
+   * w tym samym Web Workerze; null = wątek zawiódł i zapis idzie torem JS (xlsx-patch.js).
    * @param {Uint8Array} bytes
    * @param {Record<string, Record<string, any>>} edits
    * @param {Record<string, Record<string, string>>} [formulaMaps]
@@ -998,7 +996,7 @@
         });
         return result;
       } catch {
-        // Fallback na lokalny WASM w tym samym wątku
+        return null; // jak w parseXlsxAsync
       }
     }
     const ok = await initWasm();
@@ -1033,7 +1031,7 @@
         });
         return result;
       } catch {
-        // Fallback na lokalny WASM
+        return null; // jak w parseXlsxAsync
       }
     }
     const ok = await initWasm();
@@ -1072,9 +1070,9 @@
     }
 
     const w = getReadWorker();
+    const useWorker = !!w;
     /** @type {number} */ let sid = 0;
     /** @type {string[]} */ let names = [];
-    let useWorker = false;
 
     if (w) {
       try {
@@ -1083,13 +1081,10 @@
         copy.set(bytes);
         names = await callWorker(w, { op: "zipOpen", sid, bytes: copy }, [copy.buffer]);
         openZipSessions++;
-        useWorker = true;
       } catch {
-        useWorker = false;
+        return null; // jak w parseXlsxAsync
       }
-    }
-
-    if (!useWorker) {
+    } else {
       const ok = await initWasm();
       if (!ok || typeof wasm.wasm_zip_list !== "function") return null;
       names = zipList(bytes);

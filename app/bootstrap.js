@@ -1059,10 +1059,10 @@ if ("serviceWorker" in navigator) {
   // (pierwsze wejście), controllerchange pochodzi z clients.claim() świeżo
   // zainstalowanego SW — to NIE jest aktualizacja, więc NIE przeładowujemy
   // (inaczej każde pierwsze otwarcie robi zbędny pełny reload/mignięcie).
-  const hadControllerAtStart = !!navigator.serviceWorker.controller;
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (refreshingForUpdate) return;
-    if (!hadControllerAtStart) return; // pierwsze przejęcie (claim), nie aktualizacja
+    if (!hadController) { hadController = true; return; } // pierwsze przejęcie (claim), nie aktualizacja; następne już nią jest
     // Aktualizację kliknięto w INNEJ karcie/oknie aplikacji, a tu są niezapisane zmiany —
     // nie przeładowuj sam; „Aktualizuj” zostaje na później (nowa wersja już działa).
     if (hasUnsavedChanges && !reloadConfirmed) {

@@ -196,11 +196,13 @@ function getCellDataValidation(sheetName, r, c) {
 }
 
 // Wczytaj reguły z całego skoroszytu (wołane przy otwarciu pliku, obok CF).
-/** @param {any} bytes @param {any} wb @param {any} [wasmMeta] */
+/** Czyta reguły i oddaje funkcję, która podmienia je w aplikacji (jak buildConditionalFormatting).
+ * @param {any} bytes @param {any} wb @param {any} [wasmMeta] @returns {Promise<() => void>} */
 async function buildDataValidations(bytes, wb, wasmMeta = null) {
-  dvRulesBySheet = null;
-  const refs = dvNameRefs = new Map();
-  if (!wb) return;
+  const refs = new Map();
+  let rulesBySheet = /** @type {Map<string, any[]> | null} */ (null);
+  const apply = () => { dvRulesBySheet = rulesBySheet; dvNameRefs = refs; };
+  if (!wb) return apply;
   try {
     const names = wb.Workbook && wb.Workbook.Names;
     if (Array.isArray(names)) {
@@ -217,15 +219,15 @@ async function buildDataValidations(bytes, wb, wasmMeta = null) {
           if (rules.length) map.set(name, rules);
         });
       }
-      dvRulesBySheet = map.size ? map : null;
-      return;
+      rulesBySheet = map.size ? map : null;
+      return apply;
     }
-    if (typeof JSZip === "undefined" || !bytes) return;
+    if (typeof JSZip === "undefined" || !bytes) return apply;
     const zip = await getSharedWorkbookZip(bytes);
-    if (!zip) return;
+    if (!zip) return apply;
     const wbXml = await readSharedZipText(zip, "xl/workbook.xml");
     const relsXml = await readSharedZipText(zip, "xl/_rels/workbook.xml.rels");
-    if (!wbXml || !relsXml) return;
+    if (!wbXml || !relsXml) return apply;
     const ridToPath = cfSheetPathsFromRels(relsXml);
     const map = new Map();
     const sheetRe = /<sheet\b[^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"[^>]*?\/?>/g;
@@ -239,10 +241,9 @@ async function buildDataValidations(bytes, wb, wasmMeta = null) {
       const rules = parseSheetDataValidations(sheetXmlWithoutData(xml));
       if (rules.length) map.set(name, rules);
     }
-    dvRulesBySheet = map.size ? map : null;
-  } catch {
-    dvRulesBySheet = null;
-  }
+    rulesBySheet = map.size ? map : null;
+  } catch { /* uszkodzony ZIP albo XML: bez list */ }
+  return apply;
 }
 
 // FAZA 2 — dodaj ręczną regułę DV dla bieżącego arkusza.
